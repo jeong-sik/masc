@@ -16,7 +16,8 @@ open Result.Syntax
 
 type request = { id : string; revision : int; round : int }
 type submission = First | Again
-type source = Uncited | Cited of string * (Question.page, string) result
+(* Each address that the script cites, and what the station found there. *)
+type readings = (string * (Question.page, string) result) list
 type filing = Filed | No_longer_current | Cannot_prepare of string
 type attempt = Initial | Retry
 
@@ -24,7 +25,7 @@ type reader = {
   sw : Eio.Switch.t;
   report : string -> unit;
   queued : (request, unit) Hashtbl.t;
-  unfiled : (request, source) Hashtbl.t;
+  unfiled : (request, readings) Hashtbl.t;
   reading : Eio.Mutex.t;
 }
 
@@ -140,14 +141,12 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
       Hashtbl.filter_map_inplace (fun r page -> if Hashtbl.mem pending r then Some page else None) desk.unfiled))
     reader;
   let initial = lazy (load ()) in
-  let file r (original : Script.kept) source =
+  let file r (original : Script.kept) readings =
     let build reading =
       let* after = current reading ~load ~now r in
       match after with
       | Some (kept, ctx, how, rights) when kept.script = original.script && kept.version = original.version ->
-        let fetched url = match source with
-          | Cited (address, page) when String.equal address url -> page
-          | Cited _ | Uncited -> Error "The cited address changed" in
+        let fetched url = Option.value (List.assoc_opt url readings) ~default:(Error "The cited address changed") in
         let desk = { Question.previous = Radio_store.Review_turns.previous reading;
                      passage = passage reading ctx ~rights:(Some rights); fetched;
                      fits = Questions.carries ~max_reply_bytes } in
@@ -170,31 +169,31 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
       | None -> Ok None
       | Some (kept, ctx, _, rights) ->
         let copy = kept.version.copy in
-        match Copy.source copy, Copy.excerpt copy with
-        | Some _, Some id ->
+        match Copy.sources copy, Copy.excerpt copy with
+        | _ :: _, Some id ->
           (* Check before scheduling and again when the reader takes
              its turn. Filing still checks the grant after the HTTP read. *)
           let+ _ = passage reading ctx ~rights:(Some rights) kept id in
           candidate
-        | None, _ | Some _, None -> Ok candidate) in
+        | [], _ | _ :: _, None -> Ok candidate) in
   let read url =
     let page = match fetch url with
       | result -> result
       | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
       | exception _ -> Error "The station could not read this source" in
-    Cited (url, page) in
+    url, page in
   let forget r = Option.iter (fun desk -> Hashtbl.remove desk.unfiled r) reader in
-  let store r original attempt source =
-    match file r original source with
+  let store r original attempt readings =
+    match file r original readings with
     | Ok (Filed | No_longer_current) -> forget r; Ok Questions.Ready
     | Ok (Cannot_prepare why) -> forget r; Error why
     | Error why ->
       match reader with
       | None -> Error why
       | Some desk ->
-        (* Keep the read, never the draft or an earlier grant. Even a
+        (* Keep the pages, never the draft or an earlier grant. Even a
            question without a URL needs a first maintenance pass. *)
-        Hashtbl.replace desk.unfiled r source;
+        Hashtbl.replace desk.unfiled r readings;
         let issue = explain r why in
         desk.report issue;
         match attempt with
@@ -213,9 +212,9 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
             match before with
             | None -> Ok Questions.Ready
             | Some (original, _, _, _) ->
-              match Copy.source original.version.copy with
-              | None -> Ok Questions.Ready
-              | Some url -> store r original Initial (read url) in
+              match Copy.sources original.version.copy with
+              | [] -> Ok Questions.Ready
+              | _ :: _ as urls -> store r original Initial (List.map read urls) in
           Result.iter_error (fun why -> desk.report (explain r why)) (run ())));
       `Stop_daemon);
     Ok Questions.Preparing in
@@ -228,15 +227,14 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
       | None -> forget r; Ok Questions.Ready
       | Some (original, _, _, _) ->
         let retained = Option.bind reader (fun desk -> Hashtbl.find_opt desk.unfiled r) in
-        match Copy.source original.version.copy, retained with
-        | None, Some Uncited -> store r original Retry Uncited
-        | None, (None | Some (Cited _)) -> store r original Initial Uncited
-        | Some url, Some (Cited (address, _) as source) when String.equal address url ->
-          store r original Retry source
-        | Some url, (None | Some (Uncited | Cited _)) ->
-          match reader with
-          | Some desk -> forget r; schedule desk r
-          | None -> store r original Initial (read url) in
+        let urls = Copy.sources original.version.copy in
+        match retained with
+        | Some readings when List.equal String.equal (List.map fst readings) urls ->
+          store r original Retry readings
+        | Some _ | None ->
+          match urls, reader with
+          | _ :: _, Some desk -> forget r; schedule desk r
+          | [], _ | _ :: _, None -> store r original Initial (List.map read urls) in
   let prepare_one ((progress, other) as prior) r =
     match one r with
     | Ok Questions.Ready -> prior

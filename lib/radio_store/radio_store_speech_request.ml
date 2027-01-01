@@ -23,7 +23,7 @@ type spoken = {
   closing : bool;
   thread : string option;
   reply : string option;
-  citation : Form.citation option;
+  references : Form.references;
   excerpt : string option;
 }
 
@@ -43,7 +43,7 @@ let parse tool fields =
   let allowed = match tool with
     | Play -> [ "intro" ]
     | Speak -> [ "text"; "listen_for"; "ask_guest"; "question"; "thread_id"; "no_reply";
-                 "panel_reply_id"; "panel_report"; "script_source"; "excerpt_id"; "self_review" ] in
+                 "panel_reply_id"; "panel_report"; "script_sources"; "excerpt_id"; "self_review" ] in
   let* () = Fields.only (common @ allowed) fields in
   let read field key = Form.optional field fields key in
   let token = read Fields.as_token in
@@ -78,13 +78,13 @@ let parse tool fields =
       let* reply = token "panel_reply_id" in
       let* closing = read Fields.as_choice "no_reply" in
       let* reflection = read (Fields.as_object Form.reflection) "self_review" in
-      let* citation = Form.reference fields in
+      let* references = Form.references fields in
       let* excerpt = token "excerpt_id" in
       if Option.is_none track && (Option.is_some cue || Option.is_some note) then
         Error "Listening cues and music notes require a track"
       else
         Ok (finish (Some { original; consent; delivery; cue; note; alternative; reflection; guest; prompt;
-                           closing = Option.value closing ~default:false; thread; reply; citation; excerpt }))
+                           closing = Option.value closing ~default:false; thread; reply; references; excerpt }))
 
 let read tool args =
   let key = match tool with Speak -> "radio_speak" | Play -> "radio_play" in

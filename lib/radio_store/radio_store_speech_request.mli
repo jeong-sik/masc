@@ -13,7 +13,7 @@ type spoken = private {
   closing : bool;
   thread : string option;
   reply : string option;
-  citation : Radio_store_script_form.citation option;
+  references : Radio_store_script_form.references;
   excerpt : string option;
 }
 

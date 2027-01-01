@@ -23,18 +23,21 @@ type reflection = {
   change : string;
 }
 
+(** A source that the presenter read, and on which day. *)
+type checked = {
+  publisher : string;
+  checked_on : string;
+  url : string;
+  fact : string;
+}
+
+(** A publication. Of all sources only this one may be shared with a guest. *)
 type report = {
   publisher : string;
   published_on : string;
   url : string;
   fact : string;
 }
-
-(** Only a panel report may be shared with a guest. The date on a private
-    source records when the presenter checked it. *)
-type citation =
-  | Panel of report
-  | Checked of { publisher : string; checked_on : string; url : string; fact : string }
 
 type proposal = {
   edition : string;
@@ -67,7 +70,8 @@ type presenter = {
   request : string option;  (** The listener's request that it answers. *)
   thread : string option;
   invites : invitation option;
-  citation : citation option;
+  report : report option;  (** The one publication that an invited guest sees, too. *)
+  checked : checked list;  (** What else the presenter read for these words. For the editor alone. *)
   excerpt : string option;
   continues : string option;  (** The answer that the presenter takes up. *)
   repeats : string option;  (** An earlier question that is much like this one. *)
@@ -118,8 +122,11 @@ val follows : t -> string option
 val report : t -> report option
 (** Only the publication for a panel. Never a presenter's private source. *)
 
-val source : t -> string option
-(** The address of the source that it cites, whichever kind it is. *)
+val cites : presenter -> bool
+(** Whether somebody has to compare the words with a source. *)
+
+val sources : t -> string list
+(** The addresses of all that it cites, of whichever kind, each of them once. *)
 
 val excerpt : t -> string option
 
@@ -147,7 +154,9 @@ val reflection_json : reflection -> Yojson.Safe.t
 val aside_of : Radio_store_fields.fields -> (aside, string) result
 val reflection_of : Radio_store_fields.fields -> (reflection, string) result
 val offer_of_json : Yojson.Safe.t -> (offer, string) result
-val citation_of : Radio_store_fields.fields -> (citation option, string) result
+val references_of : Radio_store_fields.fields -> (report option * checked list, string) result
+(** An empty list of sources is refused. *)
+
 val report_to_json : report -> Yojson.Safe.t
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

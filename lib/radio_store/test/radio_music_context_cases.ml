@@ -92,7 +92,7 @@ let set_aside db =
   let text song =
     let about : Copy.presenter =
       { song; follows = None; request = None; thread = None; invites = None;
-        citation = None; excerpt = None; continues = None; repeats = None } in
+        report = None; checked = []; excerpt = None; continues = None; repeats = None } in
     Copy.Presents { words = "line"; reflection = None; about } in
   let review script revision verdict at =
     let invitation = write db (fun w ->

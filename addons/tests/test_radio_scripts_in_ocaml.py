@@ -57,7 +57,7 @@ sql = panel.sql
 
 def cited(copy: Copy) -> bool:
     item = copy.get("newsroom")
-    return bool(copy.get("panel_report") or copy.get("script_source")
+    return bool(copy.get("panel_report") or copy.get("script_sources")
                 or (isinstance(item, dict) and item.get("edition")))
 
 
@@ -438,7 +438,7 @@ def answers_of(request: Request, wanted: dict[str, object]) -> Iterator[str]:
     kind, said = str(request[0]), wanted.get("ok")
     if kind in ASKED_ELSEWHERE:
         return
-    if kind == "script" and "refused" not in wanted and "script_source" in request[6]:
+    if kind == "script" and "refused" not in wanted and "script_sources" in request[6]:
         yield "private source stored"
         if request[6].get("ask_guest"):
             yield "private source with invitation"
@@ -570,17 +570,22 @@ class Work(panel.Work):
                 copy[key] = value
         return {**copy, **more}
 
+    def sources(self) -> list[Copy]:
+        """What a presenter read, in one place or in two."""
+        facts = (("https://example.org/bus", "평일 막차는 여덟 시"), ("https://example.org/holidays", "휴일에는 쉰다"))
+        return [{"publisher": "교통공사", "checked_on": "2027-01-15", "url": url, "fact": fact}
+                for url, fact in facts[:self.rng.choice((1, 2))]]
+
     def invites(self, channel: str) -> Copy:
         rng = self.rng
         copy = self.presents(ask_guest=rng.choice(GUESTS), question=rng.choice((None, *panel.PROMPTS)),
                              thread_id=self.thread(channel))
         reference = rng.random()
-        if reference < 0.3:
+        if reference < 0.4:
             copy["panel_report"] = {"publisher": "연합뉴스", "published_on": "2027-01-15",
                                     "url": "https://example.com/a", "fact": "눈이 온다"}
-        elif reference < 0.6:
-            copy["script_source"] = {"publisher": "교통공사", "checked_on": "2027-01-15",
-                                     "url": "https://example.org/bus", "fact": "평일 막차는 여덟 시"}
+        if 0.2 < reference < 0.6:
+            copy["script_sources"] = self.sources()
         return copy
 
     def replies(self, ask: sqlite3.Row | dict) -> Copy:
@@ -821,8 +826,7 @@ class Work(panel.Work):
         if rng.random() < 0.2:
             before, copy = self.reads(channel)
         elif rng.random() < 0.5:
-            copy["script_source"] = {"publisher": "교통공사", "checked_on": "2027-01-15",
-                                     "url": "https://example.org/bus", "fact": "평일 막차는 여덟 시"}
+            copy["script_sources"] = self.sources()
         requests, voice = self.through(name, channel, author, copy, rng.random() < 0.7)
         requests = [*before, *requests, *self.heard(voice, channel)]
         start, ended = self.last_heard()

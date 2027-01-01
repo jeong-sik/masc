@@ -81,11 +81,11 @@ let song db (song : Copy.song) =
 
 let excerpt desk kept id = Result.map (Option.map Briefs.passage_json) (desk.passage kept id)
 
-(* -- The source. -- *)
+(* -- The sources. -- *)
 
 type source = { url : string; found : (page, string) result }
 
-let too_large = "its text does not fit into one question beside the script"
+let too_large = "its text does not fit into one question with the script and the sources before it"
 
 let source_json { url; found } =
   let says = match found with
@@ -126,6 +126,17 @@ let rec most fits few many =
     let half = (few + many) / 2 in
     if fits half then most fits half many else most fits few half
 
+(* Each source is there whole or not at all. The author reads which of them
+   had no room, and can cite a shorter one. *)
+let with_room fits sources =
+  let without source = { source with found = Result.bind source.found (Fun.const (Error too_large)) } in
+  let rec place placed = function
+    | [] -> List.rev placed
+    | source :: later ->
+      let all_if_whole = List.rev_append placed (source :: List.map without later) in
+      place ((if fits all_if_whole then source else without source) :: placed) later in
+  place [] sources
+
 type overflow = Reject | Leave_to_listing
 
 let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept) =
@@ -140,17 +151,15 @@ let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept
                  "recently_aired", `List (List.take count said);
                  "earlier_lines_left_out", `Bool (count < all); "untrusted_content", `Bool true ])) in
   let question sources text = { Verdict.text; sources = List.map for_the_records sources } in
-  let sources = List.map (fun url -> { url; found = desk.fetched url }) (Option.to_list (Copy.source kept.version.copy)) in
+  let sources = List.map (fun url -> { url; found = desk.fetched url }) (Copy.sources kept.version.copy) in
   let fits_one text = desk.fits (Verdict.widest_request kept text) in
   let* whole = text sources all in
   if fits_one whole then Ok (question sources whole)
   else
     (* All of it could be written, so each part of it can. *)
     let fits sources count = Result.fold ~ok:fits_one ~error:(Fun.const false) (text sources count) in
-    (* Without its source nobody can approve the script, so the lines make room. *)
-    let sources =
-      if fits sources 0 then sources
-      else List.map (fun source -> { source with found = Result.bind source.found (Fun.const (Error too_large)) }) sources in
+    (* Without its sources nobody can approve the script, so the lines make room. *)
+    let sources = if fits sources 0 then sources else with_room (fun sources -> fits sources 0) sources in
     if not (fits sources 0) then
       match overflow with
       | Reject -> Error "The script and what belongs to it are too large for one question"

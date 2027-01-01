@@ -1,7 +1,7 @@
 (** What a patch is told about a presenter's script. Whoever judges it cannot
     ask the station anything, so all that belongs to the judgment is in the
     question: the draft and its earlier versions with what was said of them, the
-    text of the source, the passage, the listener's request, what the catalogue
+    text of each source, the passage, the listener's request, what the catalogue
     says of the song, and what the channel said lately. *)
 
 type page = { title : string option; text : string }
@@ -27,8 +27,9 @@ val write :
   (Radio_store_script_verdict.question, string) result
 (** Reads in the caller's transaction, which may just have filed the script.
 
-    A source that does not fit is left out whole and counts as not fetched:
-    nobody should confirm a text of which they saw the beginning. Of what was
+    The sources have their room in the order of the script. One that does not
+    fit is left out whole and counts as not fetched: nobody should confirm a
+    text of which they saw the beginning. Of what was
     said since the programme before this one began, the last lines that fit go
     along. If the draft alone does not fit, [Reject] (the default)
     returns an error before admission. [Leave_to_listing] is for a

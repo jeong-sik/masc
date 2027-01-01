@@ -198,7 +198,7 @@ class AirLiveActionsMixin:
         self_review: dict | None = None,
         excerpt_id: str | None = None,
         report: dict | None = None,
-        script_source: dict | None = None,
+        script_sources: list[dict] | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -217,7 +217,7 @@ class AirLiveActionsMixin:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval, excerpt_id=excerpt_id,
-                self_review=self_review, script_source=script_source,
+                self_review=self_review, script_sources=script_sources,
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
@@ -324,7 +324,7 @@ class AirLiveActionsMixin:
         self_review: dict | None = None,
         excerpt_id: str | None = None,
         report: dict | None = None,
-        script_source: dict | None = None,
+        script_sources: list[dict] | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -407,8 +407,7 @@ class AirLiveActionsMixin:
             # Show both rules together. A question may need a source even
             # when a music editor also reviews this programme's songs.
             if (actor and approval is None and clean_guest and not track
-                    and (break_note is not None or missing_report or extra_report
-                         or (opener and script_source is not None))):
+                    and (break_note is not None or missing_report or extra_report)):
                 raise GuestQuestionFields(report_required=bool(opener))
             if missing_report:
                 raise ValueError("This programme opens a panel with a checked report. Check radio_newsroom leads. "
@@ -427,12 +426,11 @@ class AirLiveActionsMixin:
         check_panel_turn(st, ch, ts)
         if report is not None:
             report = checked_reference(report, datetime.fromtimestamp(ts, st.tz()).date(), "published_on")
-        if script_source is not None:
-            if report is not None:
-                raise ValueError("Keep the panel_report on this opening and omit script_source")
+        if script_sources is not None:
             if not actor or (delivery or st.script_delivery) != Delivery.SCRIPTED:
-                raise ValueError("Use script_source only on a scripted presenter line")
-            script_source = checked_reference(script_source, datetime.fromtimestamp(ts, st.tz()).date(), "checked_on")
+                raise ValueError("Use script_sources only on a scripted presenter line")
+            today = datetime.fromtimestamp(ts, st.tz()).date()
+            script_sources = [checked_reference(source, today, "checked_on") for source in script_sources]
         req_row = None
         if request_id is not None:
             req_id = token(request_id)
@@ -488,7 +486,7 @@ class AirLiveActionsMixin:
                 "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
                 "thread_id": thread_id, "request_id": request_id,
                 **({"panel_report": report} if report else {}),
-                **({"script_source": script_source} if script_source else {}),
+                **({"script_sources": script_sources} if script_sources else {}),
                 **({"allow_station_music": allow_station_music}
                    if track and not request_id and allow_station_music is not None else {}),
                 **({"break_note": plain(break_note, PRIVATE_NOTE_MAX)} if break_note is not None else {}),

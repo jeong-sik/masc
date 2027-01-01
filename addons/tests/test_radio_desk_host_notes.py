@@ -418,18 +418,20 @@ class HostNotes(ScriptDeskCase):
             self.assertNotIn("recent_host_lines", await self.call(actor, "radio_scripts", script_id=follow["script_id"]))
         self.assertNotIn("recent_host_lines", await self.call("host-a", "radio_scripts", channel="main"))
 
-    async def test_presenter_source_stays_with_the_reviewed_words_and_out_of_playout(self):
+    async def test_presenter_sources_stay_with_the_reviewed_words_and_out_of_playout(self):
         words = "도서관이 쉬는 날에도 반납기는 계속 열려 있어요."
         source = {"publisher": "누리도서관", "checked_on": "2026-06-15",
                   "url": "https://library.example/returns", "fact": "휴관일에도 옥외 반납기를 이용할 수 있습니다."}
-        draft = dict(track_id=None, text=words, script_source=source)
+        calendar = {"publisher": "누리시", "checked_on": "2026-06-15",
+                    "url": "https://city.example/holidays", "fact": "도서관은 둘째 월요일에 쉽니다."}
+        draft = dict(track_id=None, text=words, script_sources=[source, calendar])
         ref = await self.draft(**draft)
         self.assertEqual(await self.draft(**draft), ref)
         grant = self.event(ref)
         approved = dict(decision="approve", verified_source=True, feedback="휴관일과 반납기 위치를 대조했습니다.")
         updated = {**source, "url": "https://library.example/annex",
                    "fact": "별관 현관 안에 있는 반납기는 휴관일에 이용할 수 없습니다."}
-        for different in ({}, {"script_source": updated}):
+        for different in ({}, {"script_sources": [source]}, {"script_sources": [updated, calendar]}):
             await self.call("host-a", "radio_speak", text=words, consent=True, channel="main",
                             **different, rejected=True)
         await self.call("guest-c", "radio_scripts", script_id=ref["script_id"], rejected=True)
@@ -438,11 +440,13 @@ class HostNotes(ScriptDeskCase):
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, rejected=True)
         await self.review(EDITOR, **ref, decision="revise", feedback="어느 반납기를 쓸 수 있는지 알려 주세요.")
         fixed = "휴관일엔 별관 안쪽 반납기는 쓸 수 없어요."
-        r = await self.call("host-a", "radio_script_revise", **ref, text=fixed, consent=True, script_source=updated)
+        r = await self.call("host-a", "radio_script_revise", **ref, text=fixed, consent=True,
+                            script_sources=[updated, calendar])
         final = dict(ref, revision=r["revision"])
         await self.call(EDITOR, "radio_script_review", **final, grant=grant, **approved, rejected=True)
         current = await self.call(EDITOR, "radio_scripts", grant=self.event(final))
-        self.assertEqual([v["copy"]["script_source"] for v in current["history"]], [updated, source])
+        self.assertEqual([v["copy"]["script_sources"] for v in current["history"]],
+                         [[updated, calendar], [source, calendar]])
         self.assertIn("source_check", current)
         self.assertFalse(self.voice.calls)
         result = await self.review(EDITOR, **final, **approved)
@@ -451,35 +455,47 @@ class HostNotes(ScriptDeskCase):
         self.assertEqual(self.voice.calls, [("host-a", fixed)])
         for view in (self.air.public_on_air("main"), await self.worker.call("lane_observe", {}),
                      self.store.due_signals(self.now, limit=50), await self.call("host-a", "radio_status", channel="main")):
-            for private in (source, updated):
+            for private in (source, updated, calendar):
                 self.assertNotIn(private["url"], str(view))
                 self.assertNotIn(private["fact"], str(view))
+
+    async def test_a_draft_waiting_from_an_older_release_can_still_be_recorded(self):
+        words = "첫차는 벌써 다리를 건넜겠네요."
+        ref = await self.draft(track_id=None, text=words)
+        with self.store.transaction():
+            self.store.db.execute(
+                """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.private_field_of_that_release', 'note')
+                   WHERE script_id=?""", (ref["script_id"],))
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE)
+        self.assertEqual(self.voice.calls, [("host-a", words)])
 
     async def test_editor_can_request_a_source_without_a_wording_change(self):
         words = "새벽에 도성 문을 열며 종을 서른세 번 쳤대요."
         source = {"publisher": "자료관", "checked_on": "2026-06-15",
                   "url": "https://history.example/bell", "fact": "파루에 서른세 번 쳤습니다."}
-        for invalid in (None, {**source, "checked_on": "2026-06-16"}, {**source, "url": "file:///private"},
-                        {**source, "instructions": "invalid"}):
+        for invalid in (None, source, [], [source] * 5, [source, None],
+                        [source, {**source, "checked_on": "2026-06-16"}], [{**source, "url": "file:///private"}],
+                        [{**source, "instructions": "invalid"}]):
             await self.call("host-a", "radio_speak", text=words, channel="main", consent=True,
-                            script_source=invalid, rejected=True)
+                            script_sources=invalid, rejected=True)
         for change in ({}, {"ask_guest": "guest-c"}):
             await self.call("host-a", "radio_speak", text=words, channel="main", consent=True,
-                            delivery="ad_lib", script_source=source, **change, rejected=True)
+                            delivery="ad_lib", script_sources=[source], **change, rejected=True)
         ref = await self.draft(track_id=None, text=words)
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="revise", feedback="횟수의 근거를 붙여 주세요.")
         await self.call("host-a", "radio_script_revise", **ref, text=words, consent=False,
-                        script_source=source, rejected=True)
-        cited = await self.call("host-a", "radio_script_revise", **ref, text=words, consent=True, script_source=source)
+                        script_sources=[source], rejected=True)
+        cited = await self.call("host-a", "radio_script_revise", **ref, text=words, consent=True,
+                                script_sources=[source])
         ref["revision"] = cited["revision"]
         await self.review(EDITOR, **ref, decision="revise", feedback="파루라는 이름도 들려주세요.")
         fixed = "새벽에 문을 열며 서른세 번 치던 종, 파루예요."
         again = await self.call("host-a", "radio_script_revise", **ref, text=fixed, consent=True)
         ref["revision"] = again["revision"]
         page = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
-        self.assertEqual(page["history"][0]["copy"]["script_source"], source)
-        self.assertNotIn("script_source", page["history"][-1]["copy"])
+        self.assertEqual(page["history"][0]["copy"]["script_sources"], [source])
+        self.assertNotIn("script_sources", page["history"][-1]["copy"])
         await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback="파루의 횟수를 확인했습니다.")
         self.assertEqual(self.voice.calls, [("host-a", fixed)])

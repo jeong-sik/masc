@@ -21,13 +21,23 @@ val private_note : string -> (string, string) result
 val reflection : Radio_store_fields.fields -> (Radio_store_copy.reflection, string) result
 val listening_cue : string -> (string, string) result
 
-type citation
-val reference : Radio_store_fields.fields -> (citation option, string) result
-val citation : today:Radio_store_date.t -> citation -> (Radio_store_copy.citation, string) result
-(** Use the station's date inside the writer, including at local midnight.
-    This private reference is never fetched by the station. *)
+type 'source dated
+(** A source whose day is a day, but perhaps one that has yet to come. *)
+
+type references = {
+  report : Radio_store_copy.report dated option;
+  checked : Radio_store_copy.checked dated list;  (** Empty when the author names none. *)
+}
+
+val references : Radio_store_fields.fields -> (references, string) result
+val supplied : references -> bool
+
+val by : today:Radio_store_date.t -> 'source dated -> ('source, string) result
+(** Use the station's date inside the writer, including at local midnight. *)
 
 val eligible :
-  scripted:bool -> needs_report:bool -> Radio_store_copy.citation option -> (unit, string) result
-(** A private reference stays with the script, even when it invites a guest.
-    Only a published panel report can open a topic that requires one. *)
+  scripted:bool -> needs_report:bool ->
+  Radio_store_copy.report option -> Radio_store_copy.checked list -> (unit, string) result
+(** Private sources stay with the script, even when it invites a guest.
+    Only a published panel report can open a topic that requires one, and it
+    may name others beside it. *)

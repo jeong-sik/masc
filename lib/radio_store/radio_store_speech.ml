@@ -103,20 +103,20 @@ let invitation (ctx : Clock.context) checks ~actor ~speaker (r : request) (said 
     let+ () = require checks.thread said.thread in
     choice, Option.map (fun guest -> { Copy.guest; question = said.prompt }) said.guest
 
-let reference (ctx : Clock.context) ~actor ~scripted (said : Request.spoken) =
+let references (ctx : Clock.context) ~actor ~scripted (said : Request.spoken) =
   let review = match ctx.place.on_air.show with
     | Some show -> show.sh_about.review_panel_sources
     | None -> false in
   let inviting = Option.is_some said.guest in
   let needs_report = Radio_scripts_laws.needs_report review inviting (Option.is_some said.thread) in
-  let* citation = match said.citation with
+  let* today = Command.failed (Date.at ctx.station.zone (Instant.second ctx.at)) in
+  let by source = checked (Form.by ~today source) in
+  let* report = match said.references.report with
     | None -> Ok None
-    | Some source ->
-      let* today = Command.failed (Date.at ctx.station.zone (Instant.second ctx.at)) in
-      let+ citation = checked (Form.citation ~today source) in
-      Some citation in
-  let+ () = checked (Form.eligible ~scripted:(scripted && Option.is_some actor) ~needs_report citation) in
-  citation
+    | Some report -> Result.map Option.some (by report) in
+  let* sources = Masc_result_list.map by said.references.checked in
+  let+ () = checked (Form.eligible ~scripted:(scripted && Option.is_some actor) ~needs_report report sources) in
+  report, sources
 
 let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) selected (said : Request.spoken) =
   let delivery = match said.delivery, actor with
@@ -125,7 +125,7 @@ let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) sele
     | None, None -> Config.Ad_lib in
   let scripted = delivery = Config.Scripted in
   let* intention, invites = invitation ctx checks ~actor ~speaker r said in
-  let* citation = reference ctx ~actor ~scripted said in
+  let* report, sources = references ctx ~actor ~scripted said in
   let* () =
     if Option.is_some said.excerpt && (not scripted || Option.is_none actor) then
       invalid "An excerpt requires a presenter's scripted introduction"
@@ -144,7 +144,7 @@ let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) sele
       let* last, waiting = Command.failed (checks.before ()) in
       checked (Intro.previous ~channel:ctx.place.channel.id ~waiting last) in
     let+ words, follows = Intro.expand ~selected ~previous said.original in
-    let about = { Copy.song; follows; request = r.listener; thread = said.thread; invites; citation;
+    let about = { Copy.song; follows; request = r.listener; thread = said.thread; invites; report; checked = sources;
                   excerpt = said.excerpt; continues = said.reply; repeats = None } in
     { words; consent = said.consent; intention; delivery; about; reflection = said.reflection }
 
@@ -226,7 +226,7 @@ let receive writer ctx ~checks ~actor ~desk ~mark_effect ~fits ~recorded request
   else match plan.speech, actor with
     | None, _ -> immediate ()
     | Some line, None ->
-      if line.delivery = Scripted || Option.is_some line.about.citation then
+      if line.delivery = Scripted || Copy.cites line.about then
         invalid "Only a presenter can submit a script to the editor"
       else immediate ()
     | Some line, Some author ->

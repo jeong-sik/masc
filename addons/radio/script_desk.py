@@ -178,9 +178,15 @@ def _recording(track: dict | None) -> dict | None:
     return {key: track[key] for key in ("id", "source", "artist", "title", "seconds")}
 
 
+# What the playout takes from a presenter's stored copy. Everything else there
+# belongs to the author and the reviewing desk.
+AIRED_COPY = ("text", "track_id", "listen_for", "ask_guest", "question", "thread_id", "request_id",
+              "allow_station_music")
+
+
 def _cited(copy: dict) -> bool:
     news = copy.get("newsroom")
-    return "panel_report" in copy or "script_source" in copy or bool(news and news.get("edition"))
+    return "panel_report" in copy or "script_sources" in copy or bool(news and news.get("edition"))
 
 
 def _submitted_copy(version: dict) -> dict:
@@ -189,8 +195,8 @@ def _submitted_copy(version: dict) -> dict:
     submitted.pop("repeat_of_ask_id", None)
     # A retry with a different private observation must not queue another take.
     submitted.pop("self_review", None)
-    # Compare the spoken proposal first, then check its private source for a conflict.
-    submitted.pop("script_source", None)
+    # Compare the spoken proposal first, then check its private sources for a conflict.
+    submitted.pop("script_sources", None)
     # Attribution can change without changing what the author submitted.
     submitted.pop("music_offer", None)
     # Older versions omitted false. Normalize only for retry comparison.
@@ -1352,7 +1358,7 @@ class ScriptDesk:
         # Preserve reservation checks on ordinary picks. On a retry the
         # optional observation may appear or disappear in either direction.
         compare = (story or "panel_reply_id" in version or "repeat_of_ask_id" in version
-                   or "self_review" in version or "script_source" in version)
+                   or "self_review" in version or "script_sources" in version)
         submission = _submitted_copy(version)
         awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
@@ -1360,7 +1366,7 @@ class ScriptDesk:
                 continue
             saved = json.loads(pending["copy_json"])
             unanswered = pending["state"] == State.CHANGES and pending["decision"] is None
-            if not (compare or unanswered) and "self_review" not in saved and "script_source" not in saved:
+            if not (compare or unanswered) and "self_review" not in saved and "script_sources" not in saved:
                 continue
             # An ordinary reconnect can retry the same question without
             # carrying a suggestion. Keep the original draft's reply binding.
@@ -1372,7 +1378,7 @@ class ScriptDesk:
                 # a separate story. Compare only. Never rebind either draft.
                 candidate.setdefault("panel_reply_id", version["panel_reply_id"])
             if candidate == submission and not self._stale_reason(pending, saved, now):
-                if saved.get("script_source") != version.get("script_source"):
+                if saved.get("script_sources") != version.get("script_sources"):
                     raise ValueError("These words already have a pending script with different source details. "
                                      "Read radio_scripts. Revise after feedback or cancel before replacing it.")
                 return dict(pending)
@@ -1518,7 +1524,7 @@ class ScriptDesk:
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
                allow_station_music: bool | None = None, self_review: dict | None = None,
-               report: dict | None = None, script_source: dict | None = None) -> dict:
+               report: dict | None = None, script_sources: list[dict] | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -1602,12 +1608,12 @@ class ScriptDesk:
                     raise ValueError("Only a sourced opening can revise its panel_report")
                 today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
                 copy["panel_report"] = checked_reference(report, today, "published_on")
-            prior_source = copy.get("script_source")
-            if script_source is not None:
-                if reply or "newsroom" in copy or prior_report:
-                    raise ValueError("Only a presenter draft without a panel_report can take script_source")
+            prior_sources = copy.get("script_sources")
+            if script_sources is not None:
+                if reply or "newsroom" in copy:
+                    raise ValueError("Only a presenter draft can take script_sources")
                 today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
-                copy["script_source"] = checked_reference(script_source, today, "checked_on")
+                copy["script_sources"] = [checked_reference(source, today, "checked_on") for source in script_sources]
             if drop_invitation:
                 if not copy.get("ask_guest"):
                     raise ValueError("This draft has no guest invitation to remove")
@@ -1615,7 +1621,7 @@ class ScriptDesk:
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
             elif (not drop_track and not review_changed and prior_report == copy.get("panel_report")
-                  and prior_source == copy.get("script_source")
+                  and prior_sources == copy.get("script_sources")
                   and (words, cue, note, fallback) == (
                       copy["text"], copy["listen_for"], copy.get("break_note"), prior,
                   )):
@@ -2360,17 +2366,7 @@ class ScriptDesk:
         """
         copy = json.loads(row["copy_json"])
         source, reply = copy.get("newsroom"), copy.get("panel_reply")
-        recording = copy.pop("recording")
-        copy.pop("break_note", None)  # Private to the author and the reviewing desk.
-        copy.pop("self_review", None)
-        copy.pop("excerpt_id", None)  # Verified separately. Never passed to the speech engine.
-        copy.pop("panel_report", None)  # Kept with this revision for the invited panel.
-        copy.pop("script_source", None)  # Available only in the private script history.
-        copy.pop("music_offer", None)
-        copy.pop("previous_segment_id", None)
-        copy.pop("repeat_of_ask_id", None)
-        copy.pop("panel_reply_id", None)  # The stored revision is rechecked by check_approval.
-        if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
+        if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != copy["recording"]:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:
             self._check_request(copy["request_id"])
@@ -2393,7 +2389,8 @@ class ScriptDesk:
                 )
         else:
             result = await self.air.speak(
-                actor=row["author"], channel=row["channel"], consent=True, **copy,
+                actor=row["author"], channel=row["channel"], consent=True,
+                **{key: copy[key] for key in AIRED_COPY if key in copy},
                 approval=approval, turn=turn, mark_effect=mark_effect,
             )
         if result.get("rehearsal"):

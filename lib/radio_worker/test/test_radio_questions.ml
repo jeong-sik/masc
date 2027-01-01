@@ -151,8 +151,16 @@ let plain = ok (Copy.of_string {|{"text":"The city is waking up."}|})
 let url = "https://transit.example/bus"
 let cited = ok (Copy.of_string {|
   {"text":"The last bus leaves at eight.",
-   "script_source":{"publisher":"Transit","checked_on":"1970-01-01","url":"https://transit.example/bus",
-                    "fact":"The presenter's account"}}
+   "script_sources":[{"publisher":"Transit","checked_on":"1970-01-01","url":"https://transit.example/bus",
+                      "fact":"The presenter's account"}]}
+|})
+let holidays = "https://transit.example/holidays"
+let cited_twice = ok (Copy.of_string {|
+  {"text":"The last bus leaves at eight, but not on holidays.",
+   "script_sources":[{"publisher":"Transit","checked_on":"1970-01-01","url":"https://transit.example/bus",
+                      "fact":"The presenter's account"},
+                     {"publisher":"Transit","checked_on":"1970-01-01","url":"https://transit.example/holidays",
+                      "fact":"None on holidays"}]}
 |})
 
 let with_excerpt id copy =
@@ -160,8 +168,10 @@ let with_excerpt id copy =
   ok (Copy.of_json (`Assoc (("excerpt_id", `String id) :: fields)))
 
 let fetch address =
-  Alcotest.(check string) "the source of this version" url address;
-  Ok { Question.title = Some "Transit"; text = "Weekdays only, at eight" }
+  let page text = Ok { Question.title = Some "Transit"; text } in
+  if String.equal address url then page "Weekdays only, at eight"
+  else if String.equal address holidays then page "No buses on public holidays"
+  else Alcotest.failf "%s is no source of these scripts" address
 
 let prepare ?(rights = Radio_store.Excerpt.none) ?reload ?(clock = now)
     ?(fetch = fun _ -> Alcotest.fail "unexpected source read") db =
@@ -502,10 +512,11 @@ let retry_filing ~copy ~reads ~cancel state =
             (if cancel then [] else ["waiting-1-1"])
             (Json.member "requests" finished |> Json.to_list |> List.map id_of);
           Alcotest.(check int) "a failed insert never adds an HTTP read" reads !seen;
-          if not cancel && Option.is_some (Copy.source copy) then
-            let article = Json.member "sources" (question db "waiting-1-1") |> Json.to_list |> List.hd in
-            let text = Json.(member "text" article |> to_string) in
-            Alcotest.(check string) "the saved question contains the fetched article" "Weekdays only, at eight" text))))
+          if not cancel then
+            let texts = Json.member "sources" (question db "waiting-1-1") |> Json.to_list
+              |> List.map (fun article -> Json.(member "text" article |> to_string)) in
+            let fetched = List.take reads [ "Weekdays only, at eight"; "No buses on public holidays" ] in
+            Alcotest.(check (list string)) "the saved question contains each fetched article" fetched texts))))
 
 let missing_permission copy state =
   Eio_main.run (fun _ ->
@@ -576,6 +587,8 @@ let () =
         Alcotest.test_case "the host keeps working during a source read" `Quick (in_a_folder busy_reader);
         Alcotest.test_case "retry the insert without fetching again" `Quick
           (in_a_folder (retry_filing ~copy:cited ~reads:1 ~cancel:false));
+        Alcotest.test_case "retry the insert without fetching two articles again" `Quick
+          (in_a_folder (retry_filing ~copy:cited_twice ~reads:2 ~cancel:false));
         Alcotest.test_case "withdraw while an insert is pending" `Quick
           (in_a_folder (retry_filing ~copy:cited ~reads:1 ~cancel:true));
         Alcotest.test_case "a failed first insert needs maintenance even without a URL" `Quick

@@ -30,8 +30,10 @@ const linked = {
   __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0,
   goals: [{
     id: btoa('Goal:' + goalId), goalId, title, phase: { kind: 'EXECUTING', resumePhase: null },
-    updatedAt: '2026-12-27T09:00:00Z', linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 2, done: 1, awaitingVerification: 0 },
-    pendingApprovalCount: 0, linkedKeeperNames: ['court', 'private', 'gone'],
+    updatedAt: '2026-12-27T09:00:00Z', linkedTaskSummary: {
+      __typename: 'GoalLinkedTasksCounted', total: 3, done: 1, awaitingVerification: 0, keeperNames: ['court', 'private', 'gone'],
+    },
+    pendingApprovalCount: 0,
   }],
 }
 
@@ -254,6 +256,30 @@ it('offers accessible Goal assignees first, keeps other designers available and 
   expect(messages[0]?.name).toBe('court')
   for (const part of [goalId, title, brief]) expect(messages[0]?.message).toContain(part)
   expect(studio.calls.every(call => call.kind === 'board')).toBe(true)
+})
+
+it.each([
+  { __typename: 'GoalLinkedTasksUncounted', detail: 'tasks offline' },
+  { __typename: 'GoalLinkedTasksCounted', total: 3, done: 1, awaitingVerification: 0, keeperNames: null },
+])('preserves a brief when Goal membership is unknown ($__typename)', async (summary) => {
+  goals = { ...linked, goals: linked.goals.map(row => ({ ...row, linkedTaskSummary: summary })) }
+  await start()
+  await screen.findByRole('option', { name: /주말 리그/ })
+  choose(goal(), goalId)
+  write(brief)
+  await screen.findByText(/참여한 Keeper를 확인하지 못했습니다/)
+  expect(keeper().value).toBe('')
+  expect(send().disabled).toBe(true)
+  expect(screen.queryByRole('group', { name: 'Goal에 연결된 작업 담당' })).toBeNull()
+  expect(Array.from(keeper().options, option => option.value)).toEqual(['', 'artist', 'court'])
+  goals = linked
+  await press('Goal 다시 읽기')
+  await screen.findByRole('group', { name: 'Goal에 연결된 작업 담당' })
+  expect(goal().value).toBe(goalId)
+  expect(text().value).toBe(brief)
+  expect(keeper().value).toBe('')
+  expect(Array.from(keeper().options, option => option.value)).toEqual(['', 'court', 'artist'])
+  expect(messages).toEqual([])
 })
 
 it('can still send when the Goal links are unavailable and reuses the request after a lost response', async () => {

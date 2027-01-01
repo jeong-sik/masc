@@ -96,6 +96,7 @@ val goal_linked_task_summary_typ :
   (Graphql_request_context.ctx, [ `GoalLinkedTaskSummary ]) Gql_field_error.Schema.abstract_typ
 
 val linked_tasks_as_counted :
+  keeper_names:string list option ->
   Graphql_goal_ledgers.goal_linked_task_summary_view ->
   (Graphql_request_context.ctx, [ `GoalLinkedTaskSummary ]) Gql_field_error.Schema.abstract_value
 

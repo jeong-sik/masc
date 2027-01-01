@@ -100,14 +100,7 @@ export interface PulseKeeperCostRow {
   readonly sample_count: number
 }
 
-export type PulseGoalTaskCounts =
-  | {
-      readonly kind: 'counted'
-      readonly total: number
-      readonly done: number
-      readonly awaiting_verification: number
-    }
-  | { readonly kind: 'uncounted'; readonly detail: string }
+export type PulseGoalTaskCounts = import('../../api/goal-linked-tasks').GoalTaskCounts
 
 export interface PulseGoalSummary {
   readonly id: string
@@ -115,11 +108,8 @@ export interface PulseGoalSummary {
   /** `null` when the server sent no phase: shown as unknown, never guessed. */
   readonly phase: string | null
   readonly task_counts: PulseGoalTaskCounts
-  /** Pending approvals on this goal and every sub-goal below it. */
+  /** Pending approvals naming this Goal. */
   readonly pending_approval_count: number
-  readonly sub_goal_count: number
-  readonly verification_status: string | null
-  readonly linked_keeper_names: readonly string[]
   readonly updated_at: string | null
 }
 

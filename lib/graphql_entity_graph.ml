@@ -797,7 +797,12 @@ let entity_graph : entity_graph_types =
                            (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_tasks
                          with
                          | Ok linked ->
-                             Graphql_goal_fields.linked_tasks_as_counted
+                             let keeper_names =
+                               match table.Graphql_goal_ledgers.keeper_names_unread with
+                               | None -> Some linked.Graphql_goal_ledgers.linked_keeper_names
+                               | Some _ -> None
+                             in
+                             Graphql_goal_fields.linked_tasks_as_counted ~keeper_names
                                linked.Graphql_goal_ledgers.summary
                          | Error detail -> Graphql_goal_fields.linked_tasks_as_uncounted detail)
                   |> Result.map_error Gql_field_error.failed)

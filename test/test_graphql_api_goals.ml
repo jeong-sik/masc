@@ -257,7 +257,7 @@ let test_goals_snapshot_and_linked_tasks () =
             goals {
               goalId
               title
-              linkedTaskSummary { ... on GoalLinkedTasksCounted { total done awaitingVerification } }
+              linkedTaskSummary { ... on GoalLinkedTasksCounted { total done awaitingVerification keeperNames } }
               tasks {
                 taskId
                 title
@@ -293,6 +293,8 @@ let test_goals_snapshot_and_linked_tasks () =
     (row |> member "goalId" |> to_string);
   let summary = row |> member "linkedTaskSummary" in
   Alcotest.(check int) "summary.total" 1 (summary |> member "total" |> to_int);
+  Alcotest.(check (list string)) "no Keeper on the Todo" []
+    (summary |> member "keeperNames" |> to_list |> List.map to_string);
   let lt = row |> member "tasks" |> to_list |> List.hd in
   Alcotest.(check string) "linked taskId" task_res.task_id
     (lt |> member "taskId" |> to_string);
@@ -464,7 +466,7 @@ let test_archiving_a_task_changes_no_goal_answer () =
             ... on GoalsSnapshot { goals {
               goalId
               linkedTaskSummary { __typename
-                ... on GoalLinkedTasksCounted { total done awaitingVerification archived }
+                ... on GoalLinkedTasksCounted { total done awaitingVerification archived keeperNames }
                 ... on GoalLinkedTasksUncounted { detail } }
               tasks { taskId }
               pendingApprovalCount
@@ -487,6 +489,8 @@ let test_archiving_a_task_changes_no_goal_answer () =
       (fun (field, expected) ->
         Alcotest.(check int) (label ^ ": " ^ field) expected (summary row field))
       [ ("total", 3); ("done", 1); ("awaitingVerification", 0) ];
+    Alcotest.(check (list string)) (label ^ ": summary names the same performer") [ builder ]
+      (row |> member "linkedTaskSummary" |> member "keeperNames" |> to_list |> List.map to_string);
     Alcotest.(check (list string)) (label ^ ": its Keepers") [ builder ]
       (row |> member "linkedKeeperNames" |> to_list |> List.map to_string)
   in

@@ -52,9 +52,8 @@ describe('mapRelayPulseGoals', () => {
         title: 'Primary',
         phase: { kind: 'EXECUTING' },
         updatedAt: '2026-12-07T00:00:00Z',
-        linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 4, done: 2, awaitingVerification: 1 },
+        linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 4, done: 2, awaitingVerification: 1, keeperNames: ['alpha', 'beta'] },
         pendingApprovalCount: 3,
-        linkedKeeperNames: ['alpha', '  ', 'beta'],
       }],
     })
     expect(decoded.state).toBe('ready')
@@ -62,29 +61,43 @@ describe('mapRelayPulseGoals', () => {
       expect(decoded.pending_approval_total).toBe(3)
       expect(decoded.goals).toHaveLength(1)
       expect(decoded.goals[0]!.pending_approval_count).toBe(3)
-      expect(decoded.goals[0]!.task_counts).toEqual({ kind: 'counted', total: 4, done: 2, awaiting_verification: 1 })
-      expect(decoded.goals[0]!.linked_keeper_names).toEqual(['alpha', 'beta'])
-      expect(decoded.goals[0]!.sub_goal_count).toBe(0)
+      expect(decoded.goals[0]!.task_counts).toEqual({
+        kind: 'counted', total: 4, done: 2, awaiting_verification: 1, keeper_names: ['alpha', 'beta'],
+      })
     }
   })
 
   it('keeps the other goals when the server could not count the Tasks of one', () => {
     const goal = (goalId: string) => ({
       goalId, title: goalId, phase: { kind: 'EXECUTING' }, updatedAt: '2026-12-07T00:00:00Z',
-      pendingApprovalCount: 0, linkedKeeperNames: [],
+      pendingApprovalCount: 0,
     })
     const decoded = mapRelayPulseGoals({
       __typename: 'GoalsSnapshot',
       pendingApprovalsTotal: 0,
       goals: [
         { ...goal('g-1'), linkedTaskSummary: { __typename: 'GoalLinkedTasksUncounted', detail: 'row unread' } },
-        { ...goal('g-2'), linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 3, done: 1, awaitingVerification: 0 } },
+        { ...goal('g-2'), linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 3, done: 1, awaitingVerification: 0, keeperNames: [] } },
       ],
     })
     expect(decoded.state === 'ready' && decoded.goals.map((row) => row.task_counts)).toEqual([
       { kind: 'uncounted', detail: 'row unread' },
-      { kind: 'counted', total: 3, done: 1, awaiting_verification: 0 },
+      { kind: 'counted', total: 3, done: 1, awaiting_verification: 0, keeper_names: [] },
     ])
+  })
+
+  it('distinguishes a lost roster from no Keepers and isolates contradictory counts', () => {
+    const goal = (id: string, keeperNames: readonly string[] | null, done = 1) => ({
+      goalId: id, title: id, phase: { kind: 'EXECUTING' }, updatedAt: '', pendingApprovalCount: 0,
+      linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted' as const, total: 2, done, awaitingVerification: 1, keeperNames },
+    })
+    const decoded = mapRelayPulseGoals({
+      __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0,
+      goals: [goal('lost', null), goal('empty', []), goal('bad', ['alpha', ' ']), goal('duplicate', ['alpha', 'alpha']), goal('over', [], 2)],
+    })
+    expect(decoded.state === 'ready' && decoded.goals.map(({ task_counts: row }) =>
+      row.kind === 'counted' ? [row.total, row.keeper_names] : row.kind))
+      .toEqual([[2, null], [2, []], [2, null], [2, null], 'uncounted'])
   })
 
   it('keeps an unknown phase enum token as null instead of Executing', () => {
@@ -96,9 +109,8 @@ describe('mapRelayPulseGoals', () => {
         title: 'Future phase',
         phase: { kind: '%future added value' },
         updatedAt: '2026-12-07T00:00:00Z',
-        linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 0, done: 0, awaitingVerification: 0 },
+        linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 0, done: 0, awaitingVerification: 0, keeperNames: [] },
         pendingApprovalCount: 0,
-        linkedKeeperNames: [],
       }],
     })
     expect(decoded.state === 'ready' && decoded.goals[0]!.phase).toBeNull()

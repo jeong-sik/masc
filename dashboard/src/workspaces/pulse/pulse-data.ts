@@ -25,6 +25,7 @@ import { unreadBoardNote } from '../../lib/board-sources'
 import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { linkedTasks, type GoalTaskSummary } from '../../api/goal-linked-tasks'
 import type { ApiError } from '../../core/transport'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError, relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind } from '../work/planning-relay'
@@ -74,7 +75,6 @@ import type {
   PulseBoard,
   PulseCandleDigest,
   PulseGoalSummary,
-  PulseGoalTaskCounts,
   PulseGoalsSnapshot,
   PulseKeeperCostRow,
   PulseKeeperRow,
@@ -553,13 +553,13 @@ const pulseGoalRowFragment = graphql`
         total
         done
         awaitingVerification
+        keeperNames
       }
       ... on GoalLinkedTasksUncounted {
         detail
       }
     }
     pendingApprovalCount
-    linkedKeeperNames
   }
 `
 
@@ -594,16 +594,6 @@ const pulseGoalsQuery = graphql`
   }
 `
 
-type RelayPulseGoalTasks =
-  | {
-      readonly __typename: 'GoalLinkedTasksCounted'
-      readonly total: number
-      readonly done: number
-      readonly awaitingVerification: number
-    }
-  | { readonly __typename: 'GoalLinkedTasksUncounted'; readonly detail: string }
-  | { readonly __typename: '%other' }
-
 export type RelayPulseGoalsUnion =
   | {
       readonly __typename: 'GoalsSnapshot'
@@ -613,9 +603,8 @@ export type RelayPulseGoalsUnion =
         readonly title: string
         readonly phase: { readonly kind: string }
         readonly updatedAt: string
-        readonly linkedTaskSummary: RelayPulseGoalTasks
+        readonly linkedTaskSummary: GoalTaskSummary
         readonly pendingApprovalCount: number
-        readonly linkedKeeperNames: readonly string[]
       }[]
     }
   | {
@@ -647,22 +636,6 @@ function requireNonNegInt(value: number, label: string): number {
   return value
 }
 
-function mapRelayPulseGoalTasks(raw: RelayPulseGoalTasks): PulseGoalTaskCounts {
-  switch (raw.__typename) {
-    case 'GoalLinkedTasksCounted':
-      return {
-        kind: 'counted',
-        total: requireNonNegInt(raw.total, 'linkedTaskSummary.total'),
-        done: requireNonNegInt(raw.done, 'linkedTaskSummary.done'),
-        awaiting_verification: requireNonNegInt(raw.awaitingVerification, 'linkedTaskSummary.awaitingVerification'),
-      }
-    case 'GoalLinkedTasksUncounted':
-      return { kind: 'uncounted', detail: raw.detail }
-    case '%other':
-      return { kind: 'uncounted', detail: '이 화면이 모르는 응답입니다.' }
-  }
-}
-
 export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapshot {
   if (raw.__typename === 'ApprovalQueueUnavailable') {
     return { state: 'approval_queue_unavailable', title: raw.title, detail: raw.operatorDetail }
@@ -691,11 +664,8 @@ export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapsho
       id: g.goalId,
       title: g.title,
       phase,
-      task_counts: mapRelayPulseGoalTasks(g.linkedTaskSummary),
+      task_counts: linkedTasks(g.linkedTaskSummary),
       pending_approval_count: requireNonNegInt(g.pendingApprovalCount, 'pendingApprovalCount'),
-      sub_goal_count: 0,
-      verification_status: null,
-      linked_keeper_names: g.linkedKeeperNames.filter((name) => name.trim().length > 0),
       updated_at: g.updatedAt.trim().length > 0 ? g.updatedAt : null,
     }
   })

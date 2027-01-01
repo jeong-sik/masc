@@ -308,7 +308,7 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
 
 (* An ask exists to answer, so the success path — not merely a refusal — is
    what gets its responder checked. *)
-let record_one_question ~base_path ~keeper =
+let record_one_question ~base_path ~keeper ~ask_id =
   let continuation =
     match Keeper_continuation_channel.dashboard ~thread_id:"thread-actor-1" with
     | Ok c -> c
@@ -330,7 +330,7 @@ let record_one_question ~base_path ~keeper =
   in
   let ask =
     match
-      Keeper_ask.ask ~ask_id:"ask-actor-1" ~keeper_name:keeper
+      Keeper_ask.ask ~ask_id ~keeper_name:keeper
         ~questions:[ question ] ~context:"actor attribution probe" ~continuation
         ~asked_at:1000.0 ()
     with
@@ -342,8 +342,9 @@ let record_one_question ~base_path ~keeper =
    | Error e -> Alcotest.fail ("record_ask: " ^ e))
 
 let test_ask_answer_records_the_token_owner ~sw ~clock ~base_path ~state ~headers ~actor ~keeper =
-  record_one_question ~base_path ~keeper;
-  let before_seq = latest_seq () in
+  record_one_question ~base_path ~keeper ~ask_id:"ask-actor-1";
+  let padded = " ask-actor-1 " in
+  record_one_question ~base_path ~keeper ~ask_id:padded;
   (* The body claims a different actor. The record must carry the authenticated
      principal instead — a self-reported identity is exactly what task-1662
      removes from the trust path. *)
@@ -370,8 +371,21 @@ let test_ask_answer_records_the_token_owner ~sw ~clock ~base_path ~state ~header
        | Some Keeper_ask.Open -> true
        | Some (Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _) | None -> false))
     [ scoped (base ^ "-other")
+    ; {|{"name":" decision-canary","ask_id":"ask-actor-1","answers":[{"question_id":"q1","response":{"kind":"skipped"}}]}|}
+    ; {|{"name":"decision-canary","ask_id":"  ","answers":[{"question_id":"q1","response":{"kind":"skipped"}}]}|}
     ; {|{"name":"decision-canary","ask_id":"ask-actor-1","ask_id":"another","answers":[{"question_id":"q1","response":{"kind":"chose","choice_ids":["a"]}}]}|}
     ; {|{"name":"decision-canary","ask_id":"ask-actor-1","answers":[{"question_id":"q1","response":{"kind":"chose","kind":"skipped","choice_ids":["a"]}}]}|} ];
+  let other = post
+    {|{"name":"decision-canary","ask_id":" ask-actor-1 ","answers":[{"question_id":"q1","response":{"kind":"skipped"}}]}|} in
+  check int "a distinct, padded ask is addressed exactly" 200 (status_of_response other);
+  check string "the original ID is echoed" padded
+    (Yojson.Safe.from_string (body_of_response other) |> U.member "ask_id" |> U.to_string);
+  let settled ask_id = Keeper_ask_store.settled ~base_path ~keeper_name:keeper ~ask_id in
+  check bool "only the intended question was answered" true
+    (match settled padded, settled "ask-actor-1" with
+     | Some (Keeper_ask.Answered_by _), Some Keeper_ask.Open -> true
+     | _ -> false);
+  let before_seq = latest_seq () in
   let response = post (scoped base) in
   check int "ask-answer POST succeeds" 200 (status_of_response response);
   let json =
@@ -613,6 +627,13 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
              String.equal w.approval_id pending.approval_id) (Keeper_tool_approval_registry.pending registry)))
          ["decision", `String "deny"; "tool_call_id", `String "replacement";
           "name", `String "different"; "approval_id", `String "replacement"];
+       let other_call = " " ^ held_call_id in
+       let other = dispatch_with_id ~tool_call_id:other_call ~approval_id:pending.approval_id [] in
+       check int "lookup completed for a different call" 200 (status_of_response other);
+       let detail = Yojson.Safe.from_string (body_of_response other) in
+       check string "call ID was not rewritten" other_call (U.member "tool_call_id" detail |> U.to_string);
+       check bool "the other call did not settle this one" false (U.member "settled" detail |> U.to_bool);
+       check bool "no late decision was stored" false (U.member "remembered" detail |> U.to_bool);
        (* Foreign workspace dispatch rejects and preserves the pending wait *)
        let res_held_foreign =
          dispatch_with_id ~tool_call_id:held_call_id

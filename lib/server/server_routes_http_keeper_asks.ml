@@ -103,14 +103,9 @@ let handle_keeper_ask_answer ~actor state request reqd =
       let base_path = config.base_path in
       let parsed =
         Result.bind (Server_json_object_body.workspace_fields ~config body_str) (fun (fields, workspace) ->
-              let string_field name =
-                match List.assoc_opt name fields with
-                | Some (`String value) when String.trim value <> "" -> Ok (String.trim value)
-                | Some _ | None -> Error (Printf.sprintf "%s (string) is required" name)
-              in
               let open Result.Syntax in
-              let* keeper_name = string_field "name" in
-              let* ask_id = string_field "ask_id" in
+              let* keeper_name = Server_json_object_body.decision_keeper fields in
+              let* ask_id = Server_json_object_body.nonblank_field fields "ask_id" in
               let* submissions =
                 match List.assoc_opt "answers" fields with
                 | Some answers -> Keeper_ask.submissions_of_json answers

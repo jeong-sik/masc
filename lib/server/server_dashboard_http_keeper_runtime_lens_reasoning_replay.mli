@@ -1,12 +1,17 @@
 (** Projection of {!Reasoning_replay_laws} verdicts into the Keeper
     [runtime-lens] response.
 
-    Evaluates stored checkpoint messages against the resolved runtime's
+    Re-evaluates the saved canonical checkpoint against the resolved runtime's
     {!Llm_provider.Reasoning_dialect} and {!Runtime_thinking_seed} using the
-    authoritative {!Llm_provider.Reasoning_history_projection.validate_replay_continuity_for_provider_config}
-    gate and the Rocq-extracted laws in {!Reasoning_replay_laws}. Carries no
-    reasoning content text — only closed law labels, message indices, and
-    aggregate counts. *)
+    authoritative
+    {!Llm_provider.Reasoning_history_projection.validate_replay_continuity_for_provider_config}
+    gate and the Rocq-extracted laws in {!Reasoning_replay_laws}. Because the
+    projection operates on the saved checkpoint rather than archived per-request
+    wire inputs (and derives [tools_present] from [checkpoint.tools <> []]
+    rather than per-request [tool_choice] suppression), every response carries
+    explicit [evaluation_scope = Checkpoint_recomputed] and
+    [tools_present_source] metadata. Carries no reasoning content text — only
+    closed law labels, message indices, and aggregate counts. *)
 
 type status =
   | Admitted
@@ -36,6 +41,18 @@ type refusal_kind =
   | Invalid_reasoning_artifact_role
   | Unsupported_reasoning_block
 
+(** Honest declaration of how this verdict was produced. *)
+type evaluation_scope =
+  | Checkpoint_recomputed
+      (** Re-evaluated from the saved canonical checkpoint against the resolved
+          runtime configuration rather than replaying archived wire inputs. *)
+
+(** Honest declaration of where the [tools_present] boolean came from. *)
+type tools_present_source =
+  | Checkpoint_tools
+      (** Derived from [checkpoint.tools <> []] rather than per-request
+          [tool_choice] suppression. *)
+
 type message_verdict =
   { message_index : int
   ; position : Reasoning_replay_laws.position
@@ -64,6 +81,8 @@ type verdict =
   { status : status
   ; reason : unavailable_reason option
   ; refusal_kind : refusal_kind option
+  ; evaluation_scope : evaluation_scope
+  ; tools_present_source : tools_present_source option
   ; caller_excluded : bool
   ; runtime_id : string option
   ; policy : Reasoning_replay_laws.replay_policy option
@@ -80,6 +99,8 @@ type verdict =
 val status_to_string : status -> string
 val unavailable_reason_to_string : unavailable_reason -> string
 val refusal_kind_to_string : refusal_kind -> string
+val evaluation_scope_to_string : evaluation_scope -> string
+val tools_present_source_to_string : tools_present_source -> string
 val policy_to_string : Reasoning_replay_laws.replay_policy -> string
 val obligation_to_string : Reasoning_replay_laws.replay_obligation -> string
 val position_to_string : Reasoning_replay_laws.position -> string
@@ -114,10 +135,13 @@ val checkpoint_matches_selected_turn :
   scan:Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
   checkpoint_turn_count:int ->
   checkpoint_agent_name:string ->
+  unit ->
   bool
-(** Check whether the canonical checkpoint on disk matches the selected turn
-    and runtime so a historical turn is never evaluated against a later turn's
-    checkpoint. *)
+(** Require positive evidence linking the saved canonical checkpoint
+    ([checkpoint_turn_count], [checkpoint_agent_name]) to the selected turn
+    and resolved [runtime_id]. Missing/zero turn evidence, future turns
+    ([sel > total_turns]), older turns ([sel < total_turns]), absent manifest
+    rows for an explicit [turn_id], or runtime mismatch return [false]. *)
 
 val read :
   config:Workspace.config ->
@@ -127,11 +151,12 @@ val read :
   ?selected_turn_id:int ->
   ?full_scan:Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
   scan:Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
+  unit ->
   verdict
 (** Verify [trace_id] belongs to [keeper_name], resolve the turn's runtime
     (including its {!Runtime_thinking_seed} [preserve_thinking] config) and
-    canonical checkpoint, verify the checkpoint matches the selected turn, and
-    project its {!Reasoning_replay_laws} verdict. Returns [Unavailable] or
-    [Not_applicable] cleanly when no verdict applies. *)
+    canonical checkpoint, require positive evidence matching the checkpoint to
+    the selected turn, and project its {!Reasoning_replay_laws} verdict.
+    Returns [Unavailable] or [Not_applicable] cleanly when no verdict applies. *)
 
 val to_json : verdict -> Yojson.Safe.t

@@ -67,6 +67,7 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
       ?selected_turn_id:keeper_turn_id
       ~full_scan:scan
       ~scan:swimlane_scan
+      ()
   in
   let gaps = gaps @ tools.gaps in
   let checkpoint_owner =

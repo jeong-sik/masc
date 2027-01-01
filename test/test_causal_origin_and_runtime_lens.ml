@@ -957,7 +957,8 @@ let test_runtime_lens_projects_reasoning_replay_fallback () =
   check string "owned unresolved reason" "runtime_unresolved"
     (rr_owned |> member "reason" |> to_string);
   (* 3. Selected-turn checkpoint match check refuses evaluating historical Turn 1
-     (Runtime A, agent_core_turn_count = 1) against later Turn 2 checkpoint (Runtime B). *)
+     (Runtime A, agent_core_turn_count = 1) against later Turn 2 checkpoint (Runtime B),
+     future turns, and zero/missing turn evidence. *)
   check bool "historical turn 1 rejected against turn 2 checkpoint from runtime B" false
     (RR.checkpoint_matches_selected_turn
        ~runtime_id:"rt-a"
@@ -967,7 +968,19 @@ let test_runtime_lens_projects_reasoning_replay_fallback () =
        ~meta_opt:None
        ~scan:owned_scan
        ~checkpoint_turn_count:2
-       ~checkpoint_agent_name:"agent_core-rt-b");
+       ~checkpoint_agent_name:"agent_core-rt-b"
+       ());
+  check bool "zero checkpoint turn_count rejected without positive evidence" false
+    (RR.checkpoint_matches_selected_turn
+       ~runtime_id:"rt-a"
+       ~turn_id:1
+       ~selected_turn_id:1
+       ~active_trace_matches:true
+       ~meta_opt:None
+       ~scan:owned_scan
+       ~checkpoint_turn_count:0
+       ~checkpoint_agent_name:"agent_core-rt-a"
+       ());
   check bool "current turn 1 matches turn 1 checkpoint from runtime A" true
     (RR.checkpoint_matches_selected_turn
        ~runtime_id:"rt-a"
@@ -977,7 +990,188 @@ let test_runtime_lens_projects_reasoning_replay_fallback () =
        ~meta_opt:None
        ~scan:owned_scan
        ~checkpoint_turn_count:1
-       ~checkpoint_agent_name:"agent_core-rt-a")
+       ~checkpoint_agent_name:"agent_core-rt-a"
+       ())
+
+let disk_runtime_toml =
+  {|
+[runtime]
+default = "main"
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test-model" }]
+[runtime.services.test_provider.models.test-model]
+max-context = 8192
+tools-support = true
+streaming = true
+|}
+
+let make_disk_checkpoint ~session_id ~agent_name ~turn_count ~messages : Agent_core.Checkpoint.t =
+  { provider_binding = None
+  ; version = Agent_core.Checkpoint.checkpoint_version
+  ; session_id
+  ; agent_name
+  ; model = "test-model"
+  ; system_prompt = None
+  ; messages
+  ; usage = Agent_core.Types.empty_usage
+  ; turn_count
+  ; created_at = 1_781_200_000.0
+  ; tools = []
+  ; tool_choice = None
+  ; disable_parallel_tool_use = false
+  ; temperature = None
+  ; top_p = None
+  ; top_k = None
+  ; min_p = None
+  ; reasoning_effort = None
+  ; enable_thinking = None
+  ; preserve_thinking = None
+  ; response_format = Agent_core.Types.Off
+  ; cache_system_prompt = false
+  ; context = Agent_core.Context.create_sync ()
+  ; pending_input = None
+  ; working_context = None
+  }
+
+let test_runtime_lens_read_disk_backed_checkpoint_and_ownership () =
+  with_eio_temp_dir @@ fun dir ->
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
+  @@ fun () ->
+  let toml_path = Filename.concat dir "runtime.toml" in
+  Fs_compat.save_file toml_path disk_runtime_toml;
+  ok_or_fail (Runtime.init_default ~config_path:toml_path);
+  let runtime_id =
+    match Runtime.get_runtime_ids () with
+    | id :: _ -> id
+    | [] -> fail "expected loaded runtime id from test runtime.toml"
+  in
+  let config = Workspace.default_config dir in
+  let alpha_trace = "trace-alpha-disk" in
+  let beta_trace = "trace-beta-disk" in
+  let write_keeper_meta ~name ~trace_id ~total_turns =
+    let base =
+      ok_or_fail
+        (Masc_test_deps.meta_of_json_fixture
+           (`Assoc [ "name", `String name; "activation_mode", `String "manual" ]))
+    in
+    let typed_trace = ok_or_fail (Keeper_id.Trace_id.of_string trace_id) in
+    let meta =
+      { base with
+        runtime =
+          { base.runtime with
+            trace_id = typed_trace
+          ; usage = { base.runtime.usage with total_turns }
+          }
+      }
+    in
+    ok_or_fail (Keeper_meta_store.replace_snapshot config meta)
+  in
+  write_keeper_meta ~name:"alpha" ~trace_id:alpha_trace ~total_turns:2;
+  write_keeper_meta ~name:"beta" ~trace_id:beta_trace ~total_turns:1;
+  let save_ckpt ~keeper_name ~trace_id ~turn_count =
+    let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
+    Fs_compat.mkdir_p session_dir;
+    let ckpt =
+      make_disk_checkpoint
+        ~session_id:trace_id
+        ~agent_name:("agent_core-" ^ runtime_id)
+        ~turn_count
+        ~messages:
+          [ mk_msg LP.Types.User [ LP.Types.Text "hello" ]
+          ; mk_msg LP.Types.Assistant [ LP.Types.Text "world" ]
+          ]
+    in
+    ignore
+      (ok_or_fail
+         (Keeper_checkpoint_store.save_agent_core_for_keeper
+            ~keeper_name
+            ~session_dir
+            ~history_retained:2
+            ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+            ckpt))
+  in
+  save_ckpt ~keeper_name:"alpha" ~trace_id:alpha_trace ~turn_count:2;
+  save_ckpt ~keeper_name:"beta" ~trace_id:beta_trace ~turn_count:1;
+  let make_scan ~keeper_name ~trace_id rows =
+    let init =
+      Scan.make_runtime_manifest_scan
+        ~path:(Filename.concat dir (keeper_name ^ "-" ^ trace_id ^ ".jsonl"))
+        ~limit:8
+        ~scan_line_limit:16
+        ~scan_scope:"test"
+    in
+    List.fold_left Scan.update_runtime_manifest_scan init rows
+  in
+  let turn2_row =
+    Keeper_runtime_manifest.make
+      ~keeper_name:"alpha"
+      ~trace_id:alpha_trace
+      ~keeper_turn_id:2
+      ~agent_core_turn_count:2
+      ~runtime_id
+      ~event:Keeper_runtime_manifest.Turn_finished
+      ~status:"completed"
+      ()
+  in
+  let turn1_row =
+    Keeper_runtime_manifest.make
+      ~keeper_name:"alpha"
+      ~trace_id:alpha_trace
+      ~keeper_turn_id:1
+      ~agent_core_turn_count:1
+      ~runtime_id
+      ~event:Keeper_runtime_manifest.Turn_finished
+      ~status:"completed"
+      ()
+  in
+  (* 1. Owned matching current turn (turn 2 == total_turns 2, checkpoint turn_count == 2) -> Admitted *)
+  let scan_turn2 = make_scan ~keeper_name:"alpha" ~trace_id:alpha_trace [ turn2_row ] in
+  let v_ready =
+    RR.read ~config ~keeper_name:"alpha" ~trace_id:alpha_trace
+      ~turn_id:2 ~selected_turn_id:2 ~scan:scan_turn2 ()
+  in
+  check string "owned matching turn status" "admitted"
+    (RR.status_to_string v_ready.status);
+  check (option bool) "owned matching turn admitted" (Some true) v_ready.admitted;
+  let open Yojson.Safe.Util in
+  let ready_json = RR.to_json v_ready in
+  check string "honest evaluation_scope" "checkpoint_recomputed"
+    (ready_json |> member "evaluation_scope" |> to_string);
+  check string "honest tools_present_source" "checkpoint_tools"
+    (ready_json |> member "tools_present_source" |> to_string);
+  (* 2. Nonexistent future turn (?turn_id=99, empty filtered scan) -> Unavailable Checkpoint_turn_mismatch *)
+  let empty_scan = make_scan ~keeper_name:"alpha" ~trace_id:alpha_trace [] in
+  let v_future =
+    RR.read ~config ~keeper_name:"alpha" ~trace_id:alpha_trace
+      ~turn_id:99 ~selected_turn_id:99 ~scan:empty_scan ()
+  in
+  check string "future turn status" "unavailable" (RR.status_to_string v_future.status);
+  check (option string) "future turn reason" (Some "checkpoint_turn_mismatch")
+    (Option.map RR.unavailable_reason_to_string v_future.reason);
+  (* 3. Older historical turn (?turn_id=1 while total_turns=2 & checkpoint.turn_count=2) -> Unavailable *)
+  let scan_turn1 = make_scan ~keeper_name:"alpha" ~trace_id:alpha_trace [ turn1_row ] in
+  let v_older =
+    RR.read ~config ~keeper_name:"alpha" ~trace_id:alpha_trace
+      ~turn_id:1 ~selected_turn_id:1 ~scan:scan_turn1 ()
+  in
+  check string "older turn status" "unavailable" (RR.status_to_string v_older.status);
+  check (option string) "older turn reason" (Some "checkpoint_turn_mismatch")
+    (Option.map RR.unavailable_reason_to_string v_older.reason);
+  (* 4. Cross-Keeper real checkpoint on disk (alpha requesting beta's trace_id) -> Trace_not_owned *)
+  let beta_forged_scan = make_scan ~keeper_name:"alpha" ~trace_id:beta_trace [] in
+  let v_cross =
+    RR.read ~config ~keeper_name:"alpha" ~trace_id:beta_trace
+      ~scan:beta_forged_scan ()
+  in
+  check string "cross-keeper status" "unavailable" (RR.status_to_string v_cross.status);
+  check (option string) "cross-keeper reason" (Some "trace_not_owned")
+    (Option.map RR.unavailable_reason_to_string v_cross.reason)
 
 let () =
   run "causal_origin_and_runtime_lens"
@@ -1016,5 +1210,8 @@ let () =
         ; test_case "runtime_lens_json projects clean fallback when no verdict exists"
             `Quick
             test_runtime_lens_projects_reasoning_replay_fallback
+        ; test_case "RR.read disk-backed checkpoint matching, future/older turn rejection, and cross-keeper isolation"
+            `Quick
+            test_runtime_lens_read_disk_backed_checkpoint_and_ownership
         ] )
     ]

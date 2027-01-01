@@ -14,7 +14,6 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -541,11 +540,17 @@ class Stage:
 
     def covers(self) -> list[tuple[object, object, float | None]]:
         """What has come over Cover: whose window, on which layer, and for how many seconds if it is gone."""
-        lasted: defaultdict[object, list[float]] = defaultdict(list)
-        for row in self.cover.rows("uncovered"):
-            lasted[row["window"]].append(round(float(str(row["after"])), 2))
-        return [(row["by"], row["layer"], lasted[row["window"]].pop(0) if lasted[row["window"]] else None)
-                for row in self.cover.rows("covered")]
+        came: list[Row] = []
+        still: dict[object, int] = {}
+        lasted: dict[int, float] = {}
+        for row in self.cover.rows("covered", "uncovered"):
+            if row["what"] == "covered":
+                still[row["window"]] = len(came)
+                came.append(row)
+            # One that lay there before the diary was forgotten can go a moment later, and has no beginning here.
+            elif (nth := still.pop(row["window"], None)) is not None:
+                lasted[nth] = round(float(str(row["after"])), 2)
+        return [(row["by"], row["layer"], lasted.get(nth)) for nth, row in enumerate(came)]
 
     def tell_all(self) -> None:
         """The end of both diaries, for a scenario that did not go as it was expected."""

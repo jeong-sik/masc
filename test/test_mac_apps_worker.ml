@@ -2085,8 +2085,8 @@ let an_app_that_ignores_a_text_gets_keys_the_next_time () =
       check Alcotest.(pair string (list string)) "the run goes no further" (before, []) (held field, !sent);
       let ran = S.run [ write " rises"; send ] in
       went_well ran;
-      let is_sure row = member "doubt" row = `Null in
-      check bool "nothing is left to doubt" true (List.for_all is_sure (rows "completed" ran));
+      let is_doubted = member "doubt" (List.hd (rows "completed" ran)) <> `Null in
+      check bool "only what a field hides is left to doubt" hides is_doubted;
       check (list string) "the next step finds it there, and once" [ before ^ " rises" ] !sent) [ false; true ]
 
 (* Its app answers all the time, and puts the text in when the Keeper has heard that nothing of it shows. *)
@@ -2226,23 +2226,24 @@ let a_password_that_was_not_seen_to_go_is_not_sent () =
                           click [ on (number_of told "button \"New\"") ] ]);
       check (list string) "nothing is pressed" [] !S.pressed) [ Nothing; Unread ]
 
-(* The app takes a text as a whole, and has room for a single letter. *)
+(* The field has room for a single letter, whether its app takes a text as a whole or key by key. *)
 let a_password_that_is_cut_short_is_not_sent () =
-  List.iter (fun enter ->
+  List.iter (fun (takes_text, enter) ->
       let module S = Scene () in
-      let secret = S.field "" (at 720. 250. 100. 20.) in
+      let secret = S.field ~takes_text "" (at 720. 250. 100. 20.) in
       set secret "AXSubrole" (Text "AXSecureTextField");
       secret.keeps <- Some (fun name value -> match name, value with
           | "AXSelectedText", Text whole -> S.Mac.write_over secret (String.sub whole 0 1)
           | _ -> set secret name value);
+      S.Mac.on_key := (fun ~code:_ ~text _ -> if held secret = "" then S.Mac.write_over secret text);
       add S.window secret;
       S.Mac.put_caret secret;
       let told = S.look 1 in
       stops_at 0 (S.run [ enter told; click [ on (number_of told "button \"New\"") ] ]);
       check string "a part of it is there" "s" (held secret);
       check (list string) "and nothing is pressed" [] !S.pressed)
-    [ (fun _ -> write "s3cret");
-      (fun told -> step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ]) ]
+    [ true, (fun _ -> write "s3cret"); false, (fun _ -> write "s3cret");
+      true, (fun told -> step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ]) ]
 
 let fill_replaces_what_is_there () =
   let module S = Scene () in

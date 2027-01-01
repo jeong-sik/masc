@@ -290,9 +290,10 @@ module Make (Mac : S) = struct
     let* { window; field; doubt } = keyboard_for_a_text ?pressed run in
     let at = Option.bind field (fun field -> Result.to_option (Tree_of.alone field)) in
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
-    let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
-    let outcome = Option.bind at (Aim_of.landing run) in
     let hides = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
+    let many = if hides then "" else Printf.sprintf " %d letters" (List.length (letters text)) in
+    let typed = "typed" ^ many ^ into in
+    let outcome = Option.bind at (Aim_of.landing run) in
     (* What was chosen in it right before can still be on its way from a page at rest. *)
     let hidden_now field = Pages_of.catch_up run.pages run.clock window [ field ]; hidden field in
     let hidden_before = if hides then Option.map hidden_now field else None in
@@ -344,7 +345,7 @@ module Make (Mac : S) = struct
          let may_rest = Pages_of.may_rest run.pages window in
          let sent = "sent keys" ^ into and at_rest = if may_rest then " (" ^ Pages.at_rest ^ ")" else "" in
          let wait_for field is_there =
-           let most = if may_rest then longest_for_a_text_to_show else longest_for_a_line_to_show in
+           let most = if may_rest || hides then longest_for_a_text_to_show else longest_for_a_line_to_show in
            gets_there run field ~most ~left:(List.length strokes) is_there in
          let after_hidden_keys field =
            wait_for field (all_letters_show field);
@@ -373,7 +374,10 @@ module Make (Mac : S) = struct
              Error (sent ^ at_rest
                     ^ ", and the field does not show that they went in. Look at the picture: if the text is there, as \
                        in a terminal, go on from there, and if it is not, type it again") in
-         Option.fold in_a_page ~none:went_in ~some:(if hides then after_hidden_keys else after_keys))
+         match field, in_a_page with
+         | Some field, (Some _ | None) when hides -> after_hidden_keys field
+         | (Some _ | None), Some field -> after_keys field
+         | (Some _ | None), None -> went_in)
 
   let key run (key : Keys.t) ~called ~times =
     let* unsaid, (_ : Mac.element option) = find_the_caret run in

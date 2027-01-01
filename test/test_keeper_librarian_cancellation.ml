@@ -139,6 +139,8 @@ module Queue = Keeper_chat_operation_queue
 let ok = function Ok v -> v | Error detail -> Alcotest.fail detail
 let stored = function Ok v -> v | Error e -> Alcotest.fail (Store.error_to_string e)
 
+type storage_lock = Snapshot | Index | Pin
+
 type replacement_case =
   | While_queued
   | Before_http
@@ -148,6 +150,27 @@ type replacement_case =
   | Review_wait
   | Review_reply
   | Review_retry
+  | After_review of storage_lock
+
+let replace_waiting_writer ~clock ~keepers_dir ~keeper_id ~pin ~release ~replace lock =
+  let while_held lock_path () =
+    Eio.Promise.resolve release ();
+    Eio.Time.with_timeout_exn clock Fixture.fixture_wait_seconds (fun () ->
+      while File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2 do
+        Eio.Fiber.yield ()
+      done);
+    replace ()
+  in
+  match lock with
+  | Snapshot | Index ->
+    let path = if lock = Snapshot then Keeper_librarian_context.path ~keepers_dir ~keeper_id
+      else Keeper_librarian_context_recall.path ~keepers_dir ~keeper_name:keeper_id in
+    File_lock_eio.with_lock path (while_held path)
+  | Pin ->
+    let lock_path = pin ^ ".lock" in
+    (match File_lock_eio.with_durable_lock ~lock_path (while_held lock_path) with
+     | Ok () -> ()
+     | Error error -> Alcotest.fail (File_lock_eio.durable_lock_error_to_string error))
 
 let review_fixture ~sw ~net ~clock case =
   let resume, release = Eio.Promise.create () in
@@ -162,7 +185,7 @@ let review_fixture ~sw ~net ~clock case =
   let policy = match case with
     | While_queued | Before_http | Still_running | Event_remains | Unreadable ->
       { policy with context_review = false }
-    | Review_wait | Review_reply | Review_retry ->
+    | Review_wait | Review_reply | Review_retry | After_review _ ->
       let route : Runtime_schema.system_one_route =
         if case = Review_wait then Model_order "claude-sonnet-5"
         else
@@ -193,6 +216,9 @@ let test_replacement ~base_path ~registry case () =
     | Review_wait -> "replacement-review-wait"
     | Review_reply -> "replacement-review-reply"
     | Review_retry -> "replacement-review-retry"
+    | After_review Snapshot -> "replacement-snapshot"
+    | After_review Index -> "replacement-index"
+    | After_review Pin -> "replacement-pin"
     | Unreadable -> "replacement-unreadable" in
   let base_path = Filename.concat base_path keeper_id in
   Fs_compat.mkdir_p base_path;
@@ -212,6 +238,9 @@ let test_replacement ~base_path ~registry case () =
   let persist = Keeper_event_queue_persistence.persist ~base_path ~keeper_name:keeper_id in
   persist events;
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let pin = Filename.concat (Filename.concat (Workspace.keepers_runtime_dir config) keeper_id)
+      "librarian-recall-current.json" in
   let path = Store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
       ~keeper_name:keeper_id in
   Fs_compat.mkdir_p (Filename.dirname path);
@@ -227,6 +256,8 @@ let test_replacement ~base_path ~registry case () =
   ignore (Queue.claim_next store ~now:2. |> stored);
   let working_context = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name:keeper_id in
   check bool "capture reads the queues" true (working_context.unavailable = []);
+  check int "the captured sources include the original question and any event"
+    (if with_event then 2 else 1) (List.length working_context.sources);
   let sources = if with_event then [`String "s1"; `String "s2"] else [`String "s1"] in
   let input : Librarian.input =
     { turn_ref = Ids.Turn_ref.make ~trace_id:keeper_id ~absolute_turn:1
@@ -238,7 +269,10 @@ let test_replacement ~base_path ~registry case () =
     `Assoc [ Librarian.wire_field_working_contexts,
       `List [`Assoc ["merge_contexts", `List []; "sources", `List sources;
                     "context", `String "The plan needs review."; "next_steps", `List []]] ] in
-  let review = case = Review_wait || case = Review_reply || case = Review_retry in
+  let review = match case with
+    | Review_wait | Review_reply | Review_retry | After_review _ -> true
+    | While_queued | Before_http | Still_running | Event_remains | Unreadable -> false in
+  let committed = case = After_review Index || case = After_review Pin in
   let server = Fixture.start_server ~sw ~net ~clock
       (if review then Fixture.Reply (Fixture.openai_response answer)
        else Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
@@ -261,7 +295,7 @@ let test_replacement ~base_path ~registry case () =
   let launch, begin_pass = Eio.Promise.create () in
   let next, started_next = Eio.Promise.create () in
   let retired = match case with
-    | While_queued | Before_http | Review_wait | Review_reply | Review_retry -> true
+    | While_queued | Before_http | Review_wait | Review_reply | Review_retry | After_review _ -> true
     | Still_running | Event_remains | Unreadable -> false in
   let enqueue work = Lane.submit ~base_path ~keeper_name:keeper_id work in
   let run () =
@@ -305,13 +339,17 @@ let test_replacement ~base_path ~registry case () =
        replace ();
        await_next ();
        check int "the new pass starts before the seat frees" 0 (Seats.snapshot seats).queue_length)
-   | Review_reply | Review_retry ->
+   | Review_reply | Review_retry | After_review _ ->
      ignore (enqueue run);
      Eio.Promise.resolve begin_pass ();
      Fixture.await_within_fixture_budget ~clock ~failure:"review never reached the server"
        reviewer.first_request_arrived;
-     replace ();
-     Eio.Promise.resolve release ();
+     (match case with
+      | After_review lock ->
+        replace_waiting_writer ~clock ~keepers_dir ~keeper_id ~pin ~release ~replace lock
+      | Review_reply | Review_retry -> replace (); Eio.Promise.resolve release ()
+      | While_queued | Review_wait | Before_http | Still_running | Event_remains | Unreadable ->
+        fail "this case has no direct decision server");
      await_next ();
      check int "the sent review finishes without asking a reserve" 1 (Fixture.post_count reviewer)
    | Before_http | Still_running | Event_remains | Unreadable ->
@@ -323,9 +361,12 @@ let test_replacement ~base_path ~registry case () =
   check int "only the dispatched draft reaches the provider"
     (if case = While_queued || review then 1 else 0) (Fixture.post_count server);
   if retired then (
-    check bool "no context committed for the old input" false !wrote;
-    check bool "no old draft is visible on disk" true
-      (Keeper_librarian_context.read ~keepers_dir ~keeper_id = Ok None));
+    check bool "only an earlier commit is acknowledged" committed !wrote;
+    check bool "an earlier commit stays on disk" committed
+      (Option.is_some (Keeper_librarian_context.read ~keepers_dir ~keeper_id |> ok));
+    check bool "no index published" false
+      (Sys.file_exists (Keeper_librarian_context_recall.path ~keepers_dir ~keeper_name:keeper_id));
+    check bool "no current recall pin published" false (Sys.file_exists pin));
   let history = Runs.replay (Filename.concat (Filename.dirname base_path) Runs.storage_filename) in
   let recorded r = List.filter_map (fun (v : Runs.run) ->
     if v.actor = keeper_id then Runs.get r ~run_id:v.run_id else None) (Runs.list_runs r) in
@@ -341,10 +382,13 @@ let test_replacement ~base_path ~registry case () =
         let open Yojson.Safe.Util in
         check bool "preserve usage of the completed draft" true (Option.is_some usage);
         check string "the review evidence survives withdrawal"
-          (if case = Review_reply then "judged" else "withdrawn")
+          (if case = Review_wait || case = Review_retry then "withdrawn" else "judged")
           (member "context_review" output |> member "status" |> to_string);
-        check string "the writer never attempts the old version" "not_attempted"
-          (member "context_write" output |> member "status" |> to_string));
+        check string "withdrawal reports the actual write boundary"
+          (if committed then "committed" else "not_attempted")
+          (member "context_write" output |> member "status" |> to_string);
+        if committed then check string "withdrawal occurred before publication" "withdrawn"
+          (member "context_publication" output |> to_string));
       check string "the receipt identifies a withdrawal" "sources_departed"
         Yojson.Safe.Util.(member "reason" output |> to_string))
     else check bool "a newer wake alone cannot retire a question" true (outcome = Runs.Succeeded)
@@ -386,6 +430,12 @@ let () =
             (test_replacement ~base_path ~registry Review_reply)
         ; Alcotest.test_case "withdrawal after a review error stops the reserve server" `Quick
             (test_replacement ~base_path ~registry Review_retry)
+        ; Alcotest.test_case "a question ends while its reviewed draft waits for the file" `Quick
+            (test_replacement ~base_path ~registry (After_review Snapshot))
+        ; Alcotest.test_case "a question ends after commit while waiting for the recall index" `Quick
+            (test_replacement ~base_path ~registry (After_review Index))
+        ; Alcotest.test_case "a question ends while waiting for the current recall pin" `Quick
+            (test_replacement ~base_path ~registry (After_review Pin))
         ; Alcotest.test_case "the captured question still runs" `Quick
             (test_replacement ~base_path ~registry Still_running)
         ; Alcotest.test_case "an original queue event remains after the question ends" `Quick

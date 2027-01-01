@@ -7,6 +7,12 @@ val retain : config:Workspace.config -> keeper_id:string -> kind:kind ->
 (** Fsync dated history before replacing the current pin. Errors prevent
     publication; cancellation propagates. Filesystem exceptions may propagate. *)
 
+type retention = Pinned | Withheld
+val retain_if : confirm:(unit -> bool) -> config:Workspace.config -> keeper_id:string ->
+  kind:kind -> now:float -> Tool_output.artifact_ref -> (retention, string) result
+(** [confirm] runs under the publication lock, after durable history.
+    [Withheld] leaves that history intact and the current pin unchanged. *)
+
 type pin_observation
 val observe_current : config:Workspace.config -> keeper_id:string -> kind:kind ->
   (pin_observation, string) result

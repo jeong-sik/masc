@@ -191,6 +191,14 @@ The same check covers draft generation, the optional context review
 (including any reserve destination), and the final write. A dispatched
 review finishes normally. Its receipt and the draft usage remain visible
 even when the draft is no longer eligible for publication.
+
+The writer confirms eligibility under the working-context lock, after
+checking the version and preparing the bytes. Recall publication checks
+again after waiting for the index and current pin. If the inputs leave
+after the snapshot was committed, the run retains that version in
+`context_write` and reports `context_publication` as `withdrawn`. The
+pass does not roll back a valid commit or remove dated history.
+
 If both queues can be read and every captured source has left, it releases
 its place and records `cancelled` with output reason `sources_departed`.
 Any earlier model attempts stay in the run record. A running question

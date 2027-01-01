@@ -73,6 +73,11 @@ val read_for_update : keepers_dir:string -> keeper_id:string -> (snapshot option
     file lock is held. IO failures never authorize replacing a snapshot. *)
 val commit : ?observed_sources:source list -> ?execution_basis:string -> keepers_dir:string -> keeper_id:string -> expected_version:version option ->
   sources:source list -> pocket list -> (snapshot, string) result
+val commit_if : confirm:(unit -> bool) -> ?observed_sources:source list -> ?execution_basis:string ->
+  keepers_dir:string -> keeper_id:string -> expected_version:version option ->
+  sources:source list -> pocket list -> (snapshot option, string) result
+(** As {!commit}, checking [confirm] under the file lock after version
+    validation and snapshot preparation. [Ok None] leaves the file alone. *)
 val settle_empty_if :
   ?execution_basis:string ->
   keepers_dir:string ->

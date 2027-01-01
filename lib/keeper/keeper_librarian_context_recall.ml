@@ -66,6 +66,7 @@ let with_current ~keepers_dir ~keeper_name (snapshot : Context.snapshot) publish
    the capture withholds from the Librarian are the ones withheld here. *)
 type publish_outcome =
   | Published
+  | Publication_withdrawn
   | Withheld_no_readable_pocket of { warn : bool }
   | Publish_failed of string
 
@@ -135,7 +136,9 @@ let pocket_source_count (snapshot : Context.snapshot) =
   List.fold_left (fun count (pocket : Context.pocket) -> count + List.length pocket.sources)
     0 snapshot.pockets
 
-let publish_classified ~base_path ~keepers_dir ~keeper_name (snapshot : Context.snapshot) =
+let publish_classified ?(confirm = fun () -> true) ~base_path ~keepers_dir ~keeper_name
+    (snapshot : Context.snapshot) =
+  if not (confirm ()) then Publication_withdrawn else
   match shown ~base_path ~keeper_name snapshot with
   | Nothing_readable { warn } -> Withheld_no_readable_pocket { warn }
   | (Nothing_stored | Readable _) as state ->
@@ -154,19 +157,28 @@ let publish_classified ~base_path ~keepers_dir ~keeper_name (snapshot : Context.
            publisher from before recovery/deletion must not replace a new index. *)
         match with_current ~keepers_dir ~keeper_name snapshot (fun () ->
             File_lock_eio.with_lock file (fun () ->
-              (* The authoritative committed snapshot repairs a corrupt projection. *)
-              Result.bind
-                (Keeper_recall_artifact.retain ~config:(Workspace.default_config base_path)
-                   ~keeper_id:keeper_name ~kind:Librarian ~now:(Time_compat.now ()) artifact)
-                (fun () -> Fs_compat.save_file_atomic_strict file
-                  (Yojson.Safe.to_string (index_json index) ^ "\n")))) with
-        | Ok () -> Published
+              (* Revalidate after waiting for the snapshot and index locks.
+                 Retention has its own wait for the current pin. *)
+              if not (confirm ()) then Ok Publication_withdrawn else
+              let* retained =
+                Keeper_recall_artifact.retain_if ~confirm ~config:(Workspace.default_config base_path)
+                  ~keeper_id:keeper_name ~kind:Librarian ~now:(Time_compat.now ()) artifact
+              in
+              match retained with
+              | Withheld -> Ok Publication_withdrawn
+              | Pinned ->
+                if not (confirm ()) then Ok Publication_withdrawn else
+                let* () = Fs_compat.save_file_atomic_strict file
+                  (Yojson.Safe.to_string (index_json index) ^ "\n") in
+                Ok Published)) with
+        | Ok outcome -> outcome
         | Error detail -> Publish_failed detail
       with Sys_error detail -> Publish_failed detail
 
 let publish ~base_path ~keepers_dir ~keeper_name (snapshot : Context.snapshot) =
   match publish_classified ~base_path ~keepers_dir ~keeper_name snapshot with
   | Published -> Ok ()
+  | Publication_withdrawn -> Error "working context publication withdrawn"
   | Withheld_no_readable_pocket _ -> Error nothing_readable
   | Publish_failed detail -> Error detail
 

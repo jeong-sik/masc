@@ -348,11 +348,16 @@ let run_best_effort
          let retire selected_slot =
            (* Keep dispatched calls, usage, and any review receipt. Only
               the successor may settle the newly captured inputs. *)
+           let publication =
+             match !context_write with
+             | Committed _ -> [ "context_publication", `String "withdrawn" ]
+             | Not_attempted | Withheld | Outcome_unconfirmed | Write_failed _ -> []
+           in
            complete
              ?selected_slot
              ?usage:!observed_usage
              Exact_lane_run_registry.Cancelled
-             (`Assoc [ "reason", `String "sources_departed" ]);
+             (`Assoc (("reason", `String "sources_departed") :: publication));
            Eio.Fiber.check ()
          in
          (try
@@ -436,14 +441,13 @@ let run_best_effort
                    (List.length proposed);
                  finished
                | Not_withheld ->
+                 let confirm () = not (departed ()) in
                  context_write := Outcome_unconfirmed;
                  (try
                     match
                       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                        (* A sent question can finish long after its inputs.
-                           Recheck on the writer, including its pool wait. *)
-                        if departed () then None else
-                        Some (Keeper_librarian_context.commit
+                        Keeper_librarian_context.commit_if
+                          ~confirm
                           ~keepers_dir
                           ~keeper_id
                           ~expected_version:
@@ -463,38 +467,42 @@ let run_best_effort
                                (fun (s : Keeper_librarian_context.source) ->
                                   List.mem s.reference references)
                                inp.working_context.sources)
-                          proposed))
+                          proposed)
                     with
-                    | None ->
+                    | Ok None ->
                       context_write := Not_attempted;
                       retired
-                    | Some (Ok working) ->
+                    | Ok (Some working) ->
                       context_write := Committed (Keeper_librarian_context.version working);
                       on_context_committed (Keeper_librarian_context.version working);
                       (match
                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                            Keeper_librarian_context_recall.publish_classified
+                             ~confirm
                              ~base_path
                              ~keepers_dir
                              ~keeper_name:keeper_id
                              working)
                        with
-                       | Keeper_librarian_context_recall.Published -> ()
+                       | Keeper_librarian_context_recall.Published -> finished
+                       | Keeper_librarian_context_recall.Publication_withdrawn -> retired
                        | Keeper_librarian_context_recall.Withheld_no_readable_pocket { warn = false } ->
                          Log.Keeper.debug
                            ~keeper_name:keeper_id
-                           "working context reference publication skipped (withheld by readership)"
+                           "working context reference publication skipped (withheld by readership)";
+                         finished
                        | Keeper_librarian_context_recall.Withheld_no_readable_pocket { warn = true } ->
                          Log.Keeper.warn
                            ~keeper_name:keeper_id
-                           "working context reference publication withheld (authority/integrity failure)"
+                           "working context reference publication withheld (authority/integrity failure)";
+                         finished
                        | Keeper_librarian_context_recall.Publish_failed detail ->
                          Log.Keeper.warn
                            ~keeper_name:keeper_id
                            "working context reference publication failed: %s"
-                           detail);
-                      finished
-                    | Some (Error detail) ->
+                           detail;
+                         finished)
+                    | Error detail ->
                       context_write := Write_failed detail;
                       Log.Keeper.warn
                         ~keeper_name:keeper_id

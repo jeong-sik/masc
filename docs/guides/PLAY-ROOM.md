@@ -32,6 +32,15 @@ operations are available at `/api/v1/play/invites`. Send the link returned by
 the issue request to the intended guest. The list shows issued invitations and
 expiry, and the issue response is the only response that includes the link.
 
+Cancellation covers every open invitation under one name. The dashboard
+sends the list's `revision` for that name as `?expected_revision=…` on
+DELETE. If someone issued or revoked an invitation in the meantime, the
+server returns 409 and leaves the invitations and DOS controller alone.
+Review the refreshed list before confirming again. When only a controller
+release needs another try, `?expected_revision=none` requires that no
+invitation is open. If a new guest has the same name, the retry stops.
+Clients that omit the condition still revoke by name.
+
 Play links show the same room next to the game on wide screens and below it on
 phones. The game selector switches DOS/MSX observation. DOS controls are enabled
 only when its controller policy allows the guest to move; chat remains available

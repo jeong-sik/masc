@@ -153,6 +153,7 @@ let test_invite_routes () =
         check int "the operator issues" 201 (status_of issued);
         let issued = body_of issued in
         check string "the answer names the invite" "minsu" (string_member "name" issued);
+        check bool "issued for the requested hours" true (member "hours" issued = Some (`Int 2));
         let link = string_member "link" issued in
         let prefix = "http://127.0.0.1:8935/play#" in
         check string "the link opens the play page" prefix (String.sub link 0 (String.length prefix));
@@ -177,6 +178,15 @@ let test_invite_routes () =
             , match member "name" controller with Some (`String name) -> Some name | _ -> None )
           | None -> failf "%s: the list carries no controller" what
         in
+        let listed_revision () =
+          let listed = call ~headers:admin_unsafe "GET" invites in
+          match find_invite "minsu" (body_of listed) with
+          | Some row -> string_member "revision" row
+          | None -> fail "missing invitation"
+        in
+        let expected revision = invites ^ "/minsu?expected_revision=" ^ revision in
+        let guarded revision = call ~headers:admin_unsafe "DELETE" (expected revision) in
+        let revision = listed_revision () in
         let controller_state = pair string (option string) in
         (* No DOS program is loaded, as right after a server restart: the
            invite stays listed, and nobody holds the controller. *)
@@ -226,8 +236,15 @@ let test_invite_routes () =
             check (option string) "the invite holds the controller" (Some "minsu") (controller ());
             check controller_state "holding the controller" ("held", Some "minsu")
               (listed_controller "passed to the invite");
-            let revoked = call ~headers:admin_unsafe "DELETE" (invites ^ "/minsu") in
+            check int "controller-only retry cannot revoke a live invite" 409 (status_of (guarded "none"));
+            check int "duplicate conditions cannot fall back to a name-only revoke" 400
+              (status_of (call ~headers:admin_unsafe "DELETE" (expected revision ^ "&expected_revision=none")));
+            check int "empty condition cannot revoke" 400 (status_of (guarded ""));
+            check (option string) "no controller release on a mismatch" (Some "minsu") (controller ());
+            check string "no change to the credential" revision (listed_revision ());
+            let revoked = guarded revision in
             check int "the operator revokes" 200 (status_of revoked);
+            check string "revocation confirms the set" revision (string_member "revision" (body_of revoked));
             check bool "and the controller it held is freed" true
               (bool_member "released_controller" (body_of revoked));
             check (option string) "nobody holds the controller" None (controller ()));
@@ -254,12 +271,23 @@ let test_invite_routes () =
                  ~checkpoint_dir:(Filename.concat dir "checkpoints") ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"game.com"
                  ~program_bytes:hello_com ~files:[] ~announce:ignore);
             dos_ok "the late request" (Dos_lane.pass ~who:"operator" ~to_:(Some "minsu") ~announce:ignore);
-            let freed = call ~headers:admin_unsafe "DELETE" (invites ^ "/minsu") in
+            let freed = guarded "none" in
             check int "revoking a gone invite that holds the controller frees it" 200 (status_of freed);
             check bool "it says nothing was revoked" false (bool_member "revoked" (body_of freed));
             check bool "and that the controller was freed" true
               (bool_member "released_controller" (body_of freed));
             check (option string) "nobody holds the controller" None (controller ()));
+        check int "a new invitation for the same name" 201
+          (status_of (call ~headers:admin_unsafe "POST" invites ~body:issue_body));
+        let fresh = listed_revision () in
+        check bool "distinct set despite same name and duration" false (String.equal revision fresh);
+        let stale = guarded revision in
+        check int "previous confirmation does not transfer" 409 (status_of stale);
+        check string "changed set" "revision_conflict" (string_member "code" (body_of stale));
+        check int "old controller retry cannot revoke the new invite" 409 (status_of (guarded "none"));
+        check string "new invitation remains" fresh (listed_revision ());
+        check int "explicit name-wide operation still works" 200
+          (status_of (call ~headers:admin_unsafe "DELETE" (invites ^ "/minsu")));
         let unknown_invite = call ~headers:admin_unsafe "DELETE" (invites ^ "/codex") in
         check int "an unknown name is not an invite" 404 (status_of unknown_invite);
         check string "named no_such_invite" "no_such_invite"

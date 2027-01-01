@@ -19,7 +19,16 @@ val edges
   :  ?fact_id:string
   -> Sqlite3.db
   -> (world_edge list, World_memory_db.error) result
-(** Every edge, or the ones that begin or end at one fact, oldest first. *)
+(** Relations between distinct facts, optionally restricted to one endpoint,
+    oldest first. A legacy self-link stays on disk but has no peer. *)
+
+val search_edges
+  :  Sqlite3.db
+  -> visible:(string -> bool)
+  -> (world_edge list * Set_util.StringSet.t, World_memory_db.error) result
+(** Only links with two visible endpoints. The set names facts with an
+    undecodable link. Search chooses its page after closing the transaction
+    and must refuse to return any of those facts. *)
 
 val index : Sqlite3.db -> (index_entry list, World_memory_db.error) result
 
@@ -55,6 +64,6 @@ val check
   :  base_path:string
   -> ((string * (unit, string) result) list, World_memory_db.error) result
 (** Every stored fact and edge, each labelled and with this build's verdict:
-    [Ok ()] when it decodes, [Error detail] when every read that meets it
-    fails. The deploy preflight's [validate-stores] reads this; an absent
+    [Ok ()] when it decodes, [Error detail] otherwise.
+    The deploy preflight's [validate-stores] reads this; an absent
     store gives no rows. *)

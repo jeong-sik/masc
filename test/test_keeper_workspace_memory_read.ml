@@ -852,24 +852,53 @@ let test_curator_and_corrupt_world () =
   check string "Curator IDs still open a group" "conflict" (field "kind" group);
   check int "both Curator members" 2 (items "members" group |> List.length);
   let a = publish base_path keeper_name 1. "Open at nine" in
-  let b = publish base_path keeper_name 2. "Open at noon" in
+  let b = publish base_path "writer" 2. "Open at noon" in
+  let c = publish base_path keeper_name 2.5 "The clinic is upstairs" in
+  let guide : Masc.World_memory_index.input =
+    { entry_id = a; kind = Wiki_page; title = "Route to the office"
+    ; uri = "masc://wiki/guide"; summary = "Directions"; facets = []; sha256 = None } in
+  ignore (Masc.World_memory_index.put ~base_path ~now:2.7 ~actor:keeper_name guide |> world);
   check_conflicts base_path [];
   link base_path 3. a World.Contradicts b;
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let damage sql =
+  let change_storage sql =
     let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
     Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
       let rc = Sqlite.exec db sql in
-      if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
-    List.iter (fun args ->
-      let result = Reader.handle ~keeper_name ~base_path ~args in
-      check bool "bad edges cannot yield a conflict list or echo stored data to the Keeper" true
-        (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
-         && not (String_util.contains_substring result.raw_output "unreadable-sentinel")))
-      [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]]
+      if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db))
   in
-  damage "UPDATE world_edges SET kind = 'unreadable-sentinel'";
-  damage "UPDATE world_edges SET kind = 'contradicts', to_fact_id = from_fact_id"
+  let unaffected () =
+    let guide = read base_path (`Assoc ["query", `String "directions"]) |> items "matches" in
+    check (list (pair string string)) "the resource shares an ID but has no fact links"
+      ["wiki_page", a] (List.map (fun row -> field "entry_type" row, field "target_id" row) guide);
+    check (list string) "an unrelated fact remains readable" [] (conflicting_ids base_path "clinic" c)
+  in
+  change_storage "INSERT INTO world_edges SELECT from_fact_id, from_fact_id, kind, reason, created_seq FROM world_edges";
+  unaffected ();
+  check_conflicts base_path [a, b];
+  check (list string) "a legacy self-link neither masks the peer nor claims a second one"
+    [b] (conflicting_ids base_path "nine" a);
+  check bool "legacy links do not block the storage preflight" true
+    (List.for_all (fun (_, result) -> Result.is_ok result)
+       (Masc.World_memory_rows.check ~base_path |> world));
+  change_storage "UPDATE world_edges SET kind = 'unreadable-sentinel' WHERE from_fact_id <> to_fact_id";
+  unaffected ();
+  let search reads_keeper limit =
+    Masc.World_memory_search.find ~reads_keeper ~base_path ~query:"nine" ~limit |> world
+  in
+  check bool "a damaged relation to a hidden fact cannot influence the reader's answer" true
+    (match (search (String.equal keeper_name) 1).hits with
+     | [Masc.World_memory_search.Fact_hit ({ conflicting_fact_ids = []; _ }, fact)] -> fact.fact_id = a
+     | _ -> false);
+  let counted = search (Fun.const true) 0 in
+  check bool "a count does not attest the links of unreturned facts" true
+    (counted.total_matches = 1 && counted.hits = []);
+  List.iter (fun args ->
+    let result = Reader.handle ~keeper_name ~base_path ~args in
+    check bool "a bad link on either returned fact fails without exposing the stored value" true
+      (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+       && not (String_util.contains_substring result.raw_output "unreadable-sentinel")))
+    [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]; `Assoc ["query", `String "noon"]]
 ;;
 
 let () =

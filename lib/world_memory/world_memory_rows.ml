@@ -75,28 +75,47 @@ let edge_columns = "from_fact_id, to_fact_id, kind, reason, created_seq"
 
 let edge_of_row stmt =
   let text = Sqlite3.column_text stmt in
-  let from_fact_id = text 0 and to_fact_id = text 1 in
-  let* () = invalid (check_edge_endpoints ~from_fact_id ~to_fact_id) in
   let+ kind = text 2 |> known ~what:"edge kind" edge_kind_of_string in
-  { from_fact_id
-  ; to_fact_id
+  { from_fact_id = text 0
+  ; to_fact_id = text 1
   ; kind
   ; reason = text 3
   ; created_seq = Sqlite3.column_int stmt 4
   }
 ;;
 
-let edges ?fact_id db =
+let collect_edges ?fact_id db ~visible =
+  let module Ids = Set_util.StringSet in
   let of_the_fact, values =
     match fact_id with
     | None -> "", []
     | Some id -> "WHERE from_fact_id = ?1 OR to_fact_id = ?1", [ Sqlite3.Data.TEXT id ]
   in
-  Sql.rows db ~operation:"read the edges"
+  let+ rows, damaged = Sql.fold db ~operation:"read the edges"
     (Printf.sprintf "SELECT %s FROM world_edges %s ORDER BY created_seq, from_fact_id"
        edge_columns of_the_fact)
-    values edge_of_row
+    values ~init:([], Ids.empty) (fun ((rows, damaged) as acc) stmt ->
+      let from_fact_id = Sqlite3.column_text stmt 0 and to_fact_id = Sqlite3.column_text stmt 1 in
+      (* Old writers admitted self-links. Keep them readable by storage
+         checks without counting them as a second fact or rewriting data. *)
+      if not (visible from_fact_id && visible to_fact_id)
+         || Result.is_error (check_edge_endpoints ~from_fact_id ~to_fact_id)
+      then Ok acc
+      else match edge_of_row stmt with
+        | Ok edge -> Ok (edge :: rows, damaged)
+        | Error (Invalid_state _) -> Ok (rows, Ids.add from_fact_id (Ids.add to_fact_id damaged))
+        | Error (Db_unavailable _ as error) -> Error error)
+  in
+  List.rev rows, damaged
 ;;
+
+let edges ?fact_id db =
+  let* rows, damaged = collect_edges ?fact_id db ~visible:(Fun.const true) in
+  if Set_util.StringSet.is_empty damaged then Ok rows
+  else Error (Invalid_state "unknown World edge kind")
+;;
+
+let search_edges db ~visible = collect_edges db ~visible
 
 let index db =
   Sql.rows db ~operation:"read the index"

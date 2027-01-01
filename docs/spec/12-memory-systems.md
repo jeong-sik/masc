@@ -1383,10 +1383,13 @@ An empty list says only that the reader has no such recorded link.
 Older responses and indexed resources do not carry this field.
 
 World edges require two distinct fact IDs. A write to the same ID at
-both ends is refused. A stored self-reference or unknown edge kind
-fails a read requiring those edges. The Keeper receives the failure
-class without the raw database diagnostic, which can refer to a record
-that was never visible to this reader.
+both ends is refused. Older self-references remain in storage and have
+no peer to show. A search fails on an unknown edge kind only when
+both endpoints are visible and it would return one of the facts.
+This leaves unrelated facts and resources, including a resource with
+the same ID, searchable. A full inventory still needs the complete
+relation list. The Keeper receives the failure class without the raw
+database diagnostic, which can refer to a record outside its scope.
 
 Search reads the links in the transaction that supplies the visible
 documents. A question rechecks links and permissions when the selected

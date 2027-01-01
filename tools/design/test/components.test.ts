@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
 import { componentsOf, PAGE, scopeRootOf } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
+import { reactFor } from '../src/carry/starts.ts'
 import { drawnOf, isText, partOf, written } from '../src/tree.ts'
 import { type Drawn, run } from './reacted.ts'
 
@@ -198,6 +199,12 @@ test('an element finds its pictures beside its own file, where that is a module 
 test('a part that a search in the page would open is told, since React only knows it hidden', () => {
   const { lost } = made({ 'day-more': '<div hidden="{how}">more</div>', 'day-list': '<day-more how="until-found"></day-more><day-more how="yes"></day-more><p hidden></p>' })
   assert.deepEqual(lost.map(l => [l.in, l.outcome]), [['components/DayList.tsx', 'approximated']])
+})
+
+test('a design runs with an older React unless something on its page or in a part came to React later', () => {
+  const needed = (sheet: string, inside = '') => reactFor(componentsOf([{ name: 'day-row', html: `<p>${inside}</p>` }], sheet).components)
+  assert.deepEqual(['<button disabled enterkeyhint="next">1</button>', '<img loading="lazy" alt="">', '<table><tr><td align="center">1</td></tr></table>', '<svg slot="a"></svg>'].map(sheet => needed(sheet)), ['17', '17', '17', '19'])
+  assert.deepEqual(['<section inert>1</section>', '<i popover>1</i>', '<img fetchpriority="{how}">', '<center>1</center>', '<svg><set to="1"/></svg>', '<table border="1"></table>'].map(inside => needed('<day-row></day-row>', inside)), Array(6).fill('19'))
 })
 
 test('scopeRootOf scopes only when every top-level branch is a plain element without conflicting data-part', () => {

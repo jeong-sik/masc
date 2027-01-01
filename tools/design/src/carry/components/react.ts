@@ -1,4 +1,4 @@
-// A component of React 19 for each part, and one for the page. What an attribute
+// A component of React for each part, and one for the page. What an attribute
 // of the part fills is a prop, typed by where it goes, and its slots are children
 // and props.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'

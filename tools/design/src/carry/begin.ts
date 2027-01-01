@@ -3,7 +3,7 @@
 // DESIGN.md has it before the rest.
 import { snaked } from '../native/flutter/code.ts'
 import { type Component, PAGE, PAGE_OF, withNeeds } from './components/part.ts'
-import { type Begins, type Lines, pageIn, SINCE, screenIn, type Start, stylesOf, type Where, wearing } from './starts.ts'
+import { type Begins, type Lines, pageIn, reactFor, SINCE, screenIn, type Start, stylesOf, type Where, wearing } from './starts.ts'
 
 /** All the files together. Somebody can have those for one kind of code alone, so whatever these lack is said to be in this. */
 export const WHOLE = 'whole release'
@@ -21,7 +21,7 @@ type Fenced = (kit: Start['kit'], ...at: readonly Where[]) => string[]
 function inReact({ name, foundation, components, called, apps, files }: Begins, parts: readonly Component[], lines: readonly string[]): string[] {
   const page = `components/${pageIn(called)}`, [one] = parts, alone = one && stylesOf(files, withNeeds([one.name], components)), inOrder = alone && alone.length > 1 ? `${alone.slice(0, -1).map(file => `\`${file}\``).join(', ')} and \`${alone.at(-1)}\`, in this order` : alone?.[0] && `\`${alone[0]}\``
   return [
-    `### In React ${SINCE.React}`,
+    `### In React ${reactFor(components)} or later`,
     `The page is a component${parts.length ? `, and so is each part. \`${page}.tsx\` shows them in use` : ''}.${apps ? ` Of the ${WHOLE}, leave \`react-native/\` out of the site: TypeScript reads whatever lies there, and that is for an app.` : ''} Where the page is to be:`,
     ...lines,
     `It stands in an element with \`${PAGE_OF}="${name}"\`, which is as wide as its place. \`${page}.css\` has all that it wears and holds in there alone, so what the site says of every \`h1\` does not reach the page, and what the page says does not reach the site. A class of the site does, where the page has one of that name. So does what the site says of a state, such as \`a:hover\`, that the design has nothing for.`,
@@ -69,7 +69,7 @@ export function beginning(given: Begins, starts: readonly Start[]): string[] {
       '### Without a framework',
       'A page of your own begins like this:',
       ...lines('web'),
-      `### In React ${SINCE.React}`,
+      `### In React ${reactFor(components)} or later`,
       `${parts.length ? 'Each part is a component. ' : ''}The style sheets are loaded once, where the site begins, in this order:`,
       ...lines('react'),
       ...elsewhere,

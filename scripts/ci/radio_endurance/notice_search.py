@@ -10,6 +10,15 @@ class Aircheck(suite.ShowSongTests):
  async def runTest(self):
   room=186.072
   booked,_=await self.before_campaign(room)
+  # The unit fixture takes its ad out of circulation one minute later.
+  # This replay keeps it available for the full station window.
+  reel=self.air.breaks
+  window=self.config.station.timed_window_seconds
+  self.assertEqual(window,480)
+  spot=suite.StationClip("Campaign","Spot","spot-1630.mp3",12,None,
+        suite.Rotation("ad",minute=30,start=booked,end=booked+window,channels=("main",)))
+  self.air.breaks=suite.StationBreaks(self.store.audio_dir,
+     [r for r in reel.short+reel.music if r.filename!=spot.filename]+[spot])
   first=self.store.current_segment()
   for i,sec in enumerate((214,226,361,145)):
    self.store.upsert_track(track_id=f"F012345678{i}",source=TrackSource.YOUTUBE,

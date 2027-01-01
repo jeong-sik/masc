@@ -104,6 +104,7 @@ module Make (Mac : S) = struct
 
   type took =
     | Took of Doubt.t option
+    | Shows_nothing  (* The app says that it has taken it. *)
     | Did_not_take
     | Broke_off of string  (* and why. Some of it can be there *)
 
@@ -121,10 +122,12 @@ module Make (Mac : S) = struct
 
   let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
 
-  let held element = match value element with
+  let in_words = function
     | Text now -> Some now
     | Number now -> Some (Tree.number now)
     | Nothing | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> None
+
+  let held element = in_words (value element)
 
   (* Chromium says that it takes one, and does nothing with it. So does WebKit:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.h#L575 *)
@@ -132,18 +135,18 @@ module Make (Mac : S) = struct
     Mac.may_write element "AXSelectedText" && not (Pages_of.is_of_chromium element || Pages_of.is_of_webkit element)
 
   (* Any text that goes in moves the caret, or changes what the field holds. Some apps say that they take one and leave
-     both as they were. *)
-  let insert run element text ~can_go_in_again =
+     both as they were, and get it in another way. A page can be busy for seconds, or have put it somewhere else at
+     once, and would have it twice. *)
+  let insert run element text =
     let caret_before = caret element and held_before = held element in
     match Mac.write element "AXSelectedText" (Text text) with
-    | Ok () when Option.is_none caret_before && Option.is_none held_before -> Took (Some Doubt.Insertion_unsaid)
     | Ok () ->
       let has_changed before now = Option.is_some before && Option.is_some now && now <> before in
       let has_come () = has_changed caret_before (caret element) || has_changed held_before (held element) in
-      let is_as_it_was () = caret element = caret_before && held element = held_before in
       if Aim_of.until run ~most:longest_for_a_text_to_show has_come then Took None
-      else if can_go_in_again && is_as_it_was () then Did_not_take
-      else Took (Some Doubt.Insertion_unsaid)
+      else if caret element <> caret_before || held element <> held_before then Took (Some Doubt.Insertion_unsaid)
+      else if Tree_of.is_in_a_page element then Shows_nothing
+      else Did_not_take
     | Error No_answer -> Broke_off unsure
     | Error (Gone | Not_offered | Code _) -> Did_not_take
 
@@ -244,17 +247,18 @@ module Make (Mac : S) = struct
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
     let outcome = Option.bind at (Aim_of.landing run) in
-    (* A field that hides its text can say that there is none. A page can be busy for seconds, or have put the text
-       somewhere else at once. Each of them would get it twice. *)
-    let tells_what_it_has field =
-      not (Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides)
-           || Tree_of.is_in_a_page field) in
-    let as_a_whole field =
-      if takes_a_text field then insert run field text ~can_go_in_again:(tells_what_it_has field) else Did_not_take in
+    (* Keys follow a text that has not come in. A field that does not tell both what it holds and where its caret is
+       could have it all the same, so it gets nothing but keys. *)
+    let tells_of_it field =
+      Tree_of.is_in_a_page field || (Option.is_some (caret field) && Option.is_some (held field)) in
+    let as_a_whole field = if takes_a_text field && tells_of_it field then insert run field text else Did_not_take in
     match Option.fold field ~none:Did_not_take ~some:as_a_whole with
     | Took doubt ->
       let said = if doubt = Some Doubt.Insertion_unsaid then "sent text" ^ into else typed in
       Ok { Aim.said; doubt; outcome }
+    | Shows_nothing ->
+      Error ("the app says that it took the text" ^ into
+             ^ ", and nothing of it shows: look at the field before you type it again")
     | Broke_off why -> Error why
     | Did_not_take ->
       let in_a_page = match Option.bind field Tree_of.field_at with
@@ -328,7 +332,7 @@ module Make (Mac : S) = struct
       | Some now -> is_the_text element wanted now || Some now <> before in
     (match took with
      | Took _ -> ignore (Aim_of.shows run element ~most:longest_for_a_text_to_show shows : bool)
-     | Did_not_take | Broke_off _ -> ());
+     | Shows_nothing | Did_not_take | Broke_off _ -> ());
     took
 
   let set run element content ~wanted =
@@ -364,12 +368,10 @@ module Make (Mac : S) = struct
       && Aim_of.shows run element ~most:longest_for_a_text_to_show is_selected
     | Some _ | None -> false
 
-  (* As if somebody selected all that is there and typed over it, so that the app hears of it. A value that is written
-     next takes the place of all that is there. In a page it can be keys. *)
+  (* As if somebody selected all that is there and typed over it, so that the app hears of it. *)
   let type_over run element text =
     if takes_a_text element && select_all run element then
-      writing run element text (fun () ->
-          insert run element text ~can_go_in_again:(not (Tree_of.is_in_a_page element)))
+      writing run element text (fun () -> insert run element text)
     else Did_not_take
 
   (* The same with keys. *)
@@ -404,7 +406,7 @@ module Make (Mac : S) = struct
     let element = item.element in
     let set_it () = set run element (Text text) ~wanted:text in
     match type_over run element text with
-    | (Took _ | Broke_off _) as took -> took
+    | (Took _ | Shows_nothing | Broke_off _) as took -> took
     | Did_not_take when item.hides || not (Tree_of.is_in_a_page element) -> set_it ()
     | Did_not_take when is_rich element -> by_hand run item text
     | Did_not_take ->
@@ -412,10 +414,10 @@ module Make (Mac : S) = struct
        | Broke_off _ as took -> took
        | Took _ as took when Option.fold (held element) ~none:true ~some:(is_the_text element text)
                               || is_rich element -> took
-       | Took _ | Did_not_take ->
+       | Took _ | Shows_nothing | Did_not_take ->
          (match set_it () with
           | Took _ when is_rich element -> Took (Some Doubt.Unheard_by_its_page)
-          | (Took _ | Did_not_take | Broke_off _) as took -> took))
+          | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took))
 
   let fill run number text =
     let* item = Aim_of.usable run number in
@@ -424,27 +426,43 @@ module Make (Mac : S) = struct
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
+    Aim_of.try_to_write item.element "AXFocused" (Flag true);
     let called = Words.called ~number item.told in
+    let before = value item.element in
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in
       Ok { Aim.said; doubt; outcome = Aim_of.landing run item } in
-    let ended ~wanted ~refused = function
+    (* A field that hides its text still tells how many letters it has. *)
+    let is_it wanted now =
+      if item.hides then how_many now = how_many wanted else is_the_text item.element wanted now in
+    (* An app can make something else of a text, as when a phone number gets its dashes. One that leaves the field as it
+       was, or empty, has not taken the text, whatever it says. *)
+    let has_nothing_of wanted now =
+      let is_as_it_was = now = in_words before and is_empty = Option.fold now ~none:false ~some:is_blank in
+      if is_blank wanted then is_as_it_was && Option.is_some now && not is_empty else is_as_it_was || is_empty in
+    let ended ~wanted ~refused took =
+      let judged doubt = match held item.element with
+        | Some now when is_it wanted now -> filled (if item.hides then Some Doubt.Value_hidden else doubt)
+        | now when has_nothing_of wanted now ->
+          let what = match now with
+            | None -> " does not say what it holds"
+            | Some now when is_blank now -> " is empty"
+            | Some _ when item.hides -> " holds as many letters as before"
+            | Some now -> " still holds " ^ Words.name now in
+          Error (called ^ what ^ ", though the app says that it took the value")
+        | None -> filled (Some Doubt.Value_unsaid)
+        | Some _ when item.hides -> filled (Some Doubt.Value_hidden)
+        | Some now -> filled (Some (Doubt.Holds now)) in
+      match took with
       | Broke_off why -> Error (called ^ ": " ^ why)
       | Did_not_take ->
         (* Somebody can have brought up another app before the first key. *)
         let why = Result.fold (Aim_of.still_in_front run) ~ok:(Fun.const refused) ~error:(fun why -> ": " ^ why) in
         Error (called ^ why)
-      | Took doubt ->
-        (match held item.element with
-         | Some "" when item.hides && wanted <> "" -> filled (Some Doubt.Hidden_empty)
-         | (Some _ | None) when item.hides -> filled (Some Doubt.Value_hidden)
-         | None -> filled (Some Doubt.Value_unsaid)
-         | Some now when is_the_text item.element wanted now ->
-           (* A complete value is stronger evidence than the caret. *)
-           filled (if doubt = Some Doubt.Insertion_unsaid then None else doubt)
-         | Some now -> filled (Some (Doubt.Holds now))) in
-    Aim_of.try_to_write item.element "AXFocused" (Flag true);
-    match Value.number (value item.element), float_of_string_opt (String.trim text) with
+      | Shows_nothing -> judged None
+      (* A complete value is stronger evidence than the caret. *)
+      | Took doubt -> judged (if doubt = Some Doubt.Insertion_unsaid then None else doubt) in
+    match Value.number before, float_of_string_opt (String.trim text) with
     | Some _, Some number ->
       let wanted = Tree.number number in
       ended ~wanted ~refused:" takes no value" (set run item.element (Number number) ~wanted)

@@ -11,6 +11,7 @@
   .bar, .below { position: absolute; top: 280px; height: 30px; }
   .bar { left: 430px; width: 60px; z-index: 1; }
   .below { left: 380px; width: 160px; }
+  input[type=password] { position: absolute; top: 330px; left: 380px; width: 160px; }
   /* It is there wherever the page has scrolled to, and no picture shows that it says something else. */
   output { position: fixed; bottom: 8px; left: 20px; color: transparent; }
 </style>
@@ -21,6 +22,7 @@
 <button>Show</button>
 <button>Cover</button>
 <button class="below">Below</button>
+<input type="password" aria-label="Secret">
 <output>Ready</output>
 <p id="state"></p>
 <canvas width="240" height="240"></canvas>

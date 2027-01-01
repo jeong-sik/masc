@@ -59,7 +59,6 @@ let doubt (doubt : Doubt.t) : Yojson.Safe.t =
     | Insertion_unsaid -> "insertion_unsaid", []
     | Value_unsaid -> "value_unsaid", []
     | Value_hidden -> "value_hidden", []
-    | Hidden_empty -> "hidden_empty", []
     | Holds now -> "holds", [ "text", `String (Words.cut_at Words.longest_name now) ]
     | Open_before -> "open_before", []
     | File_unsaid -> "file_unsaid", []

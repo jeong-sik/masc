@@ -7,8 +7,8 @@ module Make (Mac : S) : sig
 
   val text : run -> string -> (Aim.done_, string) result
   (** Where the caret is. An app that says it takes a text as a whole, and leaves its field
-      as it was, gets the text with keys. When nobody can tell whether it has come in, that
-      is a doubt, and it does not go in again. *)
+      as it was, gets the text with keys. In a page it could come in twice then, so there
+      that is an error. *)
 
   val key : run -> Keys.t -> called:string -> times:int -> (Aim.done_, string) result
   (** Where the page is at rest, the item of the menu bar that shows a shortcut stands
@@ -16,6 +16,7 @@ module Make (Mac : S) : sig
 
   val fill : run -> int -> string -> (Aim.done_, string) result
   (** In place of all that the element with this number holds. Only type
-      over a confirmed selection of the whole field. Distinguish hidden
-      and unreadable results from a value the app reports back. *)
+      over a confirmed selection of the whole field. It is an error when the element holds
+      what it did before, or nothing, and a doubt when it hides what it holds, no longer
+      tells it, or has made something else of the text. *)
 end

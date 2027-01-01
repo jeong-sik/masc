@@ -191,8 +191,11 @@ and each break shows.
 
 Some other apps say that they take a text, and leave the field as it was. When neither the
 caret nor the text has changed after three seconds, the worker types there, too. A field
-that hides its text, and one in a page, can have it all the same. There the answer only
-says that nobody knows, and the run goes on.
+that does not tell both gets only keys, as nobody could say whether it has the text. A page
+can be busy for that long, so there the step fails. It also fails when a field still holds
+what it did before, or nothing, after it was filled. What comes next would send that. When
+a field hides its text, no longer tells it, or has made something else of it, as of a phone
+number that gets its dashes, the answer says so and the run goes on.
 
 An app that has just opened something can be busy with it, as a chat with a long history
 is, and answers nobody in that time. A look, and the last one of a run, wait some seconds

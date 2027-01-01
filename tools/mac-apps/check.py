@@ -1359,6 +1359,16 @@ def shown_over_the_app_in_front(s: Stage) -> Answer:
     return look
 
 
+def a_run_goes_on_after_a_password_in_a_page(s: Stage) -> None:
+    with electron(s) as diary:
+        look = shown_over_the_app_in_front(s)
+        secret = step("fill", element=look.number('secure text field "Secret"'), text="s3cret")
+        s.went_well(s.worker.run(look.window, secret, click(look.number('button "Send"'))))
+        rows = [row for row in diary.rows("text", "pressed") if row["name"] in ("Secret", "Send")]
+        s.expect([(row["what"], row.get("holds")) for row in rows[-2:]] == [("text", "s3cret"), ("pressed", None)],
+                 "the page has the password before the button is pressed", rows)
+
+
 def an_electron_app_is_used(s: Stage) -> None:
     with electron(s):
         at_rest = use_a_page_in_every_way(s, "Electron", shown_over_the_app_in_front(s).window, of_chromium=True)
@@ -1512,7 +1522,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_run_that_is_called_off_lets_go, whoever_is_in_the_app_of_a_run_that_is_called_off_types_on,
     a_worker_does_not_outlive_masc, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
     a_calculator_calculates, apps_of_macos_are_seen, a_folder_has_all_of_its_files_for_the_next_step,
-    a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    a_file_is_chosen_by_its_name, a_run_goes_on_after_a_password_in_a_page, an_electron_app_is_used,
     nothing_else_is_pressed_on_a_busy_mac,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
     browsers_are_used, pages_are_used_from_another_space,

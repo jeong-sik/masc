@@ -2065,74 +2065,108 @@ let an_accepted_insertion_is_not_typed_twice () =
       check int "one write" 1 !writes;
       check int "no second try with the keyboard" 0 (List.length (S.keys ()))) [ false; true ]
 
-(* It says that it takes a text, and leaves everything as it is. *)
+(* It says that it takes a text, and leaves everything as it is. A field that hides its text tells how many letters it
+   has. *)
 let an_app_that_ignores_a_text_gets_it_with_keys () =
-  let module S = Scene () in
-  let sent = ref "" in
-  S.new_note.does <- [ "AXPress", (fun () -> sent := held S.body; Ok ()) ];
-  let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
-  S.Mac.put_caret S.body;
-  S.body.keeps <- Some (fun name value -> if name <> "AXSelectedText" then set S.body name value);
-  S.Mac.on_key := (fun ~code:_ ~text _ -> S.Mac.write_over S.body text);
-  let ran = S.run [ write " rises"; send ] in
-  went_well ran;
-  let is_sure row = member "doubt" row = `Null in
-  check bool "the field says that it is there" true (List.for_all is_sure (rows "completed" ran));
-  check string "the next step finds it there, and once" "Slow bread rises" !sent
+  List.iter (fun hides ->
+      let module S = Scene () in
+      let field = if hides then S.field "" (at 720. 250. 100. 20.) else S.body in
+      if hides then begin
+        set field "AXSubrole" (Text "AXSecureTextField");
+        add S.window field
+      end;
+      let before = held field and sent = ref "" in
+      S.new_note.does <- [ "AXPress", (fun () -> sent := held field; Ok ()) ];
+      let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+      S.Mac.put_caret field;
+      field.keeps <- Some (fun name value -> if name <> "AXSelectedText" then set field name value);
+      S.Mac.on_key := (fun ~code:_ ~text _ -> S.Mac.write_over field text);
+      let ran = S.run [ write " rises"; send ] in
+      went_well ran;
+      let is_sure row = member "doubt" row = `Null in
+      check bool "nothing is left to doubt" true (List.for_all is_sure (rows "completed" ran));
+      check string "the next step finds it there, and once" (before ^ " rises") !sent) [ false; true ]
 
-(* Such a field would have the text twice: one that hides it, one in a page that is busy or has put it in another place,
-   and one of an app that tells nothing of it. *)
-let a_text_that_nobody_sees_come_in_is_not_typed_twice () =
+(* Nobody could tell there whether a text that went in as a whole is missing, and keys after it could write it again. *)
+let a_field_that_does_not_tell_all_gets_only_keys () =
   let takes = [ "AXSelectedText"; "AXSelectedTextRange"; "AXFocused" ] in
-  let empty = [ "AXValue", Text ""; "AXNumberOfCharacters", Number 0.; "AXSelectedTextRange", Span (0, 0) ] in
-  List.iter (fun (has, is_in_a_page) ->
+  List.iter (fun has ->
       let module S = Scene () in
       let field = element ~takes "AXTextArea" (has @ at 720. 250. 100. 20.) and writes = ref 0 in
       field.keeps <- Some (fun name _ -> if name = "AXSelectedText" then incr writes);
-      if is_in_a_page then begin
-        let page = element "AXWebArea" (("AXTitle", Text "Chat") :: at 700. 240. 180. 200.) in
-        add S.window page;
-        add page field
-      end else add S.window field;
+      add S.window field;
       let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
       S.Mac.put_caret field;
-      let ran = S.run [ write "Rye"; send ] in
-      went_well ran;
-      check bool "the Keeper hears of that" true
-        (member "doubt" (List.hd (rows "completed" ran)) = `Assoc [ "kind", `String "insertion_unsaid" ]);
-      check int "one write" 1 !writes;
-      check int "no second try with the keyboard" 0 (List.length (S.keys ()));
-      check (list string) "and the run goes on" [ "New" ] !S.pressed)
-    [ ("AXSubrole", Text "AXSecureTextField") :: empty, false; empty, true; [], false ]
+      went_well (S.run [ write "Rye"; send ]);
+      check int "it is not written as a whole" 0 !writes;
+      check (list string) "each letter is typed once" [ "R"; "y"; "e" ]
+        (List.map (fun (_, _, letter, _) -> letter) (S.keys ()));
+      check (list string) "before the next step" [ "New" ] !S.pressed)
+    [ []; [ "AXValue", Text "" ]; [ "AXNumberOfCharacters", Number 0.; "AXSelectedTextRange", Span (0, 0) ] ]
 
-(* An app can make something else of a text, as when a phone number gets its dashes. What a field hides or does not tell
-   can be there or not. None of that keeps the run from its next step. *)
+(* A browser of another make than Chromium and WebKit. Its page can be busy, and would have the text twice. *)
+let a_page_that_shows_nothing_of_a_text_gets_no_next_step () =
+  let module S = Scene () in
+  let page = element "AXWebArea" (("AXTitle", Text "Chat") :: at 700. 240. 180. 200.) in
+  let field = S.field "" (at 720. 250. 100. 20.) and writes = ref 0 in
+  add S.window page;
+  add page field;
+  field.keeps <- Some (fun name value -> if name = "AXSelectedText" then incr writes else set field name value);
+  let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+  S.Mac.put_caret field;
+  stops_at 0 (S.run [ write "Rye"; send ]);
+  check int "one write" 1 !writes;
+  S.nothing_is_sent ();
+  went_well (S.run [ send ]);
+  check (list string) "another run goes by what the Keeper has seen" [ "New" ] !S.pressed
+
+(* The step behind it presses New. *)
+let fill_and_go_on ?(hides = false) ~before ~after text =
+  let module S = Scene () in
+  let view = element ~takes:[ "AXValue" ] "AXTextField"
+      ((if hides then [ "AXSubrole", Text "AXSecureTextField" ] else [])
+       @ ("AXValue", before) :: at 720. 250. 100. 20.) in
+  let writes = ref 0 in
+  view.keeps <- Some (fun name _ -> incr writes; set view name after);
+  add S.window view;
+  let told = S.look 1 in
+  let number = number_of told (if hides then "secure text field" else "text field") in
+  let send = click [ on (number_of told "button \"New\"") ] in
+  let ran = S.run [ step "fill" [ on number; "text", `String text ]; send ] in
+  check int "no retry on missing evidence" 1 !writes;
+  ran, !S.pressed
+
+(* An app can make something else of a text, as when a phone number gets its dashes. What a field hides, or no longer
+   tells, can be right. None of that keeps the run from its next step. *)
 let a_fill_says_what_was_confirmed () =
-  let run ?(hides = false) after =
-    let module S = Scene () in
-    let view = element ~takes:[ "AXValue" ] "AXTextField"
-        ((if hides then [ "AXSubrole", Text "AXSecureTextField" ] else [])
-         @ ("AXValue", Text (if hides then "" else "old")) :: at 720. 250. 100. 20.) in
-    let writes = ref 0 in
-    view.keeps <- Some (fun name _ -> incr writes; set view name after);
-    add S.window view;
-    let told = S.look 1 in
-    let number = number_of told (if hides then "secure text field" else "text field") in
-    let send = click [ on (number_of told "button \"New\"") ] in
-    let ran = S.run [ step "fill" [ on number; "text", `String "Rye" ]; send ] in
+  let doubt_of ?hides ?(before = Text "old") after =
+    let ran, pressed = fill_and_go_on ?hides ~before ~after "Rye" in
     went_well ran;
-    check int "no retry on missing evidence" 1 !writes;
-    check (list string) "the next step is done" [ "New" ] !S.pressed;
+    check (list string) "the next step is done" [ "New" ] pressed;
     member "doubt" (List.hd (rows "completed" ran)) in
   let of_kind kind = `Assoc [ "kind", `String kind ] in
-  List.iter (fun after -> check bool "reports the missing value" true (run after = of_kind "value_unsaid"))
+  List.iter (fun after -> check bool "reports the missing value" true (doubt_of after = of_kind "value_unsaid"))
     [ Nothing; Unread ];
   List.iter (fun now ->
       check bool "reports what the app has made of it" true
-        (run (Text now) = `Assoc [ "kind", `String "holds"; "text", `String now ])) [ "Rye\n"; "R-y-e" ];
-  check bool "the app reported the requested value" true (run (Text "Rye") = `Null);
-  check bool "reports that the value is hidden" true (run ~hides:true (Text "•••") = of_kind "value_hidden");
-  check bool "and that the app says there is none" true (run ~hides:true (Text "") = of_kind "hidden_empty")
+        (doubt_of (Text now) = `Assoc [ "kind", `String "holds"; "text", `String now ])) [ "Rye\n"; "R-y-e" ];
+  check bool "the app reported the requested value" true (doubt_of (Text "Rye") = `Null);
+  (* Another password can have as many letters. *)
+  List.iter (fun before ->
+      check bool "reports that the value is hidden" true
+        (doubt_of ~hides:true ~before:(Text before) (Text "•••") = of_kind "value_hidden")) [ ""; "•••" ];
+  (* An empty box for a message can hold a letter that nobody sees. *)
+  let ran, _ = fill_and_go_on ~before:(Text "\u{FEFF}") ~after:(Text "\u{FEFF}") "" in
+  went_well ran
+
+(* The app says that it has taken the text. What comes next would send what was there before, or nothing. *)
+let a_fill_that_leaves_no_trace_stops_the_run () =
+  List.iter (fun (hides, before, after, text) ->
+      let ran, pressed = fill_and_go_on ~hides ~before ~after text in
+      stops_at 0 ran;
+      check (list string) "nothing is pressed" [] pressed)
+    [ false, Text "old", Text "old", "Rye"; false, Text "old", Text "", "Rye"; false, Unread, Unread, "Rye";
+      false, Text "old", Text "old", ""; true, Text "", Text "", "Rye"; true, Text "••", Text "••", "Rye" ]
 
 let fill_replaces_what_is_there () =
   let module S = Scene () in
@@ -4375,8 +4409,11 @@ let () =
       case "a prefix is not the whole selection" a_partial_selection_is_not_replaced;
       case "an accepted insertion is not typed twice" an_accepted_insertion_is_not_typed_twice;
       case "an app that ignores a text gets it with keys" an_app_that_ignores_a_text_gets_it_with_keys;
-      case "a text that nobody sees come in is not typed twice" a_text_that_nobody_sees_come_in_is_not_typed_twice;
+      case "a field that does not tell all gets only keys" a_field_that_does_not_tell_all_gets_only_keys;
+      case "a page that shows nothing of a text gets no next step"
+        a_page_that_shows_nothing_of_a_text_gets_no_next_step;
       case "a fill says what was confirmed" a_fill_says_what_was_confirmed;
+      case "a fill that leaves no trace stops the run" a_fill_that_leaves_no_trace_stops_the_run;
       case "fill replaces what is there" fill_replaces_what_is_there;
       case "a page sends what was written" a_page_sends_what_was_written;
       case "a rich text that no key writes is left alone" a_rich_text_that_no_key_writes_is_left_alone;

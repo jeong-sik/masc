@@ -321,7 +321,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     }
     if (route) return await route(page, choose)
     if (journey === 'firecracker') return await checkFirecracker({ page, size, capture, choose, terminal })
-    if (journey === 'studio' || journey === 'editor') {
+    if (journey === 'studio' || journey === 'editor' || journey === 'tab-keys') {
       await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
       return await checkMusicScore(page, choose, directory, size, journey)
     }
@@ -547,6 +547,7 @@ try {
     'saved',
     'palettes',
     'studio',
+    'tab-keys',
     'editor',
     'routes',
   ]

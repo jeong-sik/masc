@@ -291,8 +291,8 @@ val rom_db_file : string
 
 val read_rom_db : dir:string -> (Rom_db.t option, error) result
 (** Reads {!rom_db_file} from [dir], in the shape of openMSX 22 or an older one.
-    [None] when [dir] has none. One that is there and lists no cartridge is
-    [Unreadable] naming the file. *)
+    [None] when [dir] has none. One that is there and lists no cartridge or is
+    cut short is [Unreadable] naming the file. *)
 
 val load :
   ledger_dir:string ->

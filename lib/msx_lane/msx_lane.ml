@@ -1430,7 +1430,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "abb8d006433cf8e2d558ce05cfe72e09"
+let pinned_core_source_digest = "35eb1bcc52e440150690c4e4a7525181"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1438,7 +1438,7 @@ let pinned_core_source_digest = "abb8d006433cf8e2d558ce05cfe72e09"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "a486c9a9e9a989696938d2b3ee5b25a16dd980f8"
+let pinned_core_commit = "63e9d791fe4efbeec4e895fd5724c91ebdf8e885"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

@@ -148,14 +148,19 @@ export async function probe(page, app, directory, size, dense) {
         return {list,errors}
       })
       console.log('RULE_LIST',JSON.stringify(await rules.evaluate(({list,errors})=>[errors,list.length,list.filter(s=>s.selector.includes('.ms-')).length])))
-      for(const name of ['base','notice','collab','both','document','tool','musicHas','otherHas','all','baseAgain']){
+      const selectors=await rules.evaluate(({list})=>list.map(s=>s.selector).filter(s=>s.includes('.ms-')||s.includes('.music-studio')))
+      for(const [i,selector] of selectors.entries()) console.log('INDEXED_RULE '+i+' '+selector.slice(0,137))
+      const flip=selectors.flatMap((s,i)=>['only'+i,'except'+i])
+      for(const name of ['base','musicHas','open','hidden','allExceptHidden','change','empty','focus','noGP',...flip,'baseAgain']){
         const count=await rules.evaluate(({list},name)=>{
-          let applied=0
+          let applied=0,index=0
           for(const {rule,selector:s} of list){
             const notice=s.includes('.ms-score-coach'),collab=s.includes('.ms-collaboration')
             const music=s.includes('.ms-')||s.includes('.music-studio')
-            const which={base:false,baseAgain:false,notice,collab,both:notice||collab,document:s.includes('.ms-document'),tool:s.includes('.is-away'),
-              musicHas:music,otherHas:!music,all:true}[name]
+            const t=music?index++:-1
+            const which=music && (name.startsWith('only') ? name !== 'only'+t : name.startsWith('except') ? name === 'except'+t :
+              {base:false,baseAgain:false,open:s.includes('[open'),hidden:s.includes('[hidden'),allExceptHidden:!s.includes('[hidden'),
+              empty:s.includes(':empty'),focus:s.includes(':focus'),noGP:s.includes('.ms-gp-'),change:s.includes(':focus')||s.includes('[open'),musicHas:true}[name])
             const next=which?':not(*)':s
             if(which)applied++
             if(rule.selectorText!==next)rule.selectorText=next
@@ -163,7 +168,7 @@ export async function probe(page, app, directory, size, dense) {
           return applied
         },name)
         const group=[]
-        for(let i=0;i<5;i++){
+        for(let i=0;i<3;i++){
           await page.keyboard.press('Control+c')
           await settle()
           const a=await read()

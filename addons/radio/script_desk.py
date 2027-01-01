@@ -163,7 +163,7 @@ def _without_track(copy: dict) -> dict:
 
 
 def checked_reference(value: dict, today: date, stamp_key: Literal["published_on", "checked_on"]) -> dict:
-    """A private citation for editorial review. The station never fetches this URL."""
+    """A citation for the editor, or the source read by the patch review desk."""
     row = fields(value, ("publisher", stamp_key, "url", "fact"))
     stamp = plain(row[stamp_key], 10)
     day = date.fromisoformat(stamp)
@@ -360,18 +360,21 @@ class ScriptDesk:
         if not head:
             return None
         front = row if head == row["script_id"] else self._get(head)
-        if front["state"] == State.REVIEW and self._patch_request(front) is not None:
-            return row["author"]
         rewriting = row["state"] == State.CHANGES
         if front["state"] != State.REVIEW and not (rewriting and front is row):
             return None
-        delivery = self._delivery(front)
-        if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
-            return None
-        # fail_signal records unsuccessful sends even while the outbox can retry.
-        if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
-            return None
-        if rewriting or delivery["status"] == DeliveryState.RETAINED:
+        # A submitted patch question needs no editor invitation. Once the
+        # station holds the draft, only the programme can cover the wait.
+        handed_over = front["state"] == State.REVIEW and self._patch_request(front) is not None
+        if not handed_over:
+            delivery = self._delivery(front)
+            if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
+                return None
+            # An unsuccessful send can remain in the outbox for another attempt.
+            if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
+                return None
+            handed_over = delivery["status"] == DeliveryState.RETAINED
+        if rewriting or handed_over:
             ch = self.air.config.station.channel(row["channel"])
             current = self.air.current_air(ch, now)
             # Whatever was already on air when the copy changed hands covers
@@ -1275,6 +1278,8 @@ class ScriptDesk:
                 # A poll, reconnect or repeated result never creates a round.
                 if (pending["state"] == State.CHANGES and pending["decision"] is None
                         and (last := self._patch_request(pending)) and last["settled_at"] is not None):
+                    if self.presenter_review != PresenterReview.PATCH:
+                        raise ValueError("Patch review is off. Revise this script for the editor or cancel it first.")
                     self._request_round(pending["script_id"], pending["revision"], last["round"] + 1, now)
                 return self._summary(pending)
             # The queue version tracks recordings. A second choice with

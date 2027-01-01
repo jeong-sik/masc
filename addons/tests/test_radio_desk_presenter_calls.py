@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, STATION, ScriptDeskCase
-from models import (FillSource, RequestStatus, SegmentKind, SegmentStatus, ShiftStatus, SignalKind, TrackSource)
+from models import (FillSource, PresenterReview, RequestStatus, SegmentKind, SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id
 from station_breaks import Rotation, StationBreaks, StationClip
 from signal_delivery import deliver_signal, pump_signals_once
@@ -629,6 +629,27 @@ class PresenterCalls(ScriptDeskCase):
         self.now += 5
         ref = await self.draft(text="The next break.", track_id=None)
         return ref, playing, len(self.break_calls())
+
+    async def test_a_patch_question_does_not_cover_silence(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        self.air.scripts.presenter_review = PresenterReview.PATCH
+        self.air.wired_outputs.add("mic-host-a")
+        ref = await self.draft(text="Good evening.", track_id=None)
+        self.assertIsNone(self.event(ref))
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
+
+    async def test_patch_wait_ends_with_the_song_playing_at_submission(self):
+        self.air.scripts.presenter_review = PresenterReview.PATCH
+        ref, playing, before = await self.draft_during_auto_dj()
+        self.assertIsNone(self.event(ref))
+        following = await self.play_out(playing)
+        self.now += 1
+        await self.air.tick()
+        self.assertNotEqual(following["id"], playing["id"])
+        self.assertEqual([c.get("track_segment_id") for c in self.break_calls()[before:]], [following["id"]])
 
     async def test_station_song_on_air_at_submission_covers_the_review(self):
         ref, playing, before = await self.draft_during_auto_dj()

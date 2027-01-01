@@ -1066,6 +1066,23 @@ default_host = "host-a"
         desk.record_approved("main", self.now)
         self.assertEqual(self.voice.calls, [("host-a", revised)])
 
+    async def test_return_to_invitations_finishes_the_old_request_but_never_opens_another_round(self):
+        words = "고드름이 녹는 소리부터 들어보죠."
+        first = await self.file(words)
+        script = first["script_id"]
+        question, = await self.waiting()
+        self.air.scripts = ScriptDesk(self.air, "radio", presenter_review=PresenterReview.INVITATION)
+        self.assertTrue(await self.bring(question["request_id"], status="invalid_output"))
+        await self.call("host-a", "radio_speak", text=words, consent=True, channel="main", rejected=True)
+        self.assertEqual(await self.waiting(), [])
+        self.assertEqual(self.store.db.execute(
+            "SELECT count(*) FROM radio_script_patch_requests WHERE script_id=?", (script,)).fetchone()[0], 1)
+        revised = await self.call("host-a", "radio_script_revise", script_id=script, revision=1,
+                                  text="처마 끝 고드름에서 물방울이 떨어집니다.", consent=True)
+        self.assertEqual(revised["revision"], 2)
+        self.assertIsNotNone(self.event(revised))
+        self.assertEqual(await self.waiting(), [])
+
     async def test_unjudged_copy_rejoins_only_on_submission_and_withdrawal_ends_it(self):
         words = "창가의 눈이 녹고 있습니다."
         first = await self.file(words)

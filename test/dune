@@ -4744,6 +4744,7 @@
   test_install_progress.py
   ../bin/deployment_preflight_helper.exe
   test_install_local_build.py
+  ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
   ../scripts/lib/install_progress.pl

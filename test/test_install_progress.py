@@ -255,8 +255,9 @@ class InstallOfACommit(unittest.TestCase):
 
     def commit_this_installer(self):
         for name in ("scripts/install-local-build.sh", "scripts/release-companions.json",
+                     "scripts/check-runtime-deployment-preflight.sh",
                      "scripts/lib/install_progress.pl", "scripts/lib/install-dashboard-beside-binary.sh"):
-            shutil.copyfile(local_build.REPO / name, self.repo / name)
+            shutil.copy(local_build.REPO / name, self.repo / name)
         for studio in ("build-music-studio.sh", "build-design-studio.sh"):
             self.script(studio, "exit 0\n")
         self.script("dune-local.sh", "echo 'Error: Unbound value fixture'\nexit 23\n")
@@ -297,6 +298,8 @@ class InstallOfACommit(unittest.TestCase):
                     install.env["MASC_DEPLOY_DOCUMENT_IMAGE"] = policy
                 result = subprocess.run(command, env=install.env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"validate-runtime-config --base-path {install.base}",
+                              local_build.helper_calls(install.build))
                 self.assertTrue((install.prefix / "masc").exists())
                 self.assertEqual((install.prefix / "document-calls").exists(), changes)
 

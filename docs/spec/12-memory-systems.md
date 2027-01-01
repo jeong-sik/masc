@@ -353,6 +353,55 @@ A complete question result can supply counts only if its question
 matches the recorded request. Omitted rows never count as picks. This view
 does not fetch external result bodies or rerun tools.
 
+**Following an ordinary replacement.** From the selected tool call an
+authorized reader can ask `GET /api/v1/keepers/:name/memory-replacement`
+for one `turn_ref` and `execution_id`. The execution must be unique for
+that Keeper across the workspace's retained tool ledger. The reader checks
+the recorded turn and registered operation independently of which tools
+the current model can call. A complete success receipt
+can survive a shortened request. A contradictory request, unsuccessful write,
+unchanged retry or recheck cannot establish a new replacement. An unknown
+receipt stays unknown. A retained working summary says nothing about which
+instructions remain in it.
+
+Keep the following observations separate.
+
+* The receipt identifies the prior and replacement IDs, the revision and
+  the dependent removals. The formation journal can corroborate the change.
+  A direct commit must also agree on the Keeper actor, trace and operation.
+  A compacted commit only corroborates the recorded transition. Neither
+  journal form identifies an execution. Revision alone is insufficient.
+* Start from one matching change in a continuous journal. Follow explicit
+  revisions and merges through the last observed commit. Stop at removal,
+  even if the same bytes return. A second match, a fork or a cycle defeats
+  the link. The oldest retained row may be a checkpoint with unchanged
+  bytes and no ordinary edits. Report this lower bound. A missing referenced
+  segment, internal gap or snapshot that moved during the read leaves
+  history unconfirmed. An existing merge target can remain untouched.
+  Check the end of a surviving path against the observed snapshot.
+  A merge does not certify that the new claim means the same thing.
+* Count subsequent starts from N+1 in Keeper turn log order. Continue that
+  count across a change of trace, runtime or page. A cancelled or overlapping
+  turn is visible. A reset or a broken order ends the range. A continuation
+  uses the returned `cursor` for the same execution and the same turn log
+  generation, with the next opening and the initial end fixed. A replaced
+  log requires starting over. Other evidence is checked again on each read.
+  An ordinary ID in a captured input identifies text assembled for that turn.
+  It does not identify a particular lifetime of that ID, prove delivery to
+  a model or show that a decision improved. Missing capture and an observed
+  input without the ID are different. In an observed assembly, `later` is
+  null when the journal path is unconfirmed. Only a verified path can
+  yield an empty list of matches. A task outcome stays unknown without
+  independent evidence. Readers may open a subsequent turn's own tool
+  records to distinguish requests targeting the replacement from requests
+  citing it as a premise. Neither establishes use of that particular version.
+
+The [replacement laws](../../proofs/memory_replacement/MemoryReplacementLaws.v)
+govern the journal fold. Their premises are a correct equality test and the
+host's classification of each verified row. Permission checks, receipt decoding,
+journal validation and capture attribution require integration tests. This
+private read adds no prompt, model call, stored memory or new retention.
+
 `keeper_memory_search` requires a string query. A deliberately blank query
 browses durable stores. An invalid query, source, limit or cursor shape
 is refused before file revalidation. A stale but well-formed cursor can

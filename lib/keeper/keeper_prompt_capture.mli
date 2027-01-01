@@ -227,6 +227,14 @@ val read_turn :
 (** How many turns the capture index lists when the caller names no limit. *)
 val default_index_limit : int
 
+val index_for_turns :
+  config:Workspace.config ->
+  keeper:string ->
+  Ids.Turn_ref.t list ->
+  ((Ids.Turn_ref.t -> index_entry option), read_error) result
+(** Find the newest preparation of each exact turn in one reverse scan.
+    No content blobs are opened. A malformed row stops attribution. *)
+
 (** List up to [limit] distinct captured turns for [keeper], newest first,
     without opening any content blob. Repeated preparations of a turn
     contribute only its newest capture and do not displace older turns. *)

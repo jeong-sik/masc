@@ -773,6 +773,42 @@ let read_turn ~config ~keeper ~turn_ref =
 
 let default_index_limit = 50
 
+let index_for_turns ~config ~keeper turns =
+  let module Entries = Map.Make (String) in
+  if not (Keeper_config.validate_name keeper)
+  then Error (Unknown_keeper keeper)
+  else
+    let remaining = ref (String_set.of_list (List.map Ids.Turn_ref.to_string turns)) in
+    let entries = ref Entries.empty in
+    let visit item =
+      match row_of_recent_entry item with
+      | Error reason -> Some (Error reason)
+      | Ok row when not (String.equal row.row_keeper keeper) ->
+        Some (Error (Malformed "capture row keeper does not match store"))
+      | Ok row ->
+        let key = Ids.Turn_ref.to_string row.row_turn_ref in
+        if not (String_set.mem key !remaining) then None
+        else
+          (match index_entry_of_row row with
+           | Error reason -> Some (Error reason)
+           | Ok entry ->
+             entries := Entries.add key entry !entries;
+             remaining := String_set.remove key !remaining;
+             if String_set.is_empty !remaining then Some (Ok ()) else None)
+    in
+    let* () =
+      if String_set.is_empty !remaining then Ok ()
+      else
+        let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
+        match Dated_jsonl.find_latest_entry_result store visit with
+        | Error error -> Error (Store_read_failed error)
+        | Ok None -> Ok ()
+        | Ok (Some result) -> result
+    in
+    let index = !entries in
+    Ok (fun turn -> Entries.find_opt (Ids.Turn_ref.to_string turn) index)
+;;
+
 let list_recent ~config ~keeper ~limit =
   if not (Keeper_config.validate_name keeper)
   then Error (Unknown_keeper keeper)

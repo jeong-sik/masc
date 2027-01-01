@@ -1,0 +1,14 @@
+From MascMemoryReplacement Require Import MemoryReplacementLaws.
+
+Print Assumptions first_match_starts_the_path.
+Print Assumptions fresh_move_extends_the_path.
+Print Assumptions an_unrelated_edit_preserves_the_path.
+Print Assumptions absent_if_missed.
+Print Assumptions step_preserves_soundness.
+Print Assumptions replay_preserves_soundness.
+Print Assumptions one_anchor_without_cycles.
+Print Assumptions conflict_is_final.
+Print Assumptions another_match_breaks_the_link.
+Print Assumptions no_resurrection.
+Print Assumptions removal_ends_the_path.
+Print Assumptions a_fork_cannot_be_repaired.

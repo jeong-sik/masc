@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { bumpPermissionRevision } from '../../core/transport'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { KeeperMemoryTab } from './keeper-memory-tab'
@@ -480,7 +481,26 @@ it('opens recorded actions of the selected turn without inferring use from its p
   expect(view.queryByRole('button', { name: '기억 도구 기록 보기' })).toBeNull()
 })
 
-it('recovers from a missing turn and separates a recorded target from an unreadable request', async () => {
+function replacementPage(turnRef: string, executionId: string) {
+  return {
+    keeper: 'test', turn_ref: turnRef, execution_id: executionId, cursor: null, outcome: 'committed',
+    revision: 3, disposition: 'inserted', before: a, after: b, invalidated: 1, summary_retained: true,
+    journal: {
+      status: 'compacted', from_checkpoint: 2, matched_seq: 5, through_seq: 12, through_revision: 9, removed_at: 11,
+      moves: [{ seq: 8, relation: 'merge', target: 'sha256:' + 'c'.repeat(64) }],
+    },
+    subsequent: {
+      coverage: 'complete', next: null, source_found: true, source_outcome: 'cancelled',
+      turns: [
+        { turn_ref: 'runtime-b#1', distance: 1, runtime: 'codex', outcome: 'errored',
+          assembly: { status: 'observed', before: false, after: true, later: [] } },
+        { turn_ref: 'runtime-c#1', distance: 2, runtime: 'claude', outcome: 'completed', assembly: { status: 'missing' } },
+      ],
+    },
+  }
+}
+
+it('recovers from a missing turn and checks a preview against the exact private execution on demand', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   const turnRef = 'trace#7'
   const write = { turnRef, tool: 'keeper_memory_write', input: '{"supersedes":"' + a + '","content":"cut preview…' }
@@ -491,7 +511,16 @@ it('recovers from a missing turn and separates a recorded target from an unreada
   }
   const output = JSON.stringify(saved)
   let missing = true
+  const requested: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+    if (url.pathname.endsWith('/memory-replacement')) {
+      const id = url.searchParams.get('execution_id')!
+      requested.push(id)
+      expect(url.searchParams.get('turn_ref')).toEqual(turnRef)
+      expect(url.search).not.toContain('preview')
+      return Response.json(replacementPage(turnRef, id))
+    }
     const read = toolCallsRead(input, init)!
     if (missing) {
       missing = false
@@ -515,7 +544,22 @@ it('recovers from a missing turn and separates a recorded target from an unreada
   expect(view.getByRole('status')).toBeTruthy()
   expect(list.textContent).not.toContain('cut preview')
   const entries = within(list).getAllByRole('listitem')
-  expect(entries[1]!.textContent).toContain('선택한 기억의 교체')
+  expect(requested).toEqual([])
+  expect(entries[1]!.textContent).not.toContain('선택한 기억의 교체')
+  fireEvent.click(within(entries[1]!).getByRole('button', { name: '교체 여부 확인' }))
+  const detail = await within(entries[1]!).findByRole('region', { name: '교체 이력' })
+  expect(requested).toEqual(['committed'])
+  expect(detail.textContent).toContain('선택한 기억의 교체')
+  expect(detail.textContent).toContain('취소')
+  expect(detail.textContent).toContain('압축 이력')
+  expect(detail.textContent).toContain('삭제되어 추적 종료')
+  expect(detail.textContent).not.toContain('직접 기록 일치')
+  const later = within(detail).getByRole('list', { name: '교체 이후 시작된 턴' })
+  expect(later.textContent).toContain('교체 직후 ID 포함')
+  expect(later.textContent).toContain('조립본 없음')
+  expect(later.textContent).not.toContain('관련 ID 없음')
+  fireEvent.click(within(entries[1]!).getByRole('button', { name: '교체 이력 접기' }))
+  expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull()
   for (const index of [0, 2, 3, 4]) {
     expect(entries[index]!.textContent).not.toContain('선택한 기억')
     expect(entries[index]!.textContent).toContain('교체 여부')
@@ -541,4 +585,129 @@ it.each([
   await view.findByText(/기억 도구 호출을 확인하지 못했습니다/)
   expect(view.queryByRole('list')).toBeNull()
   expect(view.queryByRole('status') !== null).toBe(warning)
+})
+
+it('drops a delayed replacement and rejects a foreign answer after switching turns', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const requests: string[] = []
+  let retry = false
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+    if (url.pathname.endsWith('/memory-replacement')) {
+      const ref = url.searchParams.get('turn_ref')!
+      requests.push(ref)
+      if (ref === 'a#7') {
+        await pending
+        return Response.json(replacementPage(ref, 'write'))
+      }
+      if (!retry) return Response.json(replacementPage(ref, 'a-different-execution'))
+      return Response.json({ keeper: 'test', turn_ref: ref, execution_id: 'write', cursor: null, outcome: 'unchanged' })
+    }
+    const read = toolCallsRead(input, init)!
+    return toolCallsReply(read, { from: 90, until: 110, calls: [
+      { turnRef: read.turnRef, tool: 'keeper_memory_write', executionId: 'write', input: { supersedes: a } },
+    ] })
+  }))
+  const scene = (ref: string) => html`<${MemoryTurnTools} keeper="test" turnRef=${ref} memoryId=${a} />`
+  const view = render(scene('a#7'))
+  const open = async () => {
+    fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+    fireEvent.click(await view.findByRole('button', { name: '교체 이후 보기' }))
+  }
+  await open()
+  await waitFor(() => expect(requests).toEqual(['a#7']))
+  view.rerender(scene('b#7'))
+  await open()
+  const retryButton = await view.findByRole('button', { name: '교체 이력 다시 불러오기' })
+  await act(async () => { release(); await pending })
+  expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull()
+  retry = true
+  fireEvent.click(retryButton)
+  await view.findByText(/새로 저장한 내용이 없습니다/)
+  expect(requests).toEqual(['a#7', 'b#7', 'b#7'])
+  expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull()
+})
+
+it('pages within a write and checks a later target only in the requested turn', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const original = 'origin#15'
+  const tools: string[] = []
+  const pages: (string | null)[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+    if (url.pathname.endsWith('/memory-replacement')) {
+      const cursor = url.searchParams.get('cursor')
+      pages.push(cursor)
+      const page = replacementPage(original, 'write')
+      const entry = page.subsequent.turns[cursor === null ? 0 : 1]
+      return Response.json({ ...page, cursor, subsequent: { ...page.subsequent, turns: [entry],
+        coverage: cursor === null ? 'more' : 'complete', next: cursor === null ? 'next:page' : null } })
+    }
+    const read = toolCallsRead(input, init)!
+    const turnRef = read.turnRef
+    tools.push(turnRef)
+    return toolCallsReply(read, { from: 90, until: 110, calls: [
+      { turnRef, tool: 'keeper_memory_write', executionId: 'write',
+        input: { supersedes: turnRef === original ? a : b, content: 'other text' } },
+    ] })
+  }))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${original} memoryId=${a} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  fireEvent.click(await view.findByRole('button', { name: '교체 이후 보기' }))
+  fireEvent.click(await view.findByRole('button', { name: '다음 턴 보기' }))
+  await view.findByText(/조립본 없음/)
+  expect(pages).toEqual([null, 'next:page'])
+  expect(tools).toEqual([original])
+  const list = view.getByRole('list', { name: '교체 이후 시작된 턴' })
+  fireEvent.click(within(list).getByText(/턴 참조와/))
+  fireEvent.click(within(list).getByRole('button', { name: '기억 도구 기록 보기' }))
+  await within(list).findByText(/교체 직후 기억의 ID를 대상으로/)
+  expect(tools).toEqual([original, 'runtime-c#1'])
+  expect(within(list).queryByRole('button', { name: '교체 이후 보기' })).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '이전 턴 보기' }))
+  await view.findByText(/교체 직후 ID 포함/)
+  expect(pages).toEqual([null, 'next:page', null])
+  act(() => { bumpPermissionRevision() })
+  await waitFor(() => expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull())
+  expect(view.getByRole('button', { name: '기억 도구 기록 보기' })).toBeTruthy()
+  expect(tools).toEqual([original, 'runtime-c#1'])
+})
+
+it('keeps a receipt readable across a journal gap and rejects an impossible later ID', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const turnRef = 'origin#9'
+  let inconsistent = true
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+    if (url.pathname.endsWith('/memory-replacement')) {
+      const page = replacementPage(turnRef, 'write')
+      return Response.json({ ...page, journal: { status: 'unavailable' },
+        subsequent: { ...page.subsequent, coverage: 'gap', turns: [
+          { turn_ref: 'later#8', distance: 1, runtime: 'native', outcome: null,
+            assembly: { status: 'observed', before: false, after: false, later: inconsistent ? [8] : null } },
+        ] },
+      })
+    }
+    const read = toolCallsRead(input, init)!
+    return toolCallsReply(read, { from: 90, until: 110, calls: [
+      { turnRef, tool: 'keeper_memory_write', executionId: 'write', input: { supersedes: a } },
+    ] })
+  }))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} memoryId=${a} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  fireEvent.click(await view.findByRole('button', { name: '교체 이후 보기' }))
+  const retry = await view.findByRole('button', { name: '교체 이력 다시 불러오기' })
+  expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull()
+  inconsistent = false
+  fireEvent.click(retry)
+  const history = await view.findByRole('region', { name: '교체 이력' })
+  expect(history.textContent).toContain('교체 저장 확인')
+  expect(history.textContent).toContain('기록이 끊겨')
+  expect(history.textContent).not.toContain('직접 기록 일치')
+  expect(history.textContent).not.toContain('마지막 턴까지')
+  expect(history.textContent).not.toContain('조립본 없음')
+  expect(history.textContent).not.toContain('관련 ID 없음')
+  expect(history.textContent).toContain('이후 변경 ID 미확인')
 })

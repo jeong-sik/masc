@@ -54,3 +54,14 @@
 .km-tool-activity li p { margin: .25rem 0 0; }
 .km-tool-activity [data-outcome="failed"] { color: var(--brass-1); }
 .km-tool-activity .tnum { margin-inline-start: auto; color: var(--fg-2); }
+
+.km-replacement { display: grid; gap: .85rem; margin-block: .45rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--brass-1); }
+.km-replacement > div { min-width: 0; }
+.km-replacement-journal { border-block: 1px solid var(--line-quiet); padding-block: .55rem; }
+.km-replacement ol { padding-inline-start: 1.6rem; margin-block: .55rem; }
+.km-replacement li::marker { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.km-turn-appearance { display: flex; flex-flow: row wrap; gap: .2rem 1rem; font-variant-numeric: tabular-nums; }
+.km-turn-appearance span:first-child { font-weight: 600; }
+.km-turn-appearance span:last-child { color: var(--fg-2); }
+.km-replacement summary { white-space: normal; }
+.km-replacement code { white-space: normal; overflow-wrap: anywhere; }

@@ -43,6 +43,22 @@ type t = { coverage : coverage; events : event list }
 val proof_coverage : t -> Keeper_memory_formation_proof.coverage
 val proof_event : event -> Keeper_memory_formation_proof.event
 
+type beginning = Original_start | Retained_checkpoint of int
+
+val fold_commits
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> init:'a
+  -> f:('a -> Librarian_formation_row.commit -> live:Librarian_log.commit option -> same_bytes:bool -> 'a)
+  -> finish:(beginning -> held:(string -> bool) -> 'a -> 'b)
+  -> ('b, unavailable) result
+(** Read the chain selected by the live journal, oldest first. Check the
+    live inventory against the snapshot. The first row can also be an
+    unchanged checkpoint. Reject other missing starts, a second start
+    or a broken sequence, digest or revision.
+    A compacted row carries only its ordinary projection. The final
+    membership test reads the same snapshot as the inventory check. *)
+
 val resolve_many
   :  keepers_dir:string
   -> turns_dir:string

@@ -2797,8 +2797,16 @@ let test_reply_evidence_follows_transcript_changes () =
 ;;
 
 let () =
+  let replacement_cases =
+    Keeper_memory_replacement_cases.cases ~keeper:keeper_name ~original:ordinary_claim
+      ~run:(fun exercise ->
+        with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+        let fetch ~other path = get ~router ~headers:(if other then worker else admin) path in
+        exercise (Workspace.default_config base_path) fetch json_body)
+  in
   run "Keeper personal memory read"
-    [ ( "route"
+    [ "ordinary replacement", replacement_cases
+    ; ( "route"
       , [ test_case "scene cache retains charged moment receipts" `Quick test_scene_raster_retention
         ; test_case "postcard store rejects non-v2 schema" `Quick test_postcard_store_rejects_non_v2_schema
         ; test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route

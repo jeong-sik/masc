@@ -395,7 +395,7 @@ let test_stream_clock_discontinuity scenario () =
   with Exit -> ()
 ;;
 
-let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
+let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = false) ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
     ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
@@ -434,24 +434,37 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?
                (Option.bind response.telemetry (fun t ->
                   Option.bind t.timings (fun timings -> timings.predicted_per_second))))
              decode_rate;
+           let check_withdrawal source (r : Types.api_response) =
+             if withdrawn then (
+               let counts = Types.reported_tokens r in
+               check (option int) (label ^ source ^ " absent input") None counts.reported_input_tokens;
+               check (option int) (label ^ source ^ " independent output") (Some 2) counts.reported_output_tokens;
+               check bool (label ^ source ^ " no synthetic total") true (Option.is_none r.usage);
+               check (option bool) (label ^ source ^ " no inferred hit") None (Types.cache_hit r))
+           in
+           check_withdrawal " response" response;
            let verify_pricing source (response : Types.api_response) expected =
-             let pricing : Pricing.pricing =
-               { input_per_million = 1.; output_per_million = 1.; long_context = None
-               ; cache_write_multiplier = Some 1.25; cache_write_1h_multiplier = Some 2.
-               ; cache_write_12h_multiplier = None; cache_read_multiplier = Some 0.1 }
-             in
-             let usage = Option.get response.usage in
-             let cost = Pricing.estimate_cost ~pricing ~cache_writes:Provider_default
-               ~input_tokens:usage.input_tokens ~output_tokens:usage.output_tokens
-               ~cache_creation_input_tokens:usage.cache_creation_input_tokens
-               ~cache_read_input_tokens:usage.cache_read_input_tokens
-               ?cache_write_breakdown:(Option.bind response.telemetry (fun t -> t.cache_write_breakdown))
-               () in
-             match cost with
-             | Pricing.Estimated _ -> check bool (label ^ source ^ " priced") expected true
-             | Pricing.Incomplete missing ->
-               check bool (label ^ source ^ " unpriced cache writes") true
-                 (not expected && missing = [ Pricing.Cache_creation ])
+             if withdrawn then
+               check bool (label ^ source ^ " no priceable usage") true
+                 (not expected && Option.is_none (Provider_http_codec.Token_usage.subtotal response))
+             else
+               let pricing : Pricing.pricing =
+                 { input_per_million = 1.; output_per_million = 1.; long_context = None
+                 ; cache_write_multiplier = Some 1.25; cache_write_1h_multiplier = Some 2.
+                 ; cache_write_12h_multiplier = None; cache_read_multiplier = Some 0.1 }
+               in
+               let usage = Option.get response.usage in
+               let cost = Pricing.estimate_cost ~pricing ~cache_writes:Provider_default
+                 ~input_tokens:usage.input_tokens ~output_tokens:usage.output_tokens
+                 ~cache_creation_input_tokens:usage.cache_creation_input_tokens
+                 ~cache_read_input_tokens:usage.cache_read_input_tokens
+                 ?cache_write_breakdown:(Option.bind response.telemetry (fun t -> t.cache_write_breakdown))
+                 () in
+               match cost with
+               | Pricing.Estimated _ -> check bool (label ^ source ^ " priced") expected true
+               | Pricing.Incomplete missing ->
+                 check bool (label ^ source ^ " unpriced cache writes") true
+                   (not expected && missing = [ Pricing.Cache_creation ])
            in
            Option.iter (verify_pricing " response" response) cache_priced;
            Option.iter (fun acc ->
@@ -461,6 +474,7 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?
              match Complete_stream_acc.finalize_stream_acc acc with
              | Error _ -> failf "%s could not replay the delivered events" label
              | Ok replayed ->
+               check_withdrawal " replay" replayed;
                check (option (pair (pair int int) (pair int int))) (label ^ " replay")
                  (counts response.usage) (counts replayed.usage);
                let observed (r : Types.api_response) =
@@ -877,7 +891,7 @@ data: {"type":"message_stop"}
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let exercise_anthropic_writes ?(middle = []) ?reported ?lifetimes ~start ~update ~total ~priced () =
+let exercise_anthropic_writes ?(middle = []) ?reported ?lifetimes ?(withdrawn = false) ~start ~update ~total ~priced () =
   let intermediate =
     List.map (fun fields ->
       {|event: message_delta
@@ -907,14 +921,15 @@ data: {"type":"message_stop"}
 
 |}
   in
-  let tokens = 3 + total in
-  exercise_token_usage ~stream_input:tokens ?lifetimes ~cache_priced:priced
-    ~cache_evidence:(Option.value reported ~default:(Some total), None) ~compatibility:(Some (tokens, 2))
-    true "Anthropic lifetimes" (fun url -> make_config url) body [ Some tokens, Some 2 ]
+  let tokens = if withdrawn then None else Some (3 + total) in
+  exercise_token_usage ?stream_input:tokens ~withdrawn ?lifetimes ~cache_priced:priced
+    ~cache_evidence:(Option.value reported ~default:(Some total), None)
+    ~compatibility:(Option.map (fun input -> input, 2) tokens)
+    true "Anthropic lifetimes" (fun url -> make_config url) body [ tokens, Some 2 ]
 ;;
 
-let exercise_anthropic_lifetimes ?middle ?reported ~start ~update ~total ~priced lifetimes =
-  exercise_anthropic_writes ?middle ?reported ~lifetimes ~start ~update ~total ~priced ()
+let exercise_anthropic_lifetimes ?middle ?reported ?withdrawn ~start ~update ~total ~priced lifetimes =
+  exercise_anthropic_writes ?middle ?reported ?withdrawn ~lifetimes ~start ~update ~total ~priced ()
 ;;
 
 let test_anthropic_start_only_cache_evidence () =
@@ -1040,6 +1055,28 @@ data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gp
     body (if valid then [ input, None ] else [])
 ;;
 
+let test_inclusive_overflow_and_recovery () =
+  let read = Printf.sprintf {|"cache_read_input_tokens":%d|} max_int in
+  let invalid_total = {|"cache_creation_input_tokens":-1,"cache_read_input_tokens":5|} in
+  let sync fields expected_read =
+    let body =
+      {|{"id":"id","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2,|}
+      ^ fields ^ "}}"
+    in
+    exercise_token_usage ~withdrawn:true ~compatibility:None ~cache_evidence:(None, expected_read)
+      false "Messages refuses a false denominator" (fun url -> make_config url) body [ None, Some 2 ]
+  in
+  sync read (Some max_int);
+  sync invalid_total (Some 5);
+  sync (Printf.sprintf
+    {|"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":1}|} max_int) None;
+  let too_many = Printf.sprintf {|"cache_creation_input_tokens":%d|} max_int in
+  exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":0|}
+    ~update:too_many ~total:max_int ~priced:false ~withdrawn:true ();
+  exercise_anthropic_writes ~start:too_many
+    ~update:{|"cache_creation_input_tokens":2|} ~total:2 ~priced:true ()
+;;
+
 let test_corrected_anthropic_write () =
   exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":-1|}
     ~update:{|"cache_creation_input_tokens":10|} ~total:10 ~priced:true ()
@@ -1047,7 +1084,7 @@ let test_corrected_anthropic_write () =
 
 let test_rejected_anthropic_write () =
   exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":-1|}
-    ~update:{|"cache_creation_input_tokens":-1|} ~total:0 ~reported:None ~priced:false ()
+    ~update:{|"cache_creation_input_tokens":-1|} ~total:0 ~reported:None ~priced:false ~withdrawn:true ()
 ;;
 
 let test_split_anthropic_lifetimes () =
@@ -1307,7 +1344,7 @@ let test_repeated_malformed_total () =
     invalid ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
   in
   exercise_anthropic_lifetimes ~start:conflict ~update:conflict
-    ~total:0 ~reported:None ~priced:false (5, 7)
+    ~total:0 ~reported:None ~priced:false ~withdrawn:true (5, 7)
 ;;
 
 let test_chat_invalidates_prior_cache_write () =
@@ -1606,6 +1643,7 @@ let suites =
             (test_responses_terminal_cache ~usage:{|"usage":null|} ~valid:true)
       ; test_case "a corrected flat write replays without a rejection"
             `Quick test_corrected_anthropic_write
+      ; test_case "inclusive input can be withdrawn and recovered" `Quick test_inclusive_overflow_and_recovery
       ; test_case "rejected writes do not replay as reported zero"
             `Quick test_rejected_anthropic_write
       ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat

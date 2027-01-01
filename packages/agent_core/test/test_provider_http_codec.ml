@@ -157,7 +157,11 @@ let rules =
                         overlay cache.cache_read_input_tokens delta.cache_read_input_tokens
                     }
                   in
-                  counts updated = (overlay input delta.input_tokens, Some replayed))
+                  let replayed_input =
+                    if delta.input_snapshot then delta.input_tokens
+                    else overlay input delta.input_tokens
+                  in
+                  counts updated = (replayed_input, Some replayed))
                packets)
         packets)
   ]

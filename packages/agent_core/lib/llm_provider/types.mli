@@ -744,6 +744,10 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; input_snapshot : bool [@default false]
+    (** An authoritative inclusive input observation. [None] withdraws a
+        previous input without discarding an independently reported output.
+        Older deltas leave absent fields alone. *)
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)
@@ -775,7 +779,7 @@ type delta_usage =
     occupancy. Wire formats that already report an inclusive prompt total
     (OpenAI [prompt_tokens], Gemini [promptTokenCount], GLM) map verbatim;
     the Anthropic Messages wire reports exclusive input and is normalized at
-    its parse boundary ([Backend_anthropic.usage_of_wire_counts]). A parser
+    its parse boundary ([Provider_http_codec.Cache_usage.anthropic_input]). A parser
     that copies an exclusive wire count into [input_tokens] is a defect. *)
 type api_usage =
   { input_tokens : int

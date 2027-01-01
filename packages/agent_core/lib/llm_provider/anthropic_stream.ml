@@ -17,11 +17,10 @@ let event_type_of_payload event_type json : (string, string) result =
 
 type frame =
   { event : sse_event
-  ; cache_write_lifetime : cache_write_lifetime option
-  ; cache_write_breakdown : Types.cache_write_breakdown option
+  ; after_start : Types.delta_usage option
   }
 
-let single event = { event; cache_write_lifetime = None; cache_write_breakdown = None }
+let single event = { event; after_start = None }
 
 let one_frame json =
   let module Usage = Provider_http_codec.Token_usage in
@@ -39,37 +38,31 @@ let parse_frame ?on_start ?(observe_usage = one_frame) event_type data_str =
        | "message_start" ->
          let msg = json |> member "message" in
          Option.iter (fun observe -> observe json) on_start;
-         ignore (observe_usage msg);
+         let counts = observe_usage msg in
          let id = msg |> member "id" |> to_string in
          let model = msg |> member "model" |> to_string in
-         let usage, cache_write_lifetime, cache_write_breakdown =
-           let u = msg |> member "usage" in
-           if u = `Null
-           then None, None, None
-           else (
-             let input_tokens =
-               u |> member "input_tokens" |> to_int |> Json_util.clamp_non_negative
-             in
-             let cache_breakdown = Backend_anthropic.parse_cache_creation_usage u in
-             let cache_creation_input_tokens =
-               Option.value cache_breakdown.total_input_tokens ~default:0
-               |> Json_util.clamp_non_negative
-             in
-             let cache_read_input_tokens =
-               Option.value (Provider_http_codec.Cache_usage.anthropic_read u) ~default:0
-             in
-             let output_tokens =
-               Cli_common_json.member_int "output_tokens" u
-               |> Json_util.clamp_non_negative
-             in
-             let usage =
-               Backend_anthropic.usage_of_wire_counts ~input_tokens ~output_tokens
-                 ~cache_creation_input_tokens ~cache_read_input_tokens
-             in
-             Some usage, cache_breakdown.inferred_write_lifetime,
-             cache_breakdown.cache_write_breakdown)
+         let usage =
+           Option.map (fun input_tokens ->
+             { input_tokens
+             ; output_tokens = Option.value counts.output_tokens ~default:0
+             ; cache_creation_input_tokens = Option.value counts.cache_creation_input_tokens ~default:0
+             ; cache_read_input_tokens = Option.value counts.cache_read_input_tokens ~default:0
+             ; cost_usd = None
+             }) counts.input_tokens
          in
-         { event = MessageStart { id; model; usage }; cache_write_lifetime; cache_write_breakdown }
+         let after_start =
+           match usage, counts.cache_write_lifetime, counts.cache_write_breakdown with
+           | None, _, _ when counts <> Types.empty_delta_usage ->
+             (* A rejected inclusive sum cannot fit a flat MessageStart.
+                Its independent output and cache observations still can. *)
+             Some counts
+           | _, None, None -> None
+           | _, Some _, _ | _, None, Some _ ->
+             Some { Types.empty_delta_usage with
+               cache_write_lifetime = counts.cache_write_lifetime
+             ; cache_write_breakdown = counts.cache_write_breakdown }
+         in
+         { event = MessageStart { id; model; usage }; after_start }
        | "content_block_start" ->
          let index = json |> member "index" |> to_int in
          let cb = json |> member "content_block" in
@@ -168,18 +161,7 @@ let parse_event event_type raw = (parse_frame event_type raw).event
 
 let parse_events ?on_start ?observe_usage event_type raw =
   let frame = parse_frame ?on_start ?observe_usage event_type raw in
-  match frame.cache_write_lifetime, frame.cache_write_breakdown with
-  | None, None -> [ frame.event ]
-  | _ ->
-    [ frame.event
-    ; MessageDelta
-        { stop_reason = None
-        ; usage =
-            Some
-              { Types.empty_delta_usage with
-                cache_write_lifetime = frame.cache_write_lifetime
-              ; cache_write_breakdown = frame.cache_write_breakdown
-              }
-        }
-    ]
+  match frame.after_start with
+  | None -> [ frame.event ]
+  | Some usage -> [ frame.event; MessageDelta { stop_reason = None; usage = Some usage } ]
 ;;

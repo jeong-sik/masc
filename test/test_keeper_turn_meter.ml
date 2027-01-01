@@ -159,6 +159,35 @@ let test_conflicting_counts_never_reuse_a_prior_hit () =
    | Unknown | Empty_input -> fail "a valid partition remains readable")
 ;;
 
+let test_messages_uses_only_a_checked_wire_total () =
+  let read ~regular ~cached creation =
+    let response = Llm_provider.Backend_anthropic.parse_response
+        (`Assoc [ "id", `String "message"; "model", `String "fixture";
+          "stop_reason", `String "end_turn"; "content", `List [];
+          "usage", `Assoc ([ "input_tokens", `Int regular; "output_tokens", `Int 2;
+                            "cache_read_input_tokens", `Int cached ] @ creation) ]) in
+    check (option int) "output survives an invalid input" (Some 2)
+      (Agent_core.Types.reported_tokens response).reported_output_tokens;
+    check (option int) "the raw read stays available" (Some cached)
+      (Agent_core.Types.reported_cache_read_input_tokens response);
+    Keeper_usage_trust.reported_usage response
+  in
+  List.iter (fun usage ->
+    check bool "a partial observation cannot reach the meter as a pair" true
+      (Option.is_none usage))
+    [ read ~regular:1 ~cached:max_int [];
+      read ~regular:0 ~cached:5 [ "cache_creation_input_tokens", `String "invalid" ];
+      read ~regular:0 ~cached:5 [ "cache_creation_input_tokens", `Int 0;
+                                  "cache_creation_input_tokens", `Int 0 ];
+      read ~regular:0 ~cached:5 [ "cache_creation", `Assoc [
+        "ephemeral_5m_input_tokens", `Int max_int; "ephemeral_1h_input_tokens", `Int 1 ] ] ];
+  let input = Option.map (fun (u : Agent_core.Types.api_usage) -> u.input_tokens) in
+  check (option int) "exact max_int remains measurable" (Some max_int)
+    (input (read ~regular:0 ~cached:max_int []));
+  check (option int) "both cache parts are included once" (Some 20)
+    (input (read ~regular:3 ~cached:12 [ "cache_creation_input_tokens", `Int 5 ]))
+;;
+
 let () =
   run
     "keeper_turn_meter"
@@ -171,6 +200,7 @@ let () =
         ; test_case "unreported cache count" `Quick test_an_unreported_cache_count_is_unknown
         ; test_case "only a full hit reports 100 percent" `Quick test_only_a_complete_read_can_report_a_full_hit
         ; test_case "an unusable report replaces a hit" `Quick test_conflicting_counts_never_reuse_a_prior_hit
+        ; test_case "Messages normalization cannot forge full hits" `Quick test_messages_uses_only_a_checked_wire_total
         ] )
     ]
 ;;

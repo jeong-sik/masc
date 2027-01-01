@@ -77,7 +77,8 @@ val usage_of_wire_counts
   -> output_tokens:int
   -> cache_creation_input_tokens:int
   -> cache_read_input_tokens:int
-  -> Types.api_usage
+  -> Types.api_usage option
+(** Refuse negative counts and unrepresentable sums. *)
 
 type request_artifact
 

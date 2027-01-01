@@ -70,7 +70,8 @@ module Cache_usage : sig
     }
   val anthropic_creation : Yojson.Safe.t -> cache_creation_breakdown
   val anthropic_read : Yojson.Safe.t -> int option
-  val anthropic_input : exclusive:int -> creation:int -> read:int -> int
+  val anthropic_input : exclusive:int -> creation:int -> read:int -> int option
+  (** Only a complete representable sum is an inclusive denominator. *)
 end
 
 (** Timing groups belong to a single provider reading. A usage count on

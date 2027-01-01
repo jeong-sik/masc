@@ -405,10 +405,12 @@ let test_reuse_respects_reader_choice_and_holds () =
   (match ask [a; b] with
    | Vt.Vo_no_runtime _ -> ()
    | _ -> Alcotest.fail "a spent reader supplied an answer");
+  let scope id = Runtime_instance.quota_scope_of_runtime (vision_standing_runtime id) in
+  let refused_at = Eio.Time.now clock in
   let hold id =
-    Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
-      ~scope:(Runtime_instance.quota_scope_of_runtime (vision_standing_runtime id))
-      ~resets_at:(Eio.Time.now clock +. 3600.)
+    Runtime_quota_window.note_exhausted_at ~now:refused_at
+      ~source:Runtime_quota_window.Provider_quota_refused
+      ~scope:(scope id) ~resets_at:(refused_at +. 3600.)
   in
   hold a;
   expect b [];
@@ -416,6 +418,10 @@ let test_reuse_respects_reader_choice_and_holds () =
   (match ask [] with
    | Vt.Vo_runtimes_held _ -> ()
    | _ -> Alcotest.fail "a held reader supplied an answer");
+  (* Only a newer usage read opens the held reader again. Once eligible
+     it can reuse this walk's earlier answer without another model call. *)
+  Runtime_quota_window.note_read_room_left_at ~scope:(scope a) ~asked_at:(Float.succ refused_at);
+  expect a [];
   Alcotest.(check (list string)) "eligible readers reuse only in their own walk"
     ["vision-a"; "vision-b"; "vision-a"] (List.rev !calls)
 

@@ -453,12 +453,14 @@ let test_depth_tracks_eligible_sources () =
   in
   let one = run (Request.Up_to 1) in
   verify "an extra eligible source" true one;
-  Alcotest.(check int) "no second query to observe the next hit" 1 one.index_stats.queries_executed;
+  Alcotest.(check int) "one ranking for the page and remaining hits" 1 one.index_stats.queries_executed;
   let exact = run ~others:[] (Request.Up_to 1) in
   verify "own sources cannot create an overflow" false exact;
   Alcotest.check json "lookahead has no effect on model input" exact.input one.input;
   let grown = run Request.Fill_frame in
   Alcotest.(check int) "both subjects are selected" 2 (List.length grown.rows);
+  Alcotest.(check int) "the displayed peer is stable, each subject needs just one ranking"
+    2 grown.index_stats.queries_executed;
   verify "the extra source became a subject" false grown;
   verify "the cut restored that source" true (run ~frame:1 (Request.Up_to 2));
   let reduced = get (Request.reduce_evidence ~render ~ledger:Ledger.empty one) in

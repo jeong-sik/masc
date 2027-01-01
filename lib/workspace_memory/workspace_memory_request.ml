@@ -199,25 +199,19 @@ let query (fact : Ledger.pending_fact) = keeper_id fact.fact, fact.claim
 
 type matches =
   { earliest : ((int * int) * Ledger.pending_fact) Fact_map.t
-  ; more_through : int option
+  ; remainder : Index.Remainder.t
   }
 
 (* BM25 scores across queries are incomparable. Keep the earliest position
    of each source in a round-robin traversal, original first. The index can
    release a probe's hits before executing another, even for broad queries. *)
-let remember sources until_selected groups (subject, probe, limit) hits =
+let remember sources groups (subject, probe) (page : Index.page) =
   let add current =
-    let { earliest; more_through } =
-      Option.value current ~default:{ earliest = Fact_map.empty; more_through = None }
+    let { earliest; remainder } =
+      Option.value current ~default:{ earliest = Fact_map.empty; remainder = Index.Remainder.empty }
     in
     let rec visit seen rank = function
-      | [] -> Some { earliest = seen; more_through }
-      | (ordinal, _) :: _ when rank = limit ->
-        (* Any one extra match proves there is more. Keep only the last
-           prefix for which at least one such match remains eligible. *)
-        let through = until_selected sources.(ordinal) in
-        let last = max through (Option.value more_through ~default:through) in
-        Some { earliest = seen; more_through = Some last }
+      | [] -> Some { earliest = seen; remainder = Index.Remainder.union remainder page.remainder }
       | (ordinal, _) :: rest ->
         let (source : Ledger.pending_fact) = sources.(ordinal) in
         let position = rank, probe in
@@ -227,49 +221,52 @@ let remember sources until_selected groups (subject, probe, limit) hits =
         in
         visit (Fact_map.update source.fact keep seen) (rank + 1) rest
     in
-    visit earliest 0 hits
+    visit earliest 0 page.hits
   in
   Fact_map.update subject add groups
 ;;
 
-let retrieve ~search ~rank ~sources ~until_selected fresh =
+let retrieve ~search ~rank ~sources fresh =
   match search with
-  | Selected_only -> Ok (List.map (fun _ -> [], Plan.Problems.empty, None, max_int) fresh)
+  | Selected_only -> Ok (List.map (fun _ -> [], Plan.Problems.empty, None) fresh)
   | Planned plan ->
     let job (fact : Ledger.pending_fact) =
       match Fact_map.find_opt fact.fact plan with
       | None -> Error (Invalid_batch "missing search plan for a pending fact")
       | Some (q : Plan.query) ->
         let owner = keeper_id fact.fact in
-        let probe position text =
-          (fact.fact, position, q.per_query), { Index.owner; text; limit = q.per_query + 1 }
-        in
+        let probe position text = (fact.fact, position), { Index.owner; text; limit = q.per_query } in
         Ok (fact.fact, q, List.mapi probe (q.original :: q.alternatives))
     in
     let* jobs = Masc_result_list.map job fresh in
-    let* groups = rank ~init:Fact_map.empty ~visit:(remember sources until_selected)
+    let* groups = rank ~init:Fact_map.empty ~visit:(remember sources)
         (List.concat_map (fun (_, _, queries) -> queries) jobs)
       |> Result.map_error (fun error -> Index_unavailable (Index.error_to_string error)) in
     let ordered (id, (q : Plan.query), _) =
       match Fact_map.find_opt id groups with
       | None -> Error (Invalid_batch "search missed a subject")
-      | Some { earliest; more_through } ->
+      | Some { earliest; remainder } ->
         let sources =
           Fact_map.bindings earliest |> List.map snd
           |> List.sort (fun (a, _) (b, _) -> Stdlib.compare a b) |> List.map snd
         in
-        let depth = { per_query = q.per_query; has_more = Option.is_some more_through } in
-        Ok (sources, q.problems, Some depth, Option.value more_through ~default:max_int)
+        Ok (sources, q.problems, Some (q.per_query, remainder))
     in
     Masc_result_list.map ordered jobs
 ;;
 
 (* Within one index, growing a selection can only remove candidates. A
-   ranking stays exact until the first retained hit or the last known
-   extra match becomes a subject. When
+   ranking stays exact until the first retained hit becomes a subject.
+   If only unshown matches disappear, project the remainder again. When
    shrinking past the selection at lookup, a hidden peer might return even
    if the old result was empty. The owner's own sources never qualify. *)
-type ranked = { row : row; since : int; through : int }
+type ranked =
+  { peers : Ledger.pending_fact list
+  ; problems : Plan.Problems.t
+  ; depth : (int * Index.Remainder.t) option
+  ; since : int
+  ; through : int
+  }
 
 let rank_prefix ~search ~rank ~sources ~positions ~previous_claims pending cache size =
   let subjects = List.take size pending in
@@ -282,25 +279,27 @@ let rank_prefix ~search ~rank ~sources ~positions ~previous_claims pending cache
   let until_selected (source : Ledger.pending_fact) =
     Option.value (Fact_map.find_opt source.fact positions) ~default:max_int
   in
-  let* rankings = retrieve ~search ~rank:(rank ~selected:size) ~sources ~until_selected fresh in
+  let* rankings = retrieve ~search ~rank:(rank ~selected:size) ~sources fresh in
   let since =
     match search, subjects with
     | Selected_only, _ | Planned _, [] -> 0
     | Planned _, first :: rest ->
       if List.exists (other_owner first) rest then size else 0
   in
-  let remember cache (fact : Ledger.pending_fact) (neighbors, search_problems, search_depth, through) =
-    let row =
-      { fact; neighbors; search_problems; search_depth; omitted_neighbors = 0
-      ; previous_claims = Option.value ~default:[] (Fact_map.find_opt fact.fact previous_claims) }
-    in
-    let through = List.fold_left (fun n source -> min n (until_selected source)) through neighbors in
-    Fact_map.add fact.fact { row; since; through } cache
+  let remember cache (fact : Ledger.pending_fact) (peers, problems, depth) =
+    let through = List.fold_left (fun n source -> min n (until_selected source)) max_int peers in
+    Fact_map.add fact.fact { peers; problems; depth; since; through } cache
   in
   let cache = List.fold_left2 remember cache fresh rankings in
   let row (f : Ledger.pending_fact) =
     match Fact_map.find_opt f.fact cache with
-    | Some hit -> Ok hit.row
+    | Some hit ->
+      let depth (per_query, more) =
+        { per_query; has_more = Index.Remainder.has_more ~selected:size more }
+      in
+      Ok { fact = f; neighbors = hit.peers; search_problems = hit.problems
+         ; search_depth = Option.map depth hit.depth; omitted_neighbors = 0
+         ; previous_claims = Option.value ~default:[] (Fact_map.find_opt f.fact previous_claims) }
     | None -> Error (Invalid_batch "a selected fact was not ranked")
   in
   let+ rows = Masc_result_list.map row subjects in
@@ -309,7 +308,7 @@ let rank_prefix ~search ~rank ~sources ~positions ~previous_claims pending cache
 
 (* A probe batch records no ranking work of its own; [prepare] records the
    whole preparation's work on the batch it keeps. *)
-let unranked = { Index.index_builds = 0; indexed_rows = 0; queries_executed = 0 }
+let unranked = Index.no_work
 
 let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~frame ~measure =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
@@ -392,7 +391,7 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
           if single_bytes <= frame then search_between ranked (1, single) target
           else single_or_exceeds single single_bytes in
     let result, stats =
-      Index.with_excluding_owners ~subject_position ~texts:(List.map query inventory) fill in
+      Index.with_neighbor_pages ~subject_position ~texts:(List.map query inventory) fill in
     (* Every ranking this preparation ran, kept or not, is the batch's work. *)
     let counted batch = { batch with index_stats = stats } in
     match result with

@@ -15,6 +15,78 @@ let ranks ~queries texts =
   | Ok rows -> rows
   | Error error -> Alcotest.fail (Index.error_to_string error)
 
+(* Ties keep the first peer stable while later sources enter the subject
+   set in a different order from their ranking. Compare the projection
+   with fresh, uncapped queries over the same corpus at every prefix. *)
+let test_unshown_matches_across_selections () =
+  let inspect (text, lookups) limit outside order =
+    let after = List.map (function
+      | None -> None, ("own", text)
+      | Some index -> Some index, (string_of_int index, text)) order in
+    let sources = List.init limit (fun _ -> None, ("peer", text)) @ after in
+    let sources = if outside then sources @ [None, ("other", text)] else sources in
+    let subjects = Array.of_list (List.map fst sources) in
+    let subject_position i = subjects.(i) in
+    let texts = List.map snd sources in
+    let query limit = [(), { Index.owner = "own"; text; limit }] in
+    let collect ~rank =
+      let visit _ () page = Some page in
+      rank ~selected:1 ~init:None ~visit (query limit)
+    in
+    let page, stats = Index.with_neighbor_pages ~texts ~subject_position collect in
+    Alcotest.(check int) "one ranking yields the complete observation" 1 stats.queries_executed;
+    Alcotest.(check int) "only the trigram page needs an unscored lookup"
+      lookups stats.eligibility_lookups;
+    let page = match page with
+      | Ok (Some page) -> page
+      | Ok None -> Alcotest.fail "no visit"
+      | Error error -> Alcotest.fail (Index.error_to_string error)
+    in
+    let fresh ~rank =
+      for selected = 1 to 4 do
+        let visit _ () hits = hits in
+        match rank ~selected ~init:[] ~visit (query (List.length texts)) with
+        | Error error -> Alcotest.fail (Index.error_to_string error)
+        | Ok hits ->
+          Alcotest.(check (list (pair int (float 0.)))) "same leading peers and scores"
+            (List.take limit hits) page.hits;
+          Alcotest.(check bool) "a later match survives exactly as long as a fresh lookup says"
+            (List.length hits > limit) (Index.Remainder.has_more ~selected page.remainder)
+      done
+    in
+    let (), _ = Index.with_excluding_owners ~texts ~subject_position fresh in
+    Alcotest.(check bool) "only the outside peer remains beyond the page"
+      outside (Index.Remainder.has_more ~selected:4 page.remainder)
+  in
+  let mixed = [Some 0; Some 2; Some 1; Some 3; None] in
+  let decreasing = [None; Some 3; Some 2; Some 1; Some 0] in
+  List.iter (fun case ->
+      List.iter (fun limit ->
+        inspect case limit false mixed;
+        inspect case limit true mixed;
+        inspect case limit false decreasing) [1; 3])
+    ["berthing", 1; "계류", 0; "berthing 계류", 0]
+
+let test_no_redundant_eligibility_lookup () =
+  let texts = ["first", "berthing"; "second", "berthing"; "third", "berthing"] in
+  let subject_position = function 2 -> Some 2 | 1 -> Some 1 | _ -> None in
+  let collect ~rank =
+    let query owner limit = (), { Index.owner; text = "berthing"; limit } in
+    let visit acc () (page : Index.page) =
+      (List.map fst page.hits, Index.Remainder.has_more ~selected:1 page.remainder) :: acc
+    in
+    rank ~selected:1 ~init:[] ~visit [query "first" 1; query "reader" 2; query "reader" 3]
+  in
+  let result, stats = Index.with_neighbor_pages ~texts ~subject_position collect in
+  let rows = match result with
+    | Ok rows -> List.rev rows
+    | Error error -> Alcotest.fail (Index.error_to_string error)
+  in
+  Alcotest.(check (list (pair (list int) bool))) "overflow lasts through the page or is absent"
+    [[1], true; [0; 1], true; [0; 1; 2], false] rows;
+  Alcotest.(check int) "every expression ranked" 3 stats.queries_executed;
+  Alcotest.(check int) "no separate eligibility reads" 0 stats.eligibility_lookups
+
 let test_many_queries_share_one_snapshot () =
   let texts =
     [ "The report has twelve pages"
@@ -484,6 +556,10 @@ let () =
   Alcotest.run "Keeper memory search index"
     ["multi-query", [Alcotest.test_case "one transient index answers each query" `Quick
       test_many_queries_share_one_snapshot;
+      Alcotest.test_case "later matches follow selections without reranking" `Quick
+        test_unshown_matches_across_selections;
+      Alcotest.test_case "a lasting match needs no separate eligibility read" `Quick
+        test_no_redundant_eligibility_lookup;
       Alcotest.test_case "owner filter precedes limit and reports build cost" `Quick
       test_owner_filter_and_index_cost;
       Alcotest.test_case "short words agree with native BM25 on the same evidence" `Quick

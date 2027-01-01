@@ -3,7 +3,12 @@
    for what the ranking is and is not. *)
 
 type error = Index_unavailable of string
-type batch_stats = { index_builds : int; indexed_rows : int; queries_executed : int }
+type batch_stats =
+  { index_builds : int
+  ; indexed_rows : int
+  ; queries_executed : int
+  ; eligibility_lookups : int
+  }
 
 let error_to_string (Index_unavailable detail) = detail
 open Result.Syntax
@@ -46,20 +51,6 @@ module Query_key = struct
 
   let compare : t -> t -> int = Stdlib.compare
 end
-
-let populate db ~positions texts =
-  Sql.run_each db ~operation:"insert memory text"
-    "INSERT INTO memory_search(ordinal, owner, claim, subject_position) VALUES (?1, ?2, ?3, ?4)"
-    (List.to_seq texts
-     |> Seq.mapi (fun ordinal (owner, text) ->
-       [ Sqlite3.Data.INT (Int64.of_int ordinal)
-       ; Sqlite3.Data.TEXT owner
-       ; Sqlite3.Data.TEXT text
-       ; (match positions.(ordinal) with
-          | None -> Sqlite3.Data.NULL
-          | Some position -> Sqlite3.Data.INT (Int64.of_int position))
-       ]))
-;;
 
 (* Exclusions change the candidates, never the corpus used by BM25. *)
 type row_filter =
@@ -137,6 +128,28 @@ module Short_gram = struct
     end)
 end
 
+(* Outside sources outlast every subject. Keep already ordered input
+   in either direction: reversing a long run of equal scores would
+   repeatedly displace the lowest ordinal during the top-k scan. *)
+type traversal = Forward | Backward
+
+let compare_lifetime a b =
+  match a, b with
+  | Some i, Some j -> Int.compare i j
+  | Some _, None -> -1
+  | None, Some _ -> 1
+  | None, None -> 0
+;;
+
+let ordered positions direction =
+  let rec check i =
+    i >= Array.length positions
+    || (let c = compare_lifetime positions.(i - 1) positions.(i) in
+        (match direction with Forward -> c >= 0 | Backward -> c <= 0) && check (i + 1))
+  in
+  check 1
+;;
+
 (* Matching rows and their term counts for the life of one in-memory
    index (RFC curator-ranks-each-short-term-once). A term shorter than three
    code points cannot match FTS5 trigrams, so it is compared with the claims
@@ -150,14 +163,21 @@ type short_term_rows =
   { claims : string array
   ; owners : string array
   ; positions : int option array
+  ; longest_first : traversal option
+  ; mutable eligibility_probes : int
   ; mutable lengths : Fts5_query.lengths option
   ; rows_of_term : (string, Fts5_query.posting array) Hashtbl.t
   }
 
-let short_term_rows ~subject_position texts =
+let short_term_rows ~track_remainder ~subject_position texts =
+  let positions = Array.init (List.length texts) subject_position in
   { claims = Array.of_list (List.map snd texts)
   ; owners = Array.of_list (List.map fst texts)
-  ; positions = Array.init (List.length texts) subject_position
+  ; positions
+  ; longest_first =
+      (if not track_remainder then None
+       else Some (if ordered positions Forward then Forward else Backward))
+  ; eligibility_probes = 0
   ; lengths = None
   ; rows_of_term = Hashtbl.create 1024
   }
@@ -243,13 +263,87 @@ let rows_holding memo term =
     rows
 ;;
 
+module Remainder = struct
+  type t = Empty | Through of int | Outside
+
+  let empty = Empty
+  let union a b =
+    match a, b with
+    | Outside, _ | _, Outside -> Outside
+    | Empty, rest | rest, Empty -> rest
+    | Through i, Through j -> Through (max i j)
+  ;;
+
+  let add rest = function None -> Outside | Some position -> union rest (Through position)
+  let has_more ~selected = function
+    | Empty -> false
+    | Outside -> true
+    | Through last -> selected <= last
+  ;;
+end
+
+type page = { hits : (int * float) list; remainder : Remainder.t }
+let complete hits = { hits; remainder = Remainder.empty }
+
+let checked_ordinal ~count row =
+  let ordinal = Sqlite3.column_int row 0 in
+  if ordinal < 0 || ordinal >= count
+  then Error (Index_unavailable "memory index returned an ordinal outside its input")
+  else Ok ordinal
+;;
+
 (* Every row one statement returns, as (ordinal, BM25 score). *)
 let select_scored db ~count sql values =
   Sql.rows db ~operation:"search memory" sql values (fun row ->
-    let ordinal = Sqlite3.column_int row 0 in
-    if ordinal < 0 || ordinal >= count
-    then Error (Index_unavailable "memory index returned an ordinal outside its input")
-    else Ok (ordinal, Sqlite3.column_double row 1))
+    let+ ordinal = checked_ordinal ~count row in
+    ordinal, Sqlite3.column_double row 1)
+;;
+
+let eligible_rows =
+  " FROM memory_search WHERE memory_search MATCH ?1 \
+   AND owner != ?2 AND (subject_position IS NULL OR subject_position >= ?3)"
+;;
+
+let page_sql =
+  "SELECT ordinal, bm25(memory_search)" ^ eligible_rows
+  ^ " ORDER BY bm25(memory_search), ordinal LIMIT ?4"
+;;
+
+(* A page of k has more exactly while at least k+1 rows qualify. The
+   (k+1)st longest-lived match gives the last prefix with more. Only
+   check that position if the first unshown hit can leave before the
+   page changes. *)
+let lifetime_sql =
+  let scan order = "SELECT ordinal" ^ eligible_rows ^ " ORDER BY rowid " ^ order ^ " LIMIT 1 OFFSET ?4" in
+  let forward = scan "ASC" and backward = scan "DESC" in
+  function Forward -> forward | Backward -> backward
+;;
+
+let select_page db ~memo ~limit ~bind =
+  let count = Array.length memo.claims in
+  let depth = match memo.longest_first with None -> limit | Some _ -> min count limit + 1 in
+  let* ranked = select_scored db ~count page_sql (bind depth) in
+  match memo.longest_first, List.drop limit ranked with
+  | None, _ | Some _, [] -> Ok (complete ranked)
+  | Some direction, (extra, _) :: _ ->
+    let hits = List.take limit ranked in
+    let+ remainder =
+      match memo.positions.(extra) with
+      | None -> Ok Remainder.Outside
+      | Some last ->
+        let leaves_first (ordinal, _) =
+          match memo.positions.(ordinal) with Some pos -> pos <= last | None -> false
+        in
+        if List.exists leaves_first hits then Ok (Remainder.Through last)
+        else (
+          memo.eligibility_probes <- memo.eligibility_probes + 1;
+          let* witness = Sql.first db ~operation:"check remaining memory matches"
+              (lifetime_sql direction) (bind limit) (checked_ordinal ~count) in
+          match witness with
+          | Some ordinal -> Ok (Remainder.add Remainder.empty memo.positions.(ordinal))
+          | None -> Error (Index_unavailable "memory index lost an eligible match"))
+    in
+    { hits; remainder }
 ;;
 
 let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
@@ -263,16 +357,14 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
          "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
           ORDER BY bm25(memory_search), ordinal"
          [ Sqlite3.Data.TEXT expression ]
+       |> Result.map complete
      | Excluding { owner; selected; limit } ->
-       select_scored db ~count
-         "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
-          AND owner != ?2 AND (subject_position IS NULL OR subject_position >= ?3) \
-          ORDER BY bm25(memory_search), ordinal LIMIT ?4"
+       select_page db ~memo ~limit ~bind:(fun depth ->
          [ Sqlite3.Data.TEXT expression
          ; Sqlite3.Data.TEXT owner
          ; Sqlite3.Data.INT (Int64.of_int selected)
-         ; Sqlite3.Data.INT (Int64.of_int limit)
-         ])
+         ; Sqlite3.Data.INT (Int64.of_int depth)
+         ]))
   | matching, _ :: _ ->
     (* As with the indexed terms, the corpus determines the scores.
        Narrowing a batch changes eligibility, never document frequency. *)
@@ -304,22 +396,59 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
         | Some score -> hits := (ordinal, score) :: !hits)
     done;
     let sorted = List.sort compare_hit !hits in
+    let rec observe rest = function
+      | [] -> rest
+      | (ordinal, _) :: rows ->
+        match Remainder.add rest memo.positions.(ordinal) with
+        | Outside -> Remainder.Outside
+        | (Empty | Through _) as more -> observe more rows
+    in
     Ok
       (match filter with
-       | All_rows -> sorted
-       | Excluding { limit; _ } -> List.take limit sorted)
+       | All_rows -> complete sorted
+       | Excluding { limit; _ } ->
+         let hits = List.take limit sorted in
+         if Option.is_none memo.longest_first then complete hits
+         else { hits; remainder = observe Remainder.empty (List.drop limit sorted) })
 ;;
 
-let create_table db ~positions texts =
+(* SQLite assigns ascending rowids in insertion order. Only unordered
+   inputs need a permutation. For those, insert subjects in selection
+   order, then outside sources. Source identities and ties use [ordinal]. *)
+let populate db memo =
+  let count = Array.length memo.claims in
+  let ordinals =
+    match memo.longest_first with
+    | None | Some Forward -> Seq.init count Fun.id
+    | Some Backward when ordered memo.positions Backward -> Seq.init count Fun.id
+    | Some Backward ->
+      let order = Array.init count Fun.id in
+      let by_position i j = compare_lifetime memo.positions.(i) memo.positions.(j) in
+      Array.stable_sort by_position order;
+      Array.to_seq order
+  in
+  Sql.run_each db ~operation:"insert memory text"
+    "INSERT INTO memory_search(ordinal, owner, claim, subject_position) VALUES (?1, ?2, ?3, ?4)"
+    (Seq.map (fun ordinal ->
+       [ Sqlite3.Data.INT (Int64.of_int ordinal)
+       ; Sqlite3.Data.TEXT memo.owners.(ordinal)
+       ; Sqlite3.Data.TEXT memo.claims.(ordinal)
+       ; (match memo.positions.(ordinal) with
+          | None -> Sqlite3.Data.NULL
+          | Some position -> Sqlite3.Data.INT (Int64.of_int position))
+       ]) ordinals)
+;;
+
+let create_table db memo =
   let* () =
     Sql.exec db ~operation:"create memory search index"
       "CREATE VIRTUAL TABLE memory_search USING \
        fts5(ordinal UNINDEXED, owner UNINDEXED, claim, subject_position UNINDEXED, tokenize='trigram')"
   in
-  populate db ~positions texts
+  populate db memo
 ;;
 
-let no_work = { index_builds = 0; indexed_rows = 0; queries_executed = 0 }
+let no_work = { index_builds = 0; indexed_rows = 0; queries_executed = 0; eligibility_lookups = 0 }
 
 let rank_many_with ~queries ~texts_of rows =
   let compiled = List.map (fun (filter, query) -> filter, compile_query query) queries in
@@ -332,20 +461,21 @@ let rank_many_with ~queries ~texts_of rows =
        and logs for tens of seconds (2026-10-07). *)
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     let texts = texts_of rows in
-    let memo = short_term_rows ~subject_position:(fun _ -> None) texts in
+    let memo = short_term_rows ~track_remainder:false ~subject_position:(fun _ -> None) texts in
     (try
        with_database (Sqlite3.db_open ":memory:") (fun db ->
-         let* () = create_table db ~positions:memo.positions texts in
+         let* () = create_table db memo in
          let rec search_all results executed = function
            | [] ->
              Ok
                ( List.rev results
-               , { index_builds = 1; indexed_rows = Array.length memo.claims; queries_executed = executed }
+               , { no_work with index_builds = 1; indexed_rows = Array.length memo.claims;
+                                queries_executed = executed }
                )
            | (_, None) :: rest -> search_all ([] :: results) executed rest
            | (filter, Some plan) :: rest ->
              let* ranked = search db ~memo ~filter plan in
-             search_all (ranked :: results) (executed + 1) rest
+             search_all (ranked.hits :: results) (executed + 1) rest
          in
          search_all [] 0 compiled)
      with
@@ -398,8 +528,8 @@ type memory_db_handoff =
 
 type neighbor_query = { owner : string; text : string; limit : int }
 
-let with_excluding_owners ~texts ~subject_position f =
-  let memo = short_term_rows ~subject_position texts in
+let with_rankings ~track_remainder ~project ~texts ~subject_position f =
+  let memo = short_term_rows ~track_remainder ~subject_position texts in
   let opened = ref None in
   let stats = ref no_work in
   let table () =
@@ -413,7 +543,7 @@ let with_excluding_owners ~texts ~subject_position f =
             match Sqlite3.db_open ":memory:" with
             | exception Sqlite3.Error detail -> Error (Index_unavailable detail)
             | db ->
-              (match create_table db ~positions:memo.positions texts with
+              (match create_table db memo with
                | Ok () ->
                  if Atomic.compare_and_set handoff Handoff_pending (Handoff_ready db)
                  then Ok db
@@ -436,6 +566,7 @@ let with_excluding_owners ~texts ~subject_position f =
       Ok db
   in
   let rank ~selected ~init ~visit queries =
+    let visit acc key page = visit acc key (project page) in
     let compiled =
       List.map (fun (key, { owner; text; limit }) ->
         key, Excluding { owner; selected; limit }, if limit <= 0 then None else compile_query text) queries
@@ -443,7 +574,7 @@ let with_excluding_owners ~texts ~subject_position f =
     if selected < 0 then Error (Index_unavailable "negative subject count")
     else if List.exists (fun (_, q) -> q.limit < 0) queries then Error (Index_unavailable "negative result limit")
     else if texts = [] || not (List.exists (fun (_, _, p) -> Option.is_some p) compiled)
-    then Ok (List.fold_left (fun acc (key, _) -> visit acc key []) init queries)
+    then Ok (List.fold_left (fun acc (key, _) -> visit acc key (complete [])) init queries)
     else
       let* db = table () in
       let* results, executed =
@@ -455,7 +586,7 @@ let with_excluding_owners ~texts ~subject_position f =
                compiled);
           let rec search_all acc executed = function
             | [] -> Ok (acc, executed)
-            | (key, _, None) :: rest -> search_all (visit acc key []) executed rest
+            | (key, _, None) :: rest -> search_all (visit acc key (complete [])) executed rest
             | (key, filter, Some plan) :: rest ->
               let* ranked = search db ~memo ~filter plan in
               search_all (visit acc key ranked) (executed + 1) rest
@@ -470,7 +601,15 @@ let with_excluding_owners ~texts ~subject_position f =
       ~finally:(fun () -> Option.iter close_db_in_pool !opened; opened := None)
       (fun () -> f ~rank)
   in
-  value, !stats
+  value, { !stats with eligibility_lookups = memo.eligibility_probes }
+;;
+
+let with_excluding_owners ~texts ~subject_position f =
+  with_rankings ~track_remainder:false ~project:(fun page -> page.hits) ~texts ~subject_position f
+;;
+
+let with_neighbor_pages ~texts ~subject_position f =
+  with_rankings ~track_remainder:true ~project:Fun.id ~texts ~subject_position f
 ;;
 
 let rank_by ~query ~claim_of rows =

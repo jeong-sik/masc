@@ -755,11 +755,22 @@ Operator coverage can include `search_depths`, ordered by increasing
 `per_query`. Each row counts searched `subjects` at that limit and the
 subset `with_more` for which at least one expression had a further
 eligible match. This includes original-only searches at the standard
-depth. The same lookup checks one extra ordinal per expression. It
-contributes no source to the result allowance, prompt or omission count.
-Another expression may already have supplied the same source. If the
-selection absorbs the last known extra match, refresh the affected
-ranking even when the displayed neighbors stay the same.
+depth. For a limit of k there is more while at least k+1 matches
+remain eligible. For trigram-only searches read one extra hit. If that
+hit can become a subject before any shown hit, check how long another
+match survives. The transient table orders rows so that one direction
+visits outside sources first, then pending sources from last to first.
+It preserves input already in either order. An unscored lookup of the
+(k+1)st eligible match in that direction gives the last selection
+size with more. The batch records ranked expressions and
+supplemental eligibility lookups separately.
+BM25 ties still follow the original input order. For short and mixed
+queries the matches are already in memory. Read past the page for the
+latest position, stopping at the first outside source.
+Only the requested page contributes sources to the result allowance,
+prompt or omission count. Another expression may already have supplied
+the same source. As long as the displayed neighbors remain eligible,
+growing the selection updates the count without rerunning the search.
 
 The active classification reports its own search. The last pass counts
 only the batches recorded in the ledger. Direct classification without

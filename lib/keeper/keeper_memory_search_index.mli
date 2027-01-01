@@ -60,7 +60,13 @@ type batch_stats =
   { index_builds : int
   ; indexed_rows : int
   ; queries_executed : int
+    (** Ranked expressions, including repeated rankings after a frame cut. *)
+  ; eligibility_lookups : int
+    (** Additional unscored index lookups for the lifetime of an overflow. *)
   }
+
+val no_work : batch_stats
+(** No table, ranking or eligibility lookup. *)
 
 val rank_many_excluding_owners
   :  queries:(string * string) list
@@ -76,6 +82,34 @@ val rank_many_excluding_owners
 type neighbor_query = { owner : string; text : string; limit : int }
 (** One plain-text search against other owners, with its own result depth.
     Zero selects nothing. A negative limit refuses the batch. *)
+
+module Remainder : sig
+  type t
+  val empty : t
+  val union : t -> t -> t
+  val has_more : selected:int -> t -> bool
+end
+(** Whether any undisplayed match stays eligible as a selection grows.
+    Valid as long as every returned hit remains eligible. No source
+    identity, score or text is retained. *)
+
+type page = private { hits : (int * float) list; remainder : Remainder.t }
+
+val with_neighbor_pages
+  :  texts:(string * string) list
+  -> subject_position:(int -> int option)
+  -> (rank:(selected:int
+            -> init:'acc
+            -> visit:('acc -> 'key -> page -> 'acc)
+            -> ('key * neighbor_query) list
+            -> ('acc, error) result)
+      -> 'a)
+  -> 'a * batch_stats
+(** As {!with_excluding_owners}, additionally tracking matches after each
+    page's limit. Stats count ranked expressions. A trigram-only page
+    can need a separate unscored lookup if its first unshown hit can
+    become a subject before any shown hit. A zero limit and an empty
+    query carry no observation. *)
 
 val with_excluding_owners
   :  texts:(string * string) list

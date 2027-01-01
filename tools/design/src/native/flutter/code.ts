@@ -6,7 +6,7 @@ import { camel, type Code, indented, number, STEP, typeFor, UNSEEN } from '../co
 /** What is always the same, as it is written. What is only known while the app runs. Or what is made with others. */
 export type Dart = string | { readonly live: string } | Made
 /** `Row(…)`, or `[…]` where it has no name. */
-export interface Made { readonly name: string; readonly given: readonly (readonly [name: string, value: Dart])[]; readonly isConst: boolean }
+export interface Made { readonly name: string; readonly given: readonly (readonly [name: string, value: Dart])[]; readonly isConst: boolean; /** What it holds stands in the list around it while that is so. */ readonly when?: string }
 export const live = (code: string): Dart => ({ live: code })
 const isLive = (value: Dart): boolean => typeof value !== 'string' && ('live' in value || !value.isConst)
 export const isMade = (value: Dart | undefined, name: string): value is Made => typeof value === 'object' && 'name' in value && value.name === name
@@ -18,13 +18,15 @@ const ANEW: ReadonlySet<string> = new Set(['Container', 'ConstrainedBox', 'Seman
 /** It is made once and for all where that can be said of all that it is given. `first` has no names. */
 export function made(name: string, named: Named, first: readonly Dart[] = []): Made { const given = givenIn(first, named); return { name, given, isConst: !ANEW.has(name) && !given.some(([, value]) => isLive(value)) } }
 export const listed = (all: readonly Dart[]): Made => made('', {}, all)
+/** Things in a list that are only there while that is so. Nothing else in it hears of them before: a widget that shows nothing would still have space beside it. */
+export const shownWhile = (when: string, all: readonly Dart[]): Made => ({ ...listed(all), isConst: false, when })
 /** What a component is given, among the things that stand there with it. */
 export const spread = (name: string): Dart => ({ live: `...${name}` })
 /** Things that stand in something together. */
 export function several(all: readonly Dart[]): Dart { const [only, second] = all; return typeof only === 'object' && 'live' in only && only.live.startsWith('...') && second === undefined ? live(only.live.slice(3)) : listed(all) }
 export const has = (one: Made, name: string): boolean => one.given.some(([its]) => its === name)
 
-const endsOf = (one: Made): readonly [string, string] => (one.name ? [`${one.name}(`, ')'] : ['[', ']'])
+const endsOf = ({ name, when }: Made): readonly [string, string] => (name ? [`${name}(`, ')'] : [when === undefined ? '[' : `if (${when}) ...[`, ']'])
 /** What is made once and for all says so, unless something around it does. */
 const signOf = (value: Dart, around: boolean): string => (!around && typeof value === 'object' && 'given' in value && value.isConst ? 'const ' : '')
 const lines = new WeakMap<Made, string>(), tall = new WeakMap<Made, number>()

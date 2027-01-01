@@ -24,6 +24,8 @@ export function camel(called: string): string | undefined {
 /** No code begins a name with a digit, so one that does has a word before it. */
 export const typeFor = (called: string): string => { const name = camel(called) ?? camel(`design ${called}`)!; return capped(name) }
 export const capped = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
+/** What the code calls whether something is open, after the name of that. */
+export const openedAs = (name: string | undefined): string => (name === undefined ? 'isOpen' : `is${capped(name)}Open`)
 /** The same with nothing but plain letters. A release has no others in the name of a file, and Dart has none in any name. */
 export const plainly = (name: string): string => name.replace(/[^ -~]+/g, '')
 /** What stands above a component in a language that has remarks between signs: what its author says of it. */

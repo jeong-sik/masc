@@ -1,20 +1,28 @@
 // What Compose calls the places where something can stand, and what tells the row,
 // the column or the grid around it how to set it there.
-import { fine, number } from '../code.ts'
-import { endOf, pushedBy } from '../ends.ts'
+import { call, fine, number } from '../code.ts'
+import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { baseOf } from '../rows.ts'
-import type { End, Node } from '../screen.ts'
+import type { End, Node, Stack } from '../screen.ts'
 import { hasLine, isFill } from '../seen.ts'
 import { dp, type Links } from './code.ts'
 import { partOf, type Place } from './room.ts'
 
 export const ACROSS_ROW = { start: 'Top', center: 'CenterVertically', end: 'Bottom' } as const, ACROSS_COLUMN = { start: 'Start', center: 'CenterHorizontally', end: 'End' } as const
 export const ACROSS_FLEX = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', baseline: 'Baseline' } as const
+export const ALONG = { start: 'Start', center: 'Center', end: 'End', between: 'SpaceBetween', around: 'SpaceAround', evenly: 'SpaceEvenly' } as const
 /** What has no words has no line either, and Compose would set it at the top. */
 const LOWER = '{ it.measuredHeight }'
 const X = { start: 'Start', center: 'Center', end: 'End' } as const, Y = { start: 'Top', center: 'Center', end: 'Bottom' } as const
 
 export const cornerOf = (x: End, y: End): string => `Alignment.${x === 'center' && y === 'center' ? 'Center' : Y[y] + X[x]}`
+/** How the things in a row or a column stand along it, where it has more room than they take. */
+export const spaced = ({ is, along, gap }: Pick<Stack, 'is' | 'along' | 'gap'>, hasRoom: boolean): string | undefined => {
+  const at = hasRoom ? along : 'start', end = alongEnd(at), to = is === 'row' ? ACROSS_COLUMN[end] : ACROSS_ROW[end], name = is === 'row' ? 'horizontalArrangement' : 'verticalArrangement'
+  if (at === 'between') return `${name} = ${gap ? `between(${dp(gap)})` : 'Arrangement.SpaceBetween'}`
+  if (at === 'around' || at === 'evenly') return `${name} = Arrangement.${ALONG[at]}`
+  return gap ? `${name} = ${call('Arrangement.spacedBy', [dp(gap), end !== 'start' && `Alignment.${to}`])}` : end === 'start' ? undefined : `${name} = Arrangement.${is === 'column' && end === 'end' ? 'Bottom' : ALONG[end]}`
+}
 /** What tells the row, the column or the grid around it how to set it. */
 export const placedBy = (node: Node, { in: way, across, hugs }: Place, isSoft: boolean): Links => {
   const { width, height, self, pushes } = node, at = self ?? across

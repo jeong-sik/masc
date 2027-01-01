@@ -7,7 +7,9 @@ In the terminal UI, open **Runtime → Models** (`Ctrl+L`) and press `Enter` on 
 account. The server checks the configuration revision before saving and republishes the
 allowance to the running admission scheduler.
 
-The queue on this page is for HTTP accounts. At an official client (Claude Code, Codex
+The class order and background rotation apply to both HTTP and official client
+queues. Only HTTP accounts support the optional run limit.
+At an official client (Claude Code, Codex
 or an ACP client) `max-concurrent` counts the calls of internal jobs and the forks of a
 Keeper, and a Keeper's own turn does not count. Without it no internal job calls that
 account.
@@ -56,13 +58,23 @@ three request classes (`Slot_scheduler`):
 | Background | `Librarian`, `Librarian_memory` and `Workspace_memory_curator` | When neither of the others waits. It may then use every permit | After `L` consecutive grants of the others, or when neither of them waits |
 
 Keeper turns, lanes and Add-on jobs take their class from `Standalone_lane`, and any call
-that asks for none is Standard. Each class keeps arrival order, and no class is inferred
-from a model name, prompt or request duration.
-Requests that cancel or exhaust their declared wait leave their queue without
-consuming another request's permit.
+that asks for none is Standard. Priority and Standard each keep arrival order.
+A grant to Background goes to the oldest request of the next active lane.
+The lane moves to the back if more of its requests are waiting. A newly waiting
+lane joins at the back. All Keepers in a lane share its turn. A caller without
+an explicit background flow shares one default FIFO with other such callers.
 
-This is how many permits can go to others while one request waits, when its class has `n`
-requests in the queue and later ones line up behind them:
+For example, when a Curator request joins a queue of Librarian memory requests,
+the next two Background grants go to Librarian memory and then Curator.
+Foreground calls can still go first. If only one lane is waiting it can use
+all available grants. Cancelling a queued request leaves its lane in place
+unless the lane is now empty. A grant later returned by a losing account
+in a race still counts as a grant on that account.
+
+The table bounds grants before the `n`th turn of a continuously waiting class.
+For Background, each turn goes to one lane. At a lane's first request, `k`
+other active lanes ahead of it can take at most `k` Background grants before it.
+The number of queued requests shown in the dashboard includes each waiter.
 
 | Class | Without a limit | With the limit `L` |
 | --- | --- | --- |
@@ -70,15 +82,15 @@ requests in the queue and later ones line up behind them:
 | Standard | fewer than `n` while no Priority request waits or comes, otherwise no bound | fewer than `2n(L + 1)` |
 | Background | no bound | fewer than `n(L + 1)` |
 
-With a limit, one more request in the class adds a fixed number of permits to this bound:
-4, `2(L + 1)` or `L + 1`. The bound holds however many requests of the other classes
+With a limit, the bound holds however many requests of the other classes
 arrive, and while `max-concurrent` changes, as long as the limit stays `L`. A Keeper has
 one request in the queue for its turn and one for each fork and each panel seat
 that calls the account. The numbers count permits, not time.
 
-[`proofs/seat_order`](../../proofs/seat_order/SeatOrderLaws.v) proves them, and that no
-permit is lost, given twice or left idle beside a waiter when requests cancel or the
-numbers change. The scheduler runs the decision extracted from it.
+[`proofs/seat_order`](../../proofs/seat_order/SeatOrderLaws.v) proves the
+class bounds and permit accounting. The scheduler runs its extracted decision
+with one ticket per request. The OCaml scheduler assigns each Background ticket
+to a lane under the same lock. Tests cover this second step separately.
 
 A permit covers execution cleanly without preemption: admission neither
 increases provider concurrency nor interrupts an active request. If all permits

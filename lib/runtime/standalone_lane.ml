@@ -62,23 +62,32 @@ let obligation = function
   | Workspace_memory_reader -> Optional
 ;;
 
-let admission_class : t -> Llm_provider.Admission_class.t = function
-  | Librarian | Librarian_memory | Workspace_memory_curator -> Background
-  | Verifier | Hitl_auto_judge | Board_attention | Candle_appraiser
-  | Workspace_memory_reader -> Standard
-;;
-
 type caller_lane =
   | Interactive_chat
   | Keeper_work
   | Lane_addon
   | Standalone of t
 
-let admission_class_of_caller : caller_lane -> Llm_provider.Admission_class.t = function
-  | Interactive_chat -> Priority
-  | Keeper_work | Lane_addon -> Standard
-  | Standalone lane -> admission_class lane
+(* One handle for the lifetime of each lane. A fresh handle for every
+   Keeper or walk would let a busy producer multiply its turns. *)
+let admission : caller_lane ->
+    Llm_provider.Admission_class.t * Llm_provider.Slot_scheduler.background_flow option =
+  let background () =
+    Llm_provider.Admission_class.Background, Some (Llm_provider.Slot_scheduler.create_background_flow ())
+  in
+  let librarian = background () and memory = background () and curator = background () in
+  function
+  | Interactive_chat -> Priority, None
+  | Standalone Librarian -> librarian
+  | Standalone Librarian_memory -> memory
+  | Standalone Workspace_memory_curator -> curator
+  | Keeper_work | Lane_addon
+  | Standalone (Verifier | Hitl_auto_judge | Board_attention | Candle_appraiser
+               | Workspace_memory_reader) -> Standard, None
 ;;
+
+let admission_class_of_caller caller = fst (admission caller)
+let admission_class lane = admission_class_of_caller (Standalone lane)
 
 let required_ids =
   List.filter_map

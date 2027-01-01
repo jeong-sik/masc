@@ -349,7 +349,7 @@ let walk
       ~net
       ~clock
       ~base_dir
-      ~admission_class
+      ~caller
       ~messages
       ~requirement
       ~cli_request
@@ -363,6 +363,7 @@ let walk
       ~on_advance
       slots
   =
+  let admission_class, background_flow = Standalone_lane.admission caller in
   (* Ineligible clients cannot compete for a seat. A free text-only client
      would otherwise be called ahead of a busy image target only to find that
      it cannot serve the prompt. Retain each unfit slot on exhaustion. *)
@@ -384,6 +385,7 @@ let walk
     Exact_lane_walk.walk
       ?await_stop:(Option.map (fun await () -> Wait_ended (await ())) await_stop)
       ?on_wait
+      ?background_flow
       ~now:(fun () -> Eio.Time.now clock)
       ~quota_scope_of
       ~candidate_backpressure_of

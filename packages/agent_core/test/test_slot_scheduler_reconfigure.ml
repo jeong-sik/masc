@@ -239,6 +239,52 @@ let test_a_change_outside_eio_takes_effect () =
   check int "the new permit count" 4 (Slot_scheduler.snapshot scheduler).max_slots
 ;;
 
+(* A cancelled head leaves its producer's place intact. Giving several
+   permits at once must rotate before any of the waiters wake. *)
+let test_flow_rotation_on_resize () =
+  Eio_mock.Backend.run @@ fun () ->
+  let module S = Slot_scheduler in
+  let scheduler = S.create ~max_slots:1 ~priority_run_limit:None in
+  let a = S.create_background_flow () and b = S.create_background_flow () in
+  let c = S.create_background_flow () in
+  let seen = ref [] in
+  Eio.Switch.run (fun sw ->
+    let hold, release = Eio.Promise.create () in
+    let wait flow id =
+      S.acquire_held ~background_flow:flow ~admission_class:Background scheduler;
+      Fun.protect ~finally:(fun () -> S.release scheduler) (fun () ->
+        seen := id :: !seen;
+        Eio.Promise.await hold)
+    in
+    S.with_permit ~admission_class:Standard scheduler (fun () ->
+      let cancellable flow =
+        let stop, cancel = Eio.Promise.create () in
+        let job = Eio.Fiber.fork_promise ~sw (fun () ->
+          Eio.Fiber.first (fun () -> wait flow 0) (fun () -> Eio.Promise.await stop)) in
+        fun () -> Eio.Promise.resolve cancel (); Eio.Promise.await_exn job
+      in
+      let enqueue flow id = Eio.Fiber.fork ~sw (fun () -> wait flow id) in
+      let cancel_head = cancellable a in
+      enqueue b 2;
+      enqueue b 5;
+      let cancel_only = cancellable c in
+      enqueue a 1;
+      enqueue a 4;
+      cancel_head ();
+      cancel_only ();
+      enqueue c 3;
+      check_counts scheduler ~what:"live requests" ~active:1 ~queued:5;
+      S.reconfigure scheduler ~max_slots:4 ~priority_run_limit:(Some 1);
+      check_counts scheduler ~what:"three simultaneous grants" ~active:4 ~queued:2;
+      S.reconfigure scheduler ~max_slots:1 ~priority_run_limit:None;
+      Eio.Promise.resolve release ()));
+  (* The first three were granted together. Their wake order is immaterial. *)
+  let granted = List.rev !seen in
+  check (list int) "one per active flow" [ 1; 2; 3 ] (List.sort Int.compare (List.take 3 granted));
+  check (list int) "rotation survives shrink" [ 4; 5 ] (List.drop 3 granted);
+  check_counts scheduler ~what:"drained" ~active:0 ~queued:0
+;;
+
 let () =
   run
     "slot_scheduler_reconfigure"
@@ -247,6 +293,8 @@ let () =
             "raising the permits grants waiters at once"
             `Quick
             test_raising_the_permits_grants_waiters_at_once
+        ; test_case "background turns across cancellation, growth and shrink"
+            `Quick test_flow_rotation_on_resize
         ; test_case
             "lowering the permits waits for holders to return"
             `Quick

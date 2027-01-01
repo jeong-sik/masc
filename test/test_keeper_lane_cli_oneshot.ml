@@ -17,6 +17,7 @@ module Exact_output = Agent_core.Exact_output
 module Cli_oneshot = Masc.Keeper_lane_cli_oneshot
 module Slots = Masc.Exact_lane_slots
 module Walk = Masc.Exact_lane_walk
+module Lane = Standalone_lane
 
 let fixture ?(claude_cli = "/usr/bin/true") () =
   Printf.sprintf {|
@@ -102,7 +103,7 @@ let unreachable_runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_promp
    order: a held slot as [Held], a failed visit as the client's failure.
    The fixtures' accounts publish seats and no answer is rejected, so a slot
    passed any other way fails the test. *)
-let walk_slots ?runner ?codex_tools ~env ~base_dir runtime_ids =
+let walk_slots ?runner ?codex_tools ?(caller = Lane.Keeper_work) ?on_wait ~env ~base_dir runtime_ids =
   let proceed _ : (unit, string) result = Ok () in
   let as_failure = function
     | Walk.Held { slot; until } -> Cli_oneshot.Held { runtime_id = Slots.id slot; until }
@@ -120,7 +121,7 @@ let walk_slots ?runner ?codex_tools ~env ~base_dir runtime_ids =
   in
   match
     Slots.walk ?runner ?codex_tools ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_dir
-      ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
+      ~caller ?on_wait ~messages:[] ~requirement
       ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Judge this." })
       ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
       ~before_dispatch:proceed
@@ -148,6 +149,56 @@ let walk ?runner ~env ~base_dir runtime_ids =
   match walk_slots ?runner ~env ~base_dir runtime_ids with
   | Some answer, (_ : Cli_oneshot.failure list) -> Ok answer
   | None, failures -> Error failures
+;;
+
+(* Reproduce a burst on one official account. Keep the client and slot
+   identical between runs. Only the producer of the final ask changes.
+   Count actual invocations ahead of it, independently of wall time. *)
+let test_background_lane_turns () =
+  with_runtime (fun () ->
+    Eio_main.run @@ fun env ->
+    let module Scheduler = Llm_provider.Slot_scheduler in
+    let seats =
+      match Option.bind (Runtime.get_runtime_by_id official_client_runtime) Slots.account_scheduler with
+      | None -> fail "expected the client's published account"
+      | Some seats -> seats
+    in
+    let burst = List.init 53 Fun.id in
+    let last = List.length burst in
+    let run caller =
+      let served = ref [] in
+      let enqueue sw caller id =
+        let waiting, ready = Eio.Promise.create () in
+        let on_wait _ = Eio.Promise.resolve ready () in
+        let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+          served := id :: !served;
+          Ok {|{"verdict":"accepted"}|}
+        in
+        Eio.Fiber.fork ~sw (fun () ->
+          match walk_slots ~runner ~caller ~on_wait ~env ~base_dir:"." [ official_client_runtime ] with
+          | Some _, [] ->
+            if not (Eio.Promise.is_resolved waiting) then fail "the held seat was bypassed"
+          | Some _, _ :: _ | None, _ -> fail "the queued client should answer");
+        Eio.Promise.await waiting
+      in
+      Eio.Switch.run (fun sw ->
+        Scheduler.with_permit ~admission_class:Standard seats (fun () ->
+          List.iter (enqueue sw (Lane.Standalone Librarian_memory)) burst;
+          enqueue sw caller last;
+          let at_start = Scheduler.wait_snapshot ~queue_class:Background seats in
+          check int "every request counts in the same class" (last + 1) at_start.same_class;
+          enqueue sw Lane.Keeper_work (-1)));
+      let usage = Scheduler.snapshot seats in
+      check (pair int int) "no waiter or client left" (0, 0) (usage.queue_length, usage.active);
+      match List.rev !served with
+      | -1 :: background -> background
+      | _ -> fail "foreground must still go first"
+    in
+    let fifo = run (Lane.Standalone Librarian_memory) in
+    let shared = run (Lane.Standalone Workspace_memory_curator) in
+    check (list int) "one producer is FIFO" (burst @ [last]) fifo;
+    check (list int) "first memory turn, then curator, then remaining memory in order"
+      (List.take 1 burst @ [last] @ List.drop 1 burst) shared)
 ;;
 
 let test_non_official_ids_are_refused_before_the_runner () =
@@ -964,7 +1015,7 @@ let test_official_client_is_the_only_standing_writer () =
     let proceed _ = Ok () in
     ignore (Slots.walk
       ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_dir:dir
-      ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
+      ~caller:Lane.Keeper_work ~messages:[] ~requirement
       ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Judge this." })
       ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
       ~before_dispatch:proceed ~validate_http:(fun _ -> Exact_output.Accept ())
@@ -1388,7 +1439,10 @@ let test_codex_session_budget_and_acp_quota_refusal () =
 let () =
   Alcotest.run
     "keeper_lane_cli_oneshot"
-    [ ( "refusals and holds"
+    [ ( "admission",
+        [ test_case "a new memory lane waits for one turn of the busy lane"
+            `Quick test_background_lane_turns ] )
+    ; ( "refusals and holds"
       , [ test_case
             "Codex Session_budget_exceeded and ACP/Antigravity quota refusal"
             `Quick

@@ -206,7 +206,7 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~instructions ~may_send ~ques
       ~net
       ~clock
       ~base_dir:base_path
-      ~admission_class:(Standalone_lane.admission_class lane)
+      ~caller:(Standalone_lane.Standalone lane)
       ~messages:[ Llm_provider.Types.system_msg system; Llm_provider.Types.user_msg prompt ]
       ~requirement:
         (Exact.make_output_requirement

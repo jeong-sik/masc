@@ -146,7 +146,7 @@ let walk ?runner ~net ~clock ~base_path { system; message } slots =
     ~net
     ~clock
     ~base_dir:base_path
-    ~admission_class:(Standalone_lane.admission_class_of_caller Standalone_lane.Keeper_work)
+    ~caller:Standalone_lane.Keeper_work
     ~messages:[ Llm_provider.Types.system_msg system; Llm_provider.Types.user_msg message ]
     ~requirement
     ~cli_request:(Some { Slots.system_prompt = system; prompt = message })

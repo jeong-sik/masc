@@ -421,7 +421,7 @@ let blocked_scheduler_of full =
    release the shared account and move those candidates to their physical
    endpoints. Once a waiter holds a physical endpoint, keep it and acquire
    the shared account in strict [endpoint < primary] order. *)
-let wait_for_first_seat ?on_wait first_full rest_full =
+let wait_for_first_seat ?on_wait ?background_flow first_full rest_full =
   let observer = Atomic.get wait_observer in
   let won = Atomic.make None in
   let rec wait_sources ?on_wait first rest =
@@ -467,6 +467,7 @@ let wait_for_first_seat ?on_wait first_full rest_full =
       | None, _ | Some _, None -> None
     in
     Slot_scheduler.acquire_held
+      ?background_flow
       ?on_queue:(make_on_queue first.reported_endpoint)
       ~admission_class:first.queue_class
       blocked_sched;
@@ -499,6 +500,7 @@ let wait_for_first_seat ?on_wait first_full rest_full =
       | [] ->
         let owner, full = first_need in
         Slot_scheduler.acquire_held
+          ?background_flow
           ?on_queue:(make_on_queue full.reported_endpoint)
           ~admission_class:full.queue_class
           full.pool.primary;
@@ -508,6 +510,7 @@ let wait_for_first_seat ?on_wait first_full rest_full =
         let won_primary = Atomic.make None in
         let wait_primary (owner, full) () =
           Slot_scheduler.acquire_held
+            ?background_flow
             ?on_queue:(make_on_queue full.reported_endpoint)
             ~admission_class:full.queue_class
             full.pool.primary;
@@ -667,13 +670,13 @@ let ask_now (owner, source) =
 (* Resolve and try one endpoint at a time. Only the all-full case needs
    a wait set. A refusal is an explicit stopping point, distinct from the
    end of the sources. No resolver runs while a seat is held. *)
-let take_first_seat_until ?on_wait first rest =
+let take_first_seat_until ?on_wait ?background_flow first rest =
   match ask_now first with
   | Ok taken -> Ok taken
   | Error first_full ->
     let rec ask more sources =
       match sources () with
-      | Seq.Nil -> Ok (wait_for_first_seat ?on_wait first_full (List.rev more))
+      | Seq.Nil -> Ok (wait_for_first_seat ?on_wait ?background_flow first_full (List.rev more))
       | Seq.Cons (Error reason, _) -> Error reason
       | Seq.Cons (Ok source, tail) ->
         match ask_now source with

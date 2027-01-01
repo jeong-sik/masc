@@ -136,7 +136,7 @@ let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~val
          ~net
          ~clock
          ~base_dir:base_path
-         ~admission_class:(Standalone_lane.admission_class Standalone_lane.Workspace_memory_curator)
+         ~caller:(Standalone_lane.Standalone Workspace_memory_curator)
          ~messages:
            [ Llm_provider.Types.make_message
                ~role:Llm_provider.Types.User

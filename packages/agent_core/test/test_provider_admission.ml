@@ -315,6 +315,45 @@ let test_legacy_holder_preserves_the_physical_ceiling () =
   | None -> fail "expected an account scheduler"
 ;;
 
+let test_background_turns_follow_shared_account () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let config = make_config ~base_url:"https://memory-turns.test"
+      ~admission_account:(account "memory-turns") ~max_concurrent_requests:1
+      ~admission_priority_run_limit:1 () in
+  let memory = Slot_scheduler.create_background_flow () in
+  let curator = Slot_scheduler.create_background_flow () in
+  let shared = { config with admission_class = Admission_class.Background } in
+  let other = { shared with api_key = Secret.of_string "another-key" } in
+  let observed = ref [] in
+  let offer binding = (), Provider_admission.Endpoint_seats binding in
+  Eio.Switch.run (fun sw ->
+    let enqueue count flow id first second =
+      Eio.Fiber.fork ~sw (fun () ->
+        let (), seat = Provider_admission.take_first_seat_until ~background_flow:flow
+            (offer first) (Seq.return (Ok (offer second))) |> Result.get_ok in
+        Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat)
+          (fun () -> observed := id :: !observed));
+      await_queued ~clock ~config count
+    in
+    let foreground count id =
+      Eio.Fiber.fork ~sw (fun () ->
+        Provider_admission.with_admission ~config (fun () -> observed := id :: !observed));
+      await_queued ~clock ~config count
+    in
+    Provider_admission.with_admission ~config (fun () ->
+      enqueue 1 memory 1 shared other;
+      enqueue 2 memory 2 other shared;
+      enqueue 3 curator 3 shared other;
+      foreground 4 4;
+      foreground 5 5));
+  check (list int) "one foreground grant per turn, one turn per producer"
+    [4; 1; 5; 3; 2] (List.rev !observed);
+  match Provider_admission.snapshot_for ~config:other with
+  | Some usage -> check (pair int int) "no alias left behind" (0, 0) (usage.active, usage.queue_length)
+  | None -> fail "expected a shared account"
+;;
+
 let test_exact_aliases_queue_once_on_their_shared_account () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -1666,6 +1705,8 @@ let () =
             test_priority_runs_first_across_keys_of_one_account
         ; test_case "a priority seat passes a waiting background request" `Quick
             test_priority_seat_passes_a_waiting_background_request
+        ; test_case "shared account rotates background producers under foreground load"
+            `Quick test_background_turns_follow_shared_account
         ; test_case "dual-scheduler with_admission does not livelock across simultaneous releases"
             `Quick
             test_dual_scheduler_livelock_with_admission

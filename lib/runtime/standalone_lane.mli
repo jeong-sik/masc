@@ -66,6 +66,11 @@ type caller_lane =
 val admission_class_of_caller : caller_lane -> Llm_provider.Admission_class.t
 (** The queue a caller's requests join. Only [Interactive_chat] is [Priority]. *)
 
+val admission :
+  caller_lane -> Llm_provider.Admission_class.t * Llm_provider.Slot_scheduler.background_flow option
+(** A stable flow per background lane, shared across Keepers and model
+    candidates. Foreground callers have no background flow. *)
+
 val required_ids : string list
 (** The {!to_id} of every [Required] lane, in {!all} order: the
     [required_lane_ids] the exact-output registry is published with. *)

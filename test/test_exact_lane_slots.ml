@@ -125,7 +125,7 @@ let walk_counting ?cli_images env slots =
       ~net:(Eio.Stdenv.net env)
       ~clock:(Eio.Stdenv.clock env)
       ~base_dir:"."
-      ~admission_class:Llm_provider.Admission_class.Standard
+      ~caller:Standalone_lane.Keeper_work
       ~messages:[]
       ~requirement
       ~cli_request:(Some { Slots.system_prompt = ""; prompt = "say {}" })
@@ -316,7 +316,7 @@ let test_a_slot_its_own_declaration_cannot_start_does_not_stop_the_walk () =
       ~net:(Eio.Stdenv.net env)
       ~clock:(Eio.Stdenv.clock env)
       ~base_dir:"."
-      ~admission_class:Llm_provider.Admission_class.Standard
+      ~caller:Standalone_lane.Keeper_work
       ~messages:[]
       ~requirement
       ~cli_request:(Some { Slots.system_prompt = ""; prompt = "say {}" })

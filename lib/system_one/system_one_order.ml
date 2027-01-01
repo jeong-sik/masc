@@ -221,7 +221,7 @@ let ask ~is_current ~clock ~state ~questions t =
       | Error reason -> Exact.Reject_and_advance reason
     in
     match Slots.walk ~net ~clock ~await_stop ~base_dir:t.base_path ~codex_tools:`None
-            ~admission_class:(Standalone_lane.admission_class_of_caller Keeper_work)
+            ~caller:Standalone_lane.Keeper_work
             ~messages:[ Llm_provider.Types.user_msg prompt ] ~requirement
             ~cli_request:(Some { Slots.system_prompt = ""; prompt })
             ~before_measurement_dispatch:before_send ~on_measurement_terminal:(fun _ -> Ok ())

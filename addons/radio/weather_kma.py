@@ -174,6 +174,16 @@ class _CityTable(HTMLParser):
             self.in_table, self.complete = False, True
 
 
+def _same_observation(times: list[str], observed: datetime) -> bool:
+    # KMA pads the header but can drop the leading zero from any of the
+    # month, day and hour in a row link. Never import a neighbouring hour.
+    if len(times) != 1:
+        return False
+    match = re.fullmatch(r"([0-9]{4})\.([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,2}):00", times[0])
+    return match is not None and tuple(map(int, match.groups())) == (
+        observed.year, observed.month, observed.day, observed.hour)
+
+
 def parse_observations(raw: bytes, now: float) -> Report:
     table = _CityTable()
     table.feed(raw.decode("utf-8-sig"))
@@ -188,14 +198,11 @@ def parse_observations(raw: bytes, now: float) -> Report:
     if any(table.columns.count(label) != 1 for label in labels):
         raise ValueError("Unrecognized observation columns")
     name, temp, humidity, sky = (table.columns.index(label) for label in labels)
-    # Before 10:00 KST the official row links can omit the leading zero
-    # used by the heading. Accept only that hour spelling on the same date.
-    row_times = ([table.stamp], [f"{observed:%Y.%m.%d}.{observed.hour}:00"])
     readings = {}
     for link, row in table.rows:
         location = urlsplit(link)
         query = parse_qs(location.query, keep_blank_values=True)
-        if (not location.path.endswith("city-obs.do") or query.get("tm") not in row_times
+        if (not location.path.endswith("city-obs.do") or not _same_observation(query.get("tm", []), observed)
                 or len(query.get("stn", [])) != 1 or len(row) != len(table.columns)):
             continue
         code = query["stn"][0]

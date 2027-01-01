@@ -40,8 +40,8 @@ except ModuleNotFoundError:
     TestClient = None
 
 
-def table(hour=14, *, missing=(), time_in_rows=None):
-    stamp = f"2026.12.15.{hour:02d}:00"
+def table(hour=14, *, date="2026.12.15", missing=(), time_in_rows=None):
+    stamp = f"{date}.{hour:02d}:00"
     rows = []
     for station, value in [(108, "-0.3"), (105, "1.9"), (133, "3.1"), (156, "3.0"),
                            (159, "8"), (184, "10.5"), (251, "4.7"), (101, "0")]:
@@ -86,6 +86,27 @@ class KmaTests(unittest.TestCase):
                 edition = parse_observations(raw, at)
                 self.assertEqual(edition.observed, at)
                 self.assertEqual(set(edition.readings), set(parse_observations(table(hour), at).readings))
+
+    def test_month_day_and_hour_can_each_lose_their_leading_zero(self):
+        for month, day, hour, row in (
+            (1, 1, 0, "2027.1.1.0:00"), (2, 19, 9, "2027.2.19.09:00"),
+            (12, 6, 17, "2027.12.6.17:00"), (9, 9, 23, "2027.09.9.23:00"),
+        ):
+            with self.subTest(link=row):
+                issued = datetime(2027, month, day, hour, tzinfo=KST)
+                at = issued.timestamp()
+                date = issued.strftime("%Y.%m.%d")
+                self.assertEqual(parse_observations(table(hour, date=date, time_in_rows=row), at),
+                                 parse_observations(table(hour, date=date), at))
+
+    def test_new_year_rows_cannot_supply_a_missing_region_from_a_different_observation(self):
+        at = datetime(2027, 1, 1, 0, tzinfo=KST).timestamp()
+        raw = table(0, date="2027.01.01", time_in_rows="2027.1.1.0:00")
+        for wrong in ("2026.12.31.23:00", "2026.1.1.0:00", "2027.2.1.0:00", "2027.1.2.0:00",
+                      "2027.001.1.0:00", "2027.1.001.0:00", "2027.1.1.0:01", "2027.1.1.0:00&amp;tm=2027.01.01.00:00"):
+            with self.subTest(link=wrong), self.assertRaises(ValueError):
+                mixed = raw.replace(b"2027.1.1.0:00&amp;stn=184", f"{wrong}&amp;stn=184".encode())
+                parse_observations(mixed, at)
 
     def test_midnight_links_still_have_one_exact_date_and_hour(self):
         at = AT - 14 * 3600
@@ -398,6 +419,9 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             enabled_channels(self.home)
 
     async def test_once_per_channel_even_after_reselection_without_a_listener(self):
+        issued = int(datetime(2027, 1, 1, 17, tzinfo=KST).timestamp())
+        self.now = issued + 600
+        self.fetch.return_value = table(17, date="2027.01.01", time_in_rows="2027.1.1.17:00")
         await self.update()
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, 19.5))
         self.assertIsNone(self.desk.fill(self.db, "cinema", self.now, 200))
@@ -415,7 +439,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         restarted = RadioStore(self.home / "state")
         self.addCleanup(restarted.close)
         self.assertIsNone(self.desk.fill(restarted, "main", self.now, 100))
-        self.assertTrue(self.db.weather_aired("main", AT + VALID_FOR))
+        self.assertTrue(self.db.weather_aired("main", issued + VALID_FOR))
 
     async def test_weather_edition_replaces_a_cached_bumper_hint(self):
         await self.air.tick()

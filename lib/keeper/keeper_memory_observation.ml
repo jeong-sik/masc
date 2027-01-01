@@ -103,18 +103,28 @@ type replacement = { into : string; revision : int }
 (* Only after the writer has refused a correction. Use the table that
    answered, even if the workspace acquired a different one meanwhile.
    Inspect just the published tail before doing any I/O. *)
-let latest_replacement ~(binding : Keeper_memory_writers.binding) ~keeper_id ~memory_id =
+let latest_replacement_with ~after_read ~(binding : Keeper_memory_writers.binding)
+    ~keeper_id ~memory_id =
   let module Store = Librarian_log_store in
   let module Types = Keeper_memory_os_types in
   let keepers_dir = binding.keepers_dir in
+  let unavailable reason =
+    (* Never put snapshot decoder details or the refused claim into logs. *)
+    Log.Keeper.warn ~keeper_name:keeper_id "could not recheck a refused correction (%s)" reason;
+    None
+  in
   let read_last () =
     let path = Store.path_for_keepers_dir ~keepers_dir ~keeper_id in
     match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> Store.read_tail path) with
-    | Error _ | Ok Nothing_written -> None
+    | Error (Read_failed _) -> unavailable "journal read failed"
+    | Error (Tail_undecodable _) -> unavailable "unreadable journal tail"
+    | Error Moved_while_reading -> unavailable "journal moved"
+    | Ok Nothing_written -> unavailable "journal missing"
     | Ok (Written { rows_end; last; _ }) ->
       (match Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
        | Ok (Some snapshot) -> Some (rows_end, last, snapshot)
-       | Error _ | Ok None -> None)
+       | Error _ -> unavailable "snapshot unreadable"
+       | Ok None -> unavailable "snapshot missing")
   in
   let recheck table =
     let sample () = Librarian_writers.observe table keeper_id in
@@ -140,6 +150,7 @@ let latest_replacement ~(binding : Keeper_memory_writers.binding) ~keeper_id ~me
         else None
       in
       let* image = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ check in
+      after_read ();
       let verdict = Laws.decide same (matches (fun () -> Some image)) before (sample ()) in
       (match verdict.warning with
        | None -> Some { into; revision = memory.revision }
@@ -149,10 +160,14 @@ let latest_replacement ~(binding : Keeper_memory_writers.binding) ~keeper_id ~me
   | observed -> observed
   | exception exn ->
     Llm_provider.Reserved_exn.reraise_if_reserved exn;
-    Log.Keeper.warn ~keeper_name:keeper_id "could not recheck a refused correction: %s"
-      (Printexc.to_string exn);
-    None
+    unavailable (Printexc.exn_slot_name exn)
 ;;
+
+let latest_replacement = latest_replacement_with ~after_read:(Fun.const ())
+
+module For_testing = struct
+  let latest_replacement = latest_replacement_with
+end
 
 let fields ({ warning; _ } : assessment) =
   let report state guidance details =

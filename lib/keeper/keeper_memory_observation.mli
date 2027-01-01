@@ -45,4 +45,15 @@ val latest_replacement
     An absent, changing or uncertain result offers no replacement.
     This post-refusal observation cannot authorize a write. *)
 
+module For_testing : sig
+  (** Run [after_read] on the caller between checking the captured files
+      and re-sampling the real writer. It cannot supply evidence. *)
+  val latest_replacement
+    :  after_read:(unit -> unit)
+    -> binding:Keeper_memory_writers.binding
+    -> keeper_id:string
+    -> memory_id:string
+    -> replacement option
+end
+
 val fields : assessment -> (string * Yojson.Safe.t) list

@@ -454,8 +454,8 @@ let test_a_librarian_fact_is_superseded_like_the_keepers_own () =
 
 (* A [supersedes] that names a fact already gone is answered from what is
    current now. The same call again finds its claim current and says so;
-   another claim finds neither and is refused. Removed facts are not looked
-   up. *)
+   another claim finds neither and is refused. Only the separate comparison
+   can name the current replacement. *)
 let test_a_target_that_already_left () =
   with_env
   @@ fun env ->
@@ -889,6 +889,43 @@ let test_search_finds_what_a_supersede_took_out () =
   | _ -> Alcotest.fail "expected the writer's state"
 ;;
 
+let test_rechecking_an_interrupted_read () =
+  with_env @@ fun env ->
+  let meta = make_meta "supersede-between-reads" in
+  let keeper_id = meta.name in
+  let old = seed env meta "prior deadline" in
+  let replace () = write env meta ~supersedes:old "new deadline" in
+  let receipt = replace () in
+  check_ok "initial change" receipt;
+  let next = string_field "memory_id" receipt in
+  let stable = before env ~keeper_id in
+  let binding = Masc.Keeper_memory_writers.binding ~base_path:env.config.base_path in
+  let recheck after_read =
+    Masc.Keeper_memory_observation.For_testing.latest_replacement
+      ~after_read ~binding ~keeper_id ~memory_id:old
+    |> Option.map (fun (row : Masc.Keeper_memory_observation.replacement) -> row.into)
+  in
+  let reached = ref false in
+  Alcotest.(check (option string)) "a failed read never suggests a new target" None
+    (recheck (fun () -> reached := true; raise Exit));
+  Alcotest.(check bool) "the failure occurred during the comparison" true !reached;
+  (match recheck (fun () -> raise (Eio.Cancel.Cancelled Exit)) with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | _ -> Alcotest.fail "a cancelled comparison must not return a refusal");
+  (* Identical snapshot and tail afterwards. Only a second sample can tell
+     that the writer has already served another request. Assert its outcome
+     outside [recheck] so a caught exception cannot pass this test. *)
+  let between = ref None in
+  let observed = recheck (fun () -> between := Some (replace ())) in
+  let duplicate = Option.get !between in
+  Alcotest.(check string) "an intervening duplicate changed no files"
+    "already_superseded" (string_field "outcome" duplicate);
+  check_nothing_written env ~keeper_id stable "the comparison and duplicate wrote nothing";
+  Alcotest.(check (option string)) "another interval invalidates identical bytes" None observed;
+  Alcotest.(check (option string)) "a fresh comparison succeeds in one interval"
+    (Some next) (recheck (Fun.const ()))
+;;
+
 let test_only_a_single_new_successor_is_comparable () =
   let make claim =
     Types.observed ~claim ~category:Fact ~now:1.
@@ -954,6 +991,7 @@ let () =
             "a fact the Librarian put there is superseded like the Keeper's own"
             test_a_librarian_fact_is_superseded_like_the_keepers_own
         ; case "a target that already left" test_a_target_that_already_left
+        ; case "another interval, a failed read and cancellation" test_rechecking_an_interrupted_read
         ; case "one current successor for comparison" test_only_a_single_new_successor_is_comparable
         ; case "search names each current match's origin" test_search_names_each_current_match_origin
         ; case "history before writer start" test_history_before_writer_start

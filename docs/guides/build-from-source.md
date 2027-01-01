@@ -73,6 +73,9 @@ artifacts to Word, Excel, PDF and other formats, when this build needs a new
 one. A server that still runs an older build exports again after
 `masc restart`. All installations on a computer share the image; pass
 `--no-document-image` to a trial installation beside a running server.
+The reserved `.worktrees/deploy` checkout only updates the shared image
+when the calling installer explicitly passes that policy. An older installer
+that cannot pass the policy leaves the image unchanged.
 
 On a clean `main` in the primary checkout, the installer builds the starting
 commit in `.worktrees/deploy`. Pulling new commits during the build leaves its

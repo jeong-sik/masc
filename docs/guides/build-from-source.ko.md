@@ -66,6 +66,10 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 다른 브랜치나 수정 중인 폴더에서는 그 폴더의 파일을 그대로 빌드합니다.
 설치할 커밋을 직접 고를 때는 `--from`을 씁니다.
 
+실행 중인 서버 옆에 시험 설치할 때는 `--no-document-image`로 공유 문서 변환 이미지를
+보존합니다. 전용 작업 폴더 `.worktrees/deploy`에서는 호출한 설치기가 이미지 갱신을
+명시한 경우에만 갱신합니다. 이 설정을 전달하지 못하는 이전 설치기는 이미지를 그대로 둡니다.
+
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main
 ```

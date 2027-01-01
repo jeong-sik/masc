@@ -274,6 +274,32 @@ class InstallOfACommit(unittest.TestCase):
         self.assertIn("Error: Unbound value fixture", shown)
         self.assertNotIn("install-local-build: installing", shown)
 
+    def test_handoff_from_before_the_image_policy_preserves_the_shared_image(self):
+        commit = self.commit_this_installer()
+        delivery = self.repo / ".worktrees/deploy"
+        ordinary = self.root / "other/deploy"
+        self.git("worktree", "add", "--detach", str(delivery), commit)
+        self.git("worktree", "add", "--detach", str(ordinary), commit)
+        for index, (checkout, policy, changes) in enumerate((
+            (delivery, None, False), (delivery, "true", True), (delivery, "false", False),
+            (ordinary, None, True),
+        )):
+            with self.subTest(checkout=checkout, policy=policy):
+                root = self.root / f"install-{index}"
+                root.mkdir()
+                install = Install(root)
+                # A caller that only forwards --no-document-image when
+                # the old display exists will pass no flag to this commit.
+                command = install.command()
+                command[1] = str(checkout / "scripts/install-local-build.sh")
+                install.env.pop("MASC_DEPLOY_DOCUMENT_IMAGE", None)
+                if policy is not None:
+                    install.env["MASC_DEPLOY_DOCUMENT_IMAGE"] = policy
+                result = subprocess.run(command, env=install.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((install.prefix / "masc").exists())
+                self.assertEqual((install.prefix / "document-calls").exists(), changes)
+
     def test_an_older_event_writer_keeps_its_image_option_and_uses_the_current_display(self):
         old_display = self.repo / "scripts/lib/install_progress.py"
         old_display.write_text("raise SystemExit(97)\n")

@@ -156,7 +156,9 @@
 #                   keeps listing the release inputs
 #   --no-document-image leave the image that exports documents as it is. Every
 #                   masc on this computer uses the same one, so a trial install
-#                   beside a running server names this
+#                   beside a running server names this. The reserved deploy
+#                   worktree also leaves the image alone unless the calling
+#                   installer explicitly passes the image policy.
 #   --verbose       print everything the build and each step print. A terminal
 #                   with the Perl core modules otherwise shows the steps and
 #                   keeps the full output in a log. A minimal system or a
@@ -501,6 +503,11 @@ fi
 # installs cannot move it under each other's build.
 lock_repo=$repo
 deploy=""
+primary_checkout() {
+  local first
+  first=$(git -C "$repo" worktree list --porcelain | sed -n '1s/^worktree //p') &&
+    [ -n "$first" ] && (cd "$first" && pwd -P)
+}
 if [ -n "$from_ref" ]; then
   if [ "$skip_build" = true ] || [ "$build_dir_given" = true ]; then
     echo "install-local-build: --from builds the commit it names; --skip-build and --build-dir install another build; nothing installed" >&2
@@ -510,14 +517,27 @@ if [ -n "$from_ref" ]; then
     echo "install-local-build: --from $from_ref names no commit in $repo; nothing installed" >&2
     exit 2
   fi
-  if ! main_checkout=$(git -C "$repo" worktree list --porcelain | sed -n '1s/^worktree //p') ||
-     [ -z "$main_checkout" ] || ! main_checkout=$(cd "$main_checkout" && pwd -P); then
+  if ! main_checkout=$(primary_checkout); then
     echo "install-local-build: --from needs a git checkout, and $repo names no main worktree; nothing installed" >&2
     exit 2
   fi
   deploy="$main_checkout/.worktrees/deploy"
   lock_repo=$deploy
+elif [ -f "$repo/.git" ] && [ "$document_image" = true ] && [ "$print_build_targets" = false ]; then
+  # The deploy worktree is shared by installer versions. A legacy caller
+  # can drop --no-document-image on the way here. Only a positive handoff
+  # may replace a machine-wide image in this worktree. Ordinary linked
+  # checkouts, including one merely named deploy, keep their own defaults.
+  main_checkout=$(primary_checkout) || {
+    echo "install-local-build: cannot locate the deploy worktree; nothing installed" >&2
+    exit 2
+  }
+  if [ "$repo" -ef "$main_checkout/.worktrees/deploy" ] && [ "${MASC_DEPLOY_DOCUMENT_IMAGE:-}" != true ]; then
+    document_image=false
+    echo "install-local-build: no request to update the shared document image in the deploy worktree; leaving it as it is"
+  fi
 fi
+unset MASC_DEPLOY_DOCUMENT_IMAGE
 
 # The selected revision may have the same event protocol with its earlier
 # display, or predate both the protocol and --no-document-image.
@@ -625,8 +645,9 @@ if [ -n "$from_ref" ]; then
       --from) shift 2 ;;
       --verbose) shift ;;
       --no-document-image)
-        # A commit from before the list builds no such image and refuses the option.
-        if installer_reports_steps; then
+        # Earlier installers only supported the flag in the generation
+        # that shipped this display. New installers read the policy below.
+        if git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
           forward+=("$1")
         fi
         shift ;;
@@ -639,6 +660,7 @@ if [ -n "$from_ref" ]; then
   # make install exports the caller's absolute _build path. The selected
   # installer reads binaries under its own checkout, so Dune must write there.
   unset DUNE_BUILD_DIR
+  export MASC_DEPLOY_DOCUMENT_IMAGE="$document_image"
   exec bash "$deploy/scripts/install-local-build.sh" ${forward[@]+"${forward[@]}"}
 fi
 
@@ -1488,7 +1510,7 @@ if [ "$document_image" = true ]; then
   fi
   step_done
 else
-  echo "install-local-build: the document export image is left as it is (--no-document-image)"
+  echo "install-local-build: the document export image is left as it is"
 fi
 
 if [ "$addon_failed" = true ]; then

@@ -101,7 +101,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
     const answer = {
       export: { toml: original, schedules, omitted: 0, lock_warnings: [] },
       draft: { toml: prepared },
-      'output-options': { outputs: [{ ...target, output: 'author', enabled: true }, target], keepers: ['examiner'] },
+      'output-options': { unreadable: 1, outputs: [{ ...target, output: 'author', enabled: true }, target], keepers: ['examiner'] },
       'output-draft': { toml: handoff },
       preview: { rows: plan, patches: [{ name: 'office-start.toml', enabled: true, operator_authority: false, cables: 2 }] },
       apply: { rows: plan.map(({ name, item }, i) => ({ name, item, outcome: { kind: i === 2 ? 'conflict' : 'written' } })) },
@@ -168,6 +168,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
 
   await action('output').click()
   const outputs = action('output-form')
+  await outputs.getByText(/소유자를 확인할 수 없는 출력 1개/).waitFor()
   await outputs.getByRole('radio', { name: /grade/ }).check()
   await outputs.getByLabel('새 패치 ID').fill('quiz-review')
   await outputs.getByLabel('실행 지시').fill(instructions)

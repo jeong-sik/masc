@@ -128,7 +128,7 @@ describe('워크플로 TOML', () => {
   it('requires an explicit host, keeps edited instructions and requests only the chosen output draft', async () => {
     const selected = { installation_id: 'lesson.v2', output: 'grade', run_id: 'desk', enabled: false }
     const source = 'version = 1\n[[patchbay_outputs]]\ninstallation_id = "lesson.v2"\noutput = "grade"\nrun_id = "desk"\n'
-    answers['output-options'] = () => response({ ok: true, keepers: ['examiner', 'assistant'], outputs: [
+    answers['output-options'] = () => response({ ok: true, unreadable: 2, keepers: ['examiner', 'assistant'], outputs: [
       { ...selected, output: 'author', enabled: true }, selected,
     ] })
     answers['output-draft'] = () => response({ ok: true, toml: source })
@@ -137,6 +137,8 @@ describe('워크플로 TOML', () => {
     const panel = within(await ui().findByTestId('workflow-output-form'))
     expect(ui().queryByTestId('workflow-compare')).toBeNull()
     expect(ui().queryByTestId('workflow-apply')).toBeNull()
+    expect(panel.getByText(/소유자를 확인할 수 없는 출력 2개/)).toBeTruthy()
+    expect(panel.getAllByRole('radio')).toHaveLength(2)
     expect(panel.getAllByRole('radio').every(r => !(r as HTMLInputElement).checked)).toBe(true)
     fireEvent.click(panel.getByRole('radio', { name: /grade/ }))
     expect(panel.getByText(/지금은 꺼진 출력/)).toBeTruthy()

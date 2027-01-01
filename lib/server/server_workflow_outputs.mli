@@ -12,9 +12,13 @@ type choice =
   ; enabled : bool
   }
 
-val choices : config:Workspace.config -> (choice list, string) result
+type choices = { available : choice list; unreadable : int }
+
+val choices : config:Workspace.config -> (choices, string) result
 (** Current model assignments on enabled shared installations. A model
-    explicitly turned off stays distinguishable from an active one. *)
+    explicitly turned off stays distinguishable from an active one. If the
+    owner of an installation cannot be established, only the number of
+    affected outputs is returned. *)
 
 val plan
   :  config:Workspace.config

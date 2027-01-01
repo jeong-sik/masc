@@ -1975,42 +1975,46 @@ let install_workflow_quiz (place : place) =
 ;;
 
 let test_workflow_personal_output () =
-  with_workflow_models (fun place config contents _save _job ->
-    Masc_test_rbac_fixture.with_fixture ~base_path:place.base @@ fun people ->
+  with_workflow_models (fun place config contents save _job ->
+    Masc_test_rbac_fixture.with_fixture ~base_path:place.base ~operator_keepers:["alpha"] @@ fun people ->
+    put place.config_root "keepers/alpha.toml" keeper;
     install_workflow_quiz place;
     let before, _ = Workflow.output_options ~config |> ok "operator assignments" in
-    Alcotest.(check int) "one output on an active installation" 1 (List.length before);
+    Alcotest.(check int) "one output on an active installation" 1 (List.length before.available);
     let original = contents () in
     let edit = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\nmax_output_tokens = 3000\n") in
     let compared = output_change config edit in
     let person = "kp-workflow-person" in
     Masc_test_rbac_fixture.create_person_keeper people
       ~owner:people.worker_user_id ~keeper_id:"workflow-person" ~engine_name:person;
-    let instance_id = "observer-instance" in
-    let binding =
-      let open Masc in
-      `Assoc
-        [ "instance_id", `String instance_id
-        ; "run_id", `String "world"
-        ; "observation_seq", `Int 0
-        ; "binding", `Assoc [ "sources", `List [] ]
-        ; "package", `Assoc [ "state_storage", `String "ephemeral"
-                            ; "resources", `Assoc [ "max_reply_bytes", `Int 4096 ] ]
-        ; "configuration", Lane_addon_retained_binding.configuration_owner_json
-            { id = "observer"; source_path = "observer.toml"; revision = "1" }
-        ; "visibility", Lane_addon_visibility.visibility_to_json (Keeper_only person)
-        ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
-        ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
-        ; "execution_authority", `Null
-        ; "resource", `Null ]
+    let bind instance_id person =
+      let binding =
+        let open Masc in
+        `Assoc
+          [ "instance_id", `String instance_id
+          ; "run_id", `String "world"
+          ; "observation_seq", `Int 0
+          ; "binding", `Assoc [ "sources", `List [] ]
+          ; "package", `Assoc [ "state_storage", `String "ephemeral"
+                              ; "resources", `Assoc [ "max_reply_bytes", `Int 4096 ] ]
+          ; "configuration", Lane_addon_retained_binding.configuration_owner_json
+              { id = "observer"; source_path = "observer.toml"; revision = "1" }
+          ; "visibility", Lane_addon_visibility.visibility_to_json (Keeper_only person)
+          ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
+          ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
+          ; "execution_authority", `Null
+          ; "resource", `Null ]
+      in
+      Masc.Lane_addon_retained_binding.check_retained_binding binding |> ok "valid private binding";
+      Masc.Lane_addon_store.save_binding (Masc.Lane_addon_store.of_config config) ~instance_id binding
+        |> ok "retain private binding"
     in
-    Masc.Lane_addon_retained_binding.check_retained_binding binding |> ok "valid private binding";
-    Masc.Lane_addon_store.save_binding (Masc.Lane_addon_store.of_config config) ~instance_id binding
-      |> ok "retain private binding";
+    bind "observer-instance" person;
     let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
         |> ok "export only shared jobs" in
     let choices, _ = Workflow.output_options ~config |> ok "shared assignments" in
-    Alcotest.(check int) "the draft menu also excludes private outputs" 0 (List.length choices);
+    Alcotest.(check int) "the draft menu also excludes private outputs" 0 (List.length choices.available);
+    Alcotest.(check int) "a known personal owner is not an error" 0 choices.unreadable;
     let remaining = (workflow_file exported.toml).outputs in
     Alcotest.(check (list string)) "only the unrelated assignment is visible" ["other"]
       (List.map (fun (rule : Server_workflow_model_rules.t) -> rule.lane.declaration_id) remaining);
@@ -2024,7 +2028,27 @@ let test_workflow_personal_output () =
     Alcotest.(check (list string)) "private output cannot be released" ["refused"]
       (List.map outcome_word (workflow_apply config transfer [compared]));
     Alcotest.(check bool) "owner refusal precedes the shared patch lock" false (Sys.file_exists lock);
-    Alcotest.(check string) "kept the person's model" original (contents ()))
+    Alcotest.(check string) "kept the person's model" original (contents ());
+    bind "second-observer-instance" "alpha";
+    put place.config_root "lane-addons/quiz.toml"
+      {|id = "quiz"
+run_id = "class"
+manifest_path = "../../package.toml"
+[binding]
+sources = []
+|};
+    save (original ^ "\n[runtime.addon_exact_lanes.quiz.grade]\nenabled = true\n");
+    let options, _ = Workflow.output_options ~config |> ok "omit just the unreadable owner" in
+    Alcotest.(check int) "two owners for observer/grade" 1 options.unreadable;
+    let select choice = Workflow.draft_output ~config ~patch_id:"test-grader" ~keeper:"alpha"
+        ~instructions:"Grade this." choice in
+    (match options.available, before.available with
+     | [current], [unconfirmed] ->
+       Alcotest.(check string) "the other installation still works" "quiz" current.lane.declaration_id;
+       ignore (select current |> ok "can use the available output");
+       Alcotest.(check bool) "cannot use the ambiguous installation" true
+         (Result.is_error (select unconfirmed))
+     | _ -> Alcotest.fail "expected only one available installation after the ownership conflict"))
 ;;
 
 let test_workflow_output_names_and_steps () =
@@ -2080,7 +2104,7 @@ when = "any"
     put place.config_root "keepers/retired.toml" keeper;
     let outputs, hosts = Workflow.output_options ~config |> ok "available hosts and requests" in
     Alcotest.(check (list string)) "registered hosts only" ["alpha"] hosts;
-    let choice = match outputs with
+    let choice = match outputs.available with
       | [choice] -> choice
       | _ -> Alcotest.fail "only the installed output should be offered" in
     Alcotest.(check bool) "the operator sees that this model is off" false choice.enabled;
@@ -2123,8 +2147,8 @@ when = "any"
       | Conflict | Unchanged -> Alcotest.fail (outcome_word row)) both;
     Alcotest.(check bool) "releasing an output takes effect with a new patch" true
       (Option.is_none (job "observer/grade"));
-    let available, _ = Workflow.output_options ~config |> ok "assigned after the handoff" in
-    Alcotest.(check int) "no model left to release" 0 (List.length available);
+    let remaining, _ = Workflow.output_options ~config |> ok "assigned after the handoff" in
+    Alcotest.(check int) "no model left to release" 0 (List.length remaining.available);
     let restore = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\n") in
     expect_model_save config restore (output_change config restore);
     let restored = contents () in

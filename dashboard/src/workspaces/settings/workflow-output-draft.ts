@@ -12,7 +12,7 @@ interface Props {
   readonly close: () => void
 }
 
-export function WorkflowOutputDraft({ options: { outputs, keepers }, locked, error, create, close }: Props) {
+export function WorkflowOutputDraft({ options: { outputs, keepers, unreadable }, locked, error, create, close }: Props) {
   const [target, setTarget] = useState<WorkflowOutput | null>(null)
   const [keeper, setKeeper] = useState('')
   const [patch, setPatch] = useState('')
@@ -24,7 +24,8 @@ export function WorkflowOutputDraft({ options: { outputs, keepers }, locked, err
   return html`
     <div className="wf-compose" data-testid="workflow-output-form">
       <h4>Add-on 출력을 패치로 넘기기</h4>
-      ${!outputs.length ? html`<p>현재 켜진 Add-on 중 모델 배정이 있는 출력이 없습니다.</p>`
+      ${unreadable > 0 && html`<p className="wf-alert">소유자를 확인할 수 없는 출력 ${unreadable}개를 제외했습니다. Add-on 설치의 소유권을 확인한 뒤 다시 여세요.</p>`}
+      ${!outputs.length ? html`<p>현재 전환할 수 있는 출력이 없습니다.</p>`
         : !keepers.length ? html`<p>실행을 맡길 수 있는 운영자 Keeper가 없습니다.</p>` : html`
         <p>모델 대신 실행 절차가 답할 출력을 하나 고르세요. 지금은 초안만 만듭니다.</p>
         <div className="wf-targets" role="radiogroup" aria-label="전환할 출력">

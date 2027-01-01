@@ -107,7 +107,7 @@ let draft_output ~config ~patch_id ~keeper ~instructions (choice : Outputs.choic
     && String.equal row.run_id choice.run_id && Bool.equal row.enabled choice.enabled
   in
   let* () =
-    if not (List.exists current outputs) then Error "출력이나 모델 배정이 변경됐습니다. 목록을 다시 불러오세요."
+    if not (List.exists current outputs.available) then Error "출력, 모델 배정 또는 소유권을 확인할 수 없습니다. 목록을 다시 불러오세요."
     else if not (List.mem keeper hosts) then Error "등록된 운영자 Keeper를 선택하세요."
     else Ok ()
   in

@@ -28,7 +28,7 @@ val draft
 
 val output_options
   :  config:Workspace.config
-  -> (Server_workflow_outputs.choice list * string list, string) result
+  -> (Server_workflow_outputs.choices * string list, string) result
 (** Installed outputs assigned to models and configured Operator Keeper
     names eligible to host a walk. No provider settings or instructions. *)
 

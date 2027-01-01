@@ -73,8 +73,13 @@ PDF and other formats, when this build needs a new one. A server that still runs
 `masc restart`. All installations on a computer share the image; pass
 `--no-document-image` to a trial installation beside a running server.
 The reserved `.worktrees/deploy` checkout only updates the shared image
-when the calling installer explicitly passes that policy. An older installer
-that cannot pass the policy leaves the image unchanged.
+when the calling installer explicitly passes that policy. With `--from`,
+`--no-document-image` reaches the installer at the selected commit. If that
+installer rejects the option, its exit status is returned. The caller never
+retries without the option.
+
+On a terminal, output from the selected installer is shown directly until
+it sends progress events. A failed run keeps a log for diagnosis.
 
 On a clean `main` in the primary checkout, the installer builds the starting
 commit in `.worktrees/deploy`. Pulling new commits during the build leaves its

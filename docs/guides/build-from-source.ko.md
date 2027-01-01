@@ -68,7 +68,12 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 
 실행 중인 서버 옆에 시험 설치할 때는 `--no-document-image`로 공유 문서 변환 이미지를
 보존합니다. 전용 작업 폴더 `.worktrees/deploy`에서는 호출한 설치기가 이미지 갱신을
-명시한 경우에만 갱신합니다. 이 설정을 전달하지 못하는 이전 설치기는 이미지를 그대로 둡니다.
+명시한 경우에만 갱신합니다. `--from`으로 설치할 때도 `--no-document-image`를
+선택한 커밋의 설치기에 전달합니다. 그 설치기가 옵션을 거부하면 해당 종료 코드를
+돌려줍니다. 옵션을 빼고 자동으로 재시도하지 않습니다.
+
+터미널은 선택한 버전의 설치기가 진행 단계를 보내기 전까지 출력을 그대로 보여 줍니다.
+설치가 실패하면 진단 로그의 위치도 알려 줍니다.
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main

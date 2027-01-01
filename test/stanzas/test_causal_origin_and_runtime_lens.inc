@@ -4,5 +4,6 @@
  (libraries
   masc_test_deps
   masc.patchbay
+  masc.patchbay_stage
   masc.reasoning_replay_laws
   mtime.clock.os))

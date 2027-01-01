@@ -748,7 +748,8 @@ let test_runtime_lens_projects_reasoning_replay_fallback () =
   check string "fallback status" "unavailable" (rr |> member "status" |> to_string);
   check string "fallback reason" "runtime_unresolved"
     (rr |> member "reason" |> to_string);
-  check bool "fallback admitted is null" true (rr |> member "admitted" = `Null);
+  check bool "fallback admitted is null" true
+    (Yojson.Safe.equal (rr |> member "admitted") `Null);
   check int "fallback reasoning_message_count" 0
     (rr |> member "reasoning_message_count" |> to_int);
   check int "fallback message_verdicts empty" 0

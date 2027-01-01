@@ -170,6 +170,19 @@ let count_message (acc : counts) (mv : message_verdict) : counts =
   | Laws.Drop_invalid_source ->
     { acc with drop_invalid_source = acc.drop_invalid_source + 1 }
 
+let content_has_reasoning_artifact (content : 'source LT.content_block_with list) =
+  List.exists
+    (function
+      | LT.Thinking _ | LT.ReasoningDetails _ | LT.RedactedThinking _ -> true
+      | LT.Text _
+      | LT.ToolUse _
+      | LT.ToolReference _
+      | LT.ToolResult _
+      | LT.Image _
+      | LT.Document _
+      | LT.Audio _ -> false)
+    content
+
 let evaluate_messages
     ?(source_change_policy = Laws.Exclude_unselected)
     ?(boundary = Laws.Provider_dispatch)
@@ -210,7 +223,7 @@ let evaluate_messages
     let message_verdicts =
       List.rev indexed_rev
       |> List.filter_map (fun (message_index, (message : Agent_core.Types.message)) ->
-           if not (LT.content_has_reasoning_artifact message.content)
+           if not (content_has_reasoning_artifact message.content)
            then None
            else
              let position =

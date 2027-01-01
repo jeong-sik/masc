@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { historyCacheReader, type CacheChecks } from './debug-turn-cache'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import {
   buildTurnCacheHitSeries,
@@ -40,6 +41,17 @@ function makeRecord(overrides: Partial<TurnRecordEntry> = {}): TurnRecordEntry {
 }
 
 describe('turn-cache-hit', () => {
+  it('retains the timestamp of a disputed turn without contributing a point or weight', () => {
+    const dispute = makeRecord({ cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 })
+    const next = makeRecord({ turn_ref: 'trace-2#10', trace_id: 'trace-2', ts: dispute.ts + 1 })
+    const checks: CacheChecks = new Map([[dispute.turn_ref, { state: 'measurement_conflict', captureId: undefined }]])
+    const records = [dispute, next]
+    const series = buildTurnCacheHitSeries(records, historyCacheReader(records, null, checks))
+    expect(series.data).toEqual([[dispute.ts, next.ts], [null, 80]])
+    expect(series.averages).toEqual([{ scope: 'per_request', sampleCount: 1, avgHitPct: 80 }])
+  })
+
+
   it('computes honest per-turn cache hit for per_request and turn_total, including providers omitting cache_creation', () => {
     const reqHit = computeTurnCacheHit(makeRecord())
     expect(reqHit).toEqual({

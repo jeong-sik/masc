@@ -143,7 +143,10 @@ interface ScopedAverage {
 
 /** Preserve the timeline order. Each weighted average describes either
  * reported requests or whole client turns, even in a mixed history. */
-export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
+export function buildTurnCacheHitSeries(
+  records: readonly TurnRecordEntry[],
+  read: (record: TurnRecordEntry) => TurnCacheHitMetric | null = computeTurnCacheHit,
+): {
   readonly data: uPlot.AlignedData
   readonly averages: readonly ScopedAverage[]
 } {
@@ -151,7 +154,7 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
   const ys: (number | null)[] = []
   const totals = new Map<TurnCacheHitScope, { read: number; input: number; samples: number }>()
   for (const { x, record } of turnChartWindow(records)) {
-    const hit = computeTurnCacheHit(record)
+    const hit = read(record)
     xs.push(x)
     ys.push(hit?.hitPct ?? null)
     if (!hit) continue

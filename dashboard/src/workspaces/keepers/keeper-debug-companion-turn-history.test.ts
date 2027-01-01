@@ -213,6 +213,84 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     view.unmount()
   })
 
+  it.each([
+    { label: 'legacy last request', exact: false, scope: 'per_request', keep: false },
+    { label: 'receipted turn total', exact: true, scope: 'turn_total', keep: false },
+    { label: 'receipted last request', exact: true, scope: 'per_request', keep: true },
+  ])('applies a disputed settlement to the chart, average and trace pills for $label', async ({ exact, scope, keep }) => {
+    const fixture = JSON.parse(readFileSync(
+      resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',
+    ).split('\n')[0]!) as Record<string, unknown>
+    const entries = [9, 8].map(turn => ({
+      diff_vs_prev: null,
+      record: {
+        ...fixture, keeper: 'albini', trace_id: 'trace-cmp', turn_ref: `trace-cmp#${turn}`,
+        absolute_turn: turn, ts: 1_800_000_000 + turn, runtime_profile: 'runtime-a',
+        usage_scope: turn === 9 ? scope : 'per_request', input_provenance: 'measured_request',
+        prompt_capture_id: turn === 9 && exact ? SHA_A : undefined,
+        input_tokens: 100, output_tokens: 5, cache_read_input_tokens: turn === 9 ? 100 : 20,
+        cache_creation_input_tokens: 0,
+      },
+    }))
+    const cache = (n: number) => ({
+      state: 'measured', scope: 'client_turn', capture_link: 'exact', runtime_id: 'runtime-a',
+      input_tokens: 100, cache_read_input_tokens: n, cache_creation_input_tokens: 0,
+    })
+    let corrected = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname.endsWith('/turn-records')) {
+        const ts = entries[0]!.record.ts
+        return jsonResponse({
+          ...emptyTurnRecords(), count: 2, health: 'ok', stale_reason: null, entries,
+          latest_ts_unix: ts, latest_age_s: 5,
+          latest_ts_iso: new Date(ts * 1000).toISOString().replace('.000Z', 'Z'),
+        })
+      }
+      if (url.pathname.endsWith('/prompt-captures')) {
+        const page = makeIndex([9, 8])
+        return jsonResponse({ ...page, entries: page.entries.map(entry => entry.absolute_turn === 9
+          ? { ...entry, capture_id: SHA_A, client_cache: cache(100) } : entry) })
+      }
+      if (url.pathname.endsWith('/prompt-capture')) {
+        const ref = url.searchParams.get('turn_ref')
+        return jsonResponse(ref === 'trace-cmp#8' ? makeCapture(8, 'turn-8-ctx')
+          : { ...makeCapture(9, 'turn-9-ctx'), capture_id: SHA_A, client_cache: cache(corrected ? 100 : 80) })
+      }
+      return jsonResponse({ entries: [], turns: [] })
+    }) as typeof fetch
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const selectTab = (name: string) => fireEvent.click(view.getByRole('tab', { name }))
+    const choose = (turn: number) => {
+      const select = view.getByTestId('companion-turn-select') as HTMLSelectElement
+      select.value = `trace-cmp#${turn}`
+      fireEvent(select, new Event('change', { bubbles: true }))
+    }
+    const average = () => view.container.querySelector('[aria-label="최근 60턴 캐시 적중률 (%)"]')?.textContent
+    selectTab('컨텍스트')
+    await waitFor(() => expect(view.getByTestId('keeper-cache-panel').dataset.cacheRange).toBe('conflict'))
+    expect(Boolean(view.getByTestId('keeper-cache-panel').querySelector('[data-request="last"]'))).toBe(keep)
+    expect(average()).toContain(keep ? '60% (2턴)' : '20% (1턴)')
+    expect(average()).not.toContain('100%')
+    choose(8)
+    await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #8'))
+    expect(average()).toContain(keep ? '60% (2턴)' : '20% (1턴)')
+    selectTab('실행 추적')
+    await waitFor(() => {
+      const hits = view.getAllByTestId('companion-turn-cache-hit')
+      expect(hits).toHaveLength(keep ? 2 : 1)
+      expect(hits.some(el => el.textContent?.includes('100%'))).toBe(keep)
+    })
+    corrected = true
+    selectTab('컨텍스트')
+    await view.findByTestId('companion-turn-select')
+    choose(9)
+    await waitFor(() => expect(view.getByTestId('keeper-cache-panel').dataset.cacheRange).toBe('aggregate'))
+    selectTab('실행 추적')
+    await waitFor(() => expect(view.getAllByTestId('companion-turn-cache-hit')).toHaveLength(2))
+    view.unmount()
+  })
+
   it('keeps the cache bar on the captured turn when the recent window differs or fails', async () => {
     const base = JSON.parse(readFileSync(
       resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',

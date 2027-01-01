@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, STATION, ScriptDeskCase
 from models import (FillSource, RequestStatus, SegmentKind, SegmentStatus, ShiftStatus, SignalKind, TrackSource)
-from patchbay_signal import event_id, signing_key
+from patchbay_signal import event_id
 from station_breaks import Rotation, StationBreaks, StationClip
 from signal_delivery import deliver_signal, pump_signals_once
 
@@ -737,22 +737,17 @@ class PresenterCalls(ScriptDeskCase):
         self.assertEqual(reminder["return_binding"], "return-host-a")
         self.assertEqual(json.loads(reminder["payload_json"])["reason"], "station_fill")
         clip = self.store.current_segment("main")
-        signing_key(self.root, "radio", "return-host-a", create=True)
         receipt = event_id("radio", "return-host-a", reminder["id"])
-        body = json.dumps({"state": "retained", "event_id": receipt}).encode()
         send = AsyncMock(returncode=0)
-        send.communicate.return_value = (body + b"\n202", b"")
+        send.communicate.return_value = (json.dumps({"outcome": "arrived", "event_id": receipt}).encode(), b"")
         with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=send) as request:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
-        self.assertTrue(request.call_args.args[-1].endswith("/radio/return-host-a"))
-        config = send.communicate.call_args.args[0].decode()
-        message = json.loads(json.loads(config.split("data-binary = ")[1]))
-        self.assertEqual(message["delivery_id"], reminder["id"])
-        payload = json.loads(reminder["payload_json"])
-        self.assertEqual(message["payload"], {
-            "kind": SignalKind.BREAK_REMINDER, "reason": "station_fill", "channel": "main",
-            "slot_start": payload["slot_start"], "slot_end": payload["slot_end"],
-        })
+        self.assertEqual(request.call_args.args, ("masc-addon-worker", "radio-signal"))
+        message = json.loads(send.communicate.call_args.args[0])
+        self.assertEqual((message["binding"], message["delivery_id"]), ("return-host-a", reminder["id"]))
+        self.assertEqual(message["kind"], SignalKind.BREAK_REMINDER)
+        self.assertEqual(message["payload"], json.loads(reminder["payload_json"]))
+        self.assertFalse(self.store.signal_pending(reminder["id"]))
         self.assertEqual(self.store.current_segment("main")["id"], clip["id"])
         for _ in range(5):
             self.assertEqual(await self.next_station_clip(), [])
@@ -1225,22 +1220,17 @@ frequency = "FM 98.7"
         self.assertEqual(result["return_binding"], "return-host-a")
         self.assertFalse(self.store.queued_segments())
         await self.restart_filling(self.air.wired_outputs)
-        signing_key(self.root, "radio", "return-host-a", create=True)
         receipt = event_id("radio", "return-host-a", result["id"])
-        body = json.dumps({"state": "retained", "event_id": receipt}).encode()
         send = AsyncMock(returncode=0)
-        send.communicate.return_value = (body + b"\n202", b"")
+        send.communicate.return_value = (json.dumps({"outcome": "arrived", "event_id": receipt}).encode(), b"")
         with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=send):
             await deliver_signal(self.air, self.root, 8935, "radio", result)
-        wire = send.communicate.call_args.args[0].decode()
-        message = json.loads(json.loads(wire.split("data-binary = ")[1]))
-        self.assertEqual(message["delivery_id"], result["id"])
-        context = json.loads(result["payload_json"])
-        self.assertEqual(message["payload"], {
-            "kind": SignalKind.BREAK_REMINDER, "reason": "station_fill", "channel": "main",
-            "slot_start": context["slot_start"], "slot_end": context["slot_end"],
-            "standby_unfilled": True,
-        })
+        message = json.loads(send.communicate.call_args.args[0])
+        self.assertEqual((message["binding"], message["delivery_id"]), ("return-host-a", result["id"]))
+        self.assertEqual(message["kind"], SignalKind.BREAK_REMINDER)
+        self.assertEqual(message["payload"], json.loads(result["payload_json"]))
+        self.assertIs(message["payload"]["standby_unfilled"], True)
+        self.assertFalse(self.store.signal_pending(result["id"]))
         self.assertEqual(self.store.current_segment("main")["id"], clip["id"])
         await self.restart_filling(self.air.wired_outputs)
         await self.assert_no_more_presenter_calls()

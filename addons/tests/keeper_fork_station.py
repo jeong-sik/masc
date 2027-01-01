@@ -16,7 +16,6 @@ import tomllib
 import unittest
 
 from radio_script_desk_case import EDITOR, ScriptDeskCase
-from patchbay_signal import delivery_body
 import radio_mcp
 
 
@@ -47,11 +46,12 @@ class Station(ScriptDeskCase):
         self.assertEqual(cable["to"], f"keeper:{guest}.in.inbox")
         self.assertEqual(cable["wake"], "steer" if steer else "now")
         private = json.loads(source["payload_json"])
-        context = None if private.get("kind_only") == 1 else {"channel": private["channel"]}
-        body = delivery_body(signal, source["kind"], context=context, script_ref=None)
-        self.assertNotIn(ask["ask_id"], body)
-        self.assertNotIn(ask["host_text"], json.dumps(json.loads(body), ensure_ascii=False))
-        self.assertLessEqual(set(json.loads(body)["payload"]), {"kind", "channel"})
+        # The timeline receives the public invitation on this output. The
+        # native sender's loopback test checks these bytes against the wire.
+        self.assertEqual(source["kind"], "radio_panel_ask")
+        body = json.dumps({"delivery_id": signal,
+                           "payload": {"kind": "radio_panel_ask", "channel": private["channel"]}},
+                          separators=(",", ":"))
         choice = ({"decision": "decline", "reason": "자료를 더 확인하겠습니다."} if decline else
                   {"decision": "accept", "text": "북소리가 잠깐 비는 순간이 달라요.", "consent": consent})
         if consent is None:

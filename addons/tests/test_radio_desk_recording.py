@@ -828,16 +828,13 @@ class ApprovedRecording(ScriptDeskCase):
         self.assertEqual(again["digest"], res["digest"])
 
         ref = await self.draft()
-        sent = []
-        class FakeCurl:
-            returncode = 0
-            async def communicate(self, data):
-                sent.append(data)
-                return b"body\n503", b""
-        with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=FakeCurl()), \
-             patch("signal_delivery.time.time", return_value=self.now):
+        sender = AsyncMock(returncode=0)
+        sender.communicate.return_value = (b'{"outcome":"unknown"}', b"")
+        with (patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=sender),
+              patch("signal_delivery.time.time", return_value=self.now)):
             await pump_signals_once(self.store, ws / ".masc", 8935, "radio", now=self.now)
-        self.assertEqual(len(sent), 1)
-        body = json.loads(json.loads(sent[0].decode().split("data-binary = ")[1]))
-        self.assertEqual(body["payload"], {"kind": SignalKind.SCRIPT_REVIEW, "channel": "main", **ref})
+        sender.communicate.assert_awaited_once()
+        request = json.loads(sender.communicate.call_args.args[0])
+        self.assertEqual((request["binding"], request["kind"]), ("script_review", SignalKind.SCRIPT_REVIEW))
+        self.assertEqual(request["payload"], {"channel": "main", **ref})
         self.assertEqual(len(self.store.due_signals(self.now + 30)), 1)

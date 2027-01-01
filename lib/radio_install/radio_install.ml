@@ -11,6 +11,7 @@ open Result.Syntax
 let upgrade ~root ~random (request : Options.upgrade) =
   let home = request.location in
   let declaration = Release.declaration home in
+  let* () = Release.recover home ~dry_run:request.dry_run in
   let* installed = Publish.installed_text declaration in
   match installed with
   | None -> Ok "No radio is installed."
@@ -42,6 +43,7 @@ let execute ~root ~random args =
     let+ message = upgrade ~root ~random request in
     print_endline message
   | Manual options ->
+    let* () = Release.recover options.location ~dry_run:(options.mode = Options.Dry_run) in
     let+ result = Release.run ~root ~random ~options ~previous:None in
     print_endline (Release.summary result)
 

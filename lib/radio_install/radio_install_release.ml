@@ -17,6 +17,9 @@ let layout (home : Options.location) =
 let releases home = (layout home).releases
 let patch (home : Options.location) = home.config_dir / "patches" / (home.installation ^ ".toml")
 
+let recover home ~dry_run =
+  Publish.recover ~declaration:(declaration home) ~patch:(patch home) ~dry_run
+
 type t = {
   digest : string;
   source_commit : string option;
@@ -150,6 +153,7 @@ let retire_public home =
 let finish_unchanged ~(location : Options.location) ~(previous : Plan.previous) result =
   let declaration = declaration location and releases = releases location in
   Publish.with_publication_lock ~config_dir:location.config_dir ~dry_run:false (fun () ->
+    let* () = Publish.require_settled ~declaration in
     let* installed = Publish.installed_text declaration in
     if result.receipt.changed || installed <> Some previous.declaration
     then Error "The radio installation changed while preparing the upgrade."

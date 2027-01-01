@@ -4,6 +4,13 @@
 val installed_text : string -> (string option, string) result
 (** [None] for an absent file. An unsafe or unreadable file is an error. *)
 
+val recover : declaration:string -> patch:string -> dry_run:bool -> (unit, string) result
+(** Before planning, take the configuration lock if a two-file change needs
+    recovery. A preview reports the pending change without writing. *)
+
+val require_settled : declaration:string -> (unit, string) result
+(** Check again under the lock when finishing an unchanged upgrade. *)
+
 val declared_manifest : declaration:string -> installed:string -> (string, string) result
 (** Read [manifest_path] from the given declaration text, resolving a
     relative path from the declaration's own directory. *)
@@ -57,3 +64,13 @@ val publish_pair :
     For a change to an existing installation [publish] must name this
     preview. Under {!with_publication_lock}, run [prepare] only after those
     checks, verify the pair again, then publish the declaration last. *)
+
+module For_testing : sig
+  val publish_pair :
+    observe:([ `Prepared | `Patch | `Declaration ] -> unit) ->
+    declaration:string -> patch:string -> old_declaration:string option -> old_patch:string option ->
+    next_declaration:string -> next_patch:string option -> dry_run:bool -> publish:string option ->
+    upgrade_from:string option -> review_routes:Yojson.Safe.t -> prepare:(unit -> (unit, string) result) ->
+    (receipt, string) result
+  (** Same publisher with a synchronous observer for process interruption tests. *)
+end

@@ -6,6 +6,11 @@ type t
 val declaration : Radio_install_options.location -> string
 val releases : Radio_install_options.location -> string
 
+val recover : Radio_install_options.location -> dry_run:bool -> (unit, string) result
+(** Before reading the former declaration, reconcile an interrupted pair.
+    The caller supplies the user request's mode, including for an upgrade
+    whose internal first pass always previews. *)
+
 val run :
   root:string -> random:(int -> string) -> options:Radio_install_options.t ->
   previous:Radio_install_plan.previous option -> (t, string) result

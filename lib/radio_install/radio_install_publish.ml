@@ -84,14 +84,28 @@ let rec make_directory path =
       let* () = make_directory parent in
       let+ _ = ensure_safe_subdir ~parent ~name:(Filename.basename path) in ()
 
+let locked config_dir work =
+  with_directory config_dir (fun fd ->
+    Deployment_lock.lock_directory fd;
+    let* () = check_directory config_dir fd in
+    work fd)
+
+let recover ~declaration ~patch ~dry_run =
+  let* found = Pair.pending ~declaration in
+  if not found then Ok ()
+  else if dry_run then Pair.require_settled ~declaration
+  else
+    let config_dir = Filename.dirname (Filename.dirname declaration) in
+    io (fun () -> locked config_dir (fun _ -> Pair.recover ~declaration ~patch))
+
+let require_settled = Pair.require_settled
+
 let with_publication_lock ~config_dir ~dry_run work =
   io (fun () ->
     if dry_run then work ()
     else
       let* () = make_directory config_dir in
-      with_directory config_dir (fun fd ->
-        Deployment_lock.lock_directory fd;
-        let* () = check_directory config_dir fd in
+      locked config_dir (fun fd ->
         let* _ = child config_dir fd "lane-addons" in
         let* _ = child config_dir fd "patches" in
         work ()))
@@ -264,7 +278,7 @@ let authorize_patch before after =
   else if Option.is_none after then Error "Refusing to delete the station patch."
   else Ok ()
 
-let publish_pair ~declaration ~patch ~old_declaration ~old_patch ~next_declaration ~next_patch
+let publish_observed ~observe ~declaration ~patch ~old_declaration ~old_patch ~next_declaration ~next_patch
     ~dry_run ~publish ~upgrade_from ~review_routes ~prepare =
   let* pair = Pair.capture ~declaration ~patch ~old_declaration ~old_patch in
   let* () = match upgrade_from with
@@ -292,5 +306,11 @@ let publish_pair ~declaration ~patch ~old_declaration ~old_patch ~next_declarati
       Error "Radio update needs the current --publish ID from --dry-run with these options."
     else
       let* () = prepare () in
-      let+ () = Pair.commit pair ~next_declaration ~next_patch in
+      let+ () = Pair.commit ~observe pair ~next_declaration ~next_patch in
       receipt
+
+let publish_pair = publish_observed ~observe:ignore
+
+module For_testing = struct
+  let publish_pair = publish_observed
+end

@@ -18,6 +18,19 @@ let line ?(served = 4) world = json (`Assoc [ ("served", `Int served); ("world",
 let action a = json (`Assoc [ ("action", `String a) ])
 let error reason = json (`Assoc [ ("error", `String reason) ])
 let notice slot paid = `Assoc [ ("slot", `Int slot); ("paid", `Bool paid) ]
+(* A three-minute song with a ten-second introduction at 1000. The programme
+   ends at 5000. *)
+let asked_song =
+  [ ("now", `Int 1000); ("served", `Int 0); ("intro", `Int 10); ("length", `Int 180); ("least", `Int 60);
+    ("day", `Int 9000); ("closing", `Int 5000); ("booked", `List []) ]
+
+let song_line changes =
+  json (`Assoc [ ("song", `Assoc (List.map (fun (k, v) -> (k, Option.value (List.assoc_opt k changes) ~default:v)) asked_song)) ])
+
+let planned ?clip ends_at =
+  let clip = match clip with Some minute -> `Int minute | None -> `Null in
+  json (`Assoc [ ("plan", `Assoc [ ("ends_at", `Int ends_at); ("clip", clip) ]) ])
+
 let check_answer name expected got = Alcotest.(check string) name expected got
 
 (* The announced keys are the keys the reader needs, and every announced
@@ -45,6 +58,8 @@ let names_are_the_names_read () =
           | Error reason -> Alcotest.failf "%s %s: %s" key value reason)
         (listed key))
     [ "regime"; "slot"; "head"; "panel"; "air" ];
+  Alcotest.(check (list string)) "song keys" (List.map fst asked_song) (listed "song");
+  Alcotest.(check (list string)) "plan keys" [ "ends_at"; "clip" ] (listed "plan");
   Alcotest.(check int) "actions" 12 (List.length (List.sort_uniq String.compare (listed "action")))
 
 let decisions () =
@@ -59,6 +74,30 @@ let decisions () =
     (W.answer (line (set [ ("air", `String "ambience"); ("song", `Null) ])));
   check_answer "a song on air when the channel is off" (action "stop")
     (W.answer (line (set [ ("air", `String "song"); ("regime", `String "off") ])))
+
+let songs () =
+  let booked minutes = ("booked", `List (List.map (fun m -> `Int m) minutes)) in
+  let asks name expected changes = check_answer name expected (W.answer (song_line changes)) in
+  asks "no booked minute" (planned 1190) [];
+  asks "a song that ends on the minute is whole" (planned 1190) [ booked [ 1190 ] ];
+  asks "a song that runs past it ends there" (planned 1100) [ booked [ 1100 ] ];
+  asks "a minute after the introduction is enough" (planned 1070) [ booked [ 1070 ] ];
+  asks "one second less and the clip goes first" (planned ~clip:1069 1190) [ booked [ 1069 ] ];
+  asks "an introduction that runs past the minute" (planned ~clip:1005 1190) [ booked [ 1005 ] ];
+  asks "a whole song still ends with its programme" (planned ~clip:1040 1100)
+    [ ("closing", `Int 1100); booked [ 1040 ] ];
+  asks "a short song that fits is not held back" (planned 1040) [ ("length", `Int 30); booked [ 1045 ] ];
+  asks "the nearest minute counts, in any order" (planned 1100) [ booked [ 1150; 1100 ] ];
+  asks "a minute its clip has served is over" (planned 1190) [ ("served", `Int 1040); booked [ 1040 ] ];
+  asks "the minute after a served one still counts" (planned 1120)
+    [ ("served", `Int 1040); booked [ 1040; 1120 ] ];
+  asks "the programme ends before the minute" (planned 1050) [ ("closing", `Int 1050); booked [ 1060 ] ];
+  asks "a programme end on the minute calls no clip" (planned 1050) [ ("closing", `Int 1050); booked [ 1050 ] ];
+  asks "a channel without programmes" (planned 1100) [ ("closing", `Null); booked [ 1100 ] ];
+  check_answer "a booked minute that is not a number" (error "song.booked is not a whole number")
+    (W.answer (song_line [ ("booked", `List [ `String "1100" ]) ]));
+  check_answer "a song beside a request" (error {|request has an unknown key "song"|})
+    (W.answer (json (`Assoc [ ("song", `Assoc asked_song); ("served", `Int 4) ])))
 
 let refusals () =
   let without key = `Assoc (List.remove_assoc key quiet) in
@@ -214,6 +253,7 @@ let () =
       ( "wire",
         [ Alcotest.test_case "names are the names read" `Quick names_are_the_names_read;
           Alcotest.test_case "decisions" `Quick decisions;
+          Alcotest.test_case "where a song ends" `Quick songs;
           Alcotest.test_case "refusals" `Quick refusals;
           Alcotest.test_case "verify the shadow before explaining a difference" `Quick verify_shadow;
           Alcotest.test_case "program" `Quick program;

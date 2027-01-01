@@ -69,6 +69,8 @@ from voice import DialogueChime, DialogueVoices, HandoverTone, VoiceSynthesizer
 from weather_desk import WeatherDesk
 
 if TYPE_CHECKING:
+    from clock_decider import Decider
+    from clock_model import SongEnding
     from clock_shadow import ClockShadow
     from song_cards import SongCards
 
@@ -153,6 +155,10 @@ class AirEngine(
         self._reading_songs: dict[str, SongPlan] = {}
         # Set by the worker with --decide: records the model's choice beside this clock's (RFC #60381 §6).
         self.shadow: ClockShadow | None = None
+        # The same program, asked where a presenter's song ends (RFC #60381 §3.6). Without it a song ends with its programme.
+        self.decider: Decider | None = None
+        # The last question per channel, by queue item and instant. The shadow and the clock ask it in one tick.
+        self._song_endings: dict[str, tuple[str, float, SongEnding | None]] = {}
         # Set by the worker when the station has a data directory to keep the answers in.
         self.song_cards: SongCards | None = None
         self._song_tasks: dict[str, asyncio.Task[None]] = {}

@@ -1137,7 +1137,8 @@ async def run_station(args, sock):
         revision = await reload_station_breaks(air, args.data_dir, None)
         reading_revision = await reload_readings(air, args.data_dir, None)
         if decide := getattr(args, "decide", None):
-            air.shadow = ClockShadow(Decider(decide), args.state_dir)
+            air.decider = Decider(decide)
+            air.shadow = ClockShadow(air.decider, args.state_dir)
         # A public receiver reports its page and code with each schedule poll.
         receiver = ReceiverWatch(HERE) if args.web_port else None
         notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None

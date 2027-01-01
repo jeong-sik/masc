@@ -170,6 +170,14 @@ val rounded_up : int -> int -> int
 
 val length_in : int -> int -> int option -> int option
 
+val song_limit : int -> int -> limit -> limit -> limit
+
+val song_end : int -> int -> int -> limit -> limit -> int
+
+val clip_goes_first : int -> int -> int -> int -> limit -> bool
+
+val booked_after : int -> int -> int
+
 type line = { ln_private : bool; ln_panel : bool; ln_linked : bool;
               ln_own_voice : bool }
 

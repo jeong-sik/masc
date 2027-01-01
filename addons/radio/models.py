@@ -59,6 +59,9 @@ SPEECH_RETRY_SECONDS = 30
 # Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
 TIMED_WINDOW_SECONDS = 8 * 60
 TIMED_REST_SECONDS = 4 * 3600
+# A presenter's song that a booked minute would cut shorter than this airs whole, after the minute's clip
+# (RFC #60381 §3.6).
+SONG_LEAST_SECONDS = 60
 # Defaults of `request_hold_seconds` and `panel_pickup_hold_seconds` in [station].
 REQUEST_HOLD_SECONDS = 180
 PANEL_PICKUP_HOLD_SECONDS = 30

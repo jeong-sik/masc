@@ -2860,6 +2860,17 @@ The ledger prevents double delivery in the same slot across worker restarts.
 The same ad or campaign recording rests `timed_rest_seconds` (four hours by
 default) between slots per channel. Spot selection cannot fix the presenter's choice of the next song.
 
+With `--decide`, a timed advert or campaign does not wait for a presenter's song. A song that would
+run past the scheduled minute ends there. If that leaves it less than a minute, the clip airs first,
+ahead of the song's introduction, and the song then airs whole.
+
+A song airs whole, and the clip waits, when the clip could not air at that minute anyway: a stage that
+sounds, a live conversation, a listener waiting for a reply, queued news or too little time left. The
+same goes for a song whose introduction has already aired too close to the minute, for a listener's own
+request, and when `masc-radio-decide` gives no answer. A clip that other talk held back airs before the
+next presenter's song, while its window is open. An introduction that talks about the song before it
+still follows that song, and the clip then airs after the pair. Speech is never cut (RFC #60381 §3.6).
+
 Run the preparation command with `--stage-only` to review
 `station-breaks.next.json` before replacing the active file on the same
 filesystem. Version 2 includes the calendar. Old version 1 libraries remain

@@ -331,6 +331,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
              and host is not None and key is not None else None)
     first = None
     candidate = None
+    head_line = None
     # Preserve all IDs to classify the actual start, but the lines _next_air
     # would discard before its first playable item reserve no airtime.
     skipped = []
@@ -356,6 +357,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
                             withdrawn.add(seg["id"])
                 else:
                     candidate = result
+                    head_line = seg
             if candidate is not None and (not offer or first is not None):
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
@@ -366,6 +368,11 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         capacity = air._booking_room(ch, now, slot_end, queued=candidate is not None, skipped=skipped, panel_lead=window)
         served, booking = _booking(air, service=service, bookings=bookings, room=capacity)
     occurrence = booking.occurrence(ch, st, now) if booking is not None else None
+    if occurrence is None and on_air is Air.NOTHING and head is Head.READY and head_line is not None and key is not None:
+        # A clip that goes before its minute serves that minute (§3.6).
+        ahead = air.clip_before_song(ch, st, head_line, key, now, slot_end)
+        if ahead is not None:
+            occurrence = Occurrence(ahead.slot, True)
     opening = _opening(air, ch, *offer, slot_start, slot_end, now, first) if offer and not listener else None
     if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
         head = Head.CONTINUES

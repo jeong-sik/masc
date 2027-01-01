@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from clock_decider import Decider
-from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, Unanswered, World, answer,
-                         names_line, same_names)
+from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
+                         Unanswered, World, answer, names_line, same_names, song_ending)
 
 
 TIMEOUT = 5
@@ -48,6 +48,17 @@ class ClockModelTests(unittest.TestCase):
         for line in ('{"action":"report","action":"song"}', '{"action":"dance"}', '{"action":"song","error":"x"}', "[]", "song", ""):
             with self.subTest(line=line):
                 self.assertIsInstance(answer(line), Refusal)
+
+    def test_the_end_of_a_song_is_two_instants_or_a_refusal(self):
+        self.assertEqual(SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,)).line(),
+                         '{"song":{"now":1000,"served":0,"intro":10,"length":180,"least":60,"day":9000,'
+                         '"closing":null,"booked":[1100]}}')
+        self.assertEqual(song_ending('{"plan":{"ends_at":1100,"clip":null}}'), SongEnding(1100, None))
+        self.assertEqual(song_ending('{"plan":{"ends_at":1050,"clip":1050}}'), SongEnding(1050, 1050))
+        for line in ('{"plan":{"ends_at":1100}}', '{"plan":{"ends_at":true,"clip":null}}', '{"plan":{"ends_at":1.5,"clip":null}}',
+                     '{"plan":{"ends_at":1,"clip":null,"at":2}}', '{"action":"song"}', '{"error":"song has no now"}'):
+            with self.subTest(line=line):
+                self.assertIsInstance(song_ending(line), Refusal)
 
     def test_the_names_line_is_read_whole(self):
         self.assertTrue(same_names(names_line()))

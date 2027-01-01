@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation } from '../../test-support/graphql-request'
@@ -12,6 +13,7 @@ import { routed } from '../../test-support/routed-screen'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { expectedVerification, proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
 import { goalListKey } from './goals-tab-reads'
+import { submitGoalTransition } from './goal-transition-write'
 
 const id = 'goal-one'
 const when = '2026-12-07T00:00:00Z'
@@ -82,6 +84,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  mutationOutbox.clearAll()
   vi.unstubAllGlobals()
   for (const toast of shellToasts.peek()) dismissShellToast(toast.id)
   resourceCache.clearAll()
@@ -181,6 +184,37 @@ it.each(['phase', 'proof'] as const)('keeps the saved %s and reports a pending o
   expect(note().value).toBe(kind === 'phase' ? '' : 'wait')
   expect(calls).toHaveLength(1)
 })
+
+it.each(['pending', 'other-goal', 'other-phase'])(
+  'holds a Goal with an uncertain receipt until the next accepted list (%s)', async kind => {
+    const { section, submit, view, onRead } = await open()
+    let finish!: (value: Response) => void
+    onRead(() => new Promise(resolve => { finish = resolve }))
+    if (kind === 'other-phase') {
+      answer = () => phaseReply('pause', { phase: 'dropped' }, false)
+      fireEvent.click(section.getByRole('button', { name: '일시정지' }))
+    } else {
+      answer = () => kind === 'pending'
+        ? Response.json(receipt(['task:t1']), { status: 202 })
+        : Response.json(receipt(['task:t1'], 'another'))
+      fireEvent.change(section.getByLabelText('할 일 ID'), { target: { value: 't1' } })
+      fireEvent.click(submit)
+    }
+    await waitFor(() => expect(finish).toBeTypeOf('function'))
+    expect(mutationOutbox.isTargetReconciling('goal', id)).toBe(true)
+    expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
+    if (kind !== 'other-phase') expect(view.getByLabelText('할 일 ID')).toHaveProperty('value', 't1')
+    // Even another screen cannot send a different operation on the same Goal.
+    const blocked = await submitGoalTransition(
+      { id, phase: 'Executing', resumePhase: null, criterionRevision: revision },
+      { action: 'block' }, workspace,
+    )
+    expect(blocked).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+    await act(async () => { finish(snapshot(idle)) })
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', id)).toBe(false))
+    expect(calls).toHaveLength(1)
+  },
+)
 
 it('preserves proof sources on an unconfirmed delivery and never repeats the write', async () => {
   const { section, submit, view } = await open()

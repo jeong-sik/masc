@@ -1,4 +1,5 @@
 import { useRef, type ChangeEvent, type ClipboardEvent } from 'react'
+import { decodeFailed } from '../../core/transport'
 import { runOutboxMutation } from '../../core/mutation-outbox'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
@@ -111,7 +112,7 @@ export async function recordMeasurement(goalId: string, input: MeasurementReques
     evidence: input.evidence,
     expected_workspace: workspace,
   }
-  const result = await runOutboxMutation(
+  return runOutboxMutation<{ action: 'measure' }>(
     {
       domain: 'goal',
       actionKind: 'goal_measure',
@@ -119,15 +120,22 @@ export async function recordMeasurement(goalId: string, input: MeasurementReques
       expectedRevision: input.criterion_revision,
       payload,
     },
-    () => callMcpToolViaCore('masc_goal_measure', payload),
+    async () => {
+      const result = await callMcpToolViaCore('masc_goal_measure', payload)
+      if (!result.ok) return result
+      return measured(result.value.parsed, goalId, input)
+        ? ok({ action: 'measure' as const })
+        : err(decodeFailed('저장 결과를 확인하지 못했습니다. 다시 보내기 전에 최근 측정을 확인하세요.'))
+    },
   )
-  return result.ok ? ok(result.value.parsed) : result
 }
 
 // The record and the Goal come from the same transaction. Its phase may have
 // changed after the page was read, without changing the success criterion.
-export function measured(raw: unknown, goalId: string, sent: MeasurementRequest): boolean {
+function measured(raw: unknown, goalId: string, sent: MeasurementRequest): boolean {
   if (!isRecord(raw) || raw.status !== 'ok' || raw.measurement_status !== 'reported_only'
+    || 'error' in raw || 'error_code' in raw
+    || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)
       || raw.completion_effect !== 'unchanged') return false
   const goal = raw.goal_at_recording
   const row = raw.measurement

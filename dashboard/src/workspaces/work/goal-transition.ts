@@ -33,6 +33,8 @@ function matchesPhase(phase: unknown, step: Step): boolean {
 export function transitionReceipt(value: unknown, goalId: string, action: GoalAction) {
   const result = completedToolData(value, 'masc_goal_transition')
   if (!result || !isNonBlank(goalId) || result.status !== 'ok' || result.goal_id !== goalId
+    || 'error' in result || 'error_code' in result
+    || ('ok' in result && result.ok !== true) || ('success' in result && result.success !== true)
     || result.action !== action || !isRecord(result.goal) || result.goal.id !== goalId) return null
   const delivery = deliveryOf(result.effect_delivery)
   const step = decodeGoalPhaseStrict(result.goal)

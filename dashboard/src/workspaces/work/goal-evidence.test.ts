@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { h } from '../../lib/html'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -11,7 +12,7 @@ import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { goal, quantityGoal, notRecorded, reported, revision } from '../../test-support/goal-measurement'
-import { GoalMeasurementEntry, type MeasurementDraft } from './goal-measurement-entry'
+import { GoalMeasurementEntry, recordMeasurement, type MeasurementDraft } from './goal-measurement-entry'
 
 type Fixture = Record<string, unknown>
 
@@ -97,6 +98,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
   afterEach(() => {
     // Unsubscribe the open Goal and its materials before clearing the shared cache.
     cleanup()
+    mutationOutbox.clearAll()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     for (const toast of shellToasts.peek()) dismissShellToast(toast.id)
@@ -245,7 +247,26 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     expect(view.getByRole('button', { name: '일시정지' })).toBeTruthy()
   })
 
+  it('does not confirm or repeat a measurement with a mismatched receipt', async () => {
+    const send = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      const result = { ...saved, measurement: { ...saved.measurement, goal_id: 'another' } }
+      return Response.json({ jsonrpc: '2.0', id: request.id, result: {
+        isError: false, content: [{ type: 'text', text: JSON.stringify(result) }],
+      } })
+    })
+    vi.stubGlobal('fetch', send)
+    const measure = () => recordMeasurement('g', {
+      action: 'measure', criterion_revision: revision, observed_value: '0', evidence: 'note:No parcels',
+    }, workspace)
+    expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
+    { ...saved, ok: false }, { ...saved, error: 'failed' },
     { ...saved, measurement: { ...saved.measurement, goal_id: 'other' } },
     { ...saved, measurement: { ...saved.measurement, evidence: 'note:Earlier' } },
     { ...saved, measurement: { ...saved.measurement, observed_value: '1' } },

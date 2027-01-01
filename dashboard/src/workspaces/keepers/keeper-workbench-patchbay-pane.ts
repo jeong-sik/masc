@@ -200,10 +200,13 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
 
     const scheduleSseRefresh = () => {
       if (!mountedRef.current) return
+      // Invalidate synchronously on event receipt (before the 350ms debounce) so
+      // two concurrent 'live' patchbay_monitor slots share the same invalidationGen
+      // and coalesce cleanly inside resourceCache instead of queuing a duplicate read.
+      resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
       if (timerRef.current !== null) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         timerRef.current = null
-        resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
         void runRead('sse')
       }, PATCHBAY_REFRESH_DEBOUNCE_MS)
     }

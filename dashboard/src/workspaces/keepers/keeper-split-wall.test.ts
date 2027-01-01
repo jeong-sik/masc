@@ -4,7 +4,9 @@ import { Profiler } from 'react'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { signal } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, sessionEpoch } from '../../core/auth'
+import { startObserverStream, stopObserverStream } from '../../core/observer'
 import { observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { acquireViewStream, getActiveViewStreamKey, releaseAllViewStreams } from '../../core/view-stream-slot'
 import { ok } from '../../lib/result'
@@ -1624,5 +1626,99 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(view.container.querySelectorAll('.kp-wall-tile')).toHaveLength(1)
     expect(view.getByTestId('split-wall-tile-delta')).toBeTruthy()
     expect(view.queryByTestId('split-wall-tile-gamma')).toBeNull()
+  })
+
+  it('coalesces an Observer patchbay refresh across two live patchbay_monitor slots into a single GraphQL read even with a deferred response', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const emptySnapshot: PatchbaySnapshot = {
+      groups: [],
+      refusedGroups: [],
+      unresolvedKeepers: [],
+      patches: [],
+      refusedPatches: [],
+      shutGuestPaths: [],
+      templates: [],
+      refusedTemplates: [],
+      availableTools: [],
+      availableAddons: [],
+      outJacks: [],
+      goalThroughput: { linkedGoalIds: [] },
+      passageReadError: null,
+      passageUnreadQueues: [],
+      passageOldestAt: null,
+      passageUnreadableLines: null,
+    }
+
+    let releaseSseRead!: () => void
+    const sseReadGate = new Promise<void>((resolve) => { releaseSseRead = resolve })
+    let calls = 0
+    const loadPatchbay = vi.fn(async () => {
+      calls += 1
+      if (calls === 2) {
+        await sseReadGate
+      }
+      return ok(emptySnapshot)
+    })
+
+    resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
+    const alpha = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+    const beta = makeRosterKeeper({ name: 'beta', ownership: { kind: 'operator' } })
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[alpha, beta]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-col"
+        paneKinds=${{ alpha: 'patchbay_monitor', beta: 'patchbay_monitor' }}
+        patchbayTransport=${{ loadSnapshot: loadPatchbay }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    try {
+      // Wait for both live patchbay_monitor slots to mount and finish their coalesced initial read
+      await waitFor(() => {
+        expect(within(view.getByTestId('split-wall-tile-alpha')).getByTestId('patchbay-monitor-empty')).toBeTruthy()
+        expect(within(view.getByTestId('split-wall-tile-beta')).getByTestId('patchbay-monitor-empty')).toBeTruthy()
+      })
+      expect(view.getByTestId('split-wall-tile-alpha').getAttribute('data-stream-mode')).toBe('live')
+      expect(view.getByTestId('split-wall-tile-beta').getAttribute('data-stream-mode')).toBe('live')
+      expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+      // Deliver a single Observer patchbay invalidation frame over an open SSE stream to both live slots
+      const ssePayload = new TextEncoder().encode(
+        'id: 10\nevent: workspace_dataset_changed\ndata: {"type":"workspace_dataset_changed","dataset":"patchbay"}\n\n',
+      )
+      void startObserverStream({
+        fetchImpl: async () => new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(ssePayload)
+            },
+          }),
+          { headers: observerHeaders },
+        ),
+        autoReconnect: false,
+      })
+
+      // Wait for the 350ms debounced SSE refresh to enter flight (call #2)
+      await waitFor(() => expect(loadPatchbay).toHaveBeenCalledTimes(2), { timeout: 1500 })
+      // Allow Slot 2's 350ms timer to run while call #2 is still deferred in flight
+      await new Promise((r) => setTimeout(r, 60))
+      expect(loadPatchbay).toHaveBeenCalledTimes(2)
+
+      // Resolve call #2 and verify NO queued duplicate sequential read (#3) fires afterwards
+      await act(async () => { releaseSseRead() })
+      await new Promise((r) => setTimeout(r, 60))
+      expect(loadPatchbay).toHaveBeenCalledTimes(2)
+    } finally {
+      stopObserverStream()
+    }
   })
 })

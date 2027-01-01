@@ -1112,7 +1112,7 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
 
   const [focusedSlotId, setFocusedSlotId] = useState<string | null>(() => pinnedNames[0] ?? null)
   const [recencyOrder, setRecencyOrder] = useState<readonly string[]>(() => pinnedNames.slice(0, 2))
-  const [localPaneKinds, setLocalPaneKinds] = useState<Readonly<Record<string, WorkbenchPaneKind>>>(EMPTY_PANE_KINDS)
+  const [localPaneKinds, setLocalPaneKinds] = useState<Readonly<Record<string, WorkbenchPaneKind>>>(() => paneKinds)
 
   const effectivePaneKinds = onPaneKindChange ? paneKinds : localPaneKinds
   const handlePaneKindChange = useCallback(

@@ -472,11 +472,12 @@ needs it.
 The YouTube player sits below the listening controls. It can start automatically
 when the tab is visible and more than half the player is in view. In the
 background, the receiver goes straight to another connected copy of the same
-recording and otherwise waits for the view. This applies to every player choice
-except YouTube, including when the service you picked cannot play the song.
-A request restricted to the original
-recording keeps that restriction. If you picked YouTube, bring the player into
-view. After a tab switch the receiver checks the current broadcast position,
+recording and otherwise waits for the view. This applies to every player choice,
+including when the service you picked cannot play the song. If you picked
+YouTube, the copy takes over only when the window is hidden or fully covered,
+such as behind another app's full screen, and it finishes that song. A player
+that you scrolled away waits for the view. A request restricted to the original
+recording keeps that restriction. After a tab switch the receiver checks the current broadcast position,
 lets an authorized feature finish, and can join the song if it is still on air.
 Speech continues on the station clock.
 

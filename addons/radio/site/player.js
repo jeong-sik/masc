@@ -1816,8 +1816,15 @@
     else syncAgain();
   }
 
+  // Whether the window that a service's player stands in shows. The mini
+  // player can hold the video and Spotify's card.
+  function cardVisible(provider) {
+    if (provider === "spotify") return spotify.isVisible();
+    return (provider === "youtube" ? stageDoc() : document).visibilityState !== "hidden";
+  }
+
   function videoVisible() {
-    if (stageDoc().visibilityState === "hidden") return false;
+    if (!cardVisible("youtube")) return false;
     if (!ytStage?.getBoundingClientRect) return true;
     // The stage reserves the full frame size even before the API is ready.
     // Measure it in place, without scrolling the listener back to the dial.
@@ -2639,7 +2646,7 @@
       const route = listening?.choose(effectiveSeg, {
         channel: activeChannelId,
         videoVisible,
-        cardVisible: provider => provider === "spotify" ? spotify.isVisible() : document.visibilityState !== "hidden",
+        cardVisible,
         deferredVideo: retry?.deferred,
         idleBackup: retry?.idleBackup,
         continuity: onAir.continuity === true,
@@ -2654,15 +2661,15 @@
         checkApple: apple.mayCheck(seg?.id),
         soloist: canUseDesktop(),
       });
-      // A listener who chose Spotify needs Apple Music only behind other windows.
-      const coveredSpotify = listening?.preferred === "spotify" && !spotify.isVisible();
+      // A listener who chose one of these needs Apple Music only behind other windows.
+      const covered = ["spotify", "youtube"].includes(listening?.preferred) && !cardVisible(listening.preferred);
       if (apple.isReady() && effectiveSeg?.kind === "track" && !apple.songs.hasSong(effectiveSeg)
           && (listening?.preferred === "apple_music"
-            || ((apple.isPreferred() || coveredSpotify) && !apple.isElsewhere()))) {
+            || ((apple.isPreferred() || covered) && !apple.isElsewhere()))) {
         apple.songs.find(seg).then(resolvedId => {
           if (!resolvedId || !tuned || activeSegId !== seg.id || !lastSyncOnAir || awaitingFirstSnapshot) return;
           // A card that sounds, or that shows by now, keeps the song.
-          syncAgain({ force: !coveredSpotify });
+          syncAgain({ force: !covered });
         }).catch(() => {});
       }
       // Keep the cursor until the provider reaches the live position. Only

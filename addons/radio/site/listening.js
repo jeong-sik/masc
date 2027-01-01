@@ -21,7 +21,7 @@
   const MAX_JOIN_SECONDS = 10;
   let awaitingBackup = null;
   let selected = null;
-  // The route that took this song from a card that nobody could see.
+  // The route that took this song from a player that nobody could see.
   let carrier = null;
   let unavailable = new Set();
   // The service that had only a preview of this song for the listener.
@@ -339,12 +339,13 @@
     return preferred !== "youtube" && !ready.pausedRoute && ready.videoVisible?.() === false;
   }
 
-  // A browser loads no sound for another service's card that opens in a window
-  // nobody can see. The card stays silent until the window shows again. One
-  // that already sounded for this song plays on.
+  // In a window that nobody can see, the service that the listener chose can
+  // be silent. YouTube stops there, and a browser loads no sound for another
+  // service's card that opens there. A card that already sounded plays on.
   function isHeldBack(item, ready) {
-    return item?.connected === false && ready.cardVisible?.(item.provider) === false
-      && ![ready.playingRoute, ready.pausedRoute, ready.heardRoute].includes(item.key);
+    if (!item || item.key === ready.pausedRoute || ready.cardVisible?.(item.provider) !== false) return false;
+    if (item.provider === "youtube") return preferred === "youtube";
+    return item.connected === false && ![ready.playingRoute, ready.heardRoute].includes(item.key);
   }
 
   function autoRank(item) {
@@ -539,17 +540,21 @@
     // or a silent card only for a real connected same-song provider or an Apple grant probe;
     // never hijack to a station substitute or promo while waiting for view.
     const heldBack = isHeldBack(choices[0], ready);
+    let handedOver = false;
     if ((choices[0]?.provider === "youtube" && skipVideo(ready)) || heldBack) {
       const audio = choices.filter(c => c.provider !== "youtube"
         && !c.substitute && !c.promo && !c.signal
         && (c.connected || c.checkApple));
-      if (audio.length) choices = audio;
+      if (audio.length) {
+        choices = audio;
+        handedOver = heldBack;
+      }
     }
     // The player that took the song behind other windows finishes it, also
     // after a mute. The listener's own service returns with the next song.
     const carrying = choices.find(c => c.connected && c.key === carrier);
     if (carrying) choices = [carrying, ...choices.filter(c => c !== carrying)];
-    else if (heldBack && choices[0].connected) carrier = choices[0].key;
+    else if (handedOver && choices[0].connected) carrier = choices[0].key;
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
       unavailable.add(awaitingBackup);

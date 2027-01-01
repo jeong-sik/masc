@@ -6,6 +6,7 @@
 (test
  (name test_keeper_memory_write)
  (modules
+   keeper_question_experiment
    test_keeper_memory_write
    test_keeper_memory_write_commits
    test_keeper_memory_write_failures

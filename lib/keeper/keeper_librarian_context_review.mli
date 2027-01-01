@@ -9,6 +9,7 @@ val observation_to_yojson : observation -> Yojson.Safe.t
 
 type withholding_kind =
   | Not_withheld
+  | Withdrawn
   | Needs_revision
   | Review_failed of string
 
@@ -20,6 +21,7 @@ val withholding_kind : observation -> withholding_kind
     publication. *)
 
 val run :
+  ?withdrawal:System_one_order.withdrawal ->
   ?observe:(observation -> unit) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   keeper_id:string -> input:Keeper_librarian_context.input ->
@@ -27,4 +29,6 @@ val run :
 (** One typed choice for the complete batch, including the source material of
     named previous merge targets. [observe] must not yield; it records the start
     before the request and the receipt before returning. An unsent question
-    can take a fresh grant once for the same recipients. Cancellation propagates. *)
+    can take a fresh grant once for the same recipients after a settings
+    change. Withdrawal by the owner is final and prevents publication.
+    Cancellation propagates. *)

@@ -17,6 +17,15 @@ val publish_classified : base_path:string -> keepers_dir:string -> keeper_name:s
     policy/supersession withholding ([warn = false]) from authority, metadata,
     or decode/integrity failures ([warn = true]). *)
 
+val commit_if : confirm:(unit -> bool) -> base_path:string -> keepers_dir:string ->
+  keeper_id:string -> ?observed_sources:Keeper_librarian_context.source list ->
+  ?execution_basis:string -> expected_version:Keeper_librarian_context.version option ->
+  sources:Keeper_librarian_context.source list -> Keeper_librarian_context.pocket list ->
+  ((Keeper_librarian_context.version * publish_outcome) option, string) result
+(** Check [confirm] after acquiring the locks and before the first write
+    of current state. [Ok None] leaves no new snapshot for recall to repair.
+    A committed revision keeps its publication result even on failure. *)
+
 val publish : base_path:string -> keepers_dir:string -> keeper_name:string ->
   Keeper_librarian_context.snapshot -> (unit, string) result
 (** Publish after a successful context commit, on the Librarian IO worker.

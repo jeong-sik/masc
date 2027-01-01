@@ -136,7 +136,7 @@ let withdrawn_before_dispatch { first_attempt; later_attempts } =
     | Not_dispatched Policy_changed -> List.is_empty rest
     | Not_dispatched (Account_held | Seats_full) | Order_refusal (Silent Not_called) ->
       (match rest with [] -> false | next :: tail -> check next tail)
-    | Not_dispatched (Local_failure _) | Transport_failure _ | Http_response_failure _
+    | Not_dispatched (Request_withdrawn | Local_failure _) | Transport_failure _ | Http_response_failure _
     | Order_refusal (Refused _ | Silent (Unavailable | Busy | Overdue | Lost | Unusable _)) -> false
   in
   check first_attempt later_attempts
@@ -186,7 +186,7 @@ let failure_to_yojson failure =
   let last = List.fold_left (fun _ attempt -> attempt) failure.first_attempt failure.later_attempts in
   let kind =
     match last.refusal with
-    | Not_dispatched (Policy_changed | Local_failure _) -> "dispatch_stopped"
+    | Not_dispatched (Policy_changed | Request_withdrawn | Local_failure _) -> "dispatch_stopped"
     | Not_dispatched (Account_held | Seats_full) | Order_refusal _ -> "order_failed"
     | Http_response_failure _ | Transport_failure _ -> "every_destination_refused"
   in
@@ -259,7 +259,7 @@ type visit_outcome =
   | Refusing_target of refusal_class
 
 let visit_outcome = function
-  | Not_dispatched Policy_changed -> Withdrawn
+  | Not_dispatched (Policy_changed | Request_withdrawn) -> Withdrawn
   | Not_dispatched (Local_failure _) -> Local_error
   | Not_dispatched Account_held -> Held
   | Not_dispatched Seats_full -> Occupied
@@ -368,6 +368,7 @@ let destination_outcomes () = Outcomes.bindings (Atomic.get outcomes)
    costs one refused call per destination and ends with all of them on
    record. *)
 let evaluate_servers
+      ?withdrawal
       ~is_current
       ~clock
       ~destinations:(first, rest)
@@ -383,8 +384,9 @@ let evaluate_servers
   in
   let rec walk refused_so_far destination rest =
     let answer =
-      if is_current () then ask ~clock ~state ~questions destination
-      else Error (Not_dispatched Policy_changed)
+      match System_one_order.check_dispatch ?withdrawal ~is_current () with
+      | Ok () -> ask ~clock ~state ~questions destination
+      | Error reason -> Error (Not_dispatched reason)
     in
     match answer with
     | Ok (response, request_body_sha256) ->
@@ -417,7 +419,7 @@ let evaluate_servers
   walk None first rest
 ;;
 
-let evaluate_order ~is_current ~clock ~state ~questions order =
+let evaluate_order ?withdrawal ~is_current ~clock ~state ~questions order =
   let record ((id : destination_id), reason) =
     let refusal = match reason with
       | System_one_order.Before_dispatch reason -> Not_dispatched reason
@@ -426,7 +428,7 @@ let evaluate_order ~is_current ~clock ~state ~questions order =
     note_refusal id ~at:(Time_compat.now ()) refusal;
     { destination_uri = id.destination_uri; model = id.model; refusal }
   in
-  match System_one_order.ask ~is_current ~clock ~state ~questions order with
+  match System_one_order.ask ?withdrawal ~is_current ~clock ~state ~questions order with
   | Ok { target = destination; response; request_body_sha256; passed } ->
     let passed_over = List.map record passed in
     note_answer destination ~at:(Time_compat.now ());
@@ -436,10 +438,11 @@ let evaluate_order ~is_current ~clock ~state ~questions order =
     Error { first_attempt; later_attempts = List.map record rest }
 ;;
 
-let evaluate ~clock ~destinations:{ route; is_current } ~state ~questions () =
+let evaluate ?withdrawal ~clock ~destinations:{ route; is_current } ~state ~questions () =
   match route with
-  | Servers destinations -> evaluate_servers ~is_current ~clock ~destinations ~state ~questions ()
-  | Order order -> evaluate_order ~is_current ~clock ~state ~questions order
+  | Servers destinations ->
+    evaluate_servers ?withdrawal ~is_current ~clock ~destinations ~state ~questions ()
+  | Order order -> evaluate_order ?withdrawal ~is_current ~clock ~state ~questions order
 ;;
 
 module For_testing = struct

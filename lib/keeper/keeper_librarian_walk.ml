@@ -35,11 +35,10 @@ let served_slot_id = function
   | Api_slot id | Cli_slot id -> id
 ;;
 
-(* The walk's record callbacks record nothing, so none fails. *)
-type no_callback_error = |
+type withdrawal = Sources_departed
 
-let no_callback_error_to_string : no_callback_error -> string = function
-  | _ -> .
+let withdrawal_to_string = function
+  | Sources_departed -> "the captured inputs are no longer pending"
 ;;
 
 (* The HTTP slots the request could not be written for. They are left out
@@ -49,13 +48,9 @@ type projection =
   | Refused_by_some_http_slots of slot_refusal list
   | Refused_by_every_http_slot of slot_refusal list
 
-type slot_failure = (Keeper_librarian.parse_error, no_callback_error) Exact_lane_slots.failure
+type slot_failure = (Keeper_librarian.parse_error, withdrawal) Exact_lane_slots.failure
 
-type slot_stop =
-  ( Keeper_librarian.parse_error
-    , no_callback_error
-    , Exact_lane_slots.no_wait_end )
-    Exact_lane_slots.stop
+type slot_stop = (Keeper_librarian.parse_error, withdrawal, withdrawal) Exact_lane_slots.stop
 
 (* How the walk ended, with the slots it passed in order. *)
 type walk_end =
@@ -116,6 +111,23 @@ let answer_rejected = function
   | { ended = Exhausted passed; _ } -> List.exists domain_rejected passed
 ;;
 
+let withdrawn = function
+  | Setup_failed _ | Unanswered { ended = Exhausted _; _ } -> false
+  | Unanswered { ended = Stopped { stop; _ }; _ } ->
+    (match stop with
+     | Wait_ended Sources_departed | Record_failed Sources_departed -> true
+     | Http_unstartable _
+     | Http_stopped { error = Exact_output.Flow_semantic_candidates_exhausted _; _ } -> false
+     | Http_stopped { error = Exact_output.Flow_execution_terminal { cause; _ }; _ } ->
+       (match cause with
+        | Flow_before_measurement_dispatch_callback_failed { cause = Sources_departed; _ }
+        | Flow_before_dispatch_callback_failed { cause = Sources_departed; _ }
+        | Flow_measurement_terminal_callback_failed { cause = Sources_departed; _ }
+        | Flow_before_advance_callback_failed { cause = Sources_departed; _ } -> true
+        | Flow_attempt_already_started _ | Flow_attempt_start_failed _ | Flow_measurement_start_failed _
+        | Flow_candidates_exhausted _ | Flow_exact_execution_failed _ -> false))
+;;
+
 let resolve_error_to_string = function
   | Exact_registry_unavailable error ->
     "exact registry unavailable: "
@@ -133,7 +145,7 @@ let setup_error_to_string = function
 let validated_flow_error_detail = function
   | Exact_output.Flow_execution_terminal { cause; prior_rejections = _ } ->
     Exact_output.flow_execution_error_to_string
-      ~callback_error_to_string:no_callback_error_to_string
+      ~callback_error_to_string:withdrawal_to_string
       ~raw_response_to_string:Keeper_exact_flow_detail.raw_response_excerpt
       cause
   | Exact_output.Flow_semantic_candidates_exhausted { rejections; evidence = _ } ->
@@ -176,8 +188,8 @@ let stop_detail : slot_stop -> string = function
     slot_id ^ ": stopped before its flow started: " ^ reason
   | Exact_lane_slots.Http_stopped { slot_id; error } ->
     slot_id ^ ": stopped: " ^ validated_flow_error_detail error
-  | Exact_lane_slots.Record_failed _ -> .
-  | Exact_lane_slots.Wait_ended _ -> .
+  | Exact_lane_slots.Record_failed why
+  | Exact_lane_slots.Wait_ended why -> withdrawal_to_string why
 ;;
 
 let projection_detail = function
@@ -315,6 +327,7 @@ let execute
       ~requirement
       ~validate
       ?cli_runner
+      ?(replacement : Keeper_memory_lane.replacement option)
       ~clock
       ~net
       ~base_path
@@ -340,8 +353,21 @@ let execute
          "librarian lane=%s pre-flight excluded slot(s) from this run: %s"
          lane_id
          (slot_reason_pairs ~sep:", " refusals));
+    let await_stop =
+      Option.map (fun (watch : Keeper_memory_lane.replacement) () ->
+        watch.await ();
+        Sources_departed) replacement
+    in
+    (* A seat can win concurrently with the notification. Check the same
+       decision again at the last boundary before each outgoing request. *)
+    let check () =
+      match replacement with
+      | Some watch when watch.superseded () -> Error Sources_departed
+      | None | Some _ -> Ok ()
+    in
     let result =
       Exact_lane_slots.walk
+        ?await_stop
         ?runner:cli_runner
         ~net
         ~clock
@@ -353,16 +379,16 @@ let execute
           (Option.map
              (fun prompt -> { Exact_lane_slots.system_prompt = ""; prompt })
              (cli_prompt_of_messages ~keeper_id messages))
-        ~before_measurement_dispatch:(fun _ -> Ok ())
+        ~before_measurement_dispatch:(fun _ -> check ())
         ~on_measurement_terminal:(fun _ -> Ok ())
-        ~before_dispatch:(fun _ -> Ok ())
+        ~before_dispatch:(fun _ -> check ())
         ~validate_http:(fun flow_success ->
           let output = Exact_output.flow_success_output flow_success in
           match validate output.output with
           | Ok answer -> Exact_output.Accept (answer, output.output)
           | Error rejection -> Exact_output.Reject_and_advance rejection)
         ~validate_cli:(fun output -> Result.map (fun answer -> answer, output) (validate output))
-        ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+        ~before_cli_visit:(fun ~runtime_id:_ -> check ())
         ~on_failed:(fun ~failed:_ -> Ok ())
         ~on_advance:(fun ~failed ~next ->
           Log.Keeper.warn
@@ -377,7 +403,7 @@ let execute
     let unanswered ended =
       match
         Keeper_exact_walk_receipt.of_walk
-          ~callback_error_to_string:no_callback_error_to_string
+          ~callback_error_to_string:withdrawal_to_string
           ~rejection_to_string:Keeper_librarian.parse_error_to_string
           ~declared
           ~excluded

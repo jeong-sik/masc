@@ -23,11 +23,24 @@ val same_targets : t -> t -> bool
 
 type non_dispatch =
   | Policy_changed
+  | Request_withdrawn
   | Local_failure of string
   | Account_held
   | Seats_full
 
 val non_dispatch_detail : non_dispatch -> string
+
+type withdrawal =
+  { requested : unit -> bool
+  ; await : unit -> unit
+  }
+(** A job may be withdrawn while its account is occupied. [await] returns
+    only when [requested] has become permanently true. Neither interrupts
+    a model already serving the request. *)
+
+val check_dispatch :
+  ?withdrawal:withdrawal -> is_current:(unit -> bool) -> unit -> (unit, non_dispatch) result
+(** Recheck the job and, last, the destination grant before sending. *)
 
 type slot_refusal = string Exact_lane_slot_outcome.unanswered
 type refusal =
@@ -44,6 +57,7 @@ type answer =
   }
 
 val ask :
+  ?withdrawal:withdrawal ->
   is_current:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   state:Yojson.Safe.t ->

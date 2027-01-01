@@ -7,6 +7,13 @@ val retain : config:Workspace.config -> keeper_id:string -> kind:kind ->
 (** Fsync dated history before replacing the current pin. Errors prevent
     publication; cancellation propagates. Filesystem exceptions may propagate. *)
 
+val with_retention : config:Workspace.config -> keeper_id:string -> kind:kind ->
+  now:float -> Tool_output.artifact_ref -> ((unit -> (unit, string) result) -> 'a) ->
+  ('a, string) result
+(** Append dated history, then call [f pin] under the current pin lock.
+    [pin ()] installs the new current reference. It must only run inside
+    [f], at most once. An error acquiring retention means [f] did not run. *)
+
 type pin_observation
 val observe_current : config:Workspace.config -> keeper_id:string -> kind:kind ->
   (pin_observation, string) result

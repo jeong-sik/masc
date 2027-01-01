@@ -70,15 +70,28 @@ let same_targets before after =
 
 type non_dispatch =
   | Policy_changed
+  | Request_withdrawn
   | Local_failure of string
   | Account_held
   | Seats_full
 
 let non_dispatch_detail = function
   | Policy_changed -> "the decision settings changed before dispatch"
+  | Request_withdrawn -> "the caller withdrew this decision before dispatch"
   | Local_failure detail -> detail
   | Account_held -> "account held until its stated reset"
   | Seats_full -> "all seats were in use"
+;;
+
+type withdrawal =
+  { requested : unit -> bool
+  ; await : unit -> unit
+  }
+
+let check_dispatch ?withdrawal ~is_current () =
+  match withdrawal with
+  | Some job when job.requested () -> Error Request_withdrawn
+  | None | Some _ -> if is_current () then Ok () else Error Policy_changed
 ;;
 
 type slot_refusal = string Outcome.unanswered
@@ -201,14 +214,20 @@ let passed = function
   | Walk.Seats_full slot -> target slot, Before_dispatch Seats_full
 ;;
 
-let ask ~is_current ~clock ~state ~questions t =
-  let before_send _ = if is_current () then Ok () else Error Policy_changed in
-  let rec await_stop () =
+let ask ?withdrawal ~is_current ~clock ~state ~questions t =
+  let before_send _ = check_dispatch ?withdrawal ~is_current () in
+  let rec await_policy () =
     let after = Runtime.catalogue_revision () in
     if is_current () then (
       ignore (Runtime.await_catalogue_change ~after : int);
-      await_stop ())
+      await_policy ())
     else Policy_changed
+  in
+  let await_stop () =
+    match withdrawal with
+    | None -> await_policy ()
+    | Some job ->
+      Eio.Fiber.first await_policy (fun () -> job.await (); Request_withdrawn)
   in
   let fail reason = Error ((target t.first, reason), []) in
   match Eio_context.get_net_opt (), request ~state ~questions with

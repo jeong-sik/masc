@@ -14,6 +14,29 @@ type captured =
   ; stored_has_pockets : bool
   }
 
+let pending_chats ~base_path ~keeper_name =
+  let path = Keeper_chat_operation_store.path_for_keeper
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
+  Keeper_chat_operation_inspection.inspect_pending_inputs ~path
+
+let sources_departed ~base_path ~keeper_name (input : Context.input) =
+  match input.sources, input.unavailable with
+  | [], _ | _ :: _, _ :: _ -> false
+  | sources, [] ->
+      let original = List.fold_left (fun refs (source : Context.source) ->
+        References.add source.reference refs) References.empty sources in
+      let captured (source : Context.source) = References.mem source.reference original in
+      (* Check the raw queues. A row hidden by a readership or routing
+         decision is still present, regardless of how the next pass sees it. *)
+      match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name with
+      | Error _ -> false
+      | Ok events ->
+          not (List.exists (fun event -> captured (Context.source_of_event event)) events)
+          && match pending_chats ~base_path ~keeper_name with
+             | Ok (Some chats) ->
+                 not (List.exists (fun chat -> captured (Context.source_of_chat chat)) chats)
+             | Ok None | Error _ -> false
+
 let capture_with_queue_state ~base_path ~keepers_dir ~keeper_name =
   let before = execution_basis ~base_path ~keeper_name in
   let failures = ref [] in
@@ -49,13 +72,11 @@ let capture_with_queue_state ~base_path ~keepers_dir ~keeper_name =
       raw_empty, filtered
     | Error detail -> failures := ("events: " ^ detail) :: !failures; false, []
   in
-  let path = Keeper_chat_operation_store.path_for_keeper
-      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
   (* A single read-only SQLite snapshot includes queued and running original
      inputs. It cannot chase a growing/reordered cursor, claim a row, or wait
      for the Owner mailbox. Running questions remain unresolved context. *)
   let chats_raw_empty, chats =
-    match Keeper_chat_operation_inspection.inspect_pending_inputs ~path with
+    match pending_chats ~base_path ~keeper_name with
     | Ok (Some chat_operations) ->
       chat_operations = [], List.map Context.source_of_chat chat_operations
     | Ok None -> failures := "chat store not yet available" :: !failures; false, []

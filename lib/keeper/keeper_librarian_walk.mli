@@ -31,10 +31,10 @@ type served_slot =
 
 val served_slot_id : served_slot -> string
 
-type no_callback_error = |
-(** The walk's record callbacks record nothing, so none fails. *)
+type withdrawal = Sources_departed
+(** A newer pass is queued and none of this capture's inputs remain. *)
 
-type slot_failure = (Keeper_librarian.parse_error, no_callback_error) Exact_lane_slots.failure
+type slot_failure = (Keeper_librarian.parse_error, withdrawal) Exact_lane_slots.failure
 
 type unanswered
 (** A walk no slot answered: the slots left out before it, how it ended with
@@ -56,6 +56,9 @@ val answer_rejected : unanswered -> bool
 (** [true] for a walk that ran to its end in which some slot answered and
     the lane rejected the answer, whatever else failed beside it. [false]
     for a walk that stopped on masc's own failure. *)
+
+val withdrawn : error -> bool
+(** The lane yielded to the next pass before asking another model. *)
 
 val evidence : error -> Keeper_exact_walk_failure.t
 (** What the walk's receipt says about the input
@@ -82,6 +85,7 @@ val execute
   -> requirement:Agent_core.Exact_output.output_requirement
   -> validate:(Yojson.Safe.t -> ('accepted, Keeper_librarian.parse_error) result)
   -> ?cli_runner:Keeper_lane_cli_oneshot.runner
+  -> ?replacement:Keeper_memory_lane.replacement
   -> clock:_ Eio.Time.clock
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> base_path:string
@@ -90,7 +94,9 @@ val execute
   -> ?usage_observer:(Agent_core.Types.api_usage option -> unit)
   -> unit
   -> (('accepted * Yojson.Safe.t) * served_slot, error) result
-(** Walk [resolved] once with {!Exact_lane_slots.walk}. An HTTP slot whose
+(** Walk [resolved] once with {!Exact_lane_slots.walk}. When [replacement]
+    is present, wait for it beside a busy seat and recheck before HTTP
+    measurement, generation or a CLI call. An HTTP slot whose
     target the request cannot be written for is left out first, so it
     competes for no seat; with no slot left, nothing is called and the
     result is [Exact_request_projection_failed]. A CLI slot is asked the one

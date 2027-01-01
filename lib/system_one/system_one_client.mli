@@ -152,13 +152,15 @@ val failure_kind : failure -> failure_kind
     Transport, malformed, mixed and other refusals are not capacity evidence. *)
 
 val evaluate :
+  ?withdrawal:System_one_order.withdrawal ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   destinations:destinations ->
   state:Yojson.Safe.t ->
   questions:(string * System_one_types.question) list ->
   unit ->
   (evaluated, failure) result
-(** Check [is_current] at dispatch, also after a wait or a refused slot.
+(** Check [withdrawal] and [is_current] at dispatch, also after a wait or a refused slot.
+    A withdrawn job ends an order wait and cannot be refreshed as a policy change.
     A superseded route cannot send the request on to a reserve.
     For an order, use the registered models with the exact-output walk.
     For direct servers, ask each one using its own model and credentials

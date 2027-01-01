@@ -31,8 +31,8 @@ type failure_kind =
 val run_best_effort
   :  ?on_cli_input_limit:(Keeper_lane_cli_oneshot.input_capacity -> unit)
   -> ?on_context_committed:(Keeper_librarian_context.version -> unit)
-       (** The working-context version this pass wrote, observed right after
-           that write succeeds. Must only update caller-owned in-memory state,
+       (** The working-context version this pass wrote, observed as soon as
+           the writer returns, including when the index failed. Must only update caller-owned in-memory state,
            without I/O, yielding or raising. *)
   -> ?cli_runner:Keeper_lane_cli_oneshot.runner
        (** Injectable effect edge for the lane's CLI slots, walked in the
@@ -47,7 +47,11 @@ val run_best_effort
     order the lane gives them. An HTTP slot the request cannot be written for
     is left out before the walk. The run record names the slot that
     answered, else the slot the walk stopped at, else the last slot it
-    visited. *)
+    visited. A pending successor can retire this pass if both queues
+    confirm that all captured inputs left. This also covers the review
+    wait and the checks under the write and publication locks. The run
+    retains prior visits, usage and review evidence. After the write
+    starts, publication finishes without another withdrawal decision. *)
 
 module For_testing : sig
   val cause_input_refusals

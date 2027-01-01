@@ -26,8 +26,9 @@
     it, and a Keeper shutdown does not join it: a unit reads Keeper state from
     disk and its Memory commit is the only thing that moves the read position,
     so nothing about it belongs to one Keeper lifecycle. While a unit runs,
-    the newest submission waits as the latest snapshot. Only a Keeper purge
-    stops a unit early and discards wakes until its file deletion finishes. *)
+    the newest submission waits as the latest snapshot. A unit can yield to
+    the next one when its own inputs have gone. Only a Keeper purge cancels
+    the running unit and discards wakes until its file deletion finishes. *)
 
 type outcome =
   | Submitted
@@ -67,6 +68,22 @@ val submit_for_base_path
   -> (unit -> unit)
   -> outcome
 (** Submit to a workspace whose registry identity has already been resolved. *)
+
+type replacement = private
+  { superseded : unit -> bool
+  ; await : unit -> unit
+  }
+
+val watch_latest
+  :  base_path:string
+  -> keeper_name:string
+  -> obsolete:(unit -> bool)
+  -> replacement
+(** For the running unit only. [superseded ()] consults [obsolete] if a
+    successor is queued. [await ()] waits for that same decision, including
+    replacements of an already queued successor. Only the consumer runs
+    [obsolete], outside the lane lock. A positive decision is final even
+    when a provider grants a seat at the same time. *)
 
 type purge_cancel_error =
   | Purge_already_in_progress

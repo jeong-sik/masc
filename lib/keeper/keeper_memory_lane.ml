@@ -19,6 +19,7 @@ let pending_in_drain drain =
 type entry =
   { state_mu : Stdlib.Mutex.t
     (* Guards the drain and the purge fence. Critical sections never yield. *)
+  ; changed : Eio.Condition.t
   ; mutable librarian_drain : librarian_drain option
   ; mutable last_owner_lane : Keeper_lane.t option
     (* The lane of the most recent drain, kept after [librarian_drain] is
@@ -60,6 +61,7 @@ let entry_key ~base_path ~keeper_name =
 
 let make_entry () =
   { state_mu = Stdlib.Mutex.create ()
+  ; changed = Eio.Condition.create ()
   ; librarian_drain = None
   ; last_owner_lane = None
   ; purge_owner = None
@@ -80,6 +82,31 @@ let entry_for_base_path ~base_path ~keeper_name =
 let entry_for ~base_path ~keeper_name =
   entry_for_base_path
     ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path) ~keeper_name
+;;
+
+type replacement =
+  { superseded : unit -> bool
+  ; await : unit -> unit
+  }
+
+let watch_latest ~base_path ~keeper_name ~obsolete =
+  let entry = entry_for ~base_path ~keeper_name in
+  let retired = Atomic.make false in
+  let queued () =
+    Stdlib.Mutex.protect entry.state_mu (fun () ->
+      match entry.librarian_drain with
+      | None -> false
+      | Some drain -> Option.is_some drain.latest)
+  in
+  let superseded () =
+    if not (Atomic.get retired) && queued () && obsolete () then Atomic.set retired true;
+    Atomic.get retired
+  in
+  let await () =
+    Eio.Condition.loop_no_mutex entry.changed (fun () ->
+      if superseded () then Some () else None)
+  in
+  { superseded; await }
 ;;
 
 let metric_name m = Keeper_metrics.(to_string m)
@@ -321,11 +348,13 @@ let submit_librarian ~keeper_name entry sw f =
   match librarian_reserve entry f with
   | Purge_in_progress -> drop_during_purge ~keeper_name
   | Queue_latest ->
+    Eio.Condition.broadcast entry.changed;
     inc_pending ~keeper_name ();
     inc_latest_pending ~keeper_name ();
     record_counter ~keeper_name MemoryLaneSubmitted;
     Submitted
   | Replace_latest ->
+    Eio.Condition.broadcast entry.changed;
     record_counter ~keeper_name MemoryLaneCoalesced;
     (* Coalescing is the lane's normal flow (a newer unit supersedes an
        unprocessed older one), not a fault; INFO keeps it observable without

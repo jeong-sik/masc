@@ -110,13 +110,13 @@ def _load_wired_outputs(manifest_path: Path) -> tuple[str, set[str]]:
 class HostQuestions(StdioLineProcess[str]):
     """The native desk owns requests and results, including retries after a lost reply."""
 
-    def __init__(self, program: str, state: Path, settings: Path, limit: int):
+    def __init__(self, program: str, state: Path, settings: Path | None, limit: int):
         super().__init__(
             program, name="radio-patchbay", logger=LOG, greeting_timeout=10.0,
             same_names=compatible,
             not_runnable="unavailable", other_names="incompatible",
-            arguments=("radio-patchbay", "--state", str(state), "--settings", str(settings),
-                       "--max-reply-bytes", str(limit)),
+            arguments=("radio-patchbay", "--state", str(state), "--max-reply-bytes", str(limit),
+                       *(("--settings", str(settings)) if settings else ())),
             stream_limit=limit,
         )
 
@@ -855,18 +855,10 @@ class RadioWorker:
                 after_send(self.host_has_tools.set if host_ready is None else host_ready)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
             if name in ("lane_host_requests", "lane_host_result"):
-                if self.questions is not None:
-                    mark_effect()
-                    return await self.questions.call(name, args)
-                # An unconfigured stand-alone station has no patch desk.
-                # Never acknowledge an empty list over a recorded handoff.
-                if self.store.db.execute("SELECT 1 FROM radio_script_patch_rounds LIMIT 1").fetchone():
-                    raise OSError("A questions desk is required for this station")
-                if name == "lane_host_requests":
-                    fields(args, (), ("after",))
-                    return tool_result({"requests": []})
-                fields(args, ("request_id", "result"))
-                return tool_result({"accepted": False})
+                if self.questions is None:
+                    raise OSError("The radio questions desk is unavailable")
+                mark_effect()
+                return await self.questions.call(name, args)
             if operator:
                 fields(args, OPERATOR["required"])
                 actor = None
@@ -1147,13 +1139,9 @@ async def run_station(args, sock):
         receiver = ReceiverWatch(HERE) if args.web_port else None
         notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
         air.song_cards = SongCards(store.db, notes) if notes else None
-        questions = None
-        if review == PresenterReview.PATCH or store.db.execute("SELECT 1 FROM radio_script_patch_rounds LIMIT 1").fetchone():
-            if args.data_dir is None:
-                raise ValueError("The station's saved questions require its --data-dir")
-            questions = HostQuestions(program, args.state_dir, args.data_dir, args.max_reply_bytes)
-            connections.push_async_callback(questions.close)
-            questions.start()
+        # The first host call opens the process. A web-only station has no caller.
+        questions = HostQuestions(program, args.state_dir, args.data_dir, args.max_reply_bytes)
+        connections.push_async_callback(questions.close)
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
                              questions=questions, receiver=receiver, build=build_version.readings(HERE, os.environ))

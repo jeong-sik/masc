@@ -84,30 +84,26 @@ let passage db (ctx : Clock.context) ~rights (kept : Script.kept) id =
   | Some _ -> Ok found
   | None -> Error "The cited excerpt is no longer available for this programme"
 
-let prepare ?rights ?reload db ~station ~now ~max_reply_bytes ~fetch =
+let prepare db ~load ~now ~max_reply_bytes ~fetch =
   let* requests = pending db None in
-  let initial () = Ok (station, rights) in
-  let reload () = match reload with
-    | None -> initial ()
-    | Some read ->
-      let+ station, rights = read () in
-      station, Some rights in
+  let initial = lazy (load ()) in
   let one r =
-    let* before = Database.snapshot db (fun reading -> current reading ~load:initial ~now r) in
+    let* before = Database.snapshot db (fun reading -> current reading ~load:(fun () -> Lazy.force initial) ~now r) in
     match before with
     | None -> Ok ()
     | Some (original, _, _, _) ->
       let source = Option.map (fun url -> url, fetch url) (Copy.source original.version.copy) in
       Database.transaction db (fun writer ->
         let reading = Database.reading writer in
-        let* after = current reading ~load:reload ~now r in
+        let* after = current reading ~load ~now r in
         match after with
         | Some (kept, ctx, how, rights) when kept.script = original.script && kept.version = original.version ->
           let fetched url = match source with
             | Some (address, page) when String.equal address url -> page
             | Some _ | None -> Error "The cited address changed" in
           let desk = { Question.previous = Radio_store.Review_turns.previous reading;
-                       passage = passage reading ctx ~rights; fetched; fits = Questions.carries ~max_reply_bytes } in
+                       passage = passage reading ctx ~rights:(Some rights); fetched;
+                       fits = Questions.carries ~max_reply_bytes } in
           let* question = Question.write reading ctx desk kept in
           let ask = match how with First -> Verdict.ask | Again -> Verdict.ask_again in
           let* asked = ask writer kept question ~at:ctx.at in

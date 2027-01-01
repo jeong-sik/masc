@@ -155,8 +155,14 @@ let fetch address =
   Alcotest.(check string) "the source of this version" url address;
   Ok { Question.title = Some "Transit"; text = "Weekdays only, at eight" }
 
-let prepare ?rights ?reload ?(clock = now) ?(fetch = fun _ -> Alcotest.fail "unexpected source read") db =
-  Intake.prepare ?rights ?reload db ~station ~now:clock ~max_reply_bytes:roomy ~fetch
+let prepare ?(rights = Radio_store.Excerpt.none) ?reload ?(clock = now)
+    ?(fetch = fun _ -> Alcotest.fail "unexpected source read") db =
+  let first = ref true in
+  let load () =
+    match reload with
+    | Some read when not !first -> read ()
+    | Some _ | None -> first := false; Ok (station, rights) in
+  Intake.prepare db ~load ~now:clock ~max_reply_bytes:roomy ~fetch
 
 let question db id =
   let request = List.find (fun entry -> String.equal (id_of entry) id) (List.concat (pages db)) in
@@ -178,7 +184,8 @@ let intake state =
     Alcotest.(check bool) "the material is untrusted" true Json.(member "untrusted_content" body |> to_bool);
     pages db) in
   opened state (fun db ->
-    ok (prepare ~clock:(fun () -> 300.) db);
+    ok (Intake.prepare db ~load:(fun () -> Alcotest.fail "a kept question needs no station file")
+          ~now:(fun () -> 300.) ~max_reply_bytes:roomy ~fetch:(fun _ -> Alcotest.fail "source fetched twice"));
     Alcotest.(check bool) "restart keeps the original words and time" true (pages db = first);
     file db "later" plain;
     ok (prepare db);

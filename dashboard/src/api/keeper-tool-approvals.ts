@@ -16,7 +16,7 @@ import { authSession } from '../core/auth'
 import { runOutboxMutation } from '../core/mutation-outbox'
 import { apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import { isNonBlank, isRecord } from '../lib/type-guards'
+import { isKeeperRequestId, isNonBlank, isRecord } from '../lib/type-guards'
 
 /** A review refusal leaves the question unanswered. Other failures may have no receipt. */
 export function toolApprovalRefusalMessage({ status, code }: ApiError): string | null {
@@ -104,7 +104,7 @@ export async function decideKeeperTool(
 ): Promise<Result<ToolOutcome, ApiError>> {
   const session = authSession.peek()
   if (session.kind !== 'signed_in' || !session.accountId.trim() || item.viewerCanAnswer !== true
-    || !item.keeper.trim() || !item.toolCallId.trim() || !item.approvalId.trim()) {
+    || !item.keeper.trim() || !isKeeperRequestId(item.toolCallId) || !isKeeperRequestId(item.approvalId)) {
     return err({ kind: 'validation', status: null, code: 'missing_approval_target',
       message: '결정할 요청과 계정을 다시 확인하세요.', retryable: false })
   }
@@ -156,7 +156,7 @@ export async function readKeeperToolApprovals(
   // A provider's toolCallId is opaque, including surrounding whitespace.
   for (const [index, wait] of waits.entries()) {
     if (!wait || !isNonBlank(wait.keeperName) || wait.keeperName.trim() !== wait.keeperName
-      || !isNonBlank(wait.toolCallId) || !isNonBlank(wait.approvalId) || !isNonBlank(wait.tool)
+      || !isKeeperRequestId(wait.toolCallId) || !isKeeperRequestId(wait.approvalId) || !isNonBlank(wait.tool)
       || typeof wait.args !== 'string' || typeof wait.question !== 'string' || typeof wait.because !== 'string'
       || !Number.isFinite(wait.askedAt) || typeof wait.viewerCanAnswer !== 'boolean'
       || (wait.timeoutSec !== null && (typeof wait.timeoutSec !== 'number'

@@ -1802,10 +1802,10 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByRole('article', { name: /slack_post_message/ })).toBeTruthy()
   })
 
-  it('keeps related approvals in the connected service column and writes only the canonical request', async () => {
+  it.each([' read-1 ', '\u00a0'])('keeps approvals in the service column and writes the exact call %j', async toolCallId => {
     const sent: unknown[] = []
     const pending = { id: 'tool:1', approvalId: 'review-1', keeperName: 'studio', tool: 'github_get_pr_info',
-      toolCallId: ' read-1 ', viewerCanAnswer: true, args: '{}', question: '조회 허용', because: '', askedAt: 700, timeoutSec: 60 }
+      toolCallId, viewerCanAnswer: true, args: '{}', question: '조회 허용', because: '', askedAt: 700, timeoutSec: 60 }
     network({ extra: (url, init) => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
         keeperToolApprovals: sent.length ? [] : [pending, { ...pending, id: 'tool:2', keeperName: 'unattached',
@@ -1834,7 +1834,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '결정' }))
     await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(1))
     fireEvent.click(view.getByRole('button', { name: '이번만 승인' }))
-    await waitFor(() => expect(sent).toEqual([{ name: 'studio', approval_id: 'review-1', tool_call_id: ' read-1 ', decision: 'approve' }]))
+    await waitFor(() => expect(sent).toEqual([{ name: 'studio', approval_id: 'review-1', tool_call_id: toolCallId, decision: 'approve' }]))
   })
 
   it('distinguishes a late tool decision and a Gate rejection with its audit receipt', async () => {

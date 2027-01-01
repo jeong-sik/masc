@@ -98,12 +98,13 @@ describe('readKeeperToolApprovals', () => {
     }
     const durable = await read({ ...row, timeoutSec: null }, other)
     expect(durable).toMatchObject({ ok: true, value: [{ timeoutSec: null }, { toolCallId: 'other' }] })
-    const exact = await read(row, { ...other, toolCallId: ' tc-1 ' })
+    const exact = await read(row, { ...other, toolCallId: ' tc-1 ' },
+      { ...other, id: 'nbsp', approvalId: 'third', toolCallId: '\u00a0' })
     expect(exact).toMatchObject({ ok: true, value: [
-      { toolCallId: 'tc-1' }, { toolCallId: ' tc-1 ' },
+      { toolCallId: 'tc-1' }, { toolCallId: ' tc-1 ' }, { toolCallId: '\u00a0' },
     ] })
     for (const patch of [
-      { approvalId: '' }, { toolCallId: ' ' }, { keeperName: 'other ' }, { tool: null },
+      { approvalId: '' }, { toolCallId: ' ' }, { toolCallId: ' \t\n\f\r' }, { keeperName: 'other ' }, { tool: null },
       { args: {} }, { question: 12 }, { because: null }, { askedAt: 'now' },
       { timeoutSec: -1 }, { timeoutSec: undefined }, { viewerCanAnswer: 'false' },
       { toolCallId: row.toolCallId }, { approvalId: row.approvalId },

@@ -101,21 +101,28 @@ it.each([10, 80, 300])('a run that ends in a jump jumps in its direction, answer
   expect(runs(frames).map(one => one[0])).toEqual(['right', 'right+space', 'space', ''])
 })
 
+it.each([10, 80, 300])('a quick turn goes through the diagonal, answers after %i ms', (answerMs) => {
+  const { frames } = play([[0, 'down', 'right'], [500, 'down', 'up'], [540, 'up', 'right'], [900, 'up', 'up']], answerMs)
+  expect(runs(frames).map(one => one[0])).toEqual(['right', 'right+up', 'up', ''])
+})
+
 it('keys held together for long enough to mean it go out together', () => {
   const { frames } = play([[0, 'down', 'up'], [60, 'down', 'right'], [260, 'up', 'up'], [320, 'up', 'right']], 300)
   expect(runs(frames).map(one => one[0])).toEqual(['up', 'up+right', 'right', ''])
 })
 
-// Each key goes down before the one before it is up.
-const typedOver = Array.from({ length: 8 }, (_, n): Edge[] => [
-  [n * 100, 'down', String(n + 1)], [n * 100 + 120, 'up', String(n + 1)],
-]).flat().sort((a, b) => a[0] - b[0])
-
-it.each([200, 500])('fast typing takes no more calls for keys that overlap, answers after %i ms', (answerMs) => {
-  const { frames, moves } = play(typedOver, answerMs)
-  expect(runs(frames).map(one => one[0]).filter(keys => keys !== '')).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
+it.each([
+  [['1', '2', '3', '4', '5', '6', '7', '8'], 200],
+  [['1', '2', '3', '4', '5', '6', '7', '8'], 500],
+  [['g', 'o', 'space', 't', 'o', 'space', 'i', 't', 'return'], 200],
+  [['g', 'o', 'space', 't', 'o', 'space', 'i', 't', 'return'], 500],
+])('typing %j takes no more calls when each key goes down before the last is up, answers after %i ms', (typed, answerMs) => {
+  const { frames, moves } = play(typed.flatMap((key, n): Edge[] => [
+    [n * 100, 'down', key], [n * 100 + 120, 'up', key],
+  ]).sort((a, b) => a[0] - b[0]), answerMs)
+  expect(runs(frames).map(one => one[0]).filter(keys => keys !== '')).toEqual(typed)
   // One for each answer while the keys came, and the last ones together.
-  expect(moves.length).toBeLessThanOrEqual(Math.ceil(820 / answerMs) + 2)
+  expect(moves.length).toBeLessThanOrEqual(Math.ceil((typed.length * 100 + 20) / answerMs) + 2)
 })
 
 it('a sign the keyboard may not have goes out alone, so its refusal drops no key before it', () => {

@@ -55,15 +55,16 @@ type Stretch = {
 const framesIn = (ms: number) => Math.round(ms / FRAME_MS)
 const clamp = (low: number, value: number, high: number) => Math.min(high, Math.max(low, value))
 
-// The keys a game is played with. Down together for a moment they still mean
-// both: a run that ends in a jump, a turn through the diagonal.
-const PLAYED_TOGETHER: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right', 'space'])
+// A direction down together with another key for a moment still means both: a
+// run that ends in a jump, a turn through the diagonal.
+const DIRECTIONS: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right'])
 
 // Fast typing presses the next key before the last one is up. The two were
 // together for too short to be meant, and only the newer one is still down.
 function isTypedOver({ sent, keys, after, from }: Stretch, to: number, still: readonly string[]): boolean {
   const pressed = keys.filter(key => !after.includes(key))
-  return !sent && after.length > 0 && !keys.some(key => PLAYED_TOGETHER.has(key)) && still.length > 0 && framesIn(to - from) < SEEN_FRAMES
+  return !sent && after.length > 0 && still.length > 0 && framesIn(to - from) < SEEN_FRAMES
+    && !keys.some(key => DIRECTIONS.has(key))
     && pressed.length === still.length && pressed.every(key => still.includes(key))
 }
 

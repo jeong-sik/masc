@@ -99,6 +99,8 @@ class PageBrowser:
     def __enter__(self) -> "PageBrowser":
         browser_in, self.commands = os.pipe()
         self.answers, browser_out = os.pipe()
+        # A browser that reads nothing must not hold up what has a limit.
+        os.set_blocking(self.commands, False)
         # Above every descriptor the browser expects, so that neither dup2
         # below can overwrite the other's source.
         ends = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, FIRST_FREE_DESCRIPTOR)
@@ -166,17 +168,19 @@ class PageBrowser:
         data = memoryview(json.dumps(message).encode("utf-8") + b"\0")
         try:
             while data:
-                data = data[os.write(self.commands, data):]
+                self.wait_for([], [self.commands])
+                try:
+                    data = data[os.write(self.commands, data):]
+                except BlockingIOError:
+                    # macOS calls a pipe ready that takes nothing more.
+                    continue
         except BrokenPipeError as exc:
             raise PageError("the browser ended before it answered") from exc
         return self.next_id
 
     def receive(self) -> dict[str, object]:
         while (end := self.buffer.find(b"\0")) < 0:
-            if self.until is not None:
-                moment, reason = self.until
-                if not select.select([self.answers], [], [], max(0, moment - time.monotonic()))[0]:
-                    raise PageError(reason)
+            self.wait_for([self.answers], [])
             chunk = os.read(self.answers, READ_BYTES)
             if not chunk:
                 raise PageError("the browser ended before it answered")
@@ -187,12 +191,21 @@ class PageBrowser:
 
     @contextmanager
     def within(self, seconds: float) -> Iterator[None]:
-        """Whatever still waits for the browser after that time fails."""
+        """Nothing is sent to the browser or read from it after that time."""
         self.until = (time.monotonic() + seconds, f"it took longer than {seconds:g} seconds")
         try:
             yield
         finally:
             self.until = None
+
+    def wait_for(self, reads: list[int], writes: list[int]) -> None:
+        if self.until is None:
+            select.select(reads, writes, [])
+            return
+        moment, reason = self.until
+        left = moment - time.monotonic()
+        if left <= 0 or not any(select.select(reads, writes, [], left)):
+            raise PageError(reason)
 
     def step(self) -> dict[str, object]:
         """One message from the browser, after answering what the page asked for."""

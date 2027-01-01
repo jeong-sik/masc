@@ -1054,10 +1054,12 @@ type look =
   ; formulas : formulas option
   }
 
-let expect_count fields name =
-  let* n = assoc_field fields name >>= expect_int name in
+let expect_natural name json =
+  let* n = expect_int name json in
   if n >= 0 then Ok n else Error (name ^ " must not be negative")
 ;;
+
+let expect_count fields name = assoc_field fields name >>= expect_natural name
 
 let optional_field fields name expect =
   match List.assoc_opt name fields with
@@ -1111,7 +1113,7 @@ let faint_group_of_json json =
   let* behind = field "behind" expect_string in
   let* contrast = field "contrast" expect_float in
   let* needs = field "needs" expect_float in
-  let* screen = optional_field fields "screen" expect_int in
+  let* screen = optional_field fields "screen" expect_natural in
   let* texts = expect_count fields "texts" in
   let* shown = field "examples" expect_list in
   let* examples = Masc_result_list.map (expect_string "examples") shown in

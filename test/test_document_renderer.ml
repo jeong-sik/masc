@@ -1290,6 +1290,7 @@ let test_a_look_tells_of_faint_letters () =
     ; "colors that no device asks for", told 1 (group ~colors:{|["sepia"]|} ())
     ; "no word of the colors", told 1 (group ~colors:"[]" ())
     ; "more examples than texts", told 1 (group ~texts:1 ())
+    ; "a screen before the first", told 1 (group ~screen:{|,"screen":-1|} ())
     ; "a screen without a number", told 1 (group ~screen:{|,"screen":"2"|} ())
     ; "stopped without a reason", {|{"count":0,"listed":[],"stopped":true}|}
     ]

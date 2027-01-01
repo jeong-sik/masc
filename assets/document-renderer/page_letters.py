@@ -2,8 +2,8 @@
 
 The styles of an element do not say what its reader sees: a layer above it, a
 picture below it or the opacity of a box around it changes that. So the screen is
-drawn twice, the second time without its letters, and every point that differs
-belongs to a letter.
+drawn four times. In black and in white letters it differs where the reader looks
+at a letter, without them it shows what is behind, and as it is it shows the color.
 """
 
 import base64
@@ -21,8 +21,6 @@ POINTS_FOR_A_PIXEL = 2
 # WCAG 2.2, success criterion 1.4.3 (AA): large is 18pt, or 14pt and bold.
 CONTRAST, CONTRAST_OF_LARGE = 4.5, 3
 LARGE_PX, LARGE_BOLD_PX, BOLD = 18 * 96 / 72, 14 * 96 / 72, 700
-# Letters in the very color of what is behind them.
-NO_CONTRAST = 1
 
 # The pictures are drawn before the letters are read, and must not wait for long.
 LONGEST_SECONDS = 60
@@ -45,43 +43,22 @@ LIST_TEXTS = """(() => {
     if (text.data.trim() && !box.closest('title, desc, script, style, [aria-hidden="true"], :disabled'))
       texts.push({ text, box, background: shownThrough(box) })
   }
-  const points = async data => {
-    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: 'image/png' }))
-    const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d')
-    canvas.drawImage(image, 0, 0)
-    return canvas.getImageData(0, 0, image.width, image.height)
-  }
-  // Goes through the points of a text on the screen and says whether there are any.
-  const through = (lines, { width, height }, use) => {
-    // A phone zooms out until a wide page fits, and innerWidth says how far.
-    const scale = width / innerWidth
-    let any = false
-    for (const line of lines) {
-      // A point on the edge may belong to the word beside it.
-      const right = Math.min(width, Math.floor(line.right * scale)), bottom = Math.min(height, Math.floor(line.bottom * scale))
-      for (let y = Math.max(0, Math.ceil(line.top * scale)); y < bottom; y++)
-        for (let x = Math.max(0, Math.ceil(line.left * scale)); x < right; x++) { any = true; use((y * width + x) * 4) }
-    }
-    return any
-  }
-  const linesOf = text => { const range = document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()] }
-  const color = ({ data }, i) => '#' + [0, 1, 2].map(k => data[i + k].toString(16).padStart(2, '0')).join('')
-  globalThis.lettersOfThePage = { texts, points, through, linesOf, color }
+  globalThis.textsOfThePage = texts
 })()"""
 
 # Only the letters: borders and marks in the color of the text stay. Without
 # numbers, those of every text.
 COLOR_LETTERS = """((numbers, color) => {
-  const { texts } = globalThis.lettersOfThePage, wanted = new Set(numbers ?? texts.keys())
-  texts.forEach(({ box, background }, number) => {
-    if (!wanted.has(number)) return
+  const wanted = numbers && new Set(numbers)
+  globalThis.textsOfThePage.forEach(({ box, background }, number) => {
+    if (wanted && !wanted.has(number)) return
     box.setAttribute('data-masc-letters', '')
     background?.setAttribute('data-masc-shown-through', '')
   })
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`*, *::before, *::after { transition: none !important }
-    [data-masc-letters] { -webkit-text-fill-color: ${color} !important; -webkit-text-stroke-color: ${color} !important }
-    svg [data-masc-letters] { fill: ${color} !important; stroke: ${color} !important }
+    [data-masc-letters] { -webkit-text-fill-color: ${color} !important; -webkit-text-stroke-color: transparent !important }
+    svg [data-masc-letters] { fill: ${color} !important; stroke: transparent !important }
     [data-masc-shown-through] { background: none !important }`)
   globalThis.otherLetters = sheet
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
@@ -92,19 +69,36 @@ RESTORE_LETTERS = """(() => {
     for (const box of document.querySelectorAll(`[${name}]`)) box.removeAttribute(name)
 })()"""
 
-# Of each text, the point that stands out most. No point of a letter has more
-# contrast than the letter's own color, so this never makes one look fainter.
-READ_LETTERS = """(async (drawn, bare, numbers) => {
-  const { texts, points, through, linesOf, color } = globalThis.lettersOfThePage
-  const on = await points(drawn), off = await points(bare)
+# Of each text, the letter that stands out least: what is behind a text can change
+# from one letter to the next.
+READ_LETTERS = """(async (drawn, bare, black, white, numbers) => {
+  const points = async data => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: 'image/png' }))
+    const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d')
+    canvas.drawImage(image, 0, 0)
+    return canvas.getImageData(0, 0, image.width, image.height)
+  }
+  const { data: on, width, height } = await points(drawn)
+  const [off, dark, lit] = (await Promise.all([bare, black, white].map(points))).map(({ data }) => data)
   // WCAG 2.2, relative luminance.
   const linear = Float64Array.from({ length: 256 }, (_, value) => {
     const part = value / 255
     return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
   })
-  const light = ({ data }, i) => 0.2126 * linear[data[i]] + 0.7152 * linear[data[i + 1]] + 0.0722 * linear[data[i + 2]]
+  const light = (from, i) => 0.2126 * linear[from[i]] + 0.7152 * linear[from[i + 1]] + 0.0722 * linear[from[i + 2]]
+  const color = (from, i) => '#' + [0, 1, 2].map(k => from[i + k].toString(16).padStart(2, '0')).join('')
+  // A phone zooms out until a wide page fits, and innerWidth says how far.
+  const scale = width / innerWidth
+  const through = (boxes, use) => {
+    for (const box of boxes) {
+      // A point on the edge may belong to the letter beside it.
+      const right = Math.min(width, Math.floor(box.right * scale)), bottom = Math.min(height, Math.floor(box.bottom * scale))
+      for (let y = Math.max(0, Math.ceil(box.top * scale)); y < bottom; y++)
+        for (let x = Math.max(0, Math.ceil(box.left * scale)); x < right; x++) use((y * width + x) * 4)
+    }
+  }
   const canvas = new OffscreenCanvas(1, 1).getContext('2d')
-  // What no reader is meant to see: a canvas takes no color from "none" or "transparent".
+  // What no reader is meant to see: a canvas takes no color from "none".
   const isNothing = paint => {
     canvas.clearRect(0, 0, 1, 1)
     canvas.fillStyle = 'transparent'
@@ -112,67 +106,66 @@ READ_LETTERS = """(async (drawn, bare, numbers) => {
     canvas.fillRect(0, 0, 1, 1)
     return canvas.getImageData(0, 0, 1, 1).data[3] === 0
   }
-  const wanted = new Set(numbers ?? texts.keys())
-  return texts.flatMap(({ text, box, background }, number) => {
+  const wanted = numbers && new Set(numbers), segmenter = new Intl.Segmenter()
+  return globalThis.textsOfThePage.flatMap(({ text, box, background }, number) => {
     // A folded box still has a place for what it holds.
-    if (!wanted.has(number) || !box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return []
-    const lines = linesOf(text)
-    let best = 0, at = 0
-    const shown = through(lines, on, i => {
-      if (on.data[i] === off.data[i] && on.data[i + 1] === off.data[i + 1] && on.data[i + 2] === off.data[i + 2]) return
-      const a = light(on, i), b = light(off, i), contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-      if (contrast > best) { best = contrast; at = i }
-    })
-    if (!shown) return []
+    if (wanted && !wanted.has(number) || !box.checkVisibility()) return []
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const lines = [...range.getClientRects()]
+    let most = 0
+    through(lines, i => { most = Math.max(most, lit[i] - dark[i]) })
+    if (most === 0) return []
     const drawing = box instanceof SVGGraphicsElement, style = getComputedStyle(box)
-    if (best === 0 && background === null && isNothing(drawing ? style.fill : style.webkitTextFillColor)) return []
+    if (background === null && isNothing(drawing ? style.fill : style.webkitTextFillColor)) return []
+    let least = null
+    for (const { index, segment } of segmenter.segment(text.data)) {
+      if (!segment.trim()) continue
+      range.setStart(text, index)
+      range.setEnd(text, index + segment.length)
+      let best = 0, at = 0
+      through(range.getClientRects(), i => {
+        // At its edge a letter is mixed with what is behind it. Under opacity the
+        // same share of a letter can be rounded one step apart.
+        const share = lit[i] - dark[i]
+        if (share === 0 || share < most - 1) return
+        const a = light(on, i), b = light(off, i), contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+        if (contrast > best) { best = contrast; at = i }
+      })
+      if (best > 0 && (least === null || best < least.contrast)) least = { contrast: best, at, index }
+    }
+    if (least === null) return []
     const size = parseFloat(style.fontSize) * (drawing ? box.getScreenCTM().a : 1)
     const central = lines.every(({ top, right, bottom, left }) =>
       top >= innerHeight / 4 && bottom <= innerHeight * 3 / 4 && left >= 0 && right <= innerWidth)
-    return [[number, text.data.trim(), size, Number(style.fontWeight), central, best === 0 ? null : [best, color(on, at), color(off, at)]]]
+    return [[number, text.data.trim(), size, Number(style.fontWeight), central, least.contrast, color(on, least.at), color(off, least.at), least.index]]
   })
-})(%s, %s, %s)"""
+})(%s, %s, %s, %s, %s)"""
 
-# Where black and white letters differ, the reader looks at a letter of this text.
-FIND_LETTER = """(async (drawn, black, white, number) => {
-  const { texts, points, through, linesOf, color } = globalThis.lettersOfThePage
-  const on = await points(drawn), dark = await points(black), light = await points(white)
-  let most = 0, at = 0
-  through(linesOf(texts[number].text), on, i => {
-    const apart = Math.abs(light.data[i] - dark.data[i])
-    if (apart > most) { most = apart; at = i }
-  })
-  return most === 0 ? null : color(on, at)
-})(%s, %s, %s, %d)"""
-
-TO_THE_MIDDLE = """globalThis.lettersOfThePage.texts[%d].box
-  .scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })"""
-
-
-@dataclass(frozen=True, slots=True)
-class Ink:
-    """The point of a text that stands out most."""
-
-    contrast: float
-    color: str
-    behind: str
+TO_THE_MIDDLE = """((number, index) => {
+  const { text, box } = globalThis.textsOfThePage[number]
+  box.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+  // The box of a long text is taller than the screen.
+  const range = document.createRange()
+  range.setStart(text, index)
+  const { top, bottom } = range.getBoundingClientRect()
+  scrollBy({ top: (top + bottom - innerHeight) / 2, behavior: 'instant' })
+})(%d, %d)"""
 
 
 @dataclass(frozen=True, slots=True)
 class Letters:
-    """One text as the screen showed it."""
+    """One text as the screen showed it, by its letter that stands out least."""
 
     text: str
     needs: float
-    # Whether all of it was in the middle half of the screen.
+    # Whether all of the text was in the middle half of the screen.
     central: bool
-    # None when the screen looked the same without it: something covers it, or it
-    # has the color of what is behind it.
-    ink: Ink | None
-
-    @property
-    def contrast(self) -> float:
-        return NO_CONTRAST if self.ink is None else self.ink.contrast
+    contrast: float
+    color: str
+    behind: str
+    # Where that letter begins in the text.
+    index: int
 
     @property
     def faint(self) -> bool:
@@ -185,7 +178,9 @@ class Faint:
 
     # Those of COLORS with which they look like this.
     colors: tuple[str, ...]
-    ink: Ink
+    color: str
+    behind: str
+    contrast: float
     needs: float
     # The texts by their number in the page.
     texts: dict[int, str]
@@ -222,17 +217,16 @@ def read_letters(browser: PageBrowser, only: set[int] | None = None) -> dict[int
     """The texts on the screen, by their number in the page."""
     numbers = json.dumps(None if only is None else sorted(only))
     browser.end_entrances()
-    drawn, bare = picture(browser), picture_with(browser, numbers, "transparent")
+    drawn = picture(browser)
+    others = (picture_with(browser, numbers, color) for color in ("transparent", "black", "white"))
     found: dict[int, Letters] = {}
-    match browser.run(READ_LETTERS % (drawn, bare, numbers)):
+    match browser.run(READ_LETTERS % (drawn, *others, numbers)):
         case [*texts]:
             for read in texts:
                 match read:
-                    case [int(number), str(text), int() | float() as size, int() | float() as weight, bool(central), None]:
-                        found[number] = Letters(text, needed(size, weight), central, None)
                     case [int(number), str(text), int() | float() as size, int() | float() as weight, bool(central),
-                          [int() | float() as contrast, str(color), str(behind)]]:
-                        found[number] = Letters(text, needed(size, weight), central, Ink(contrast, color, behind))
+                          int() | float() as contrast, str(color), str(behind), int(index)]:
+                        found[number] = Letters(text, needed(size, weight), central, contrast, color, behind, index)
                     case _:
                         raise PageError("the letters of the page could not be read")
         case _:
@@ -240,38 +234,20 @@ def read_letters(browser: PageBrowser, only: set[int] | None = None) -> dict[int
     return found
 
 
-def hidden_by_its_color(browser: PageBrowser, number: int) -> Ink | None:
-    """Of a text that the screen does not show: the color it shares with what is
-    behind it, or None when something covers it."""
-    only = json.dumps([number])
-    drawn = picture(browser)
-    black, white = (picture_with(browser, only, color) for color in ("black", "white"))
-    match browser.run(FIND_LETTER % (drawn, black, white, number)):
-        case str(color):
-            return Ink(NO_CONTRAST, color, color)
-        case _:
-            return None
-
-
 def faint_among(browser: PageBrowser, seen: dict[int, Letters]) -> Iterator[tuple[int, Letters]]:
     """Those of the texts that are faint wherever they stand, as soon as that is sure."""
     # At the edge of a screen, under a bar or on its way in, a text shows less than its
-    # reader gets, and one that is not drawn takes the letters in its place for its
-    # own. So each is looked at again, in the middle and with only the faint ones hidden.
+    # reader gets, and letters that lie in its place can pass for its own. So each is
+    # looked at again, in the middle and with only the faint ones in other colors.
     doubtful = {number for number, letters in seen.items() if letters.faint}
     while doubtful:
         asked = min(doubtful)
-        browser.run(TO_THE_MIDDLE % asked)
+        browser.run(TO_THE_MIDDLE % (asked, seen[asked].index))
         drawn = read_letters(browser, doubtful)
-        if asked in drawn and drawn[asked].ink is None:
-            drawn[asked] = replace(drawn[asked], ink=hidden_by_its_color(browser, asked))
-        # Anywhere on the screen shows that a text can be read, and only the middle
-        # that it cannot.
-        sure = {asked, *(number for number, letters in drawn.items()
-                         if not letters.faint or (letters.central and letters.ink is not None))}
+        sure = {asked, *(number for number, letters in drawn.items() if letters.central)}
         doubtful -= sure
         for number in sorted(sure & drawn.keys()):
-            if drawn[number].faint and drawn[number].ink is not None:
+            if drawn[number].faint:
                 yield number, drawn[number]
 
 
@@ -281,10 +257,8 @@ def grouped(found: dict[str, dict[int, Letters]], pictures: dict[int, int]) -> t
     groups: dict[tuple[str, str, float], Faint] = {}
     for colors, texts in found.items():
         for number, letters in texts.items():
-            if letters.ink is None:
-                continue
-            look = (letters.ink.color, letters.ink.behind, letters.needs)
-            group = groups.get(look) or Faint((), letters.ink, letters.needs, {}, None)
+            look = (letters.color, letters.behind, letters.needs)
+            group = groups.get(look) or Faint((), letters.color, letters.behind, letters.contrast, letters.needs, {}, None)
             shown = [screen for screen in (group.screen, pictures.get(number)) if screen is not None]
             groups[look] = replace(
                 group,
@@ -293,7 +267,7 @@ def grouped(found: dict[str, dict[int, Letters]], pictures: dict[int, int]) -> t
                 texts=dict(sorted({**group.texts, number: letters.text}.items())),
                 screen=min(shown, default=None),
             )
-    return tuple(sorted(groups.values(), key=lambda group: (group.ink.contrast, min(group.texts))))
+    return tuple(sorted(groups.values(), key=lambda group: (group.contrast, min(group.texts))))
 
 
 def read_faint_letters(
@@ -324,7 +298,7 @@ def read_faint_letters(
                     for number, letters in read_letters(browser).items():
                         if colors == COLORS[0]:
                             pictures.setdefault(number, screen)
-                        seen[number] = max(seen.get(number, letters), letters, key=lambda each: each.contrast)
+                        seen[number] = min(seen.get(number, letters), letters, key=lambda each: each.contrast)
                 for number, letters in faint_among(browser, seen):
                     found[colors][number] = letters
     except PageError as exc:
@@ -340,10 +314,10 @@ def told(read: Read) -> dict[str, object]:
     def one(group: Faint) -> dict[str, object]:
         return {
             "colors": list(group.colors),
-            "letters": group.ink.color,
-            "behind": group.ink.behind,
+            "letters": group.color,
+            "behind": group.behind,
             # Cut, not rounded: 4.496 is not enough, and must not read as 4.5.
-            "contrast": int(group.ink.contrast * 100) / 100,
+            "contrast": int(group.contrast * 100) / 100,
             "needs": group.needs,
             "texts": len(group.texts),
             "examples": [shorter(text) for text in list(group.texts.values())[:TEXTS_OF_EACH]],

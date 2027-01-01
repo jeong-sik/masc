@@ -349,7 +349,8 @@ main section { scroll-snap-align: start } .cards { margin-top: 500px; grid-auto-
      one wears the color of a dark page on a box that stays white. The thin ones have
      just enough contrast, and a folded line has its place where a faint one is drawn.
      Two lines are faint only while a bar covers them. One has the very color of its
-     box in the dark, where the page also has one screen more. *)
+     box in the dark, where the page also has one screen more, and two have it after
+     their first letters. *)
   look ~base_path ~save ~name:"faint" ~screens:[ "phone"; "laptop" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>
@@ -366,6 +367,8 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <p style="background: #ffffff; color: #949494; font-size: 24px">큰 글은 이만큼 흐려도 된다</p>
 <p style="background: #ffffff">밝은 상자에 남은 글</p>
 <p class="same" style="background: #ffffff">바탕과 색이 같은 글</p>
+<p style="background: linear-gradient(90deg, #ffffff 60px, #222222 60px); color: #222222">앞만 보이고 뒤는 묻힌 글</p>
+<p style="background: linear-gradient(90deg, #ffffff 60px, #222222 60px); color: #222222; opacity: .8">비치는 글도 뒤가 묻힌다</p>
 <div style="background: #ffffff"><p style="background: linear-gradient(#949494, #949494) text; color: transparent">바탕이 비치는 글</p></div>
 <div style="position: relative"><p>덮인 글</p><i style="position: absolute; inset: 0; background: #ffffff"></i></div>
 <p style="color: transparent">보이지 않게 둔 글</p>

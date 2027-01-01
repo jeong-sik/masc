@@ -229,16 +229,24 @@ class DraftRoundtrip(unittest.TestCase):
         for screen in ("phone", "laptop"):
             with self.subTest("faint letters", screen=screen):
                 faint = told(f"faint-{screen}")["faint_letters"]
-                self.assertEqual(faint["count"], 6)
+                self.assertEqual(faint["count"], 9)
+                # How opacity is rounded decides the color, and not that it is the same.
+                seen_through = [group for group in faint["listed"] if group["examples"] == ["비치는 글도 뒤가 묻힌다"]]
+                self.assertEqual(
+                    [(group["colors"], group["contrast"], group["letters"] == group["behind"]) for group in seen_through],
+                    [(["light"], 1, True), (["dark"], 1, True)],
+                )
+                solid = [group for group in faint["listed"] if group not in seen_through]
                 self.assertNotIn("stopped", faint)
                 self.assertEqual(
                     [
                         (group["colors"], group["letters"], group["behind"], group["needs"], group.get("screen"),
                          group["texts"], group["examples"])
-                        for group in faint["listed"]
+                        for group in solid
                     ],
                     [
                         (["dark"], "#ffffff", "#ffffff", 4.5, 1, 1, ["바탕과 색이 같은 글"]),
+                        (["light", "dark"], "#222222", "#222222", 4.5, 1, 1, ["앞만 보이고 뒤는 묻힌 글"]),
                         (["dark"], "#eeeeee", "#ffffff", 4.5, 1, 1, ["밝은 상자에 남은 글"]),
                         (["light", "dark"], "#333333", "#222222", 4.5, 1, 1, ["층 위의 글"]),
                         # No picture shows a screen that the page has in the dark alone.
@@ -248,7 +256,7 @@ class DraftRoundtrip(unittest.TestCase):
                     ],
                 )
                 # As WCAG 2.2 computes them from the colors above, cut after two places.
-                self.assertEqual([group["contrast"] for group in faint["listed"]], [1, 1.16, 1.25, 1.26, 2.82, 3.03])
+                self.assertEqual([group["contrast"] for group in solid], [1, 1, 1.16, 1.25, 1.26, 2.82, 3.03])
         formulas = told("budget-laptop")["formulas"]
         self.assertEqual((formulas["kept"], formulas["problem_count"], formulas["unread"]), (4, 2, 1))
         self.assertEqual(

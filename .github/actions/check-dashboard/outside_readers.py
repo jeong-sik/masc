@@ -11,10 +11,10 @@ Changed paths come NUL-delimited on stdin, relative to the repository root.
 The readers go to stdout NUL-delimited, relative to dashboard/. It fails when
 the sources name a file whose change would not start the dashboard job.
 
-It reads one line at a time and takes a path that starts with `../`. A test
-that finds the repository root first and joins the rest to it goes unseen;
-dashboard-bundle-preload.test.ts runs lib/build_commit/probe-commit.sh that way.
-So does a path from the working directory when its `resolve(` is a line above.
+It reads one line at a time and takes a path that starts with `../`. Keep the
+path in one piece, as in dashboard-bundle-preload.test.ts. A repository root
+joined to a separate path goes unseen, as does a path from the working
+directory when its `resolve(` is a line above.
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def main() -> int:
     changed = [os.fsdecode(name) for name in sys.stdin.buffer.read().split(b"\0") if name]
     named = reads(ROOT)
     if missed := unlisted(named):
-        print("Add these to DASHBOARD_INPUTS in scripts/ci/pr_source_changes.py, "
+        print("Add these to DASHBOARD_DIRS or DASHBOARD_FILES in scripts/ci/pr_source_changes.py, "
               f"since dashboard/src reads them: {', '.join(missed)}", file=sys.stderr)
         return 1
     for source in readers(changed, named):

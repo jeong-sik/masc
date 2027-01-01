@@ -146,10 +146,13 @@ NOT_BUILD_INPUT_FILES = ("CHANGELOG.md", "README.ko.md", "README.md", "pyrightco
 # rest are the files dashboard tests read outside dashboard/. #65694 changed a
 # patch template and broke two of those tests on main. The action finds the
 # tests, and fails when they read a file that is not here.
-DASHBOARD_INPUTS = (
+DASHBOARD_DIRS = (
     "dashboard/", ".github/actions/check-dashboard/", "addons/theme-studio/",
-    "apps/fixtures/keeper_chat/agui_frames.json", "config/identity/", "config/patch-templates/",
-    "docs/examples/patches/", "lib/sse_event/sse_event.atd", "scripts/harness_dashboard_tool_series_e2e.sh",
+    "config/identity/", "config/patch-templates/", "docs/examples/patches/",
+)
+DASHBOARD_FILES = (
+    "apps/fixtures/keeper_chat/agui_frames.json", "lib/build_commit/probe-commit.sh",
+    "lib/sse_event/sse_event.atd", "scripts/harness_dashboard_tool_series_e2e.sh",
     "test/fixtures/attachment-mime-names.json", "test/fixtures/connector-input-formats.json",
     "test/fixtures/dashboard-links.json", "test/fixtures/operator_quiz/grading/observation.json",
     "test/fixtures/patchbay-walks-written.toml", "test/fixtures/secret-display.json",
@@ -251,7 +254,10 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
-    return any(path.startswith(DASHBOARD_INPUTS) or path == GRAPHQL_SCHEMA for path in paths)
+    return any(
+        path.startswith(DASHBOARD_DIRS) or path in DASHBOARD_FILES or path == GRAPHQL_SCHEMA
+        for path in paths
+    )
 
 
 def needs_design_engine_check(paths: Iterable[str]) -> bool:

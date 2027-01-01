@@ -30,13 +30,9 @@ import {
 } from '../../core/observer'
 import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import {
-  isUndeliveredFault,
-  queuedCountText,
-  undeliveredText,
-  unreadQueuesText,
-} from '../../lib/patchbay-delivery'
-import type { PatchbayCable, PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { queuedCountText, unreadQueuesText } from '../../lib/patchbay-delivery'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { monitorPatchbay } from './keeper-workbench-patchbay'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { patchbayPath } from '../../routes/paths'
 import type { SlotStreamMode } from './keeper-workbench-stream-budget'
@@ -69,77 +65,6 @@ function loadSharedPatchbaySnapshot(
       retainOnRetryableError: true,
     },
   )
-}
-
-function jackMentionsKeeper(jack: string, keeperName: string): boolean {
-  const lower = jack.toLowerCase()
-  const needle = keeperName.toLowerCase()
-  return (
-    lower === `keeper:${needle}`
-    || lower.startsWith(`keeper:${needle}.`)
-    || lower.includes(`:${needle}.`)
-    || lower.endsWith(`:${needle}`)
-  )
-}
-
-function cableMentionsKeeper(cable: PatchbayCable, keeperName: string): boolean {
-  if (jackMentionsKeeper(cable.fromJack, keeperName) || jackMentionsKeeper(cable.toJack, keeperName)) {
-    return true
-  }
-  if (cable.members?.includes(keeperName)) return true
-  if (cable.turns?.some((turn) => turn.keeperName === keeperName)) return true
-  return false
-}
-
-function patchMentionsKeeper(patch: PatchbayPatch, keeperName: string): boolean {
-  if (patch.selfRunningLoop?.some((step) => step.keeperName === keeperName)) return true
-  if (patch.walks.some((walk) => walk.keeper === keeperName)) return true
-  if (patch.outsideText?.some((rule) => rule.keeper === keeperName)) return true
-  return patch.cables.some((cable) => cableMentionsKeeper(cable, keeperName))
-}
-
-function cableFaultReasons(cable: PatchbayCable): readonly string[] {
-  const items = cable.undelivered ?? []
-  const labels: string[] = []
-  for (const entry of items) {
-    if (!isUndeliveredFault(entry.reason)) continue
-    labels.push(undeliveredText(entry.reason))
-  }
-  return labels
-}
-
-function summarizePatchbay(snapshot: PatchbaySnapshot) {
-  let enabledPatches = 0
-  let totalCables = 0
-  let waitingRows = 0
-  let faultCables = 0
-  let selfLoops = 0
-
-  for (const patch of snapshot.patches) {
-    if (patch.enabled) enabledPatches += 1
-    if (patch.selfRunningLoop && patch.selfRunningLoop.length > 0) selfLoops += 1
-    for (const cable of patch.cables) {
-      totalCables += 1
-      waitingRows += cable.waiting?.rowCount ?? 0
-      if (cableFaultReasons(cable).length > 0) faultCables += 1
-    }
-  }
-
-  const configIssues =
-    snapshot.refusedPatches.length
-    + snapshot.refusedGroups.length
-    + snapshot.unresolvedKeepers.length
-    + snapshot.shutGuestPaths.length
-
-  return {
-    totalPatches: snapshot.patches.length,
-    enabledPatches,
-    totalCables,
-    waitingRows,
-    faultCables,
-    selfLoops,
-    configIssues,
-  }
 }
 
 export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPaneProps) {
@@ -246,12 +171,10 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
   }, [canRead, streamMode, runRead])
 
   const snapshot = snapshotObs.kind === 'value' ? snapshotObs.data : null
-  const summary = useMemo(() => (snapshot ? summarizePatchbay(snapshot) : null), [snapshot])
-  const visiblePatches = useMemo(() => {
-    if (!snapshot) return []
-    if (filter === 'all') return snapshot.patches
-    return snapshot.patches.filter((patch) => patchMentionsKeeper(patch, keeperName))
-  }, [snapshot, filter, keeperName])
+  const summary = useMemo(
+    () => snapshot && monitorPatchbay(snapshot, filter === 'keeper' ? keeperName : null),
+    [snapshot, filter, keeperName],
+  )
 
   if (!canRead) {
     return html`
@@ -323,9 +246,9 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
         </div>
       </div>
 
-      ${retainedError !== undefined && html`
+      ${snapshotObs.kind === 'value' && snapshotObs.stale && html`
         <div className="kp-wall-tile-feedback" data-tone="warn" role="status" data-testid="patchbay-monitor-retained-note">
-          ${RETAINED_VALUE_NOTE} (${retainedError.message})
+          ${retainedError === undefined ? '이전 조회 결과입니다.' : `${RETAINED_VALUE_NOTE} (${retainedError.message})`}
         </div>
       `}
 
@@ -344,22 +267,30 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
       ${snapshot !== null && summary !== null && html`
         <div className="kp-wb-pb-kpis" data-testid="patchbay-monitor-kpis">
           <span className="kp-pill" data-tone=${summary.enabledPatches > 0 ? 'ok' : undefined}>
-            활성 패치 ${summary.enabledPatches}/${summary.totalPatches}
+            활성 패치 ${summary.enabledPatches}/${summary.patches.length}
           </span>
           <span className="kp-pill">케이블 ${summary.totalCables}</span>
           ${summary.waitingRows > 0 && html`
-            <span className="kp-pill" data-tone="info">${queuedCountText(summary.waitingRows)}</span>
+            <span className="kp-pill" data-tone="info">
+              ${summary.countedQueues < summary.totalCables ? '확인한 ' : ''}${queuedCountText(summary.waitingRows)}
+            </span>
+          `}
+          ${summary.countedQueues < summary.totalCables && html`
+            <span className="kp-pill" data-tone="warn">대기 미확인 ${summary.totalCables - summary.countedQueues}개 연결</span>
           `}
           ${summary.faultCables > 0 && html`
             <span className="kp-pill" data-tone="bad" data-testid="patchbay-monitor-fault-count">
-              전달 오류 ${summary.faultCables}
+              ${summary.readRecords < summary.totalCables ? '확인한 ' : ''}전달 오류 ${summary.faultCables}
             </span>
           `}
+          ${summary.readRecords < summary.totalCables && html`
+            <span className="kp-pill" data-tone="warn">전달 미확인 ${summary.totalCables - summary.readRecords}개 연결</span>
+          `}
           ${summary.selfLoops > 0 && html`
-            <span className="kp-pill" data-tone="warn">자가 고리 ${summary.selfLoops}</span>
+            <span className="kp-pill" data-tone="warn">고리 포함 패치 ${summary.selfLoops}</span>
           `}
           ${summary.configIssues > 0 && html`
-            <span className="kp-pill" data-tone="warn">구성 경고 ${summary.configIssues}</span>
+            <span className="kp-pill" data-tone="warn">전체 구성 경고 ${summary.configIssues}</span>
           `}
         </div>
 
@@ -375,23 +306,31 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
           </div>
         `}
 
-        ${visiblePatches.length === 0
+        ${snapshot.passageUnreadableLines !== null && snapshot.passageUnreadableLines > 0 && html`
+          <div className="kp-wall-tile-feedback" data-tone="warn" role="status">
+            전달 기록 ${snapshot.passageUnreadableLines}줄을 읽지 못해 집계에서 빠졌습니다.
+          </div>
+        `}
+
+        ${summary.unresolvedRoutes > 0 && html`
+          <div className="kp-wall-tile-feedback" data-tone="warn" role="status">
+            ${keeperName} 관련 여부를 확인하지 못한 케이블 ${summary.unresolvedRoutes}개를 제외했습니다.
+          </div>
+        `}
+
+        ${summary.patches.length === 0
           ? html`
               <div className="kp-wall-tile-idle" data-testid="patchbay-monitor-empty">
                 <p className="kp-wall-tile-idle-lead">
                   ${filter === 'keeper'
-                    ? `${keeperName}와 연결된 패치가 없습니다.`
-                    : '등록된 패치가 없습니다.'}
+                    ? `${keeperName}와 연결된 것으로 확인된 패치가 없습니다.`
+                    : '조회된 패치가 없습니다.'}
                 </p>
               </div>
             `
           : html`
               <ul className="kp-wb-pb-list" data-testid="patchbay-monitor-patch-list">
-                ${visiblePatches.map((patch) => {
-                  const cables = filter === 'keeper'
-                    ? patch.cables.filter((c) => cableMentionsKeeper(c, keeperName))
-                    : patch.cables
-                  return html`
+                ${summary.patches.map(({ patch, cables }) => html`
                     <li key=${patch.id} className="kp-wb-pb-patch" data-testid=${`patchbay-monitor-patch-${patch.id}`}>
                       <div className="kp-wb-pb-patch-head">
                         <span className="kp-wb-pb-patch-name" title=${patch.name}>${patch.name}</span>
@@ -403,43 +342,43 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
                         `}
                       </div>
                       ${cables.length === 0
-                        ? html`<p className="kp-wall-tile-idle-sub">연결된 케이블 없음</p>`
+                        ? html`<p className="kp-wall-tile-idle-sub">표시 범위에 확인된 케이블이 없습니다.</p>`
                         : html`
                             <ul className="kp-wb-pb-cables">
-                              ${cables.map((cable) => {
-                                const faults = cableFaultReasons(cable)
-                                const waitingCount = cable.waiting?.rowCount ?? 0
-                                const activeTurns = cable.turns ?? []
-                                return html`
+                              ${cables.map(({ cable, faults }) => html`
                                   <li
                                     key=${cable.id}
                                     className="kp-wb-pb-cable"
-                                    data-fault=${faults.length > 0 ? 'true' : 'false'}
+                                    data-fault=${faults === null ? 'unknown' : faults.length > 0 ? 'true' : 'false'}
                                   >
                                     <span className="kp-wb-pb-cable-route mono">
                                       ${cable.fromJack} → ${cable.toJack}
                                     </span>
                                     <span className="kp-wb-pb-cable-meta">
-                                      ${waitingCount > 0 && html`
-                                        <span className="kp-pill" data-tone="info">${queuedCountText(waitingCount)}</span>
-                                      `}
-                                      ${activeTurns.length > 0 && html`
-                                        <span className="kp-pill" data-tone="brass">
-                                          실행 중: ${activeTurns.map((t) => t.keeperName).join(', ')}
-                                        </span>
-                                      `}
-                                      ${faults.map((reason, idx) => html`
-                                        <span key=${idx} className="kp-pill" data-tone="bad">${reason}</span>
-                                      `)}
+                                      ${cable.waiting == null
+                                        ? html`<span className="kp-pill" data-tone="warn">대기 미확인</span>`
+                                        : cable.waiting.rowCount > 0 && html`
+                                            <span className="kp-pill" data-tone="info">${queuedCountText(cable.waiting.rowCount)}</span>
+                                          `}
+                                      ${cable.turns == null
+                                        ? html`<span className="kp-pill" data-tone="warn">실행 미확인</span>`
+                                        : cable.turns.length > 0 && html`
+                                            <span className="kp-pill" data-tone="brass">
+                                              실행 중인 Keeper ${cable.turns.map(t => t.keeperName).join(', ')}
+                                            </span>
+                                          `}
+                                      ${faults === null
+                                        ? html`<span className="kp-pill" data-tone="warn">전달 미확인</span>`
+                                        : faults.map(reason => html`
+                                            <span key=${reason} className="kp-pill" data-tone="bad">${reason}</span>
+                                          `)}
                                     </span>
                                   </li>
-                                `
-                              })}
+                                `)}
                             </ul>
                           `}
                     </li>
-                  `
-                })}
+                  `)}
               </ul>
             `}
       `}

@@ -1,13 +1,12 @@
 /** The parts of a drawing a reader asked for. A cable is the smallest unit with its own delivery counts. */
 import { keeperGroupName } from '../../../lib/keeper-group'
-import { moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
+import { receiverOf, senderOf, moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
   parseFilterExpr, parseSwitchBranches, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 import type { TaskItem } from '../../work/types'
-import { receiverOf, senderOf } from './jack-ends'
 import type { LookFilters } from './look-filters'
 
 type Person = { readonly name: string; readonly group?: string | null }

@@ -194,3 +194,14 @@ export function splitOutJack(raw: string): JackParts | null {
 export function splitInJack(raw: string): JackParts | null {
   return splitJack(raw, IN_MARKER)
 }
+
+/** A cable's modules are known even if this build does not know the port. */
+export function senderOf(raw: string): ParsedModuleAddr | null {
+  const parts = splitOutJack(raw)
+  return parts === null ? null : parseModuleAddr(parts.module)
+}
+
+export function receiverOf(raw: string): ParsedModuleAddr | null {
+  const parts = splitInJack(raw)
+  return parts === null ? null : parseModuleAddr(parts.module)
+}

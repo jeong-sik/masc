@@ -19,7 +19,7 @@ SHIM = b"the shim the engine built"
 # One line of JSON per call: the engine's name, its arguments and the recipe a
 # build was given, on stdin or in the directory that ends the command. An image
 # is there once <engine>-has-image exists, which a build makes. A run writes
-# the shim where /out is mounted.
+# the shim where /out is mounted. No engine answers while "stopped" exists.
 ENGINE = """#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -29,6 +29,8 @@ if args[0] == "build":
     call["recipe"] = sys.stdin.read() if args[-1] == "-" else (Path(args[-1]) / "Dockerfile").read_text()
 with (here / "calls").open("a") as calls:
     calls.write(json.dumps(call) + "\\n")
+if (here / "stopped").exists():
+    sys.exit(1)
 if args[0] == "image":
     sys.exit(0 if image.exists() else 1)
 if args[0] == "build":
@@ -117,6 +119,24 @@ class BuildShimEngine(unittest.TestCase):
                 self.assertEqual(self.calls("run"), [])
                 self.assertFalse((self.repo / "out/masc-exec-shim-linux-arm64").exists())
                 self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_an_engine_that_does_not_answer_is_asked_for_nothing(self):
+        for system, engine in (("Darwin", "container"), ("Linux", "docker")):
+            for more in ((), ("--check-engine",)):
+                with self.subTest(system=system, more=more):
+                    (self.hooks / "calls").unlink(missing_ok=True)
+                    (self.hooks / "stopped").touch()
+                    self.assertEqual(self.build(system, *more).returncode, 1)
+                    self.assertEqual(self.engines(), {engine})
+                    self.assertEqual(self.calls("image") + self.calls("build") + self.calls("run"), [])
+
+    def test_checking_the_engine_builds_nothing(self):
+        for system in ("Darwin", "Linux"):
+            with self.subTest(system=system):
+                result = self.build(system, "--check-engine")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.calls("image") + self.calls("build") + self.calls("run"), [])
+                self.assertFalse((self.repo / "out").exists())
 
 
 class WorkspaceNameserver(unittest.TestCase):

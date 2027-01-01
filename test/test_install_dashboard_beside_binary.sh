@@ -574,7 +574,14 @@ case "$1" in
   *) exit 2 ;;
 esac
 PNPM
-chmod +x "$repo/scripts/dune-local.sh" "$dir/tools/pnpm"
+# The engine that builds guest exec shims is running, and no case here gets as
+# far as building one.
+mkdir -p "$repo/scripts/remote-ssh"
+cat >"$repo/scripts/remote-ssh/build-shim.sh" <<'SHIM'
+#!/usr/bin/env bash
+[ "$*" = --check-engine ]
+SHIM
+chmod +x "$repo/scripts/dune-local.sh" "$repo/scripts/remote-ssh/build-shim.sh" "$dir/tools/pnpm"
 git init -q -b fixture "$repo"
 git -C "$repo" config core.hooksPath "$dir/no-hooks"
 git -C "$repo" config user.name fixture

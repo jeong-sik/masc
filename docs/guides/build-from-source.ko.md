@@ -74,11 +74,51 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 git fetch origin main && scripts/install-local-build.sh --from origin/main
 ```
 
-새 소스 설치에서는 Docker를 먼저 선택하세요. Apple Container를 쓰려면
-[같은 체크아웃에서 Linux ARM64 게스트 shim을 빌드해 설치](../MICROVM-REMOTE-RUNBOOK.md#shim-받기)해야
-합니다. 일반 로컬 설치는 `runtime.toml`만 검증하며 저장 기록 전체를 검사하거나 실행 중인 서버를
+새로 만든 작업 공간에는 가상 머신 안에서 명령을 실행하는 프로그램(`masc-exec-shim`)이
+없습니다. Keeper를 Apple Container에서 돌리려면 처음 한 번
+[같은 체크아웃에서 빌드해 넣습니다](../MICROVM-REMOTE-RUNBOOK.md#shim-받기). 그다음부터는
+설치기가 다시 만듭니다. 일반 로컬 설치는 `runtime.toml`만 검증하며 저장 기록 전체를 검사하거나 실행 중인 서버를
 재시작하지 않습니다. 저장 형식이 바뀐 빌드를 올릴 때는 먼저 후보 빌드로
 [저장 상태 배포 검사](DURABLE-STORE-HARD-CUT.md)를 실행하세요.
+
+## 쓰던 masc를 새 판으로 올리기
+
+Mac에서는 Apple Container만 켜져 있으면 됩니다. 문서 변환을 Docker에서 하고 있으면(기본값)
+Docker도 켭니다. 문서 변환도 [Docker 없이](artifact-export.ko.md#docker-없이-변환하기) 할 수
+있습니다.
+
+1. Apple Container가 켜져 있는지 봅니다. 꺼져 있으면 `container system start`로 켭니다.
+
+   ```bash
+   container system status
+   ```
+
+2. 설치합니다.
+
+   ```bash
+   git fetch origin main && scripts/install-local-build.sh --from origin/main
+   ```
+
+3. 설치가 끝나면 바로 다시 시작합니다. 그 전까지는 옛 서버가 계속 돕니다.
+
+   ```bash
+   masc restart
+   ```
+
+Linux에서는 1번에서 Docker가 켜져 있는지 봅니다(`docker version`).
+
+작업 공간에 `masc-exec-shim`이 있으면 설치기가 새 커밋마다 다시 만듭니다. Mac은 Apple
+Container, Linux는 Docker에서 만듭니다. 켜져 있지 않으면 빌드하기 전에 알려 주고 멈춥니다.
+
+설치가 중간에 멈추면 이렇게 합니다.
+
+- `nothing installed`가 보이면 쓰던 masc는 그대로입니다. 다시 시작하지 않습니다.
+- 그 위에 적힌 이유를 고치고 같은 명령을 다시 실행합니다. 커밋이 같으면 이미 빌드한 것을
+  다시 씁니다.
+- 문서 변환 이미지만 실패하면 masc는 설치된 것입니다. 경고에 적힌 명령으로 이미지만 다시
+  만듭니다.
+
+## 그 밖의 설치 옵션
 
 브라우저 Lane Add-on(`masc-native-addon-launcher`, `masc-browser-addon-worker`,
 `masc-addon-worker`)을 제외하고 설치하려면 `--no-browser-addon`을 넘기면 됩니다. 자세한 설정은

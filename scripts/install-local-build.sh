@@ -666,7 +666,40 @@ if [ -n "$from_ref" ]; then
   exec bash "$deploy/scripts/install-local-build.sh" ${forward[@]+"${forward[@]}"}
 fi
 
+# Prints the guest exec shim of the workspace this install goes to when it
+# declares another source than this checkout, so that checkout_guest_shim has to
+# build a new one, and fails otherwise. There is no build to ask yet, so the
+# helper the last install left in the prefix answers. Where it is missing, or
+# predates a question, checkout_guest_shim decides after the build.
+shim_to_rebuild() (
+  # source_identity_of asks the helper this names.
+  preflight_helper="$prefix/masc-deployment-preflight-helper"
+  [ -z "$guest_shim_artifact" ] && [ -x "$preflight_helper" ] || exit 1
+  # shellcheck source=lib/install-dashboard-beside-binary.sh
+  . "$repo/scripts/lib/install-dashboard-beside-binary.sh"
+  resolve=(resolve-workspace)
+  if [ -n "$base_path" ]; then resolve+=(--base-path "$base_path"); fi
+  root=$("$preflight_helper" "${resolve[@]}" 2>/dev/null | sed -n 's/^root=//p') || exit 1
+  shim="$root/.masc/microvm/shim/masc-exec-shim"
+  [ -n "$root" ] && [ -e "$shim" ] || exit 1
+  checkout_source=$(dashboard_checkout_source_identity "$repo") || exit 1
+  # A shim that declares no source is answered with a word, and a helper that
+  # does not know the question with nothing.
+  declared=$(source_identity_of "$shim" 2>/dev/null) || [ -n "$declared" ] || exit 1
+  [ "$declared" != "$checkout_source" ] && printf '%s\n' "$shim"
+)
+
 if [ "$skip_build" = false ]; then
+  # The shim is built after everything else, so an engine that was not running
+  # stopped the install only once the long build was over.
+  if due_shim=$(shim_to_rebuild); then
+    step "container engine check"
+    if ! (cd "$repo" && scripts/remote-ssh/build-shim.sh --check-engine); then
+      echo "install-local-build: this install has to build guest exec shim $due_shim again, and the lines above say what that needs; nothing built or installed. Install again once it runs. A workspace that runs no microVM Keeper needs no shim: remove $due_shim and install again." >&2
+      exit 1
+    fi
+    step_done
+  fi
   # The installer also builds Rust and frontend tools outside dune-local.sh.
   # Honor explicit operator settings without changing the login shell.
   if [ -f "${HOME:-}/.local/bin/agent-check" ] && [ -x "${HOME:-}/.local/bin/agent-check" ] &&

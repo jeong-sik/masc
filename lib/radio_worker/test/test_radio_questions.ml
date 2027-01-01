@@ -345,6 +345,27 @@ let excerpt state =
       (accepted db "intro-1-1" (approval ~excerpt:id ()));
     ended "the approval stands" (Some "approve") (ending db "intro-1-1"))
 
+let submitted_without_room state =
+  opened state (fun db ->
+    let load () = Ok (station, Radio_store.Excerpt.none) in
+    let max_reply_bytes = Reply.bytes (call db List_requests []) in
+    let reads = ref 0 in
+    let fetch address = incr reads; fetch address in
+    let prepare () = Intake.prepare db ~load ~now ~max_reply_bytes ~fetch in
+    let may_send = Intake.may_send db ~load ~now in
+    let list () =
+      let reply = Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes List_requests (`Assoc []) in
+      Alcotest.(check bool) "no oversized draft reaches the host" true
+        (Reply.bytes reply <= max_reply_bytes && read reply = `Assoc ["requests", `List []]) in
+    file db "cited" cited;
+    list ();
+    ended "the submitted round has a final reason" (Some "input_refused") (ending db "cited-1-1");
+    let kept = Option.get (ok (Script.find db "cited")) in
+    Alcotest.(check string) "the author can revise the draft" "changes_requested"
+      (Script.state_to_string kept.script.sc_state);
+    list ();
+    Alcotest.(check int) "a new listing does not fetch that source again" 1 !reads)
+
 let preparing_page state =
   opened state (fun db ->
     let asked = ask db "just-fits" words in
@@ -435,6 +456,7 @@ let () =
   Alcotest.run "radio questions"
     [ "host", [
         Alcotest.test_case "every question is listed once" `Quick (in_a_folder every_question);
+        Alcotest.test_case "an accepted draft too large to ask about ends once" `Quick (in_a_folder submitted_without_room);
         Alcotest.test_case "preparation cannot refuse a retained request" `Quick (in_a_folder preparing_page);
         Alcotest.test_case "a question that no answer can hold" `Quick (in_a_folder smaller_answers);
         Alcotest.test_case "an answer is kept once" `Quick (in_a_folder answers) ];

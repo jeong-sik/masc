@@ -141,7 +141,7 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
           let desk = { Question.previous = Radio_store.Review_turns.previous reading;
                        passage = passage reading ctx ~rights:(Some rights); fetched;
                        fits = Questions.carries ~max_reply_bytes } in
-          let* question = Question.write reading ctx desk kept in
+          let* question = Question.write ~overflow:Question.Leave_to_listing reading ctx desk kept in
           let ask = match how with First -> Verdict.ask | Again -> Verdict.ask_again in
           let* asked = ask writer kept question ~at:ctx.at in
           if asked.round = r.round then Ok () else Error "The station asked about a different round"

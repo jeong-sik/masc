@@ -126,7 +126,9 @@ let rec most fits few many =
     let half = (few + many) / 2 in
     if fits half then most fits half many else most fits few half
 
-let write db (ctx : Clock.context) desk (kept : Script.kept) =
+type overflow = Reject | Leave_to_listing
+
+let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept) =
   let* material = material db ctx desk kept in
   let* said = said db ctx in
   let* said = Masc_result_list.map (line ctx.station.zone) said in
@@ -149,7 +151,10 @@ let write db (ctx : Clock.context) desk (kept : Script.kept) =
     let sources =
       if fits sources 0 then sources
       else List.map (fun source -> { source with found = Result.bind source.found (Fun.const (Error too_large)) }) sources in
-    if not (fits sources 0) then Error "The script and what belongs to it are too large for one question"
+    if not (fits sources 0) then
+      match overflow with
+      | Reject -> Error "The script and what belongs to it are too large for one question"
+      | Leave_to_listing -> Result.map (question sources) (text sources 0)
     else
       let count = if fits sources all then all else most (fits sources) 0 all in
       Result.map (question sources) (text sources count)

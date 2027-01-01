@@ -120,17 +120,16 @@ describe('unsaved edits on the rack', () => {
     expect(cableCount()).toBe(1)
 
     // A refresh reads the list again and leaves the edits where they are.
-    // Toasts expire and the shell keeps only the last few, so the check reads
-    // the ones pushed after this point by id.
+    // The receipt belongs to the draft. It must not cover the refresh button.
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    expect(q('pb-draft-refreshed')).toBeNull()
     await mountLoading(1)
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
     expect(q('pb-connected')).not.toBeNull()
     expect(cableCount()).toBe(1)
     expect(leavePage()).toBe(true)
-    expect(
-      shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message).join(' '),
-    ).toContain('저장하지 않은 변경은 그대로')
+    expect(q('pb-draft-refreshed')?.closest('[role="status"]')).toBeTruthy()
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toEqual([])
 
     // The reader drops them: the stored patch is back and nothing is held.
     await act(async () => {
@@ -143,6 +142,7 @@ describe('unsaved edits on the rack', () => {
     expect(cableCount()).toBe(0)
     expect(q('patchbay-unsaved-ask')).toBeNull()
     expect(q('patchbay-revert-btn')).toBeNull()
+    expect(q('pb-draft-refreshed')).toBeNull()
     expect(leavePage()).toBe(false)
     await leaveRack()
     await mountLoading(1)

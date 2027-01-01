@@ -1,17 +1,18 @@
 /** What a fresh read of the patchbay does to the patch on the rack. */
 
-import { useRef, type RefObject } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { pushShellToast } from '../../shell/shell-state'
 import { forgetUnsavedPatch } from '../../patchbay/patchbay-drafts'
 import { nextFreePatchId, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
-import { REFRESH_KEPT_EDITS_NOTICE } from './patchbay-rack-helpers'
 import { selectSavedPatch } from './patchbay-rack-restore'
 import type { RackSandbox } from './patchbay-rack-sandbox'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackWrites } from './patchbay-rack-writes'
 
 export interface SnapshotLanding {
+  /** The current unsaved edit survived an explicit reload. */
+  readonly editsKept: boolean
   readonly onRefreshed: (next: PatchbaySnapshot, discard: PatchbayPatch | undefined) => void
   readonly onAnnounced: (next: PatchbaySnapshot) => void
   readonly onTakenId: (takenId: string, listed: PatchbaySnapshot | null) => void
@@ -39,6 +40,12 @@ export interface SnapshotLandingInput {
 export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding {
   const { store, desk, sandbox, writes, askedPatchIdRef, putAwayBars } = input
   const awaitsFirstLoadRef = useRef(input.awaitsFirstLoad)
+  // Keep this receipt with the exact draft that survived. A floating
+  // notification covers the refresh button and the selected connection.
+  const [keptDraft, setKeptDraft] = useState<PatchbayPatch | null>(null)
+  if (keptDraft && (keptDraft !== desk.draft || !input.editsOnRack || store.loadError !== null)) {
+    setKeptDraft(null)
+  }
   const take = (next: PatchbaySnapshot) => {
     // Even when we keep unsaved edits, the first press only covers a
     // continuously deletable revision, whatever prompted the read.
@@ -59,6 +66,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
   }
 
   return {
+    editsKept: keptDraft !== null,
     onRefreshed: (next, discard) => {
       // A lost first-save response leaves a new draft even if this id is now on disk.
       const asked = discard?.id ?? askedPatchIdRef.current
@@ -69,7 +77,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
       } else if (fillsRestoredRack(next)) return
       if (!discard && input.editsOnRack) {
         take(next)
-        pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
+        setKeptDraft(desk.draft)
         return
       }
       const setAside = sandbox.setAside()
@@ -80,7 +88,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
         // The refresh ends the preview. The edited patch it set aside comes back as it was.
         desk.put(setAside)
         putAwayBars()
-        pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
+        setKeptDraft(setAside.draft)
         return
       }
       const targetId = discard?.id ?? setAside?.patchId ?? desk.patchId

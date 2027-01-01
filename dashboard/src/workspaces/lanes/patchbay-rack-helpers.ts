@@ -125,8 +125,6 @@ export type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' |
 /** The list summarizes stored activity without any transient pulse. */
 export const NO_PULSE: ReadonlySet<string> = new Set()
 
-export const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하지 않은 변경은 그대로 두었습니다.'
-
 /** Why a jack does not pick up a cable while the rack shows the patch in 보기. */
 export const VIEW_MODE_EDIT_NOTE = '보기 중입니다. 연결을 바꾸려면 「편집 시작」을 누르세요.'
 

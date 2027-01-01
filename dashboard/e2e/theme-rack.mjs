@@ -768,9 +768,14 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await settings.getByTestId('pb-cable-excl').waitFor()
   await filter.selectOption('has_ref:verification')
   assert.equal(await filter.inputValue(), 'has_ref:verification')
-  const refresh = page.locator('.ln-hero-actions').getByRole('button', { name: '새로고침', exact: true })
-  readerGoals = ['office-documents', 'review-chain']
-  await refresh.click()
+  const refreshReaders = async goals => {
+    readerGoals = goals
+    const kept = page.getByTestId('pb-draft-refreshed')
+    assert.equal(await kept.count(), 0, 'Another edit must clear the previous refresh receipt')
+    await page.locator('.ln-hero-actions').getByRole('button', { name: '새로고침', exact: true }).click()
+    await kept.waitFor()
+  }
+  await refreshReaders(['office-documents', 'review-chain'])
   await filter.selectOption('group_goals:readers')
   assert.equal(await filter.inputValue(), 'group_goals:readers')
   const selection = settings.getByLabel('선택한 목표')
@@ -779,11 +784,13 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await selection.scrollIntoViewIfNeeded()
   assert.ok(await selection.evaluate(el => el.scrollWidth <= el.clientWidth), 'Group goals must wrap inside the inspector')
   await capture(page, size + '-rack-follow-group-goals')
-  readerGoals = ['office-ledger']
-  await refresh.click()
+  await refreshReaders(['office-ledger'])
   await selection.getByTitle('office-ledger', { exact: true }).waitFor()
   assert.deepEqual(await selectedIds(), readerGoals)
   assert.equal(await filter.inputValue(), 'group_goals:readers')
+  await filter.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'refreshed goals')
+  await capture(page, size + '-rack-refreshed-group-goals')
   await filter.selectOption('any')
   await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
   assert.ok(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Restoring the two filters should restore the saved draft')

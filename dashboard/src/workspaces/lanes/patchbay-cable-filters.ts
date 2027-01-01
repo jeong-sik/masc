@@ -72,7 +72,7 @@ export function FilterField({ source, fields, whenFilter, locked, tools, gateCho
     if (kind === 'group_goals') {
       const group = gateChoices.groups.find(g => g.id === value)
       if (groupFileUnread(gateChoices.refusedGroups ?? [], value)) {
-        return '그룹 설정을 읽지 못했습니다. 목표를 확인할 수 없는 측정 알림은 복구할 때까지 보류됩니다.'
+        return '그룹 설정을 읽지 못했습니다. 목표를 확인해야 하는 사건은 보류됩니다. 복구할 때까지 같은 원장이나 대기열의 다음 사건도 늦어질 수 있습니다.'
       }
       if (!group) return '그룹을 찾지 못했습니다. 이 필터는 유지되며 신호가 전달되지 않습니다.'
       if (!group.goals.length) return '이 그룹에 목표를 추가할 때까지 신호가 전달되지 않습니다.'

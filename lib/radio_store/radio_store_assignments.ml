@@ -29,9 +29,14 @@ let via (notice : Signal.kept) line =
   String.equal notice.binding line && Option.is_none notice.back
 
 let listener db (ctx : Clock.context) (notice : Signal.kept) ~outputs =
-  let* line = Signal.presenter_line ~outputs From_listener ctx.place.presenter in
-  let+ pending = Requests.has_pending db ~channel:ctx.place.channel.id in
-  Laws.route (intended ctx notice Listener_request && via notice line && pending) true
+  if via notice Signal.request_received then
+    (* It arrived, whatever the presenter has done with it since. *)
+    let wired = List.mem Signal.request_received outputs in
+    Ok (Laws.route (intended ctx notice Listener_request && wired) true)
+  else
+    let* line = Signal.presenter_line ~outputs From_listener ctx.place.presenter in
+    let+ pending = Requests.has_pending db ~channel:ctx.place.channel.id in
+    Laws.route (intended ctx notice Listener_request && via notice line && pending) true
 
 let booking db (ctx : Clock.context) (notice : Signal.kept) ~outputs =
   match Signal.text_in notice.payload "shift_id" with

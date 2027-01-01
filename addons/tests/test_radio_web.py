@@ -375,7 +375,8 @@ class InstallerAndCliTests(unittest.TestCase):
                     self.assertEqual(role, {"kind": "radio_panel", "guest": guest})
                     line, = (cable for cable in doc["cables"] if cable["id"] == output)
                     self.assertEqual(line["to"], f"keeper:{role['guest']}.in.inbox")
-            for ordinary in ("cue", "requests", "mic-host-b", "script-host-b", "return-host-a"):
+            self.assertIn("request_received", manifest["world"]["outputs"])
+            for ordinary in ("cue", "requests", "request_received", "mic-host-b", "script-host-b", "return-host-a"):
                 self.assertNotIn("fork", by_output[ordinary])
             cues = [c for c in doc["cables"] if c["wake"] == "steer"]
             people = ["host-a", "host-b", "guest-c"]

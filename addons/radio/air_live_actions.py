@@ -25,6 +25,7 @@ from inputs import (
 )
 from models import (
     PRIVATE_NOTE_MAX,
+    REQUEST_RECEIVED,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -1650,6 +1651,15 @@ class AirLiveActionsMixin:
             coalesce_key=f"requests:{ch.id}",
             now=ts,
         )
+        if REQUEST_RECEIVED in self.wired_outputs:
+            # One signal for each request. Nothing takes its place.
+            self.store.enqueue_signal(
+                binding=REQUEST_RECEIVED,
+                kind=SignalKind.LISTENER_REQUEST,
+                payload={"channel": ch.id, "request_id": req["id"]},
+                dedup_key=f"req:{ch.id}:{req['id']}",
+                now=ts,
+            )
 
     def public_channel_schedule(self, ch: ChannelConfig, now: float | None = None) -> list[dict]:
         """Single SSOT public schedule projection reflecting active/committed shift overrides."""

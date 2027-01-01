@@ -83,7 +83,11 @@ let listener db =
   decision "an older request still needs the host" Recipients.Deliver (check (now +. 2.) outputs);
   decision "do not redirect the private notice" Recipients.Retire (check (now +. 2.) [ Signal.cue ]);
   dismiss first (now +. 3.);
-  decision "no pending request remains" Recipients.Retire (check (now +. 4.) outputs)
+  decision "no pending request remains" Recipients.Retire (check (now +. 4.) outputs);
+  let arrival = post db Listener_request ~binding:Signal.request_received [ "request_id", `String last ] in
+  let received outputs = Assignments.listener db (context db station (now +. 5.)) arrival ~outputs in
+  decision "an answered request still arrived" Recipients.Deliver (received [ Signal.request_received ]);
+  decision "no output is left to carry it" Recipients.Retire (received outputs)
 
 let booking db =
   let station = settings "Second" in

@@ -9,6 +9,7 @@ import logging
 import reserve_desk
 from editorial import awaiting_refresh, editorial_current
 from models import (
+    REQUEST_RECEIVED,
     AskState,
     ChannelConfig,
     NewsroomStatus,
@@ -319,6 +320,9 @@ class AirSignalsMixin:
             return (ask["state"] in (AskState.ANSWERED, AskState.DECLINED)
                     and sig["binding"] == self._host_binding(ask["host"]))
         if kind == SignalKind.LISTENER_REQUEST:
+            if sig["binding"] == REQUEST_RECEIVED:
+                # It arrived, whatever the presenter has done with it since.
+                return REQUEST_RECEIVED in self.wired_outputs
             # Requests coalesce per channel. A newer request may have been
             # dismissed while an older request still needs the presenter.
             return (self.store.count_pending_requests(ch.id) > 0

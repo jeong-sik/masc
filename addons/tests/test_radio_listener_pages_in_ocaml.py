@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from models import RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
+from models import REQUEST_RECEIVED, RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
 import search  # noqa: E402
 from store import RadioStore  # noqa: E402
 from store_panel import ListenerReceipt, ListenerSubmission
@@ -369,7 +369,8 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             {"query": "a", "channel": "books"}, {"query": 7, "channel": "books"},
         ]
         mics = ("mic-ann", "mic-ben")
-        for outputs in ((), ("cue", *mics, "return-ann", "return-ben"), ("requests", "mic-ben"), ("cue", "mic-ann")):
+        for outputs in ((), ("cue", *mics, "return-ann", "return-ben"), ("requests", "mic-ben"), ("cue", "mic-ann"),
+                        (*mics, "requests", REQUEST_RECEIVED)):
             async with self.stations(outputs=outputs) as both:
                 statuses = set()
                 for client, body in enumerate(asked if not outputs else asked[:2] + asked[-6:-4]):
@@ -377,7 +378,9 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                     statuses.add(status)
                 requests, signals, *_ = self.same_rows(both)
                 self.assertEqual(await self.woken(both), len(requests))
-                self.assertEqual(len(signals), len(requests))
+                received = [row for row in signals if row[2] == REQUEST_RECEIVED]
+                self.assertEqual(len(received), len(requests) if REQUEST_RECEIVED in outputs else 0)
+                self.assertEqual(len(signals) - len(received), len(requests))
                 if not outputs:
                     self.assertEqual({row[2] for row in signals}, {*mics, "requests"})
                     self.assertEqual(statuses, {201, 400, 409})

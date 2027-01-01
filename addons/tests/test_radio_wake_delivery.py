@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
+import sys
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_broadcast_case import BroadcastCase
 from models import (
+    REQUEST_RECEIVED,
     AskState,
     PlaybackMode,
     RequestStatus,
@@ -1172,6 +1176,46 @@ class WakeDelivery(BroadcastCase):
         self.assertEqual(self.store.db.execute(
             "SELECT receipt_id FROM signals WHERE id=?", (wake["id"],)
         ).fetchone()[0], expected)
+
+    async def _request_calls(self, waves=3):
+        """The outputs that listener requests go out on, while the station sends what is due."""
+        from signal_delivery import pump_signals_once
+
+        sent = []
+
+        async def deliver(_ws, _port, _inst, binding, signal_id, kind, **options):
+            if kind == SignalKind.LISTENER_REQUEST:
+                sent.append(binding)
+            return signal_id, False
+
+        with patch("signal_delivery.deliver", deliver):
+            for _ in range(waves):
+                await pump_signals_once(self.store, self.root, 8935, "radio", now=self.now, air=self.air)
+        return sent
+
+    def _ask_for(self, song):
+        request = self.store.add_listener_request(channel="main", listener_name="A", query_text=song, now=self.now)
+        self.air.notify_listener_request("main", request, self.now)
+        return request
+
+    async def test_each_listener_request_goes_out_once_while_a_presenter_is_on_air(self):
+        self.air.wired_outputs.add(REQUEST_RECEIVED)
+        await self.air.tick(self.now)
+        self._ask_for("One song")
+        self._ask_for("Another song")
+        sent = await self._request_calls()
+        self.assertEqual(sent.count("mic-host-a"), 1)
+        self.assertEqual(sent.count(REQUEST_RECEIVED), 2)
+
+    async def test_a_request_answered_before_delivery_still_arrived(self):
+        self.air.wired_outputs.add(REQUEST_RECEIVED)
+        await self.air.tick(self.now)
+        request = self._ask_for("One song")
+        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED)
+        self.assertEqual(await self._request_calls(), [REQUEST_RECEIVED])
+        self._ask_for("Another song")
+        self.air.wired_outputs.discard(REQUEST_RECEIVED)
+        self.assertEqual(await self._request_calls(), ["mic-host-a"])
 
     async def test_pause_and_request_coalescing_do_not_drop_an_earlier_unanswered_song(self):
         import signal_delivery

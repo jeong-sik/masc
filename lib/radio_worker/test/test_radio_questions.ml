@@ -34,7 +34,10 @@ let ask db id text =
     let* kept = Script.add writer ~id ~channel:"main" ~author:"rin" ~programme:"show" ~context:[] copy ~at:100. in
     Verdict.ask writer kept { text; sources = [] } ~at:101.))
 
-let call db ?(most = roomy) tool fields = Questions.answer db ~now ~max_reply_bytes:most tool (`Assoc fields)
+(* Some page and settlement tests create their own kept questions without a
+   station file. The permission tests below pass the current show and rights. *)
+let call db ?(most = roomy) tool fields =
+  Questions.answer ~may_send:(fun _ -> Ok true) db ~now ~max_reply_bytes:most tool (`Assoc fields)
 
 let read (reply : Mcp_protocol.Mcp_types.tool_result) =
   match reply.is_error, reply.structured_content with
@@ -322,6 +325,19 @@ let excerpt state =
     ok (prepare ~rights db);
     let passage = Json.member "excerpt" (question db "intro-1-1") in
     Alcotest.(check string) "the permitted excerpt" "Interview" Json.(member "passage" passage |> to_string);
+    file ~channel:"other" db "earlier" plain;
+    ok (prepare db);
+    let page rights fields =
+      let load () = Ok (station, rights) in
+      let may_send = Intake.may_send db ~load ~now in
+      Questions.answer ~may_send db ~now ~max_reply_bytes:roomy List_requests (`Assoc fields)
+      |> read |> Json.member "requests" |> Json.to_list |> List.map id_of in
+    let after = ["after", `String "earlier-1-1"] in
+    Alcotest.(check (list string)) "still available in the other programme" ["earlier-1-1"] (page Excerpt.none []);
+    Alcotest.(check (list string)) "permissions withdrawn before a later page" [] (page Excerpt.none after);
+    Alcotest.(check (list string)) "same question after permission is restored" ["intro-1-1"] (page rights after);
+    Alcotest.(check bool) "the retained passage was not rewritten" true
+      (passage = Json.member "excerpt" (question db "intro-1-1"));
     Alcotest.(check bool) "the answer confirms this excerpt" true
       (accepted db "intro-1-1" (approval ~excerpt:id ()));
     ended "the approval stands" (Some "approve") (ending db "intro-1-1"))
@@ -349,7 +365,8 @@ let busy_reader state =
             if Eio.Promise.is_resolved release then Eio.Promise.resolve writing ();
             Ok (station, Radio_store.Excerpt.none) in
           let prepare () = Intake.prepare ~reader db ~load ~now ~max_reply_bytes:roomy ~fetch in
-          let host = Questions.answer ~prepare db ~now ~max_reply_bytes:roomy in
+          let may_send = Intake.may_send db ~load ~now in
+          let host = Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes:roomy in
           let visible () = read (host List_requests (`Assoc [])) |> Json.member "requests"
                            |> Json.to_list |> List.map id_of in
           Alcotest.(check (list string)) "existing and later questions" ["first-1-1"; "second-1-1"] (visible ());
@@ -371,7 +388,8 @@ let host_preparation state =
     file ~channel:"other" db "elsewhere" plain;
     let calls = ref 0 in
     let start () = incr calls; prepare db in
-    let host = Questions.answer ~prepare:start db ~now ~max_reply_bytes:roomy in
+    let may_send = Intake.may_send db ~load:(fun () -> Ok (station, Radio_store.Excerpt.none)) ~now in
+    let host = Questions.answer ~prepare:start ~may_send db ~now ~max_reply_bytes:roomy in
     let rejected (reply : Mcp_protocol.Mcp_types.tool_result) =
       Alcotest.(check (option bool)) "the host received an error" (Some true) reply.is_error in
     List.iter (fun args -> rejected (host List_requests args))

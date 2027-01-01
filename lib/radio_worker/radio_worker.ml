@@ -203,6 +203,9 @@ let at_a_desk worker ~previous_pending ?id name args =
 let call worker ~previous_pending ?id name arguments =
   let args = Option.value arguments ~default:(`Assoc []) in
   let reply = match Questions.tool name with
-    | Some tool -> Questions.answer worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
+    | Some tool ->
+      let load = Intake.settings ~station:(Some worker.station) in
+      let may_send = Intake.may_send worker.db ~load ~now:worker.now in
+      Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk worker ~previous_pending ?id name args in
   Lane_worker_server.bounded ?id ~max_reply_bytes:worker.max_reply_bytes reply

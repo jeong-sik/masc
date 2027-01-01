@@ -6,42 +6,35 @@ open Cmdliner
 open Result.Syntax
 
 module Database = Radio_store.Database
-module Excerpt = Radio_store.Excerpt
+module Intake = Radio_worker.Intake
 module Questions = Radio_worker.Questions
 module Reply = Lane_worker_reply
 
 let protocol = Yojson.Safe.to_string (`Assoc [ "radio_patchbay", `Int 1 ])
 
-let prepare env db ~reader ~settings ~now ~max_reply_bytes () =
-  let load () =
-    let* settings = Option.to_result settings ~none:"An unprepared question needs its station settings" in
-    let+ station = Radio_station.Config.load (Filename.concat settings "station.toml") in
-    let rights = match Excerpt.rights ~file:(Filename.concat settings "report-sources.json") with
-      | Ok rights -> rights
-      | Error _ ->
-        prerr_endline "Radio cannot read report-sources.json. No excerpts are authorized.";
-        Excerpt.none in
-    station, rights in
+let prepare env db ~reader ~load ~now ~max_reply_bytes () =
   let fetch url =
     let+ (page : Page_text.page) =
       Radio_outside.Source.read ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
         ~domain_mgr:(Eio.Stdenv.domain_mgr env) url in
     { Radio_store.Script_question.title = page.title; text = page.text } in
-  Radio_worker.Intake.prepare ~reader db ~load ~now ~max_reply_bytes ~fetch
+  Intake.prepare ~reader db ~load ~now ~max_reply_bytes ~fetch
 
-let answer ~prepare db ~now ~max_reply_bytes line =
+let answer ~prepare ~may_send db ~now ~max_reply_bytes line =
   let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
   match Addon_records.Json.of_string line with
   | Ok (`List [ `String name; arguments ]) ->
     (match Questions.tool name with
      | None -> invalid ()
-     | Some tool -> Questions.answer ~prepare db ~now ~max_reply_bytes tool arguments)
+     | Some tool -> Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes tool arguments)
   | Ok _ | Error _ -> invalid ()
 
 let serve env ~sw ~state ~settings ~max_reply_bytes =
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
-  let reader = Radio_worker.Intake.reader ~sw ~report:prerr_endline in
+  let reader = Intake.reader ~sw ~report:prerr_endline in
+  let station = Option.map (fun path -> Filename.concat path "station.toml") settings in
+  let load = Intake.settings ~station in
   let connected = ref None in
   let connect () =
     match !connected with
@@ -57,8 +50,9 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
     match connect () with
     | Error reason -> Reply.text ~is_error:true reason
     | Ok db ->
-      let prepare = prepare env db ~reader ~settings ~now ~max_reply_bytes in
-      answer ~prepare db ~now ~max_reply_bytes line in
+      let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
+      let may_send = Intake.may_send db ~load ~now in
+      answer ~prepare ~may_send db ~now ~max_reply_bytes line in
   let input = Eio.Buf_read.of_flow ~max_size:(max (1024 * 1024) (2 * max_reply_bytes)) (Eio.Stdenv.stdin env) in
   let send text = Eio.Flow.copy_string (text ^ "\n") (Eio.Stdenv.stdout env) in
   let rec read () =

@@ -161,8 +161,11 @@ async function dragToEnd(page, paper) {
   await first.scrollIntoViewIfNeeded()
   const box = await first.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + 8)
+  const finish = await observeGesture(paper)
   await page.mouse.down()
   try {
+    await page.mouse.move(box.x + box.width / 2 + 40, box.y + 48, { steps: 10 })
+    assert(await paper.locator('[data-bar="1"].is-selected').count() > 0)
     const position = await wheel(page, paper, 100000)
     await paper.locator('[data-bar="' + measures + '"]').waitFor()
     assert.equal(await first.count(), 0)
@@ -173,6 +176,8 @@ async function dragToEnd(page, paper) {
     return position
   } finally {
     await page.mouse.up()
+    const { dispatch, gaps } = await finish()
+    console.info('MUSIC_DRAG_SCROLL', JSON.stringify({ dispatch, frames: gaps.length, longest: gaps.length ? Math.max(...gaps) : null }))
   }
 }
 

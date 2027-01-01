@@ -836,9 +836,12 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~replace_k
     await (fun () -> List.exists (fun (eid,_,_) -> String.equal event eid) (queued ()));
     event in
   List.iter (fun event ->
-      check string "a header or private receipt cannot request a public lookup" "invalid_source"
-        (pull forbidden event |> member "status" |> to_string))
+      List.iter (fun intake ->
+        check string "event identity gates both a fresh read and a cached answer" "invalid_source"
+          (pull intake event |> member "status" |> to_string)) [forbidden; batch])
     [observe ~github_event:"ping" "wrong-header" (payload "opened");
+     observe ~github_event:"pull_request_review" "review-header" (payload "opened");
+     observe ~github_event:"PULL_REQUEST" "case-sensitive-header" (payload "opened");
      observe "not-public" (payload ~is_private:true "opened")];
   let another = observe "other-number" (payload ~number:9 "opened") in
   (* This receipt has the same PR as the cached observation but has not

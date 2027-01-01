@@ -221,6 +221,15 @@ let github_events_are_kept () = with_inbox (fun ~base_path:_ config ->
   let _, json = receipt config row.event_id in
   check (option string) "the receipt names the event" (Some "pull_request")
     (Option.map Yojson.Safe.Util.to_string (List.assoc_opt "github_event" json));
+  let custom = "vendor.pull_request" in
+  let other, _ = stored (admit_github ~context:(event custom) (S.Sender (Named "custom"))) in
+  let _, json = receipt config other.event_id in
+  check (option string) "an extension keeps its own name" (Some custom)
+    (Option.map Yojson.Safe.Util.to_string (List.assoc_opt "github_event" json));
+  check bool "two non-PR event names are not interchangeable" true
+    (match admit_github ~context:(event "pull_request_review") (S.Sender (Named "custom")) with
+     | Error S.Conflicting_delivery -> true
+     | Ok _ | Error (S.Other_format _ | Storage_error _) -> false);
   check bool "a redelivery naming another event conflicts" true
     (match admit_github ~context:(event "issues") (S.Sender (Named "gh-1")) with
      | Error S.Conflicting_delivery -> true

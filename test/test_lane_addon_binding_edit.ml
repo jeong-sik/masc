@@ -517,12 +517,9 @@ deliver_when = { "/status\r\n/label" = "paid\r\nold" }
   let fields = match connection.turn_context with
     | None -> fail "the edit lost the event fields"
     | Some context ->
-        let get = Github_http.public_get ~now:(fun () -> fail "local fields need no GitHub clock")
-            ~start:(fun () ~url:_ -> fail "network") in
-        let batch = Lane_webhook_turn_context.batch ~get () in
-        Lane_webhook_turn_context.describe batch context
-          ~after_read:(fun () -> fail "unexpected remote read")
-          ~event:None ~payload:(paid 42) |> Yojson.Safe.Util.member "fields" in
+        match Lane_webhook_turn_context.project context ~event:None ~payload:(paid 42) with
+        | Local facts -> Yojson.Safe.Util.member "fields" facts
+        | Observe_pull _ -> fail "local fields cannot authorize a public lookup" in
   check bool "the saved field picks the exact order"
     true (Yojson.Safe.Util.member "/order " fields = `Int 42);
   check bool "the saved field retains the selected allowed value"

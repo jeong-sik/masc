@@ -1,12 +1,13 @@
 open Result.Syntax
 module Pull = Lane_webhook_public_pull
 
-type get = Pull.get
-type batch = Pull.batch
-let batch = Pull.batch
-
 type field = { pointer : Json_pointer.t; allowed : string list }
 type t = Fields of field list | Public_pull of Pull.repository
+
+type projection = Local of Yojson.Safe.t | Observe_pull of Pull.request
+
+let github facts = `Assoc ["github_pull_request", facts]
+let observed request answer = github (Pull.describe request answer)
 
 let parse ~protocol ~installation ~deliver_when = function
   | `String "github_public_pull_request" ->
@@ -35,10 +36,12 @@ let to_json = function
 
 (* A field carrying arbitrary outside text must stay behind the evidence
    tool. A string can only select one of the operator's literal choices. *)
-let describe (batch : batch) context ~after_read ~event ~payload =
+let project context ~event ~payload =
   match context with
   | Public_pull repo ->
-      `Assoc ["github_pull_request", Pull.describe batch repo ~after_read ~event ~payload]
+      (match Pull.request repo ~event ~payload with
+       | None -> Local (github (`Assoc ["status", `String "invalid_source"]))
+       | Some request -> Observe_pull request)
   | Fields fields ->
       let describe_field {pointer; allowed} =
         let value = match Json_pointer.find pointer payload with
@@ -48,4 +51,4 @@ let describe (batch : batch) context ~after_read ~event ~payload =
           | Some _ -> `Assoc ["status", `String "withheld"]
         in
         Json_pointer.to_string pointer, value in
-      `Assoc ["fields", `Assoc (List.map describe_field fields)]
+      Local (`Assoc ["fields", `Assoc (List.map describe_field fields)])

@@ -1,9 +1,15 @@
 module Binding = Lane_webhook_binding
 module Store = Lane_webhook_ingress_store
 module Context = Lane_webhook_turn_context
+module Pull = Lane_webhook_public_pull
 
-type batch = Context.batch
-let batch = Context.batch
+type batch = {
+  read : slug:string -> number:int -> Github_http.public_read;
+  observed : (string * int, Pull.observation) Hashtbl.t;
+}
+
+let batch ?get () =
+  {read = Github_http.public_pulls ?get (); observed = Hashtbl.create 1}
 
 type content = Body of string | Facts of Yojson.Safe.t
 type t = { content : content; writers : Outside_text_writer.identity list }
@@ -12,18 +18,34 @@ type t = { content : content; writers : Outside_text_writer.identity list }
    564 bytes or less and 99% were 732 or less. *)
 let max_body_bytes = 4096
 
-let selected batch context ~after_read (row : Store.row) evidence =
-  let event = match row.context with
-    | Lane_webhook_wire.Github_event event -> Some event
-    | Plain | Cloud_event _ -> None in
+let observe batch request ~still_owned =
+  let (slug,number) as key = Pull.target request in
+  match Hashtbl.find_opt batch.observed key with
+  | Some answer -> Some answer
+  | None ->
+    let response = batch.read ~slug ~number in
+    let answer = Pull.observation request ~observed_at:(Time_compat.now ()) response in
+    (* Only the public facts are shared. An external read may have
+       suspended while the grant or the connection was replaced. *)
+    Hashtbl.add batch.observed key answer;
+    if still_owned () then Some answer else None
+
+let selected batch context ~still_owned (row : Store.row) evidence =
   let facts = match row.source with
-    | Store.Test_signal -> `Assoc ["status", `String "test_signal"]
+    | Store.Test_signal -> Some (`Assoc ["status", `String "test_signal"])
     | Sender _ ->
+        let event = match row.context with
+          | Lane_webhook_wire.Github_event event -> Some event
+          | Plain | Cloud_event _ -> None in
         let payload = Yojson.Safe.Util.member "payload" evidence in
-        Context.describe batch context ~after_read ~event ~payload in
+        match Context.project context ~event ~payload with
+        | Local facts -> Some facts
+        | Observe_pull request ->
+          Option.map (Context.observed request) (observe batch request ~still_owned) in
   (* The opaque delivery header, raw body and external prose stay behind the
      evidence tool. The host event ID is the join key even in a shared turn. *)
-  Facts (`Assoc ["event_id", `String row.event_id; "received_at", `Float row.observed_at; "context", facts])
+  Option.map (fun context ->
+    Facts (`Assoc ["event_id", `String row.event_id; "received_at", `Float row.observed_at; "context", context])) facts
 
 let read batch ~base_path ~keeper_name ~event_id =
   if not (Store.is_event_id event_id) then None else
@@ -58,16 +80,12 @@ let read batch ~base_path ~keeper_name ~event_id =
             let text = Yojson.Safe.to_string evidence in
             if String.length text <= max_body_bytes then Some (Body text) else None
         | Some (Project context) ->
-            let looked_up = ref false in
-            let after_read () = looked_up := true in
-            let result = selected batch context ~after_read row evidence in
-            (* A remote read can suspend while the operator changes a grant
-               or replaces the connection. Recheck both before handing over. *)
-            if not !looked_up then Some result
-            else if Option.is_none (current ()) then None
-            else (match Store.owned_body ~config ~access ~event_id with
-              | Ok (Some (same, _)) when String.equal same.revision row.revision -> Some result
-              | Ok _ | Error _ -> None) in
+            let still_owned () =
+              Option.is_some (current ()) &&
+              match Store.owned_body ~config ~access ~event_id with
+              | Ok (Some (same, _)) -> String.equal same.revision row.revision
+              | Ok None | Error _ -> false in
+            selected batch context ~still_owned row evidence in
       Option.map (fun content ->
         {content; writers = Outside_text_laws.addon_writers [origin.installation_id, origin.output_id]})
         content

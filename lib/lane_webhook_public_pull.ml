@@ -12,8 +12,6 @@ let repository condition =
       Result.map (fun _ -> {slug; actions}) (Github_dotcom.repository slug)
   | _ -> Error "turn_context requires one /repository/full_name and declared /action values in deliver_when"
 
-type get = Github_http.public_get
-
 type state = Open | Closed
 type pull = {
   repo_id : int;
@@ -56,8 +54,12 @@ let pull repo json =
   | Some (`Bool draft) when head_id = repo_id -> Some {repo_id; id; number; state; draft; head}
   | _ -> None
 
-let signed repo event payload =
-  let* event = event in
+type request = { repo : repository; action : string; received : pull }
+
+let request repo ~event ~payload =
+  let* () = match event with
+    | Some Lane_webhook_github_event.Pull_request -> Some ()
+    | Some (Other _) | None -> None in
   let* repository = member "repository" payload in
   let* repo_id = public_repo repo repository in
   let* n = number "number" payload in
@@ -65,10 +67,12 @@ let signed repo event payload =
   let* requested = pull repo pr in
   match member "action" payload with
   | Some (`String action)
-    when String.equal (Lane_webhook_github_event.to_string event) "pull_request"
-      && List.exists (String.equal action) repo.actions
-      && requested.number = n && requested.repo_id = repo_id -> Some (action, requested)
+    when List.exists (String.equal action) repo.actions
+      && requested.number = n && requested.repo_id = repo_id ->
+      Some {repo; action; received=requested}
   | _ -> None
+
+let target request = request.repo.slug, request.received.number
 
 type observation =
   | Read of { pull : pull; observed_at : float }
@@ -77,56 +81,37 @@ type observation =
   | Http_error of int
   | Rate_limited
 
-type batch = {
-  read : slug:string -> number:int -> Github_http.public_read;
-  observed : (string * int, observation) Hashtbl.t;
-}
-
-let batch ?get () =
-  {read = Github_http.public_pulls ?get (); observed = Hashtbl.create 1}
-
-let observe batch ~after_read repo number =
-  let key = repo.slug, number in
-  match Hashtbl.find_opt batch.observed key with
-  | Some answer -> answer
-  | None ->
-      let answer = match batch.read ~slug:repo.slug ~number with
-        | Github_http.Rate_limited -> Rate_limited
-        | Unavailable -> after_read (); Unavailable
-        | Response response ->
-            after_read ();
-            if response.status <> 200 then Http_error response.status else
-            match Lane_webhook_http.parse_body response.body with
-            | Error _ -> Invalid_response
-            | Ok json ->
-                match pull repo json with
-                | Some pull -> Read {pull; observed_at = Time_compat.now ()}
-                | None -> Invalid_response in
-      Hashtbl.add batch.observed key answer;
-      answer
+let observation request ~observed_at = function
+  | Github_http.Rate_limited -> Rate_limited
+  | Unavailable -> Unavailable
+  | Response response when response.status <> 200 -> Http_error response.status
+  | Response response ->
+    match Lane_webhook_http.parse_body response.body with
+    | Error _ -> Invalid_response
+    | Ok json ->
+      match pull request.repo json with
+      | Some pull -> Read {pull; observed_at}
+      | None -> Invalid_response
 
 let facts pr =
   [ "head", `String (pr.head :> string)
   ; "draft", `Bool pr.draft
   ; "state", `String (match pr.state with Open -> "open" | Closed -> "closed") ]
 
-let describe batch repo ~after_read ~event ~payload =
+let describe { repo; action; received } observation =
   let status s fields = `Assoc (("status", `String s) :: fields) in
-  match signed repo event payload with
-  | None -> status "invalid_source" []
-  | Some (action, request) ->
-      let current = match observe batch ~after_read repo request.number with
-        | Read {pull = now; observed_at} when now.repo_id = request.repo_id && now.number = request.number
-                        && now.id = request.id ->
-            status "observed"
-              (("observed_at", `Float observed_at) ::
-               ("same_head", `Bool (Commit.equal now.head request.head)) :: facts now)
-        | Read _ -> status "identity_mismatch" []
-        | Invalid_response -> status "invalid_response" []
-        | Http_error code -> status "unavailable" ["http_status", `Int code]
-        | Rate_limited -> status "rate_limited" []
-        | Unavailable -> status "unavailable" [] in
-      `Assoc [ "repository", `String repo.slug; "repository_id", `Int request.repo_id
-             ; "number", `Int request.number; "pull_request_id", `Int request.id
-             ; "action", `String action; "received", `Assoc (facts request)
-             ; "current", current ]
+  let current = match observation with
+    | Read {pull = now; observed_at}
+      when now.repo_id = received.repo_id && now.number = received.number && now.id = received.id ->
+        status "observed"
+          (("observed_at", `Float observed_at) ::
+           ("same_head", `Bool (Commit.equal now.head received.head)) :: facts now)
+    | Read _ -> status "identity_mismatch" []
+    | Invalid_response -> status "invalid_response" []
+    | Http_error code -> status "unavailable" ["http_status", `Int code]
+    | Rate_limited -> status "rate_limited" []
+    | Unavailable -> status "unavailable" [] in
+  `Assoc [ "repository", `String repo.slug; "repository_id", `Int received.repo_id
+         ; "number", `Int received.number; "pull_request_id", `Int received.id
+         ; "action", `String action; "received", `Assoc (facts received)
+         ; "current", current ]

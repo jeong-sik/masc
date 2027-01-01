@@ -142,6 +142,129 @@ class DailyTests(NewsDeskCase):
         self.assertIn("첫 마디에 &lt;b&gt;기타&lt;/b&gt;", page)
         self.assertNotIn("다른 편곡", str(self.csv("playlist")))
 
+    def catalogue_pair(self, code="GB-ABC-07-00020"):
+        selected = self.store.upsert_track(track_id="apple:1550001234", source=TrackSource.APPLE_MUSIC,
+                                          artist="밴드와 연주자", title="같이 걷던 길", seconds=204, isrc=code)
+        played = self.store.upsert_track(track_id="spotify:track:" + "x" * 22, source=TrackSource.SPOTIFY,
+                                        artist="밴드", title="같이 걷던 길 (참여 연주자)", seconds=204,
+                                        isrc="GBABC0700020")
+        return selected["id"], played["id"]
+
+    async def test_a_different_service_is_a_catalogue_reference_and_keeps_the_exact_count(self):
+        self.enable()
+        selected, played = self.catalogue_pair()
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=played))
+        choice = (selected, "같이 듣고 싶은 연주")
+        await self.choose(choice)
+        before = self.start(kind=SegmentKind.TRACK, track_id=played)
+        self.finish(before)  # At the edit, not after it.
+        cut = self.start(kind=SegmentKind.TRACK, track_id=played)
+        self.store.finish_segment(cut, SegmentStatus.SKIPPED, self.clock())
+        other = self.store.enqueue_segment(channel="lounge", kind=SegmentKind.TRACK, duration=8,
+                                           track_id=played, speaker="host-b", now=self.clock())
+        self.assertTrue(self.store.start_segment(other["id"], self.clock()))
+        self.finish(other["id"])
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=played))
+        await self.refresh()
+        self.assertEqual(self.csv("choices")[1][10:], ["0", ""])
+        _, match = self.csv("choice-references")
+        self.assertEqual(match[3:], ["1", "Apple Music", selected, "GBABC0700020", "Spotify", played,
+                                     "2026-12-13 18:10:24 +0900"])
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=selected))
+        await self.choose(choice)
+        await self.refresh()
+        exact = self.csv("choices")[1][10:]
+        self.assertEqual(exact, ["1", "2026-12-13 18:10:32 +0900"])
+        self.assertEqual(self.csv("choice-references")[1:], [match])
+        # The reference follows catalogue corrections. The exact start and its airtime credit do not.
+        self.catalogue_pair("GB-ABC-07-00021")
+        await self.refresh()
+        self.assertEqual(self.csv("choices")[1][10:], exact)
+        self.assertFalse(self.csv("choice-references")[1:])
+
+    async def test_the_catalogue_does_not_assign_a_start_to_two_candidates_or_match_titles(self):
+        self.enable()
+        selected, played = self.catalogue_pair()
+        second = self.store.upsert_track(track_id="apple:1550001235", source=TrackSource.APPLE_MUSIC,
+                                         artist="밴드", title="같이 걷던 길", seconds=204, isrc="GBABC0700020")
+        await self.choose((selected, "먼저"), (second["id"], "다음"))
+        self.clock.advance(1)
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=played))
+        await self.refresh()
+        self.assertFalse(self.csv("choice-references")[1:])
+        missing = self.store.upsert_track(track_id="apple:1550001236", source=TrackSource.APPLE_MUSIC,
+                                          artist="밴드", title="같이 걷던 길 (참여 연주자)", seconds=204)
+        await self.choose((missing["id"], "제목으로는 결정할 수 없는 곡"))
+        self.clock.advance(1)
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=played))
+        await self.refresh()
+        self.assertEqual(self.csv("choices")[1][10:], ["0", ""])
+        self.assertFalse(self.csv("choice-references")[1:])
+
+    async def test_upgrade_keeps_closed_dates_without_a_cross_service_row(self):
+        self.enable()
+        no_code = self.recording("abcdefghijk", "다른 후보")
+        selected, played = self.catalogue_pair()
+        await self.choose((no_code, "음반 소개"), (selected, "같이 들을 곡"))
+        self.clock.advance(1)
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=selected))
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock() + 1)
+        await self.refresh()
+        # Recreate the prior published receipt with the original column list,
+        # including a choice with a code and one that never had one.
+        args = (self.store.db, day.day, day.start, day.end)
+        with patch.object(daily_studio, "_choices", return_value=[]):
+            previous = daily_studio._signature(*args)
+        old = self.store.db.execute(
+            """SELECT c.channel, c.slot_start, c.programme, c.track_id, c.chosen_at, c.chosen_by, c.reason,
+                      t.artist, t.title
+                 FROM show_songs c JOIN tracks t ON t.id=c.track_id
+                WHERE c.slot_start=? ORDER BY c.position""", (self.slot["slot_start"],))
+        previous[3] = daily_studio.identity(previous[3], [dict(r) for r in old])
+        index = self.output / ".editions" / "closed.json"
+        closed = json.loads(index.read_text())
+        closed[day.day] = previous
+        index.write_text(json.dumps(closed))
+        # A catalogue correction to an unplayed service does not change an air log.
+        self.store.upsert_track(track_id=played, source=TrackSource.SPOTIFY, title="교정", artist="밴드",
+                                seconds=204, isrc="GBABC0700021")
+        with patch.object(daily_studio, "publish", wraps=daily_studio.publish) as publish:
+            await self.refresh()
+        self.assertTrue(publish.called)
+        self.assertTrue(all(call.kwargs["current"] for call in publish.call_args_list))
+
+    async def test_correcting_only_the_played_service_reopens_the_closed_report(self):
+        self.enable()
+        selected, _ = self.catalogue_pair()
+
+        def publish(code):
+            return self.store.upsert_track(track_id="https://soundcloud.com/testband/example",
+                                           source=TrackSource.SOUNDCLOUD, artist="밴드", title="합주",
+                                           seconds=204, isrc=code)["id"]
+
+        played = publish("GBABC0700020")
+        await self.choose((selected, "피아노로 시작하는 판본"))
+        self.clock.advance(1)
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=played))
+        today = await self.refresh()
+        self.clock.advance(today.end - self.clock() + 1)
+        await self.refresh()
+        _, match = self.csv("choice-references")
+        self.assertEqual(match[4:9], ["Apple Music", selected, "GBABC0700020", "SoundCloud", played])
+        exact = self.csv("choices")[1]
+        self.assertEqual(exact[10:], ["0", ""])
+        closed = self.output / (today.day + ".html")
+        self.assertIn("GBABC0700020", closed.read_text())
+        self.assertEqual(publish("GBABC0700021"), played)
+        await self.refresh()
+        self.assertEqual(self.csv("choices")[1], exact)
+        self.assertFalse(self.csv("choice-references")[1:])
+        self.assertNotIn("GBABC0700020", closed.read_text())
+        self.assertEqual(publish("GBABC0700020"), played)
+        await self.refresh()
+        self.assertEqual(self.csv("choice-references")[1:], [match])
+
     async def test_selection_change_alone_reopens_a_closed_date(self):
         self.enable()
         self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))

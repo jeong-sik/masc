@@ -6,6 +6,7 @@ import asyncio
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from itertools import groupby
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ import stat
 import tempfile
 from zoneinfo import ZoneInfo
 
-from daily_page import Publication, render, render_preview
+from daily_page import Publication, SongStarts, render, render_preview
 from models import StationConfig, directory, identity, programme_window, read_private_file
 from news_wire import FEEDS, active_sources
 from programme_briefs import brief_key, latest_brief, occurrence
@@ -154,7 +155,7 @@ _AIR = """
     SELECT s.start_seq, s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill, s.is_panel,
            CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
                      AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
-           c.artist, c.title song, t.source, t.url, s.track_id, p.category,
+           c.artist, c.title song, t.source, t.url, s.track_id, p.category, t.isrc catalogue_isrc,
            CASE WHEN v.ends_at<=:cut THEN v.text END intro,
            CASE WHEN v.ends_at<=:cut THEN v.started_at END intro_at,
            a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter,
@@ -327,7 +328,7 @@ def _choices(db, start, end):
     """Read the editor's current order, including the time it replaced the previous one."""
     return [dict(r) for r in db.execute(
         """SELECT c.channel, c.slot_start, c.programme, c.track_id, c.chosen_at, c.chosen_by, c.reason,
-                  t.artist, t.title
+                  t.artist, t.title, c.slot_end, t.source, t.isrc catalogue_isrc
              FROM show_songs c JOIN tracks t ON t.id=c.track_id
             WHERE c.slot_end>? AND c.slot_end<=? AND c.slot_start>=?
             ORDER BY c.channel, c.slot_start, c.position""", (start, end, start))]
@@ -363,6 +364,28 @@ def _context(path):
     return edition
 
 
+def _reference_rows(db, start, end, choices):
+    """Only reopen a saved report for a possible change to a cross-service row."""
+    if not any(song.get("catalogue_isrc") for song in choices):
+        return []
+    # Scan this day once. Read both sides afresh even if no start or edit
+    # has occurred since the last report, as a provider can correct a code.
+    starts = SongStarts(dict(r) for r in db.execute(
+        """SELECT s.channel, s.kind, s.track_id, s.started_at, s.ends_at, t.source, t.isrc catalogue_isrc
+             FROM segments s INDEXED BY idx_segments_day JOIN tracks t ON t.id=s.track_id
+            WHERE s.started_at>=? AND s.started_at<? AND s.kind='track'
+              AND s.status IN ('finished','playing','skipped')
+            ORDER BY s.started_at, s.rowid""", (start, end)))
+    rows = []
+    for (channel, slot), group in groupby(choices, key=lambda c: (c["channel"], c["slot_start"])):
+        songs = list(group)
+        row = dict(channel=channel, start=slot, end=songs[0]["slot_end"], choices=songs)
+        for song, code, _, matches in starts.comparisons(row, end):
+            rows.extend((channel, slot, song["track_id"], song["source"], code,
+                         item["track_id"], item["source"], item["started_at"]) for item in matches)
+    return rows
+
+
 def _signature(db, day, start, end):
     # A clock correction can open and close a broadcast day entirely
     # between two refreshes. Start sequence and brief versions advance
@@ -387,7 +410,12 @@ def _signature(db, day, start, end):
     # Reordering or replacing the entire list need not change a brief.
     # Keep the previous receipt for dates without selections.
     if choices := _choices(db, start, end):
-        stamp = identity(stamp, choices)
+        # Keep the original selection receipt for days without references,
+        # even when a candidate has a code but only its own ID was played.
+        stamp = identity(stamp, [{k: v for k, v in song.items() if k not in ("slot_end", "source", "catalogue_isrc")}
+                                 for song in choices])
+        if links := _reference_rows(db, start, end, choices):
+            stamp = identity(stamp, links)
     return [start, end, recalls, stamp]
 
 

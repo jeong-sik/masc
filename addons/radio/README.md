@@ -1850,8 +1850,10 @@ The presenter on air gets the request on their own microphone line. New
 requests share one notice there until it is sent. With nobody on air it
 goes out on `requests`.
 
-`request_received` is for everyone else. It goes out once for every request,
-also while a presenter is on air and after they have answered. It has no
+`request_received` is for everyone else. Each request gets its own notice,
+even while a presenter is on air. If the station leaves LIVE before it
+sends the notice, delivery waits until it returns to LIVE. Answering the
+request in the meantime keeps the notice in the queue. The output has no
 cable at first. Connect it in Patchbay to whoever should follow requests,
 such as a writer who turns one into a later script with `wake = "now"`, or
 an editor who reads them before planning tomorrow with `wake = "carry"`.
@@ -3600,6 +3602,12 @@ who was added gets the webhooks of their lines and the cables to their inbox.
 The webhooks and cables that the installer wrote for a person who was removed
 go. Every other cable and note in the patch stays. A station that had no return
 lines gets none.
+
+If your installed package predates `request_received`, a normal upgrade
+adds the output and its webhook. It keeps your cables. Connect the new
+output in Patchbay if anyone should receive these notices. If the installed
+package already offers the output and its webhook was removed, the
+upgrade leaves the station alone.
 
 If you took a webhook out, added one, changed one or moved one yourself, the
 upgrade names the difference and publishes nothing. Publish the station once by

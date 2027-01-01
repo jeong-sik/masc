@@ -192,6 +192,35 @@ class PublishTests(unittest.TestCase):
         self.assertIn("would change: add cue. Publish", self.upgrade(refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
 
+    def test_upgrade_adds_the_request_output_only_if_the_old_package_lacked_it(self):
+        station = self.multi_channel_station()
+        self.install("--data-dir", str(station.parent), "--steer")
+        patch = self.patch.read_bytes()
+        original = self.declaration.read_text(encoding="utf-8")
+        package = Path(tomllib.loads(original)["manifest_path"])
+        header, *hooks = original.split("[[webhooks]]")
+        without = "[[webhooks]]".join([header] + [
+            hook for hook in hooks if tomllib.loads(hook)["id"] != "request_received"
+        ])
+        self.declaration.write_text(without, encoding="utf-8")
+        self.release("A newer worker with listener request notices")
+
+        # Removing a webhook by hand must survive an attempted upgrade.
+        self.upgrade(refused=True)
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), without)
+        self.assertEqual(self.patch.read_bytes(), patch)
+
+        # In an older installation the package itself also lacked the output.
+        manifest = package.read_text(encoding="utf-8")
+        start = manifest.index("[world.outputs.request_received]")
+        package.write_text(manifest[:start] + manifest[manifest.index("\n[", start):], encoding="utf-8")
+        self.upgrade()
+        updated = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        current = tomllib.loads(Path(updated["manifest_path"]).read_text(encoding="utf-8"))
+        self.assertIn("request_received", current["world"]["outputs"])
+        self.assertEqual(updated["webhooks"], tomllib.loads(original)["webhooks"])
+        self.assertEqual(self.patch.read_bytes(), patch)
+
     def test_an_upgrade_names_reordered_or_duplicate_webhooks_and_keeps_the_installation(self):
         self.install()
         patch = self.patch.read_bytes()

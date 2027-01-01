@@ -7,7 +7,7 @@ test('game input works on an HTTP origin without crypto.randomUUID', async () =>
   const storage = new Map();
   let acknowledge;
   const page = fixture(request => request.method === 'POST'
-    ? new Promise(resolve => { acknowledge = () => resolve(response({ ok:true })); })
+    ? new Promise(resolve => { acknowledge = () => resolve(normalReply(request)); })
     : normalReply(request), { storage });
   await page.settle();
   page.padButton.handlers.click();
@@ -47,7 +47,7 @@ test('a pending text submission is sent once while a changed draft is retained',
   await page.settle();
   assert.equal(page.requests.filter(request => request.method === 'POST').length, 1);
   page.get('text').value = '456';
-  complete(response({ ok: true }));
+  complete(response({ ok:true, data:{ keys_pressed:3, unsaved:[] } }));
   await page.settle();
   assert.equal(page.get('text').value, '456');
   assert.equal(page.requests.filter(request => request.method === 'POST').length, 1);
@@ -130,7 +130,9 @@ test('unavailable tab storage prevents dispatch instead of losing reload recover
 });
 
 for (const [name, reply] of [
-  ['success', response({ ok: true })],
+  ['success', response({ ok:true, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
+  ['worker refused before input', response({ ok:false, effect_disposition:'proven_pre_effect' }, 400)],
+  ['worker unavailable before input', response({ ok:false, effect_disposition:'proven_pre_effect' }, 503)],
   ['DOS refusal', response({ ok: false, message: 'not your turn' }, 409)],
   ['pad refusal', response({ code: 'program_changed', error: 'game changed' }, 409)],
   ['warm-up refusal', response({ error: 'not initialized', code: 'not_initialized' }, 503)],
@@ -168,6 +170,68 @@ test('a refused write ends its bearer even when its acknowledgement cannot read 
   await page.snapshotChanged();
   assert.equal(page.requests.length, before, 'the rejected bearer stops polling');
   assert.notEqual(read('masc.play.pending'), undefined, 'unreadable pending evidence is kept');
+});
+
+for (const [name, reply] of [
+  ['reported unknown', response({ ok:false, effect_disposition:'effect_outcome_unknown', message:'no answer' }, 503)],
+  ['fault after input', response({ ok:false, effect_disposition:'proven_post_effect' }, 400)],
+  ['unqualified worker failure', response({ ok:false, message:'busy' }, 503)],
+  ['timeout', response({ ok:false, error:'timeout', code:'timeout' }, 408)],
+  ['not final', response({ ok:true, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } }, 202)],
+  ['contradictory', response({ ok:true, error:'busy', data:{ keys_pressed:1, saves_name:'game' } })],
+  ['bare success', response({ ok:true })],
+  ['another program', response({ ok:true, data:{ keys_pressed:1, saves_name:'other' } })],
+  ['more keys than bound', response({ ok:true, data:{ keys_pressed:2, saves_name:'game' } })],
+]) {
+  test(`an uncertain pad reply (${name}) keeps the marker and blocks the next move even on reload`, async () => {
+    const storage = new Map();
+    const page = fixture(request => request.method === 'POST' ? reply : normalReply(request), { storage });
+    await page.settle();
+    page.padButton.handlers.click();
+    page.padButton.handlers.click();
+    await page.settle();
+    const pending = storage.get('masc.play.pending');
+    assert.ok(pending);
+    assert.equal(page.requests.filter(r => r.method === 'POST').length, 1);
+    await page.get('leave').handlers.click();
+    assert.equal(storage.get('masc.play.pending'), pending);
+    assert.equal(storage.get('masc.play.invite'), 'fixture-token');
+    const next = fixture(normalReply, { storage, hash:'' });
+    await next.settle();
+    next.padButton.handlers.click();
+    await next.settle();
+    assert.equal(next.requests.some(r => r.method === 'POST'), false);
+    assert.equal(storage.get('masc.play.pending'), pending);
+  });
+}
+
+test('a handoff to a different controller does not settle the requested pass', async () => {
+  const storage = new Map();
+  const page = fixture(request => request.method === 'POST'
+    ? response({ ok:true, data:{ controller:null } }) : normalReply(request), { storage });
+  await page.settle();
+  page.get('pass-to').value = 'operator';
+  page.get('pass').handlers.click();
+  await page.settle();
+  assert.ok(storage.has('masc.play.pending'));
+  assert.equal(page.padButton.disabled, true);
+});
+
+test('a save failure after a partial text write names both outcomes and suppresses queued moves', async () => {
+  const storage = new Map();
+  const page = fixture(request => request.method === 'POST'
+    ? response({ ok:true, data:{ keys_pressed:1, unsaved:['SAVE.DAT'] } }) : normalReply(request), { storage });
+  await page.settle();
+  page.get('text').value = '123';
+  page.get('send-text').handlers.click();
+  page.padButton.handlers.click();
+  await page.settle();
+  assert.equal(page.get('text').value, '23');
+  assert.match(page.get('status').textContent, /일부만 입력.*저장에 실패/);
+  assert.equal(page.requests.filter(r => r.method === 'POST').length, 1);
+  assert.equal(storage.has('masc.play.pending'), false);
+  await page.get('leave').handlers.click();
+  assert.equal(storage.size, 0);
 });
 
 test('a malformed mutation response remains unknown rather than enabling a retry', async () => {
@@ -211,7 +275,7 @@ test('an old acknowledgement cannot remove a different operation marker', async 
   const storage = new Map();
   let acknowledge;
   const page = fixture(request => request.method === 'POST'
-    ? new Promise(resolve => { acknowledge = () => resolve(response({ ok: true })); }) : normalReply(request), { storage });
+    ? new Promise(resolve => { acknowledge = () => resolve(normalReply(request)); }) : normalReply(request), { storage });
   await page.settle();
   page.padButton.handlers.click();
   await page.settle();
@@ -280,6 +344,7 @@ for (const count of [undefined, -1, 4, 0.5]) {
     await page.settle();
     assert.equal(page.get('text').value, '123');
     assert.match(page.get('status').textContent, /글자 수를 확인하지 못/);
+    assert.equal(page.get('send-text').disabled, true);
   });
 }
 
@@ -358,7 +423,7 @@ test('live activity from a queued input does not drop the next queued key', asyn
   const page = fixture(request => {
     if (request.url === '/api/v1/play/seat') return holdSeat ? new Promise(() => {}) : response(seat);
     if (request.method === 'POST' && request.url === '/api/v1/play/pad' && finishFirst === undefined)
-      return new Promise(resolve => { finishFirst = () => resolve(response({ ok: true })); });
+      return new Promise(resolve => { finishFirst = () => resolve(normalReply(request)); });
     if (request.url.startsWith('/api/v1/lane-addons/live')) return response({ ...frame, activity: liveActivity });
     return normalReply(request);
   });
@@ -390,9 +455,9 @@ test('two queued distinct keys survive the first write while its projection read
     if (request.method === 'POST' && request.url === '/api/v1/dos/press') {
       presses.push(request.body.keys[0]);
       if (presses.length === 1) return new Promise(resolve => {
-        completeFirst = () => { holdProjection = true; resolve(response({ ok:true })); };
+        completeFirst = () => { holdProjection = true; resolve(normalReply(request)); };
       });
-      return response({ ok:true });
+      return normalReply(request);
     }
     return normalReply(request);
   });
@@ -414,7 +479,7 @@ test('a key typed through the Korean input method is named by where it sits', as
   const page = fixture(request => {
     if (request.method === 'POST' && request.url === '/api/v1/dos/press') {
       presses.push(request.body.keys[0]);
-      return response({ ok:true });
+      return normalReply(request);
     }
     return normalReply(request);
   });
@@ -438,7 +503,7 @@ test('a key typed through the Korean input method is named by where it sits', as
 });
 
 for (const [name, reply] of [
-  ['success', response({ ok: true })],
+  ['success', response({ ok:true, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
   ['refusal', response({ ok: false, message: 'not your turn' }, 409)],
 ]) {
   test(`a read rejected during an admitted ${name} ends the page once the write settles`, async () => {

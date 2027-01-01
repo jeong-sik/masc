@@ -168,7 +168,7 @@ test('disconnect drains an admitted move that acquires control and suppresses qu
   const page = fixture(request => {
     if (request.url === '/api/v1/play/seat') return response(seatOf({ controller: holder }));
     if (request.method === 'POST' && request.url === '/api/v1/dos/type') {
-      return new Promise(resolve => { finishMove = () => { holder = 'minsu'; resolve(response({ ok: true })); }; });
+      return new Promise(resolve => { finishMove = () => { holder = 'minsu'; resolve(normalReply(request)); }; });
     }
     return normalReply(request);
   }, { storage, sessionReply: () => new Promise(resolve => {
@@ -395,12 +395,32 @@ test('reloading after departure cleanup fails does not rejoin without an invitat
   assert.equal(connected, true, 'explicitly opening the invitation still rejoins');
 });
 
+for (const reply of [
+  response({ ok:true, connected:true }),
+  response({ ok:true, connected:false }, 202),
+  response({ code:'participation_unavailable', error:'departure recorded but release not confirmed' }, 503),
+]) {
+  test(`disconnect waits for its own final connected=false response (${reply.status})`, async () => {
+    const storage = new Map();
+    const page = fixture(normalReply, { storage, sessionReply:() => reply });
+    await page.settle();
+    await page.get('leave').handlers.click();
+    assert.equal(storage.get('masc.play.invite'), 'fixture-token');
+    assert.ok(storage.has('masc.play.pending'));
+    assert.ok(storage.has('masc.play.departure'));
+    assert.equal(page.padButton.disabled, true);
+    const recovered = fixture(normalReply, { storage, hash:'' });
+    await recovered.settle();
+    assert.equal(recovered.requests.some(r => r.method === 'POST'), false);
+  });
+}
+
 test('explicit reconnect retries transient refusals while the machine stays idle', async () => {
   let connected = false, attempts = 0;
   const page = fixture(request => request.url === '/api/v1/play/seat'
     ? response(seatOf({ connected, controller:null })) : normalReply(request), {
     sessionReply: ({ body }) => {
-      if (++attempts < 3) return response({ ok:false, error:'participation unavailable' }, 503);
+      if (++attempts < 3) return response({ code:'participation_unavailable', error:'participation unavailable' }, 503);
       connected = body.connected;
       return response({ ok:true, connected });
     }

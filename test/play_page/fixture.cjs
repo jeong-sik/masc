@@ -284,7 +284,15 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
   };
 }
 
-const normalReply = ({ url, method }) => response(method === 'POST' ? { ok: true }
+function moveAnswer(url, body) {
+  if (url === '/api/v1/dos/pass') return { ok:true, data:{ controller:body.to ?? null } };
+  assert.ok(['/api/v1/dos/type', '/api/v1/dos/press', '/api/v1/play/pad'].includes(url));
+  const keys_pressed = url === '/api/v1/dos/type' ? Buffer.byteLength(body.text)
+    : url === '/api/v1/dos/press' ? body.keys.length : layout.buttons[0].keys.length;
+  return { ok:true, data:{ keys_pressed, saves_name:body.saves_name ?? 'game', unsaved:[], autosave:{ saved:true } } };
+}
+
+const normalReply = ({ url, method, body }) => response(method === 'POST' ? moveAnswer(url, body)
   : url === '/api/v1/play/seat' ? seat
   : url === '/api/v1/play/pad' ? layout : url === PARTICIPANTS_PATH ? roster : frame);
 

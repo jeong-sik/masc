@@ -3,8 +3,10 @@
     [POST /api/v1/dos/press], [/type], [/step] and [/pass] run the tool of the
     same name under the actor [with_tool_actor_auth] resolves, after checking
     the body against that tool's schema. A body the schema refuses is a 400
-    naming the field, and nothing runs. The answer is [{ok, message, data}],
-    200 when the tool succeeded and 400 when it refused. Completed calls refresh the worker observation. Missing shared installations
+    naming the field, and nothing runs. A 200 returns [{ok, message, data}].
+    Failures also carry [effect_disposition] from the worker or admission
+    boundary. Only [proven_pre_effect] proves that nothing ran. A tool error
+    may follow execution, even on HTTP 400. Missing shared installations
     return 503. *)
 
 val moves : (string * Masc_domain.tool_schema) list

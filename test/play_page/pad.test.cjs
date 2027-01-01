@@ -5,6 +5,28 @@ const {
   seatOf, seat, roster, PARTICIPANTS_PATH, frame, layout, response, gameReply, fixture, normalReply, stall,
 } = require('./fixture.cjs');
 
+for (const [reason, buttons] of [
+  ['a repeated binding', [...layout.buttons, ...layout.buttons]],
+  ['a missing key list', [{ ...layout.buttons[0], keys:null }]],
+  ['no keys', [{ ...layout.buttons[0], keys:[] }]],
+]) {
+  test(`a pad with ${reason} cannot authorize a button press`, async () => {
+    let fixed = false;
+    const page = fixture(request => request.url === '/api/v1/play/pad'
+      ? response(fixed ? layout : { ...layout, buttons }) : normalReply(request));
+    await page.settle();
+    page.padButton.handlers.click();
+    await page.settle();
+    assert.equal(page.requests.some(request => request.method === 'POST'), false);
+    fixed = true;
+    await page.reconnect();
+    page.padButton.handlers.click();
+    await page.settle();
+    assert.deepEqual(page.requests.filter(r => r.method === 'POST').map(r => r.body),
+      [{ button:'BTN_SOUTH', saves_name:'game' }]);
+  });
+}
+
 test('machine events progress frames while preserving an unsettled healthy pad read', async () => {
   let held;
   const page = fixture((request, signal) => {
@@ -188,7 +210,7 @@ test('an incarnation replaced during a refused disconnect keeps stale controls c
     if (request.url === '/api/v1/play/seat') return response(seat);
     if (request.url === '/api/v1/play/pad') return response(layout);
     if (request.url === PARTICIPANTS_PATH) return response(roster);
-    if (request.method === 'POST') return response({ ok: true });
+    if (request.method === 'POST') return normalReply(request);
     return response({ ...frame, incarnation });
   }, { sessionReply: () => new Promise(resolve => { releaseSession = resolve; }) });
   await page.settle();

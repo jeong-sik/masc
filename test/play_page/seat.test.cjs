@@ -52,11 +52,11 @@ for (const [name, refusal, control] of [
 
 test('a failed seat read retries without a new move and restores playable controls', async () => {
   let seatReads = 0;
-  const page = fixture(({ url, method }) => {
+  const page = fixture(({ url, method, body }) => {
     if (url === '/api/v1/play/seat') return ++seatReads <= 2
       ? response({}, 503) : response(seat);
     if (url === '/api/v1/play/pad') return response(layout);
-    if (method === 'POST') return response({ ok: true });
+    if (method === 'POST') return normalReply({ url, method, body });
     return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
   });
   await page.settle();
@@ -79,8 +79,8 @@ test('a failed seat read retries without a new move and restores playable contro
 test('a failed seat request after an input retries while the activity feed is unchanged', async () => {
   let afterInput = false;
   let failSeat = false;
-  const page = fixture(({ url, method }) => {
-    if (method === 'POST') { afterInput = true; failSeat = true; return response({ ok: true }); }
+  const page = fixture(({ url, method, body }) => {
+    if (method === 'POST') { afterInput = true; failSeat = true; return normalReply({ url, method, body }); }
     if (url === '/api/v1/play/seat') {
       if (failSeat) { failSeat = false; throw new Error('connection closed'); }
       return response(afterInput ? seatOf({ controller: 'operator' }) : seat);
@@ -101,12 +101,12 @@ test('a failed seat request after an input retries while the activity feed is un
 
 test('choosing a handoff discovers an invite added while the machine stays idle', async () => {
   let invited = false;
-  const page = fixture(({ url, method }) => {
+  const page = fixture(({ url, method, body }) => {
     if (url === '/api/v1/play/seat') return response(seat);
     if (url === PARTICIPANTS_PATH) return response(invited
       ? { participants: [...roster.participants, 'newplayer'] } : roster);
     if (url === '/api/v1/play/pad') return response(layout);
-    if (method === 'POST') return response({ ok: true });
+    if (method === 'POST') return normalReply({ url, method, body });
     return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
   });
   await page.settle();
@@ -218,12 +218,12 @@ test('reopening a focused handoff selector refreshes new invites once per openin
 
 test('an unreadable controller disables moves and recovers without new machine activity', async () => {
   let unreadable = false;
-  const page = fixture(({ url, method }) => {
+  const page = fixture(({ url, method, body }) => {
     if (url === '/api/v1/play/seat') return response(unreadable
       ? seatOf({ controller: null, saves_name: null, controller_error: 'DOS save unreadable' })
       : seatOf({ controller: 'operator' }));
     if (url === '/api/v1/play/pad') return response(layout);
-    if (method === 'POST') return response({ ok: true });
+    if (method === 'POST') return normalReply({ url, method, body });
     return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
   });
   await page.settle();
@@ -259,10 +259,10 @@ for (const [name, fail] of [
 ]) {
   test(`a ${name} after a valid seat prevents input until ownership is readable again`, async () => {
     let unreadable = false;
-    const page = fixture(({ url, method }) => {
+    const page = fixture(({ url, method, body }) => {
       if (url === '/api/v1/play/seat') return unreadable ? fail() : response(seat);
       if (url === '/api/v1/play/pad') return response(layout);
-      if (method === 'POST') return response({ ok: true });
+      if (method === 'POST') return normalReply({ url, method, body });
       return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
     });
     await page.settle();
@@ -451,7 +451,7 @@ test('seat authority keeps its own cadence while the live frame request never an
     if (request.url.startsWith('/api/v1/lane-addons/live')) return new Promise(() => {});
     if (request.url === '/api/v1/play/seat') return response(current);
     if (request.url === '/api/v1/play/pad') return response(layout);
-    return response({ ok: true });
+    return normalReply(request);
   });
   await page.settle();
   const seatReads = () => page.requests.filter(r => r.url === '/api/v1/play/seat').length;
@@ -499,7 +499,7 @@ test('a stalled periodic seat read cannot stop live frames or admit stale contro
   let liveReads = 0;
   let resumeSeat;
   const heldSeat = new Promise(resolve => { resumeSeat = resolve; });
-  const page = fixture(({ url, method }) => {
+  const page = fixture(({ url, method, body }) => {
     if (url === PARTICIPANTS_PATH) return response(roster);
     if (url === '/api/v1/play/seat') {
       seatReads += 1;
@@ -507,7 +507,7 @@ test('a stalled periodic seat read cannot stop live frames or admit stale contro
         : response(seatReads > 3 ? seatOf({ controller: 'operator' }) : seat);
     }
     if (url === '/api/v1/play/pad') return response(layout);
-    if (method === 'POST') return response({ ok: true });
+    if (method === 'POST') return normalReply({ url, method, body });
     liveReads += 1;
     return response({ ...frame, change_count: liveReads,
       activity: [{ at: liveReads, who: 'operator', action: 'frame-' + liveReads }] });
@@ -778,7 +778,7 @@ test('a stream reset aborts a stalled authority transport and starts its follow-
       return response(seat);
     }
     if (request.url === '/api/v1/play/pad') return response(layout);
-    if (request.method === 'POST') return response({ ok: true });
+    if (request.method === 'POST') return normalReply(request);
     liveReads += 1;
     return response({ ...frame, change_count: liveReads,
       activity: [{ at: liveReads, who: 'operator', action: 'frame-' + liveReads }] });

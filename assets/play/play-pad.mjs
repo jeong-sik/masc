@@ -15,7 +15,7 @@ const GAMEPAD_BUTTONS = {
 // failed). The pad is read again while the two differ.
 let seatSavesName = null;
 let padFor = undefined;
-let padBound = new Set();
+let padBound = new Map();
 let framePadRequest = null;
 const gamepadHeld = new Set();
 let gamepadLoop = false;
@@ -23,7 +23,7 @@ let gamepadLoop = false;
 function showPad(savesName, buttons) {
   const pad = el('pad');
   padFor = savesName;
-  padBound = new Set(buttons.map((b) => b.button));
+  padBound = new Map(buttons.map((b) => [b.button, b.keys.length]));
   for (const node of pad.querySelectorAll('button[data-button]')) {
     const binding = buttons.find((b) => b.button === node.dataset.button);
     node.hidden = binding === undefined;
@@ -62,7 +62,7 @@ async function syncPad(signal) {
     setStatus('pad', '게임이 바뀌어 패드 배치를 다시 읽고 있습니다.');
     return;
   }
-  if (r.status === 200 && named && Array.isArray(r.json.buttons)) showPad(r.json.saves_name, r.json.buttons);
+  if (r.status === 200 && named && validPadButtons(r.json.buttons)) showPad(r.json.saves_name, r.json.buttons);
   else if (r.status === 404 && named) showPad(r.json.saves_name, []);
   else {
     setStatus('pad', '패드 배치를 읽지 못했습니다 (' + r.status + '). 다시 읽고 있습니다.');
@@ -92,7 +92,7 @@ function refreshFramePad(revision, signal) {
 // read is refused by the server rather than sent this layout's keys.
 function padPress(button) {
   if (ended || !padBound.has(button)) return;
-  send(PAD_PATH, { button, saves_name: padFor });
+  send(PAD_PATH, { button, saves_name: padFor }, padBound.get(button));
 }
 
 // Rising edges only, so a held button presses once.

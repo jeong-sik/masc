@@ -50,6 +50,13 @@ The current draft and an uncertain-send receipt survive reload in the same tab.
 Disconnect confirms controller release before forgetting its credential; presence
 departure is best effort and cannot hold the disconnect open.
 
+If a move fails, the worker can still have run the game. A DOS error carries
+`effect_disposition`. Only `proven_pre_effect` establishes a refusal before
+execution. Check the screen after a partial move or a save warning. The
+guest page keeps an unresolved operation in this tab and sends no further
+moves. Revoke the invitation before starting a fresh session. A successful
+departure requires HTTP 200 with `connected: false`.
+
 Keepers join and speak using `masc_play_room`. Several Keepers can participate
 at once; joining the conversation does not start a Keeper or force it to reply.
 

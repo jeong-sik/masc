@@ -191,7 +191,10 @@ async function readTurn(
   if (bounds && (page.from !== bounds.from || page.until !== bounds.until)) {
     return err(decodeFailed('링크의 턴 시각이 기록과 다릅니다.'))
   }
-  return windowOf(keeper, page, { truncated: page.truncated, clockReversed: turn.clockReversed })
+  return windowOf(keeper, page, {
+    truncated: page.truncated, clockReversed: turn.clockReversed,
+    partial: page.ledgerFrom != null && page.ledgerFrom > page.from,
+  })
 }
 
 async function readFailures(

@@ -866,6 +866,7 @@ type call_page =
   ; until : float
   ; entries : Yojson.Safe.t list
   ; truncated : bool
+  ; ledger_from : float option
   ; clock_reversed : bool
   }
 
@@ -919,6 +920,7 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
          ; until = span.until
          ; entries = page.entries
          ; truncated = page.truncated
+         ; ledger_from = page.ledger_from
          ; clock_reversed = clock_reversed turn
          })
 ;;

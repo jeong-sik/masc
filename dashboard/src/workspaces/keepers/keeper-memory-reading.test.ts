@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { KeeperMemoryTab } from './keeper-memory-tab'
+import { MemoryTurnTools } from './keeper-memory-turn-tools'
 import { KeeperMemoryReading } from './keeper-memory-reading'
 import { memoryReadingRows, orderMemoryRows } from './keeper-memory-reading-model'
 import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
@@ -477,4 +478,50 @@ it('opens recorded actions of the selected turn without inferring use from its p
   await act(async () => { release(); await pending })
   expect(view.queryByText('late result')).toBeNull()
   expect(view.queryByRole('button', { name: '기억 도구 기록 보기' })).toBeNull()
+})
+
+it('recovers from a missing turn and separates a recorded target from an unreadable request', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const turnRef = 'trace#7'
+  const write = { turnRef, tool: 'keeper_memory_write', input: '{"supersedes":"' + a + '","content":"cut preview…' }
+  const saved = {
+    ok: true, error_kind: '', outcome: 'persisted_current_snapshot', store: 'current_memory_snapshot',
+    rows_written: 1, revision: 3, memory_id: b, identity_disposition: 'inserted',
+    superseded_memory_id: a, removed_memory_ids: [a], support_invalidations: [],
+  }
+  const output = JSON.stringify(saved)
+  let missing = true
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const read = toolCallsRead(input, init)!
+    if (missing) {
+      missing = false
+      return Response.json({ data: { keeperTurnToolCalls: null } })
+    }
+    return toolCallsReply(read, { from: 100, until: 200, ledgerFrom: 150, calls: [
+      { ...write, executionId: 'cut' },
+      { ...write, executionId: 'committed', output },
+      { ...write, executionId: 'missing-removal', output: JSON.stringify({ ...saved, removed_memory_ids: [] }) },
+      { ...write, executionId: 'failed', output, outcome: 'FAILED' },
+      { ...write, executionId: 'short', output, truncatedTo: 4000 },
+      { ...write, executionId: 'derived', input: { premise_ids: [a], rule_id: 'from-observation' } },
+      { turnRef, tool: 'keeper_memory_retract', executionId: 'retract', input: { memory_id: a }, outcome: 'FAILED' },
+      { turnRef, tool: 'keeper_workspace_memory_read', executionId: 'question', input: '{"question":"cut preview…' },
+    ] })
+  }))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} memoryId=${a} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  fireEvent.click(await view.findByRole('button', { name: '기억 도구 기록 다시 불러오기' }))
+  const list = await view.findByRole('list', { name: '기억 도구 실행 기록' })
+  expect(view.getByRole('status')).toBeTruthy()
+  expect(list.textContent).not.toContain('cut preview')
+  const entries = within(list).getAllByRole('listitem')
+  expect(entries[1]!.textContent).toContain('선택한 기억의 교체')
+  for (const index of [0, 2, 3, 4]) {
+    expect(entries[index]!.textContent).not.toContain('선택한 기억')
+    expect(entries[index]!.textContent).toContain('교체 여부')
+  }
+  expect(entries[5]!.textContent).toContain('ID를 근거')
+  expect(entries[6]!.querySelector('[data-outcome="failed"]')).not.toBeNull()
+  expect(entries[6]!.textContent).toContain('ID를 대상으로')
+  expect(entries[7]!.textContent).toContain('입력 전체')
 })

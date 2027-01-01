@@ -527,6 +527,8 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
           input: { question: questionText }, truncatedTo: 4000, output: '{"_truncated":true}' },
         { tool: 'keeper_memory_write', turnRef, executionId: 'edit', durationMs: 17,
           input: { supersedes: id, content: '다음 주부터 관측 장소가 바뀝니다.' } },
+        { tool: 'keeper_memory_write', turnRef, executionId: 'short-write', durationMs: 26,
+          input: '{"supersedes":"' + id + '","content":"잘린 본문…' },
         { tool: 'keeper_memory_retract', turnRef, executionId: 'failed', durationMs: 31,
           outcome: 'FAILED', input: { memory_id: 'sha256:' + 'b'.repeat(64) } },
       ] }) } })
@@ -584,6 +586,8 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await activities.getByText(questionText, { exact: true }).waitFor()
   assert.deepEqual(memoryRequests, [samples.find(item => item.index.absolute_turn === 1).index.turn_ref])
   assert.equal(await activities.locator('[data-outcome=failed]').count(), 1)
+  await activities.getByText('기억 작성·교체', { exact: true }).waitFor()
+  assert.equal(await activities.getByText(/잘린 본문/).count(), 0)
   await activities.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await activities.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await capture(page, size + '-keeper-memory-tools')

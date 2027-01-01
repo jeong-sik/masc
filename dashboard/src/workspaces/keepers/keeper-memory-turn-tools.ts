@@ -4,6 +4,7 @@ import { parseUniqueJson } from '../../lib/json-unique'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { ok } from '../../lib/result'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
+import { recordedReplacementTarget } from './keeper-memory-actions-api'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { readKeeperTurnToolCalls } from './keeper-tool-calls-read'
 import { recordedQuestion } from './keeper-world-page'
@@ -20,7 +21,17 @@ interface Activity {
   request?: string
   detail?: string
   target?: string
+  replaced?: string
   premises?: readonly string[]
+}
+
+function completeOutput(entry: KeeperToolCallEntry): unknown {
+  if (entry.outcome !== 'succeeded' || entry.truncated_to != null || typeof entry.output !== 'string') return null
+  try {
+    return parseUniqueJson(entry.output)
+  } catch {
+    return null
+  }
 }
 
 // The tool log can hold a shortened match array ending in an omission marker.
@@ -29,22 +40,21 @@ function questionDetail(entry: KeeperToolCallEntry, question: string): string | 
   if (entry.outcome !== 'succeeded') return undefined
   if (entry.truncated_to != null) return '결과 일부만 기록되어 선택 수를 알 수 없습니다.'
   if (typeof entry.output !== 'string') return '결과가 따로 저장되어 선택 수를 확인하지 않았습니다.'
-  let raw: unknown
-  try {
-    raw = parseUniqueJson(entry.output)
-  } catch {
-    return '선택 수 미확인'
-  }
-  const page = recordedQuestion(raw)
+  const page = recordedQuestion(completeOutput(entry))
   if (page === null || page.question !== question) return '선택 수 미확인'
   const { facts, leftSinceCount, readCount } = page
   return `읽음 ${readCount.toLocaleString('ko-KR')}건 · 선택 ${facts.length + leftSinceCount}건 · 재확인 중 제외 ${leftSinceCount}건 · 반환 ${facts.length}건`
 }
 
 function activity(entry: KeeperToolCallEntry): Activity | null {
-  const input: Record<string, unknown> = isRecord(entry.input) && !('_truncated' in entry.input) ? entry.input : {}
+  // Oversized arguments become a preview string in the ledger. An artifact
+  // reference also cannot establish which arguments the Keeper supplied.
+  const args = entry.input
+  const input = isRecord(args) && !('_blob' in args) && !('_truncated' in args) ? args : null
+  const detail = '입력 전체를 확인할 수 없습니다.'
   switch (entry.tool) {
     case 'keeper_workspace_memory_read': {
+      if (input === null) return { label: '공유 기억 조회', detail }
       if (Object.keys(input).length === 1) {
         if (isNonBlank(input.question)) return {
           label: '공유 기억 질문', request: input.question, detail: questionDetail(entry, input.question),
@@ -55,10 +65,18 @@ function activity(entry: KeeperToolCallEntry): Activity | null {
       return { label: '공유 기억 조회' }
     }
     case 'keeper_memory_search':
+      if (input === null) return { label: '기억 검색', detail }
       return { label: '기억 검색', request: isNonBlank(input.query) ? input.query : undefined }
     case 'keeper_memory_retract':
+      if (input === null) return { label: '기억 철회', detail }
       return { label: '기억 철회', target: isNonBlank(input.memory_id) ? input.memory_id : undefined }
     case 'keeper_memory_write': {
+      if (input === null) {
+        const replaced = recordedReplacementTarget(completeOutput(entry))
+        return replaced
+          ? { label: '기억 교체', replaced, detail: '입력 전체는 없지만 저장 기록으로 교체를 확인했습니다.' }
+          : { label: '기억 작성·교체', detail: '입력 전체가 없어 교체 여부와 대상, 근거를 확인할 수 없습니다.' }
+      }
       const target = isNonBlank(input.supersedes) ? input.supersedes : undefined
       const premises = Array.isArray(input.premise_ids) && input.premise_ids.every(isNonBlank)
         ? input.premise_ids : undefined
@@ -80,8 +98,8 @@ function project(data: KeeperToolCallsData, keeper: string, turnRef: string) {
     if (seen.has(row.execution_id)) repeated.add(row.execution_id)
     seen.add(row.execution_id)
   }
-  let partial = !data.window || data.window.truncated || !!data.window.clockReversed
-    || (data.health !== 'ok' && data.health !== 'stale' && data.health !== 'empty')
+  let partial = !data.window || data.window.truncated || !!data.window.partial || !!data.window.clockReversed
+    || (data.health !== 'ok' && data.health !== 'stale')
   const rows = calls.flatMap(row => {
     if (row.keeper !== keeper || row.turn_ref !== turnRef || !isNonBlank(row.execution_id)
       || repeated.has(row.execution_id)) {
@@ -122,6 +140,7 @@ function Actions({ keeper, turnRef, memoryId }: Props) {
           ${row.request && html`<p>${row.request}</p>`}
           ${row.detail && html`<p className="kp-roster-sub">${row.detail}</p>`}
           ${memoryId && row.target === memoryId && html`<p>선택한 기억의 ID를 대상으로 지정했습니다.</p>`}
+          ${memoryId && row.replaced === memoryId && html`<p>저장 기록에서 선택한 기억의 교체를 확인했습니다.</p>`}
           ${memoryId && row.premises?.includes(memoryId) && html`<p>선택한 기억의 ID를 근거로 지정했습니다.</p>`}
         </li>`)}
       </ul>

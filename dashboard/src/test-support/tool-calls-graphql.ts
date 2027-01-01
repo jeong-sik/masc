@@ -65,7 +65,7 @@ export function toolCallsData(read: ToolCallsRead, page: StubCalls = {}): Record
   switch (read.kind) {
     case 'between': return { keeperToolCallsBetween: window }
     case 'failures': return { keeperConnectorFailures: window }
-    case 'turn': return { keeperTurnToolCalls: { clockReversed, window: { ...window, ledgerFrom: null } } }
+    case 'turn': return { keeperTurnToolCalls: { clockReversed, window } }
   }
 }
 

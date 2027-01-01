@@ -217,10 +217,10 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
         let retained = Option.bind reader (fun desk -> Hashtbl.find_opt desk.unfiled r) in
         match Copy.source original.version.copy, retained with
         | None, Some Uncited -> store r original Retry Uncited
-        | None, _ -> store r original Initial Uncited
+        | None, (None | Some (Cited _)) -> store r original Initial Uncited
         | Some url, Some (Cited (address, _) as source) when String.equal address url ->
           store r original Retry source
-        | Some url, _ ->
+        | Some url, (None | Some (Uncited | Cited _)) ->
           match reader with
           | Some desk -> forget r; schedule desk r
           | None -> store r original Initial (read url) in
@@ -234,6 +234,7 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
     | Error why -> progress, Some (explain r why) in
   match List.fold_left prepare_one (Questions.Ready, None) requests with
   | Questions.Ready, Some why -> Error why
-  | progress, other ->
+  | Questions.Ready, None -> Ok Questions.Ready
+  | ((Questions.Preparing | Retrying_write _) as progress), other ->
     Option.iter (fun desk -> Option.iter desk.report other) reader;
     Ok progress

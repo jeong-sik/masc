@@ -457,10 +457,12 @@ type sound_clip = {
       (** The frames the machine had completed when its recording began: 0
           for a load, the restored frame for a restore or a disk change. The
           core's sample grid counts from T-state 0 and the core publishes no
-          T-state; sample 0 is the first on that grid to start at or after
-          that moment. A frame ends when the instruction that crosses its end
-          finishes, so the moment can be a few T-states past the boundary and
-          the frame count names it to within one sample. *)
+          T-state; sample 0 is the first on that grid that nothing before that
+          moment reaches through the core's low-pass filter: the grid's first
+          sample for a load, and about half a millisecond after that moment
+          for the others. A frame ends when the instruction that crosses its
+          end finishes, so the moment can be a few T-states past the boundary
+          and the frame count names it to within one sample. *)
   first_sample : int;
       (** This clip's first sample, counted from sample 0. The next clip
           starts at [first_sample] plus this clip's samples. *)

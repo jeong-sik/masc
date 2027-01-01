@@ -1,8 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { authSession } from '../../../core/auth'
+import { authSession, sessionEpoch } from '../../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
-import { patchbayCoursePath, patchbayManualPath, patchbayPath, patchbayPracticePath, patchbayRecipePath } from '../../../routes/paths'
+import { patchbayCoursePath, patchbayManualPath, patchbayPath, patchbayPracticePath, patchbayRecipePath, patchbayStudyPath } from '../../../routes/paths'
 import type { WorkspaceViewProps } from '../../types'
 import { modules, recipes, type Part, type Recipe } from '../recipes/catalog'
 import { empty } from '../recipes/filters'
@@ -17,6 +17,7 @@ import { byId, LessonList, ModulePlan, PracticeList } from './library'
 import { useProgress } from './progress'
 import { toggled } from './requirements'
 import { lessons } from './syllabus'
+import { StudyPage } from './study'
 import { WiringInventory } from './wiring-inventory'
 import '../patchbay-theme.css'
 import '../patchbay-menus.css'
@@ -195,6 +196,7 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
           <h1 ref=${head} tabIndex=${-1}>${resolveCopy(NAV_SUBTAB_COPY.course)}</h1>
           <nav className="pc-actions" aria-label="강좌 탐색">
             ${id !== undefined && html`<a className="pb-btn" href=${'#' + patchbayCoursePath()}>‹ 강좌 목록</a>`}
+            <a className="pb-btn" href=${'#' + patchbayStudyPath(current?.id)}>업무 성과 비교</a>
             ${current
               ? html`<a className="pb-btn" href=${'#' + patchbayRecipePath(current.id)} target="_blank" rel="noopener">
                   실제 조합 ${current.id} 보기 ↗
@@ -263,6 +265,9 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
 
 export function PatchbayCourse({ route }: WorkspaceViewProps) {
   const session = authSession.value
+  if (route.query.study === 'outcomes') {
+    return html`<${StudyPage} key=${sessionEpoch.value} id=${route.query.lesson} />`
+  }
   // Each graded revision has its own token. Keep the account key stable
   // so a new exercise does not reset progress for the rest of the course.
   const key = session.kind === 'signed_in'

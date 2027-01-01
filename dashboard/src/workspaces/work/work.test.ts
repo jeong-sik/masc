@@ -442,6 +442,7 @@ describe('workspaces/work', () => {
     cleanup()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     resourceCache.clearAll()
     resetPortraitCacheForTests()
     resetAuthStateForTests()
@@ -7238,7 +7239,11 @@ describe('workspaces/work', () => {
         ? new Promise<Response>(resolve => answers.push(resolve)) : read(input, init)) as typeof fetch
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-a"
       onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    fireEvent.click(await within(container).findByRole('button', { name: 'Claim (담당 잡기)' }))
+    const view = within(container)
+    await view.findByRole('button', { name: 'Claim (담당 잡기)' })
+    await pickTasksFilter('all')
+    expect(view.getByRole('button', { name: /Second/ })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Claim (담당 잡기)' }))
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     const other = container.querySelector<HTMLButtonElement>('button.wk-row-btn[title="task-b"]')!
     fireEvent.click(other)
@@ -7358,7 +7363,8 @@ describe('workspaces/work', () => {
   it('requires an explicit choice to stop tracking an earlier workspace without interpreting a namesake as proof', async () => {
     const id = 'task-moved'
     const row = gqlTask({ id, title: 'Another workspace' })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const confirm = vi.fn<typeof window.confirm>().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
     const fetchMock = taskLinkFetch(() => taskInspectionResponse(id, 'backlog', { task: row }), url => {
       if (url.endsWith('/cancel')) throw new TypeError('lost reply')
       return isTasksGql(url) ? gqlTasks([row]) : undefined

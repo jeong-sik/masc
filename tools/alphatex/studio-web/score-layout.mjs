@@ -409,8 +409,8 @@ export const sameFrame = (a, b) => a.bars.length === b.bars.length &&
   a.bars.at(-1).right === b.bars.at(-1).right
 
 // Everything but the notes and the entry that the look of a page follows from.
-const settingOf = ({ song, pages, sections, profile, track, instrument }, width) =>
-  [width, pages, sections, profile, song.id, song.midi, song.ppq, song.meters, song.sheet?.clock, track.id, track.channel,
+const settingOf = ({ song, sections, profile, track, instrument }, width) =>
+  [width, song.bars, sections, profile, song.id, song.midi, song.ppq, song.meters, song.sheet?.clock, track.id, track.channel,
     instrument.clef, instrument.capo, instrument.tuning.join()]
 const sameItems = (a, b) => a.length === b.length && a.every((item, i) => item === b[i])
 const sameFinger = (a, b) => a === b || !!a && !!b && a.string === b.string && a.fret === b.fret
@@ -476,7 +476,9 @@ export function scoreLayout(state, width, previous) {
     const from = bars[0].startTick, until = bars.at(-1).endTick
     sounding = sounding.filter(note => endOf(note) > from)
     while (next < notes.length && notes[next].tick < until) sounding.push(notes[next++])
-    const old = before?.spans.get(index)
+    // A longer score can still reuse unchanged drawn rows. Page heights,
+    // however, belong to the exact bar index that was measured.
+    const old = before?.pages === pages && before.spans.get(index)
     const same = old && sameNotes(old.sounding, sounding) &&
       !holds(entry, bars[0], bars.at(-1)) && !holds(before.entry, bars[0], bars.at(-1))
     const first = same ? old : layout(bars, sounding)
@@ -495,27 +497,39 @@ export function scoreLayout(state, width, previous) {
     const span = preceding(spans, index, 'index')
     return keepRows(placePage(layout(pages.bars(index), span.sounding), span.top + (index - span.index) * span.height))
   }
-  let view, first, last
+  let view, first, last, rows, compact
   function visible(top, bottom) {
     const start = atY(top - margin), end = atY(bottom + margin)
-    if (view && first === start && last === end) return view
-    first = start
-    last = end
-    for (const index of mounted.keys()) if (index < first || index > last) mounted.delete(index)
-    const blocks = []
-    for (let i = first; i <= last; i++) {
-      const block = place(i)
-      mounted.set(i, block)
-      blocks.push(block)
+    if (first !== start || last !== end) {
+      first = start
+      last = end
+      for (const index of mounted.keys()) if (index < first || index > last) mounted.delete(index)
+      const blocks = []
+      for (let i = first; i <= last; i++) {
+        const block = place(i)
+        mounted.set(i, block)
+        blocks.push(block)
+      }
+      rows = blocks.flatMap(block => block.rows)
+      compact = style.compact?.part === 'slash'
+        ? { ...style.compact, groups: new Map(blocks.flatMap(b => [...b.compact.groups])) } : style.compact
+      view = undefined
     }
-    const compact = style.compact?.part === 'slash'
-      ? { ...style.compact, groups: new Map(blocks.flatMap(b => [...b.compact.groups])) } : style.compact
-    view = { ...style, compact, width: widest, height, rows: blocks.flatMap(block => block.rows) }
+    // Keep the geometry of complete pages for seeking, but engrave only
+    // the systems in view and one neighbour on each side. A dense page
+    // can contain a screenful of notation in every single measure.
+    let from = 0, until = rows.length
+    if (bottom > top) {
+      while (from + 1 < until && rows[from + 1].bottom < top) from++
+      while (until > from + 1 && rows[until - 2].top > bottom) until--
+    }
+    if (view && view.rows[0] === rows[from] && view.rows.at(-1) === rows[until - 1]) return view
+    view = { ...style, compact, width: widest, height, rows: rows.slice(from, until) }
     return view
   }
   function at(tick) {
     const index = pages.indexAt(tick)
     return index === null ? null : place(index)
   }
-  return { height, visible, at, kept: { setting, fingers, entry, mounted, spans: new Map(spans.map(span => [span.index, span])) } }
+  return { height, visible, at, kept: { setting, pages, fingers, entry, mounted, spans: new Map(spans.map(span => [span.index, span])) } }
 }

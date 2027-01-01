@@ -21,7 +21,7 @@ from daily_page import Publication, SongStarts, render, render_preview
 from models import (SegmentStatus, StationConfig, directory, identity, programme_identity, programme_window,
                     read_private_file)
 from news_wire import FEEDS, active_sources
-from programme_briefs import brief_key, latest_brief, occurrence
+from programme_briefs import brief_key, brief_state, latest_brief, occurrence
 from store import latest_by_feed
 
 LOG = logging.getLogger("radio.daily")
@@ -354,7 +354,7 @@ def _choices(db, start, end):
             ORDER BY c.channel, c.slot_start, c.position""", (start, end, start))]
 
 
-def _programme_notes(db, edition, home):
+def _programme_notes(db, edition, home, *, preview=False):
     orders = {}
     for song in _choices(db, edition.start, edition.end):
         key = song["channel"], song["slot_start"], song["programme"]
@@ -366,6 +366,9 @@ def _programme_notes(db, edition, home):
                                       excerpts_at=home if edition.excerpts else None)
                          if row["key"] else (0, None))
         choices = orders.get((row["channel"], row["start"], row["key"]), [])
+        if preview and row["key"] and version and not note:
+            state, _ = brief_state(db, row["channel"], row["start"], row["key"])
+            row = {**row, "brief_state": "replaced" if state == "missing" else state}
         versions.append((row["key"], version, choices))
         programmes.append({**row, "note": note or {}, "version": version if note else None, "choices": choices})
     return replace(edition, programmes=programmes), versions
@@ -606,7 +609,7 @@ def _close_days(home: Path, database: Path, today: Edition):
 
 def _stage_preview(temp, home: Path, database: Path, plan: Edition):
     with reader(database) as db:
-        book, versions = _programme_notes(db, plan, home)
+        book, versions = _programme_notes(db, plan, home, preview=True)
     _flush(temp, render_preview(book))
     return book, versions
 
@@ -622,7 +625,7 @@ def _preview_current(air, home, plan, revision, prepared):
     # Only the last check runs on the station loop. Use a separate,
     # non-waiting reader. A publisher can withdraw a link without an edit.
     with reader(air.store.db_path, timeout=0) as db:
-        return prepared == _programme_notes(db, plan, home)
+        return prepared == _programme_notes(db, plan, home, preview=True)
 
 
 def _unavailable_preview(home: Path) -> None:

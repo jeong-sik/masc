@@ -13,6 +13,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 import daily_studio
+import daily_page
 from daily_page import source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
@@ -1172,20 +1173,44 @@ class DailyTests(NewsDeskCase):
     async def test_preview_follows_reassignment_and_withdrawal(self):
         self.enable()
         slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+
+        async def preview_groups():
+            # Observe the groups passed to the view after the real preview refresh.
+            with patch.object(daily_page, "page", wraps=daily_page.page) as render:
+                before = self.store.db.total_changes
+                await self.refresh()
+                self.assertEqual(self.store.db.total_changes, before)
+            pages = [c for c in render.call_args_list if c.kwargs.get("preview")]
+            _, tabs, totals, _ = pages[-1].args
+            self.assertEqual(dict(totals)["메모 필요"], len(tabs["missing"][2]))
+            return {name: {c[2] for c in tab[2] if c[0] == "main"} for name, tab in tabs.items()}
+
+        self.assertEqual((await preview_groups())["missing"], {"Evening Talk"})
         saved = await self.prepare("예전 진행자의 취재 메모", slot=slot)
-        await self.refresh()
+        self.assertFalse((await preview_groups())["missing"])
         preview = self.output / "tomorrow.html"
         self.assertIn("예전 진행자의 취재 메모", preview.read_text())
         self.station.write_text(self.schedule.replace("Evening Talk", "Replacement"))
         self.cfg.reload_strict()
-        await self.refresh()
+        self.assertEqual((await preview_groups())["missing"], {"Replacement"})
         self.assertIn("Replacement", preview.read_text())
+        self.assertIn("편성 변경", preview.read_text())
         self.assertNotIn("예전 진행자의 취재 메모", preview.read_text())
         self.station.write_text(self.schedule)
         self.cfg.reload_strict()
         reply = await self.call(args={"action": "withdraw_brief", **slot, "brief_revision": saved["brief_revision"]})
         self.assertFalse(reply["isError"])
-        await self.refresh()
+        groups = await preview_groups()
+        self.assertFalse(groups["missing"])
+        self.assertEqual(groups["withdrawn"], {"Evening Talk"})
+        self.assertNotIn("예전 진행자의 취재 메모", preview.read_text())
+        self.station.write_text(self.schedule.replace("Evening Talk", "Replacement"))
+        self.cfg.reload_strict()
+        await self.prepare("바뀐 회차의 메모", slot=slot)
+        self.station.write_text(self.schedule)
+        self.cfg.reload_strict()
+        self.assertEqual(await preview_groups(), groups)
+        self.assertNotIn("바뀐 회차의 메모", preview.read_text())
         self.assertNotIn("예전 진행자의 취재 메모", preview.read_text())
 
     async def test_preview_preserves_writers_sections_and_only_links_plain_https_references(self):

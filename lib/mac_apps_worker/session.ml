@@ -500,7 +500,7 @@ module Make (Mac : S) = struct
   let lift_theirs_again run ({ pid; _ } as turn : turn) = match last_of_theirs turn with
     | Some ((number, itself) as theirs) when not (List.mem number (numbers run.been_in)) ->
       (match what_has_come_over turn number with
-       | [] when Mac.app_in_front () <> Some pid -> Aim_of.try_to itself "AXRaise"; true
+       | [] when Mac.app_in_front () <> Some pid && is_in_view number -> Aim_of.try_to itself "AXRaise"; true
        | _ :: _ as over when has_come_of_a_step run pid over -> lift_theirs run theirs; true
        | [] | _ :: _ -> false)
     | Some _ | None -> false

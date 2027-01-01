@@ -312,11 +312,12 @@ let test_live_keeper_asks_roundtrip () =
    | Ok () -> ()
    | Error err ->
        Alcotest.fail (Keeper_ask_store.withdraw_failure_to_string err));
+  let fleet_response =
+    exec_get_path ~config ~reads_keeper:(fun _ -> true)
+      (Wire_approvals.keeper_asks_path ~include_resolved:false ())
+  in
   let fleet_open =
-    ok_or_fail "decode fleet open asks"
-      (Wire_approvals.decode_asks_snapshot
-         (exec_get_path ~config ~reads_keeper:(fun _ -> true)
-            (Wire_approvals.keeper_asks_path ~include_resolved:false ())))
+    ok_or_fail "decode fleet open asks" (Wire_approvals.decode_asks_snapshot fleet_response)
   in
   Alcotest.(check (list string)) "fleet open ask IDs"
     [ "ask-open"; "ask-beta" ]
@@ -334,6 +335,54 @@ let test_live_keeper_asks_roundtrip () =
     q0.free_text_hint;
   Alcotest.(check (list string)) "choice ids" [ "c1"; "c2" ]
     (List.map (fun (c : Wire_approvals.ask_choice) -> c.choice_id) q0.choices);
+  let check_rows () =
+    let open Yojson.Safe.Util in
+    let replace key value row =
+      `Assoc ((key, value) :: List.remove_assoc key (to_assoc row))
+    in
+    let data = member "data" fleet_response in
+    let asks = member "keeperAsks" data in
+    let decode rows =
+      let list = replace "asks" (`List rows) asks in
+      Wire_approvals.decode_asks_snapshot
+        (replace "data" (replace "keeperAsks" list data) fleet_response)
+    in
+    let row = member "asks" asks |> index 0 in
+    let question = member "questions" row |> index 0 in
+    let choice = member "choices" question |> index 0 in
+    let resolution = member "resolution" row in
+    let with_questions questions = replace "questions" (`List questions) row in
+    let invalid label rows = ignore (expect_err label (decode rows) : string) in
+    invalid "same ask twice" [ row; row ];
+    invalid "inconsistent open" [ replace "resolution" (replace "open" (`Bool false) resolution) row ];
+    invalid "no questions" [ with_questions [] ];
+    invalid "duplicate question" [ with_questions [ question; question ] ];
+    invalid "duplicate choice"
+      [ with_questions [ replace "choices" (`List [ choice; choice ]) question ] ];
+    invalid "no answer controls"
+      [ with_questions
+          [ question |> replace "choices" (`List [])
+            |> replace "freeText" (`Assoc [ "allowed", `Bool false; "hint", `Null ]) ] ];
+    invalid "different question answered"
+      [ replace "resolution"
+          (`Assoc
+            [ "__typename", `String "KeeperAskAnswered"; "answeredAt", `Float 1015.;
+              "answeredQuestionIds", `List [ `String "q-other" ] ])
+          row ];
+    let second =
+      question |> replace "questionId" (`String " q1 ")
+      |> replace "choices" (`List [ choice; replace "choiceId" (`String " c1 ") choice ])
+    in
+    let scoped =
+      ok_or_fail "distinct in their own scopes"
+        (decode [ with_questions [ question; second ]; replace "keeperName" (`String "beta") row ])
+    in
+    Alcotest.(check int) "shared askId under two Keepers" 2 (List.length scoped);
+    let q = List.nth (List.hd scoped).questions 1 in
+    Alcotest.(check string) "question ID retained" " q1 " q.question_id;
+    Alcotest.(check string) "choice ID retained" " c1 " (List.nth q.choices 1).choice_id
+  in
+  check_rows ();
   let alpha_all =
     ok_or_fail "decode alpha asks incl resolved"
       (Wire_approvals.decode_asks_snapshot

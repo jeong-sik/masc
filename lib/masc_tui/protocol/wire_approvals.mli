@@ -70,7 +70,9 @@ type tool_approval_decision =
 
 val decode_asks_snapshot : Yojson.Safe.t -> (ask_row list, string) result
 (** Decode a GraphQL [Query.keeperAsks] response via
-    {!Planning_graphql_normalize} and {!Keeper_asks_graphql_j}. *)
+    {!Planning_graphql_normalize} and {!Keeper_asks_graphql_j}. Rows must be
+    distinct per Keeper. Questions and choices retain their exact IDs, which
+    must be distinct within the ask and question respectively. *)
 
 val decode_ask_choice : Yojson.Safe.t -> (ask_choice, string) result
 val decode_ask_question : Yojson.Safe.t -> (ask_question, string) result
@@ -79,6 +81,7 @@ val decode_ask_response : Yojson.Safe.t -> (ask_response, string) result
 val decode_ask_answers : Yojson.Safe.t -> ((string * ask_response) list, string) result
 val encode_ask_response : ask_response -> Yojson.Safe.t
 val decode_tool_approvals : Yojson.Safe.t -> (held_tool_approval list, string) result
+(** Reject repeated calls for the same Keeper, including contradictory approvals. *)
 
 val encode_ask_answer :
   keeper:string ->

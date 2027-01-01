@@ -118,8 +118,27 @@ let decode_ask_resolution json =
       Ok (Ask_withdrawn { reason; withdrawn_at })
   | other -> Error (Printf.sprintf "unknown ask resolution state %S" other)
 
+let distinct_by field key rows =
+  let seen = Hashtbl.create ~random:true 8 in
+  let rec visit = function
+    | [] -> Ok ()
+    | row :: rest ->
+        let id = key row in
+        if Hashtbl.mem seen id then Error ("duplicate " ^ field)
+        else begin
+          Hashtbl.add seen id ();
+          visit rest
+        end
+  in
+  visit rows
+
+let decision_target field raw =
+  if String.equal raw "" || not (String.equal raw (String.trim raw)) then
+    Error (field ^ " must be nonblank and unpadded")
+  else Ok raw
+
 let decode_graphql_ask_choice (c : Keeper_asks_graphql_t.keeper_ask_choice) =
-  let* choice_id =
+  let* _ =
     Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].choiceId"
       c.choice_id
   in
@@ -127,12 +146,15 @@ let decode_graphql_ask_choice (c : Keeper_asks_graphql_t.keeper_ask_choice) =
     Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].label"
       c.label
   in
-  Ok { choice_id; label; description = nonblank_opt_str c.description }
+  Ok { choice_id = c.choice_id; label; description = nonblank_opt_str c.description }
 
 let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) =
-  let* question_id =
+  let* _ =
     Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].questionId"
       q.question_id
+  in
+  let* _ =
+    Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].header" q.header
   in
   let* prompt =
     Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].prompt" q.prompt
@@ -146,9 +168,15 @@ let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) 
     decode_list "keeperAsks.asks[].questions[].choices" decode_graphql_ask_choice
       q.choices
   in
+  let* () = distinct_by "choiceId" (fun (c : ask_choice) -> c.choice_id) choices in
+  let* () =
+    if List.is_empty choices && not q.free_text.allowed then
+      Error "Keeper question has neither choices nor a text answer"
+    else Ok ()
+  in
   Ok
     {
-      question_id;
+      question_id = q.question_id;
       header = q.header;
       prompt;
       mode;
@@ -158,7 +186,9 @@ let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) 
     }
 
 let decode_graphql_ask_resolution = function
-  | Keeper_asks_graphql_t.KeeperAskOpen _ -> Ok Ask_open
+  | Keeper_asks_graphql_t.KeeperAskOpen { is_open = true } -> Ok Ask_open
+  | Keeper_asks_graphql_t.KeeperAskOpen { is_open = false } ->
+      Error "keeperAsks: KeeperAskOpen requires open=true"
   | Keeper_asks_graphql_t.KeeperAskAnswered
       { answered_at; answered_question_ids } ->
       let* answered_at =
@@ -174,8 +204,8 @@ let decode_graphql_ask_resolution = function
       Ok (Ask_withdrawn { reason; withdrawn_at })
 
 let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
-  let* ask_id = Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].askId" row.ask_id in
-  let* keeper = Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].keeperName" row.keeper in
+  let* ask_id = decision_target "keeperAsks.asks[].askId" row.ask_id in
+  let* keeper = decision_target "keeperAsks.asks[].keeperName" row.keeper in
   let* asked_at =
     Wire_schedules.sched_finite_float ~field:"keeperAsks.asks[].askedAt" row.asked_at
   in
@@ -183,7 +213,20 @@ let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
     decode_list "keeperAsks.asks[].questions" decode_graphql_ask_question
       row.questions
   in
+  let* () =
+    if List.is_empty questions then Error "Keeper ask has no questions"
+    else distinct_by "questionId" (fun (q : ask_question) -> q.question_id) questions
+  in
   let* resolution = decode_graphql_ask_resolution row.resolution in
+  let* () =
+    match resolution with
+    | Ask_open | Ask_withdrawn _ -> Ok ()
+    | Ask_answered { question_ids; answered_at = _ } ->
+        let expected = List.map (fun (q : ask_question) -> q.question_id) questions in
+        if List.equal String.equal (List.sort String.compare expected)
+             (List.sort String.compare question_ids) then Ok ()
+        else Error "Keeper answer does not match its questions"
+  in
   Ok
     {
       ask_id;
@@ -209,16 +252,12 @@ let decode_asks_snapshot json =
   in
   match root.Keeper_asks_graphql_t.keeper_asks with
   | Keeper_asks_graphql_t.KeeperAsksList { asks } ->
-      decode_list "keeperAsks.asks" decode_graphql_ask_row asks
+      let* rows = decode_list "keeperAsks.asks" decode_graphql_ask_row asks in
+      let* () = distinct_by "Keeper ask" (fun (r : ask_row) -> r.keeper, r.ask_id) rows in
+      Ok rows
   | Keeper_asks_graphql_t.KeeperAsksNotFound { keeper_name = _; detail } ->
       Error detail
   | Keeper_asks_graphql_t.KeeperAsksUnavailable { detail } -> Error detail
-
-let require_nonblank_approval_field field s =
-  let trimmed = String.trim s in
-  if String.equal trimmed "" then
-    Error (Printf.sprintf "keeperToolApprovals[].%s must not be blank" field)
-  else Ok trimmed
 
 let require_approval_seconds ~non_negative field f =
   if not (Float.is_finite f) then
@@ -229,10 +268,10 @@ let require_approval_seconds ~non_negative field f =
 
 let decode_tool_approval_row
     (row : Keeper_tool_approvals_graphql_t.keeper_tool_approval) =
-  let* approval_id = require_nonblank_approval_field "approvalId" row.approval_id in
-  let* tool_call_id = require_nonblank_approval_field "toolCallId" row.tool_call_id in
-  let* keeper = require_nonblank_approval_field "keeper" row.keeper in
-  let* tool = require_nonblank_approval_field "tool" row.tool in
+  let* approval_id = decision_target "keeperToolApprovals[].approvalId" row.approval_id in
+  let* tool_call_id = decision_target "keeperToolApprovals[].toolCallId" row.tool_call_id in
+  let* keeper = decision_target "keeperToolApprovals[].keeper" row.keeper in
+  let* tool = decision_target "keeperToolApprovals[].tool" row.tool in
   let* asked_at = require_approval_seconds ~non_negative:false "askedAt" row.asked_at in
   let* timeout_sec =
     match row.timeout_sec with
@@ -268,8 +307,15 @@ let decode_tool_approvals json =
     | Yojson.Json_error msg ->
         Error ("keeperToolApprovals GraphQL JSON error: " ^ msg)
   in
-  decode_list "keeperToolApprovals" decode_tool_approval_row
-    root.Keeper_tool_approvals_graphql_t.keeper_tool_approvals
+  let* rows =
+    decode_list "keeperToolApprovals" decode_tool_approval_row
+      root.Keeper_tool_approvals_graphql_t.keeper_tool_approvals
+  in
+  let* () =
+    distinct_by "Keeper tool call"
+      (fun (r : held_tool_approval) -> r.keeper, r.tool_call_id) rows
+  in
+  Ok rows
 
 let decode_ask_response response =
   let* kind = required_string_field response "kind" in

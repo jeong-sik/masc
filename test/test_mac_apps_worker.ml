@@ -2306,6 +2306,72 @@ let an_item_is_chosen_by_how_it_stands_now () =
   stops_at 0 (S.run [ choose [ "File"; "Paste" ] ]);
   check (list string) "what can be chosen, and nothing else" [ "Save" ] !S.pressed
 
+let a_menu_path_must_identify_one_enabled_command () =
+  let module S = Scene () in
+  let item title = entry title ~does:(S.note title) in
+  let share = item "Share" in
+  let file = menu [ item "Export…"; item "EXPORT..."; item "Close"; item "Close"; share ] in
+  let folder = entry "File" ~opens:file and bar = element "AXMenuBar" [] in
+  add bar folder;
+  set S.notes.itself "AXMenuBar" (Element bar);
+  let choose name = S.run [ choose [ "File"; name ] ] in
+  stops_at 0 (choose "export...");
+  stops_at 0 (choose "Close");
+  List.iter (fun value ->
+      set share "AXEnabled" value;
+      stops_at 0 (choose "Share")) [ Nothing; Unread; Number 1. ];
+  set share "AXEnabled" (Flag true);
+  List.iter (fun value ->
+      set folder "AXEnabled" value;
+      stops_at 0 (choose "Share")) [ Nothing; Flag false ];
+  set folder "AXEnabled" (Flag true);
+  set share "AXChildren" Unread;
+  stops_at 0 (choose "Share");
+  check (list string) "no guessed press reached the app" [] !S.pressed;
+  set share "AXChildren" Nothing;
+  went_well (choose "Export…");
+  went_well (choose "Share");
+  check (list string) "a unique exact title wins over a spelling variant" [ "Export…"; "Share" ] !S.pressed
+
+let a_shortcut_needs_an_unambiguous_menu () =
+  let module S = Scene () in
+  let module Menus = Mac_apps_worker.Menus.Make (S.Mac) in
+  let key = Result.get_ok (Mac_apps_worker.Keys.read "Meta+s") in
+  let save = entry "Save" and other = entry "Save As" in
+  let file = menu [ save ] and bar = element "AXMenuBar" [] in
+  let folder = entry "File" ~opens:file in
+  add bar folder;
+  let path () = Option.map fst (Menus.with_shortcut bar key) in
+  let none label = check (option (list string)) label None (path ()) in
+  set save "AXMenuItemCmdChar" (Text "S");
+  List.iter (fun value ->
+      set save "AXMenuItemCmdModifiers" value;
+      none "no invented Command modifier") [ Nothing; Unread; Number (-1.); Number 0.5; Number 16.; Number nan ];
+  set save "AXMenuItemCmdModifiers" (Number 0.);
+  set folder "AXEnabled" Unread;
+  none "the parent is not confirmed";
+  set folder "AXEnabled" (Flag true);
+  set save "AXEnabled" Nothing;
+  none "the command is not confirmed";
+  set save "AXEnabled" (Flag true);
+  check (option (list string)) "the unique shortcut" (Some [ "File"; "Save" ]) (path ());
+  set other "AXMenuItemCmdChar" (Text "S");
+  set other "AXMenuItemCmdModifiers" (Number 0.);
+  add bar (entry "Tools" ~opens:(menu [ other ]));
+  none "two menus advertise the same shortcut";
+  other.gone <- true;
+  none "an incomplete menu does not identify the shortcut"
+
+let an_unread_menu_does_not_trigger_another_press () =
+  let module S = Scene () in
+  let popup = element "AXPopUpButton" ~does:[ "AXPress", S.note "opened" ]
+      (("AXTitle", Text "Size") :: at 300. 210. 60. 20.) in
+  add S.window popup;
+  let number = number_of (S.look 1) "pop up button \"Size\"" in
+  set popup "AXChildren" Unread;
+  stops_at 0 (S.run [ choose ~from:number [ "Large" ] ]);
+  check (list string) "an unread child is not proof the menu is closed" [] !S.pressed
+
 let a_pop_up_button_offers_its_menu () =
   let module S = Scene () in
   let size = element "AXPopUpButton" (("AXTitle", Text "Size") :: at 300. 210. 60. 20.) in
@@ -3387,6 +3453,9 @@ let () =
     "menus", [
       case "an item is chosen by its titles" an_item_is_chosen_by_its_titles;
       case "an item is chosen by how it stands now" an_item_is_chosen_by_how_it_stands_now;
+      case "a menu path must identify one enabled command" a_menu_path_must_identify_one_enabled_command;
+      case "a shortcut needs an unambiguous menu" a_shortcut_needs_an_unambiguous_menu;
+      case "an unread menu does not trigger another press" an_unread_menu_does_not_trigger_another_press;
       case "a pop up button offers its menu" a_pop_up_button_offers_its_menu;
       case "the menu of something else is closed first" the_menu_of_something_else_is_closed_first ];
     "waiting", [

@@ -275,11 +275,12 @@ module Make (Mac : S) = struct
   let close menu = Aim_of.try_to menu "AXCancel"
 
   let open_menu run (item : Mac.element Tree.item) =
-    match Menus_of.menu_of item.element with
+    let* attached = Menus_of.menu_of item.element in
+    match attached with
     | Some menu -> Ok (menu, None)
     | None ->
       (* One that is open already belongs to something else, and would take the press. *)
-      let before = Menus_of.menu_of (Aim_of.app run) in
+      let* before = Menus_of.menu_of (Aim_of.app run) in
       Option.iter close before;
       let* window = Aim_of.current run in
       let doubt = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
@@ -290,15 +291,21 @@ module Make (Mac : S) = struct
           let* spot = Aim_of.at_item run item in
           let+ (_ : Doubt.t option) = press run spot { button = Right; count = 1; held = [] } in
           () in
-      let menu = ref None in
+      let opened () =
+        let* attached = Menus_of.menu_of item.element in
+        match attached with
+        | Some _ -> Ok attached
+        | None ->
+            let+ from_app = Menus_of.menu_of (Aim_of.app run) in
+            Option.bind from_app (fun menu ->
+                if Option.fold before ~none:false ~some:(Mac.same menu) then None else Some menu) in
+      let seen = ref (Ok None) in
       let has_opened () =
-        let of_the_app () =
-          Option.bind (Menus_of.menu_of (Aim_of.app run)) (fun menu ->
-              if Option.fold before ~none:false ~some:(Mac.same menu) then None else Some menu) in
-        menu := (match Menus_of.menu_of item.element with Some _ as menu -> menu | None -> of_the_app ());
-        Option.is_some !menu in
+        seen := opened ();
+        match !seen with Ok (Some _) -> true | Ok None | Error _ -> false in
       let (_ : bool) = Aim_of.until run ~most:longest_for_a_menu has_opened in
-      Option.fold !menu ~none:(Error "it was pressed for its menu, and none has opened")
+      let* menu = !seen in
+      Option.fold menu ~none:(Error "it was pressed for its menu, and none has opened")
         ~some:(fun menu -> Ok (menu, doubt))
 
   let menu run path = function

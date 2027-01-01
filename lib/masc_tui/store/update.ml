@@ -226,6 +226,21 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
       else (next, [])
   | (Some _ | None), (Some _ | None) -> (next, [])
 
+(* A mismatch suspends streams until this probe finishes. There is no
+   automatic follow-up for a failed health request outside server startup. *)
+let after_failed_probe ~now (m : Model.t) =
+  match m.server_identity.mismatch_state with
+  | Model.Mismatch_none when Option.is_none m.held_verification_reason
+                             || Rbac.is_authenticated m.auth_session -> m
+  | Model.Mismatch_none | Model.Mismatch_recovering | Model.Mismatch_halted ->
+      let server_identity =
+        { m.server_identity with mismatch_state = Model.Mismatch_halted }
+      in
+      { m with server_identity }
+      |> Model.with_toast ~now ~level:Model.Toast_warning
+           (Say.make ~ko:"작업공간 재연결에 실패했습니다. r 키로 다시 연결하세요."
+              ~en:"Workspace reconnect failed. Press r to retry.")
+
 let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.startup_probe_error) result) =
   match result with
@@ -354,7 +369,7 @@ let apply_server_health ~now (m : Model.t)
                ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check") err m
            in
            (match m.server_starting with
-            | None when not (Msg.is_authorization_zone_uncertain err) -> (recorded, cmds)
+            | None when not (Msg.is_authorization_zone_uncertain err) -> (after_failed_probe ~now recorded, cmds)
             | None | Some _ ->
                 let next_session =
                   Rbac.Auth_unavailable { reason = Msg.http_error_detail err }

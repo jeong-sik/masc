@@ -68,7 +68,9 @@ let rec execute_action ~now (m : Model.t) action =
   | Keymap.Move dir -> Update_action_focus.move ~now m dir
   | Keymap.Toggle_expand -> Update_action_views.toggle_expand ~now m
   | Keymap.Create_new -> Update_action_create.create_new ~now m
-  | Keymap.Refresh when Option.is_some m.work.memory_scene -> Memory_scene_view.retry m
+  | Keymap.Refresh when Option.is_some m.work.memory_scene
+                        && m.server_identity.mismatch_state <> Model.Mismatch_halted ->
+      Memory_scene_view.retry m
   | Keymap.Refresh ->
       Update_action_requests.refresh ~now m
   | Keymap.Copy_selected -> Update_action_exports.copy_selected ~now m

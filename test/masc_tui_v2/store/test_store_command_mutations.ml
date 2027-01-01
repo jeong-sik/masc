@@ -445,6 +445,36 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     (Option.is_none hidden.inline_modal && Option.is_none hidden.nav.overlay
      && has_get_health recovery
      && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) recovery));
+  let timed_out, effects =
+    let failure = Msg.startup_probe_error (Msg.Transport Health.Timeout) in
+    Update.step ~now hidden
+      (Msg.Server_health_result { epoch = hidden.epoch; result = Error failure })
+  in
+  Alcotest.(check bool) "a failed handshake stops for an explicit retry without sending" true
+    (timed_out.server_identity.mismatch_state = Model.Mismatch_halted
+     && Option.is_none timed_out.inline_modal && Option.is_some timed_out.held_verification_reason
+     && Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) timed_out.toast
+     && not (has_get_health effects)
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) effects));
+  let retry, commands =
+    Update.step ~now timed_out (Msg.Key_event (char_key "r"))
+  in
+  Alcotest.(check bool) "refresh retries only the handshake, under a new epoch" true
+    (retry.server_identity.mismatch_state = Model.Mismatch_recovering
+     && not (Epoch.equal timed_out.epoch retry.epoch)
+     && has_get_health commands
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) commands));
+  let waiting, redundant = Update.step ~now retry (Msg.Key_event (char_key "r")) in
+  Alcotest.(check bool) "a repeated press does not start a second handshake" false
+    (has_get_health redundant);
+  let obsolete, _ =
+    Update.step ~now waiting (Msg.Server_health_result { epoch = timed_out.epoch; result = Ok original })
+  in
+  Alcotest.(check bool) "late health cannot restore a reason without identity" true
+    (Option.is_none obsolete.inline_modal && Option.is_some obsolete.held_verification_reason);
+  let recovered = reconnect obsolete original operator in
+  check_kept recovered;
+  refuse_move recovered;
   let restored = reconnect hidden (sample_health ()) operator in
   check_kept restored;
   refuse_move restored;

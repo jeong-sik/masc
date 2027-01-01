@@ -1446,9 +1446,63 @@ let test_world_unrepresentable_time () = with_base @@ fun base_path ->
   Alcotest.(check (list (option (float 0.)))) "a time window selects only the dated change"
     [ Some 102. ] (change_dates period)
 
+let source_read_cost () = with_base @@ fun base_path ->
+  let module Reader = Masc.Server_world_memory in
+  let module Groups = Masc.World_memory_sources in
+  let ordinary = "Departure at noon" in
+  let make claim source_fact_ids =
+    let fact_id = World.fact_id_of_claim ~scope:(World.Shared "workspace") ~claim in
+    let provenance = World.Proposed_by { keeper_id = "writer"; source_fact_ids; board_threads = [] } in
+    let fact = Masc.World_memory_facts.put ~base_path ~fact_id ~scope:"workspace" ~now:1.
+        ~actor:"writer" ~claim ~category:Fact ~facets:[] ~provenance ~lifecycle:Working
+      |> require_world in
+    [1, Reader.reference (`Assoc ["kind", `String "memory"; "fact_id", `String fact_id;
+                               "revision", `Int fact.revision]) |> require]
+  in
+  let plain = make "No address" [] in
+  let linked = make "Boarding time" [Masc.Keeper_memory_os_types.memory_id_of_claim ordinary] in
+  let target = Reader.Pinned 1 in
+  let check = function
+    | Ok result -> result
+    | Error _ -> Alcotest.fail "current read failed"
+  in
+  let first rows expected =
+    let view = Reader.read ~base_path ~reads_keeper:reads_all ~target ~period:None rows |> check in
+    match Reader.find view 1 with
+    | Some { origin = Current_fact {alignment; _}; _ } when alignment = expected -> view
+    | _ -> Alcotest.fail "wrong visible classification"
+  in
+  List.iter (fun size ->
+    let entries = ordinary :: List.init (size - 1) (fun i -> Printf.sprintf "Different timetable %d" i) in
+    Ledger.save ~base_path (ledger entries) |> require;
+    let control = first plain Groups.Unresolved in
+    let observed = first linked Groups.One_claim in
+    let measure label rows view order =
+      let bytes = Gc.allocated_bytes () and start = Unix.gettimeofday () and cpu = Sys.time () in
+      let result = Reader.recheck ~base_path ~reads_keeper:reads_all ~target rows view (Reader.Used [1]) in
+      let used = Sys.time () -. cpu and time = Unix.gettimeofday () -. start in
+      let allocated = Gc.allocated_bytes () -. bytes in
+      check result;
+      Printf.eprintf "WORLD_READ,%d,%s,%d,%.5f,%.5f,%.0f\n%!"
+        size label order (time *. 1000.) (used *. 1000.) allocated
+    in
+    for i = 1 to 16 do
+      let early, late = if i mod 2 = 0
+        then measure "legacy" plain control, measure "ordinary" linked observed
+        else measure "ordinary" linked observed, measure "legacy" plain control in
+      early i; late i
+    done;
+    Ledger.save ~base_path (ledger ~conflict:"Change" entries) |> require;
+    (match Reader.recheck ~base_path ~reads_keeper:reads_all ~target linked observed (Reader.Used [1]) with
+     | Error Reader.Changed -> ()
+     | _ -> Alcotest.fail "a reclassification must withdraw the report"))
+    [24; 4000]
+;;
+
 let () = Alcotest.run "workspace memory ledger view"
   [ "world window",
-    [ Alcotest.test_case "same snapshot and old public total" `Quick test_world_balance
+    [ Alcotest.test_case "measure source reads" `Quick source_read_cost
+    ; Alcotest.test_case "same snapshot and old public total" `Quick test_world_balance
     ; Alcotest.test_case "visibility crossing" `Quick test_world_balance_visibility
     ; Alcotest.test_case "an edge row names where the edge starts" `Quick
         test_an_edge_row_names_where_it_starts

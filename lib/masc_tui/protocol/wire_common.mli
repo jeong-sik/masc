@@ -132,6 +132,15 @@ type server_health = {
 }
 
 val health_path : string
+val readiness_path : string
+val decode_readiness : Yojson.Safe.t -> (bool, string) result
+(** A readiness probe answers explicitly. The liveness and identity routes
+    cannot stand in for it. *)
+
+val confirm_local_health : Yojson.Safe.t -> (bool, string) result
+(** Match the MASC public identity after a positive readiness probe. A
+    negative health flag still rules out a successful start. *)
+
 val decode_server_health : Yojson.Safe.t -> (server_health, string) result
 (** Decode [GET /health] in public or authenticated full form. [account_mode]
     must be [Multi_account], in any case and with surrounding whitespace; a

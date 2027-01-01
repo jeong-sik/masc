@@ -56,6 +56,17 @@ let test_wire_common () =
   let ph = expect_ok "public health" (Wire_common.decode_server_health public_health_json) in
   Alcotest.(check string) "public version" "0.78.0" ph.version;
   Alcotest.(check bool) "public ok" true ph.ok;
+  let public =
+    [ "server", `String "masc"; "version", `String "0.78.0";
+      "account_mode", `String "Multi_account" ]
+  in
+  List.iter
+    (fun fields ->
+      let health = expect_ok "public identity" (Wire_common.decode_server_health (`Assoc (fields @ public))) in
+      Alcotest.(check bool) "metadata alone cannot confirm health" false health.ok)
+    [ []; [ "status", `String "healthy" ]; [ "live", `Bool true ];
+      [ "live", `Bool false; "ready", `Bool true ];
+      [ "ok", `Bool true; "ready", `Bool false ] ];
   (match ph.scope with
   | Wire_common.Public_health -> ()
   | Wire_common.Full_health _ -> Alcotest.fail "expected Public_health");

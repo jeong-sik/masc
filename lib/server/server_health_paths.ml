@@ -10,7 +10,8 @@
     silent drift was the failure mode (whitelist drift hid an
     auth-required probe; route drift broke external monitors).
 
-    Callers should reference these constants by name. The list
+    Public wire names live in [Shared_types.Health_probe] so the TUI can
+    use them without depending on the server. The list
     [public] is what the auth/startup filters whitelist; adding a
     new probe means adding a constant *and* appending it here, both
     in the same module, so the whitelist cannot drift from the
@@ -18,11 +19,9 @@
 
     @stability Internal *)
 
-let health = "/health"
-
-let liveness = "/health/live"
-
-let readiness = "/health/ready"
+let health = Shared_types.Health_probe.health
+let liveness = Shared_types.Health_probe.liveness
+let readiness = Shared_types.Health_probe.readiness
 
 let full = health ^ "?full=1"
 

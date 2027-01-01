@@ -483,8 +483,20 @@ let check_task_creation ~workspace m_tasks =
     (Option.is_none saved.inline_modal)
 
 let test_goal_edit_due_date () =
-  let workspace : Wire_common.expected_workspace =
-    { base_path = "/repo"; masc_root = "/repo/.masc" }
+  let workspace : Wire_common.workspace_identity =
+    { instance_id = Some "work"; base_path = "/repo"; masc_root = "/repo/.masc"; workspace_sha256 = None }
+  in
+  let type_date value (m : Model.t) =
+    match m.inline_modal with
+    | Some ({ submitting = false; _ } as modal) ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              if String.equal f.key "goal_due_date" then { f with value } else f)
+            modal.fields
+        in
+        { m with inline_modal = Some { modal with fields } }
+    | _ -> Alcotest.fail "the Goal form is not open for editing"
   in
   let edit ?typed stored =
     let base = Model.initial ~auth_session:Rbac.admin_session () in
@@ -500,17 +512,9 @@ let test_goal_edit_due_date () =
           |> Work_store.set_tab Nav.Work_pipeline }
     in
     let opened, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "e")) in
-    match opened.inline_modal, typed with
-    | None, _ -> Alcotest.fail "the Goal form did not open"
-    | Some _, None -> opened
-    | Some modal, Some value ->
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              if String.equal f.key "goal_due_date" then { f with value } else f)
-            modal.fields
-        in
-        { opened with inline_modal = Some { modal with fields } }
+    match typed with
+    | None -> opened
+    | Some value -> type_date value opened
   in
   let send m =
     match Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter)) with
@@ -531,23 +535,20 @@ let test_goal_edit_due_date () =
   check "a blanked date is cleared" (Some "null") (edit ~typed:"" stored);
   check "spaces count as blank" (Some "null") (edit ~typed:"  " stored);
   check "a new date is sent" (Some {|"2027-02-28"|}) (edit ~typed:"2027-02-28" stored);
-  let pending, modal_submission_id, _ = send (edit ~typed:"" stored) in
-  let reply =
-    Msg.Reply_goal_upsert
-      { modal_submission_id; id = Some "g-1"; result = Ok (Wire_mcp_write.Unconfirmed "no receipt") }
+  let unanswered m =
+    let pending, modal_submission_id, _ = send m in
+    let reply =
+      Msg.Reply_goal_upsert
+        { modal_submission_id; id = Some "g-1"; result = Ok (Wire_mcp_write.Unconfirmed "no receipt") }
+    in
+    fst (Update.step ~now:t0 pending (Msg.Http_reply { epoch = pending.epoch; reply }))
   in
-  let retry, _ = Update.step ~now:t0 pending (Msg.Http_reply { epoch = pending.epoch; reply }) in
-  (match retry.inline_modal with
-   | Some ({ submitting = false; _ } as modal) ->
-       let fields =
-         List.map
-           (fun (f : Model.modal_form_field) ->
-             if String.equal f.key "goal_due_date" then { f with value = "2027-01-31" } else f)
-           modal.fields
-       in
-       check "putting the date back after an unconfirmed clear sends it" (Some {|"2027-01-31"|})
-         { retry with inline_modal = Some { modal with fields } }
-   | _ -> Alcotest.fail "an unconfirmed save must keep the draft")
+  let cleared = unanswered (edit ~typed:"" stored) in
+  check "retrying an unconfirmed clear sends it again" (Some "null") cleared;
+  check "putting the date back after an unconfirmed clear sends it" (Some {|"2027-01-31"|})
+    (type_date "2027-01-31" cleared);
+  check "a retry leaves out a date no save carried" None (unanswered (edit stored));
+  check "a retry leaves out a blank no save carried" None (unanswered (edit None))
 
 let test_work_and_board_crud_requests_and_guards () =
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)

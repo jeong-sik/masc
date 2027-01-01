@@ -987,7 +987,7 @@ let inline_modal_for kind =
     Model.note_prefill_id = None;
     Model.goal_standing = Model.No_goal_read;
     Model.prompt_as_read = None;
-    Model.goal_due_date_at_open = None;
+    Model.goal_due_date_base = Model.Due_date_read None;
     Model.error = None;
   }
 

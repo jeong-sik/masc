@@ -11,9 +11,10 @@ import { panelGroups, selectedPanel, type Panel, type PanelChoice } from './pane
 import type { Ports } from './ports'
 import { Endpoint } from './endpoint'
 import { RouteEditor } from './route-editor'
+import { SourceNeeds } from './source-needs'
 import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
-import { canSplit, compose, newRoute, routeActorExclusion, canScopeRoute, type Field, type RecipientField, type Route } from './wiring'
+import { canSplit, compose, newRoute, offersSplit, pairedToolOutput, routeActorExclusion, canScopeRoute, type Field, type RecipientField, type Route } from './wiring'
 import { ChooseAlerts, receiverStatus, SignalPath, stepForField, WizardSteps, type WizardStep } from './wizard'
 
 export interface DraftOptions {
@@ -107,6 +108,19 @@ export function Composer(props: DraftOptions & {
       || !active.some(needsSource)) return null
     return () => setRoutes(previous => previous.map(row => needsSource(row) ? { ...row, source: chosen.source } : row))
   }
+  const fillPair = (chosen: Route) => {
+    const next = pairedToolOutput(chosen, active, ports)
+    if (!next) return null
+    return {
+      label: next.signal === 'success' ? '성공 알림도 이 도구로 받기' : '실패 알림도 이 도구로 받기',
+      apply: () => {
+        setRoutes(previous => previous.map(row =>
+          row.included && row.signal === next.signal && !row.source ? { ...row, source: next.source } : row))
+        // The action disappears. Keep focus on the output that supplied the tool.
+        focusControl(fields.current, `from-${chosen.key}`)
+      },
+    }
+  }
   const hasVerdicts = active.some(row => row.signal === 'pass') && active.some(row => row.signal === 'reject')
   const readyToSplit = canSplit(active, ports)
   const result = compose({ recipe, ports, routes, id, base: append ? base : null, taken, panel, panels, isAdmin, split,
@@ -160,7 +174,7 @@ export function Composer(props: DraftOptions & {
     <${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${targets} isAdmin=${isAdmin}
       exclusion=${routeActorExclusion(row, ports, panel, panels)}
       panel=${panel?.route === row.key} change=${(changes: Partial<Route>) => update(row.key, changes)}
-      fillMissing=${fillMissing(row)} setup=${isAdmin ? '#' + ROUTE.lanesAddons : null}
+      fillMissing=${fillMissing(row)} pair=${fillPair(row)} setup=${isAdmin && !example ? '#' + ROUTE.lanesAddons : null}
       guidance=${guided ? {
         scope: scoped.includes(row) && ports.goals.has(scope) ? scope : '', now: props.keeperNow,
       } : undefined} />
@@ -196,6 +210,8 @@ export function Composer(props: DraftOptions & {
         <div className="pb-recipe-column" ref=${fields} tabIndex=${-1}>
           ${planning && html`<${ChooseAlerts} routes=${routes} ports=${ports} go=${go}
             include=${(key: number, included: boolean) => update(key, { included })} />`}
+          ${!example && (planning || canApply) && html`
+            <${SourceNeeds} signals=${active.map(row => row.signal)} ports=${ports} rows=${active} admin=${isAdmin} inline=${!guided} />`}
           ${(planning || !guided) && html`
             <div className="pb-recipe-controls">
               <label>반영 위치
@@ -256,9 +272,9 @@ export function Composer(props: DraftOptions & {
                 </label>
                 <p>${readyToSplit
                   ? '전체 판정에서 승인과 반려를 나눕니다. 진척 없는 반려는 반려 경로와 별도 알림에 모두 해당합니다.'
-                  : ports.verdictSource
+                  : offersSplit(ports)
                     ? '두 알림의 출력에서 모두 ‘전체’를 고르면 묶을 수 있습니다. Keeper와 그룹의 출력은 개별 범위를 유지합니다.'
-                    : '서버에 작업 공간 전체 검증 판정 출력이 없습니다.'}</p>
+                    : '현재 목록에 분기에 필요한 전체 판정과 개별 승인·반려 출력이 모두 갖춰지지 않았습니다.'}</p>
               </div>
             `}
             ${(isAdmin && !append && panels.length > 0) || panel ? html`

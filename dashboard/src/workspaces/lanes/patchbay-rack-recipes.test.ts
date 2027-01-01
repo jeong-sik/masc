@@ -8,7 +8,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { err, ok } from '../../lib/result'
 import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import { isPanelSeat, newCable, parseInJack, parseOutJack, renderPatchToml, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
-import { ROUTE } from '../../routes/paths'
+import { patchbayManualPath, ROUTE } from '../../routes/paths'
 import { shippedPatchTemplates } from './patchbay-server-presets.test-fixture'
 import { panelTemplate } from './patchbay-panel.test-fixture'
 import {
@@ -1034,7 +1034,119 @@ describe('choosing work recipes in the rack', () => {
     expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
-  it('groups fan-out signals with live readiness pills and marks Switch-pair recipes in the guide wire map', async () => {
+  it('keeps missing group checks out of the picker and follows registration and setup changes in place', async () => {
+    const base = available(false)
+    const offered = ['check_passed', 'check_failed', 'check_invalid', 'check_stopped'].map(port =>
+      ({ jack: outJack('group:builders', port), produced: true, signalCases: [events.check] }))
+    const initial = { ...base, outJacks: offered }
+    const incomplete = { ...initial, refusedGroups: [{ idOrFile: 'qa', reason: 'invalid_toml', detail: 'not read' }] }
+    const next: { current: PatchbaySnapshot } = { current: incomplete }
+    const rack = await mountListening(incomplete, next)
+    click('pb-recipes-open')
+    const sheet = within(await within(container).findByRole('dialog'))
+    fireEvent.click(await sheet.findByTestId('recipe-100'))
+    const needs = () => sheet.getByRole('region', { name: '출력 준비 확인' })
+    expect(within(needs()).getByRole('link', { name: /Add-on 설정/ }).getAttribute('href')).toBe('#' + ROUTE.lanesAddons)
+    click('recipe-102')
+    expect(within(needs()).getByRole('link').getAttribute('href')).toBe('#' + patchbayManualPath('events'))
+    expect(within(needs()).getByRole('alert').textContent).toContain('설정 오류')
+    expect(needs().textContent).not.toContain('검사를 등록한 그룹이 없습니다')
+    click('recipe-wizard')
+    expect(within(needs()).getByRole('alert')).toBeTruthy()
+    click('setup-next')
+    expect(q('recipe-from-0')).toHaveProperty('disabled', true)
+    expect(sheet.getByText(/읽지 못한 그룹 설정이 있어/, { selector: '.pb-recipe-route p' })).toBeTruthy()
+    click('setup-step-1')
+    next.current = initial
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(within(needs()).queryByRole('alert')).toBeNull())
+    expect(needs().textContent).toContain('검사를 등록한 그룹이 없습니다')
+    click('setup-next')
+    expect(q('recipe-from-0')).toHaveProperty('disabled', true)
+    click('setup-step-1')
+    const definition = { name: 'walk', runner: 'box', harnessSha256: 'e'.repeat(64), argv: ['test'], steps: ['visit'] }
+    const refresh = async (timeoutSec: number | null) => {
+      next.current = { ...initial, groups: base.groups.map(g => g.id === 'builders'
+        ? { ...g, checks: [{ ...definition, timeoutSec }] } : g) }
+      await rack.send(patchbayChanged())
+    }
+    await refresh(null)
+    await waitFor(() => expect(needs().textContent).toContain('실행 설정이 비었습니다'))
+    await refresh(30)
+    await waitFor(() => expect(sheet.queryByRole('region', { name: '출력 준비 확인' })).toBeNull())
+    click('setup-next')
+    const from = q('recipe-from-0') as HTMLSelectElement
+    expect(from.disabled).toBe(false)
+    expect(from.value).toBe('')
+    select('recipe-from-0', offered[0]!.jack)
+    expect(from.value).toBe(offered[0]!.jack)
+    expect(q('recipe-to-0')).toHaveProperty('value', '')
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it('pairs only offered outputs of one tool on request, keeping exclusions, different choices and recipients', async () => {
+    const result = (name: string, port: string, produced = true) =>
+      ({ jack: outJack('tool:' + name, port), produced, signalCases: [events.tool] })
+    const first = result('appointments', 'succeeded')
+    const counterpart = result('appointments', 'failed')
+    const other = result('notices', 'failed')
+    const initial = { ...available(), outJacks: [other, first, result('other', 'succeeded'),
+      result('other', 'failed', false), counterpart] }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    const rack = await mountListening(initial, next)
+    const sheet = await configure('103')
+    const fill = () => sheet.queryByRole('button', { name: '실패 알림도 이 도구로 받기' })
+    expect(sheet.getByRole('region', { name: '출력 준비 확인' }).textContent).toContain('도구 1개')
+    click('recipe-include-0')
+    click('recipe-include-1')
+    select('recipe-to-2', 'keeper:coordinator')
+    select('recipe-to-3', 'keeper:auditor')
+    select('recipe-from-2', outJack('tool:other', 'succeeded'))
+    expect(fill()).toBeNull()
+    select('recipe-from-2', first.jack)
+    click('recipe-include-3')
+    expect(fill()).toBeNull()
+    click('recipe-include-3')
+    expect(q('recipe-from-3')).toHaveProperty('value', '')
+    fireEvent.click(fill()!)
+    expect(q('recipe-from-3')).toHaveProperty('value', counterpart.jack)
+    expect(document.activeElement).toBe(q('recipe-from-2'))
+    const warning = () => within(sheet.getByRole('region', { name: '출력 준비 확인' })).queryByRole('status')
+    fireEvent.click(sheet.getByRole('button', { name: '+ 알림 추가' }))
+    select('recipe-event-4', 'error')
+    select('recipe-from-4', other.jack)
+    expect(warning()).toBeNull()
+    expect(q('recipe-from-3')).toHaveProperty('value', counterpart.jack)
+    expect(q('recipe-from-4')).toHaveProperty('value', other.jack)
+    click('recipe-include-4')
+    select('recipe-from-3', other.jack)
+    expect(fill()).toBeNull()
+    expect(warning()).toBeTruthy()
+    select('recipe-from-3', '')
+    expect(warning()).toBeNull()
+    next.current = { ...initial, outJacks: initial.outJacks.filter(out => out !== counterpart) }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(fill()).toBeNull())
+    expect(q('recipe-from-3')).toHaveProperty('value', '')
+    next.current = initial
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(fill()).toBeTruthy())
+    select('recipe-from-3', counterpart.jack)
+    select('recipe-from-2', '')
+    fireEvent.click(sheet.getByRole('button', { name: '성공 알림도 이 도구로 받기' }))
+    expect(q('recipe-include-4')).toHaveProperty('checked', false)
+    click('recipe-apply')
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(rack.transport.savePatch).mock.calls[0]![1])
+    expect(packet.patch).toMatchObject({ enabled: false })
+    expect(packet.cables).toMatchObject([
+      { from: first.jack, to: inJack('keeper:coordinator', 'inbox') },
+      { from: counterpart.jack, to: inJack('keeper:auditor', 'inbox') },
+    ])
+  })
+
+  it('groups fan-out signals and only offers a Switch for actual workspace branches and a capable input', async () => {
     const transport = makeMockTransport([])
     await mountRack(available(false), { canWrite: false, transport })
     click('pb-recipes-open')
@@ -1059,10 +1171,29 @@ describe('choosing work recipes in the rack', () => {
     expect(reviewsGroup.querySelector('.pb-recipe-wire-pill')?.textContent).toBe('출력 없음')
     expect(sheet.queryByTestId('recipe-switch-eligible')).toBeNull()
 
-    // Switch-pair recipe (55 has both pass + reject) displays the verdict-switch badge.
+    // The recommendation alone cannot supply a missing workspace verdict.
     click('recipe-55')
-    expect(sheet.getByTestId('recipe-switch-eligible').textContent).toBe('판정 분기 가능')
+    expect(sheet.queryByTestId('recipe-switch-eligible')).toBeNull()
     expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it('offers a Switch only while the combined output and both workspace jacks are visible', async () => {
+    const input = { jack: outJack('domain:verifier', 'all'), produced: true, signalCases: [events.accepted, events.rejected] }
+    const pass = { jack: exampleOutput.pass, produced: true, signalCases: [events.accepted] }
+    const reject = { jack: exampleOutput.reject, produced: true, signalCases: [events.rejected] }
+    const initial = { ...available(), outJacks: [input, pass, { ...reject, jack: outJack('group:builders', 'verdict_rejected') }] }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    const rack = await mountListening(initial, next)
+    click('pb-recipes-open')
+    const sheet = within(await within(container).findByRole('dialog'))
+    fireEvent.click(await sheet.findByTestId('recipe-55'))
+    expect(q('recipe-switch-eligible')).toBeNull()
+    next.current = { ...initial, outJacks: [input, pass, reject] }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(q('recipe-switch-eligible')).toBeTruthy())
+    next.current = { ...initial, outJacks: [{ ...input, signalCases: [events.accepted] }, pass, reject] }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(q('recipe-switch-eligible')).toBeNull())
   })
 })
 

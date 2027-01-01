@@ -93,12 +93,29 @@ export function routeActorExclusion(row: Route, ports: Ports, panel: PanelChoice
 // A Keeper's or group's verdict is narrower than the workspace stream.
 // Only combine the two workspace ports. A stopped rejection also fires
 // the separate stopped notification, never a third mutually exclusive arm.
-export function branchOf(route: Route) {
+export function branchOf(route: Pick<Route, 'signal' | 'source'>) {
   const jack = parseOutJack(route.source)
   if (jack?.owner.kind !== 'domain' || jack.owner.source !== 'verifier') return null
   if (route.signal === 'pass' && jack.port.kind === 'verdict_approved') return verdictBranch.approved
   if (route.signal === 'reject' && jack.port.kind === 'verdict_rejected') return verdictBranch.rejected
   return null
+}
+
+/** A recipe can suggest a pair even when the only verdicts in this workspace
+ * come from individual Keepers. Those narrower sources cannot feed a Switch. */
+export function offersSplit(ports: Ports) {
+  return ports.verdictSource !== null && (['pass', 'reject'] as const).every(signal =>
+    ports.from.get(signal)?.some(out => branchOf({ signal, source: out.value }) !== null))
+}
+
+/** Use only a counterpart actually offered by the same tool in this read. */
+export function pairedToolOutput(row: Route, routes: readonly Route[], ports: Ports) {
+  const other = row.signal === 'success' ? 'error' : row.signal === 'error' ? 'success' : null
+  if (!row.included || !other || !routes.some(r => r.included && !r.source && r.signal === other)) return null
+  const current = ports.from.get(row.signal)?.find(out => out.value === row.source)
+  if (!current) return null
+  const matches = ports.from.get(other)?.filter(out => out.owner === current.owner)
+  return matches?.length === 1 ? { signal: other, source: matches[0]!.value } as const : null
 }
 
 /** Apply the choice to the originating event. An output already bound to

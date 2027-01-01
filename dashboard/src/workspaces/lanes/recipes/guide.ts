@@ -4,6 +4,7 @@ import { html } from '../../../lib/html'
 import { patchbayManualPath } from '../../../routes/paths'
 import { events, modules, referenceKinds, steps, type Recipe, type Signal } from './catalog'
 import type { Ports } from './ports'
+import { offersSplit } from './wiring'
 
 interface SignalGroup {
   readonly signal: Signal
@@ -69,7 +70,7 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
       ${ports && html`<div className="pb-recipe-section">
         <div className="pb-recipe-wire-head">
           <h4>추천 알림</h4>
-          ${hasVerdictPair && html`
+          ${hasVerdictPair && offersSplit(ports) && html`
             <span className="pb-recipe-switch-badge" data-testid="recipe-switch-eligible">판정 분기 가능</span>
           `}
         </div>

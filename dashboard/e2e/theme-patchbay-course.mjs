@@ -4,6 +4,54 @@ import patchbayQuery from '../src/__generated__/PatchbayRelayQuery.graphql.ts'
 import { patchbayCoursePath, patchbayManualPath, patchbayPracticePath, patchbayRecipePath } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { panelTemplate } from '../src/workspaces/lanes/patchbay-panel.test-fixture.ts'
+import { outJack } from '../src/lib/patchbay-address.ts'
+
+const resultTools = ['appointments', 'other']
+
+async function checkSources({ live, sheet, pick, capture, size }) {
+  const choose = async id => {
+    await pick(sheet.getByTestId('recipe-back'))
+    await sheet.getByTestId('recipe-configure').waitFor()
+    const back = sheet.getByRole('button', { name: /목록으로/ })
+    if (await back.isVisible()) await pick(back)
+    await sheet.getByTestId('recipe-search').fill(id)
+    await pick(sheet.getByTestId('recipe-' + id))
+  }
+  const needs = sheet.getByRole('region', { name: '출력 준비 확인' })
+  const show = async (control, key) => {
+    assert(await control.evaluate(node => {
+      node.scrollIntoView({ block: 'center', behavior: 'instant' })
+      return [node, node.closest('.pb-recipe-scroll'), node.closest('dialog')]
+        .every(el => el.scrollWidth <= el.clientWidth + 1)
+    }))
+    await capture(live, size + '-course-' + key)
+  }
+  await choose('102')
+  assert.equal(await needs.getByRole('link').getAttribute('href'), '#' + patchbayManualPath('events'))
+  await show(needs, 'checks-needed')
+  await pick(sheet.getByTestId('recipe-wizard'))
+  await pick(sheet.getByTestId('setup-next'))
+  assert(await sheet.getByTestId('recipe-from-0').isDisabled())
+  await choose('103')
+  await pick(sheet.getByTestId('recipe-configure'))
+  const success = sheet.getByTestId('recipe-from-2')
+  const failure = sheet.getByTestId('recipe-from-3')
+  await success.selectOption(outJack('tool:' + resultTools[0], 'succeeded'))
+  assert.equal(await failure.inputValue(), '')
+  const fill = sheet.getByRole('button', { name: '실패 알림도 이 도구로 받기' })
+  await show(fill, 'paired-tool')
+  await pick(fill)
+  assert.equal(await failure.inputValue(), outJack('tool:' + resultTools[0], 'failed'))
+  await failure.selectOption(outJack('tool:' + resultTools[1], 'failed'))
+  await needs.getByRole('status').waitFor()
+  assert.equal(await fill.count(), 0)
+  await pick(sheet.getByRole('button', { name: '+ 알림 추가' }))
+  await sheet.getByTestId('recipe-event-4').selectOption('error')
+  await sheet.getByTestId('recipe-from-4').selectOption(outJack('tool:' + resultTools[0], 'failed'))
+  await needs.getByRole('status').waitFor({ state: 'detached' })
+  assert.equal(await failure.inputValue(), outJack('tool:' + resultTools[1], 'failed'))
+  assert(await sheet.getByTestId('recipe-apply').isDisabled())
+}
 
 // Only the workspace opened from the course receives these model seats. The
 // course itself never queries a live roster or supplies a fallback template.
@@ -34,9 +82,18 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
     const json = await response.json()
     json.data.patchbay.templates = templates
     const signalCases = [{ canNameActor: true, filters: [], references: ['BOARD_POST'] }]
+    json.data.patchbay.groups = json.data.patchbay.groups.map(group => ({ ...group, checks: [] }))
+    json.data.patchbay.availableTools = resultTools.map(toolName => ({
+      toolName, category: 'EXTERNAL',
+      outPorts: ['succeeded', 'failed'].map(port => outJack('tool:' + toolName, port)),
+    }))
     json.data.patchbay.outJacks = [
       { jack: 'board:work.out.post_published', produced: true, exampleInput: 'FIXED', signalCases },
       { jack: 'board:work.out.comment_published', produced: true, exampleInput: 'FIXED', signalCases },
+      ...json.data.patchbay.availableTools.flatMap(t => t.outPorts.map(jack => ({
+        jack, produced: true, exampleInput: 'FIXED',
+        signalCases: [{ canNameActor: true, filters: ['TOOL_NAME'], references: [] }],
+      }))),
     ]
     await route.fulfill({ response, json })
   }
@@ -100,6 +157,7 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
     await show('panel-ready')
     await picker.selectOption('')
     assert.equal(await preview.count(), 0)
+    await checkSources({ live, sheet, pick, capture, size })
   } finally {
     await context.unroute(graphql, workspace)
     await live?.close()

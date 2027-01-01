@@ -97,14 +97,14 @@ let rules =
       | Ollama_chunk _ | Ollama_parse_failed _ -> false
       | Ollama_provider_error { error_type = None; _ } -> false
       | Ollama_provider_error { error_type = Some _; _ } -> false)
-  ; holds "parse_ollama_ndjson_chunk: done with zero token counts keeps chunk" (fun () ->
+  ; holds "parse_ollama_ndjson_chunk: done with explicit zero counts keeps the reading" (fun () ->
       let line =
         {|{"model":"qwen3:8b","message":{"role":"assistant","content":""},
        "done_reason":"stop","done":true,
        "prompt_eval_count":0,"eval_count":0}|}
       in
       match parse_ollama_ndjson_chunk line with
-      | Ollama_chunk c -> c.oll_is_done && c.oll_usage = None
+      | Ollama_chunk c -> c.oll_is_done && c.oll_usage = Some Types.zero_api_usage
       | Ollama_parse_failed _ | Ollama_provider_error _ -> false)
   ]
 ;;

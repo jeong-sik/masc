@@ -396,6 +396,7 @@ let test_stream_clock_discontinuity scenario () =
 ;;
 
 let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = false)
+    ?output_withdrawn_for_input ?deltas
     ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence ?models ?reasoning
     ?compatibility ?cache ?reported_cache ?attributed_cache stream label config_of body expected =
     Eio_main.run (fun env ->
@@ -403,10 +404,10 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
         let url = start_mock_server ~sw ~net:env#net body in
         let config = config_of url in
         let reports = ref [] and prefill = ref None in
-        let last_delta = ref None in
+        let last_delta = ref None and directions = ref [] in
         let replay =
           if stream && (Option.is_some stream_input || Option.is_some cache_priced
-                        || Option.is_some cache_evidence)
+                        || Option.is_some cache_evidence || Option.is_some deltas)
           then Some (Complete_stream_acc.create_stream_acc ())
           else None
         in
@@ -422,7 +423,10 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
               ~on_event:(fun event ->
                 Option.iter (fun acc -> Complete_stream_acc.accumulate_event acc event) replay;
                 match event with
-                | Types.MessageDelta { usage = Some delta; _ } -> last_delta := Some delta
+                | Types.MessageDelta { usage = Some delta; _ } ->
+                  last_delta := Some delta;
+                  if Option.is_some deltas then
+                    directions := (delta.input_tokens, delta.output_tokens) :: !directions
                 | _ -> ()) ()
           else Complete.complete ~net:env#net ~config ~messages ~metrics ()
         in
@@ -435,7 +439,18 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
                (Option.bind response.telemetry (fun t ->
                   Option.bind t.timings (fun timings -> timings.predicted_per_second))))
              decode_rate;
+           Option.iter (fun expected ->
+             check (list (pair (option int) (option int))) (label ^ " observed deltas")
+               expected (List.rev !directions)) deltas;
            let check_withdrawal source (r : Types.api_response) =
+             Option.iter (fun input ->
+               let counts = Types.reported_tokens r in
+               check (option int) (label ^ source ^ " independent input")
+                 (Some input) counts.reported_input_tokens;
+               check (option int) (label ^ source ^ " absent output") None counts.reported_output_tokens;
+               check bool (label ^ source ^ " no synthetic output") true (Option.is_none r.usage);
+               check bool (label ^ source ^ " no subtotal") true
+                 (Option.is_none (Provider_http_codec.Token_usage.subtotal r))) output_withdrawn_for_input;
              if withdrawn then (
                let counts = Types.reported_tokens r in
                check (option int) (label ^ source ^ " absent input") None counts.reported_input_tokens;
@@ -476,6 +491,13 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
              | Error _ -> failf "%s could not replay the delivered events" label
              | Ok replayed ->
                check_withdrawal " replay" replayed;
+               if Option.is_some deltas then (
+                 let pair_of r =
+                   let values = Types.reported_tokens r in
+                   values.reported_input_tokens, values.reported_output_tokens
+                 in
+                 check (pair (option int) (option int)) (label ^ " replayed directions")
+                   (pair_of response) (pair_of replayed));
                check (option (pair (pair int int) (pair int int))) (label ^ " replay")
                  (counts response.usage) (counts replayed.usage);
                let observed (r : Types.api_response) =
@@ -1471,14 +1493,62 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"text":"."}]},"finishR
     true "Gemini sparse terminal" gemini_observation_config body [ Some 7, Some 7 ]
 ;;
 
+let test_gemini_checked_totals () =
+  let frame ~last fields =
+    let finish = if last then {|,"finishReason":"STOP"|} else "" in
+    Printf.sprintf
+      {|{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]}%s}],"usageMetadata":{%s}}|}
+      finish fields
+  in
+  let sse ~last fields = "data: " ^ frame ~last fields ^ "\n\n" in
+  let first = sse ~last:false and stop = sse ~last:true in
+  let prompt = Printf.sprintf
+      {|"promptTokenCount":%d,"cachedContentTokenCount":%d,"candidatesTokenCount":2|}
+      max_int max_int in
+  let tool = {|"toolUsePromptTokenCount":1|} in
+  let output = Printf.sprintf
+      {|"promptTokenCount":10,"cachedContentTokenCount":5,"candidatesTokenCount":%d|}
+      max_int in
+  let thought = {|"thoughtsTokenCount":1|} in
+  let for_both base extra run =
+    run false (frame ~last:true (base ^ "," ^ extra));
+    run true (first base ^ stop extra)
+  in
+  for_both prompt tool (fun stream body ->
+    exercise_token_usage ~cache_evidence:(None, Some max_int) ~attributed_cache:(None, None)
+      ~withdrawn:true ~compatibility:None stream "Gemini unrepresentable input"
+      gemini_observation_config body [ None, Some 2 ]);
+  for_both output thought (fun stream body ->
+    exercise_token_usage ~cache_evidence:(None, Some 5) ~attributed_cache:(None, None)
+      ~output_withdrawn_for_input:10 ~reasoning:1 ~compatibility:None stream "Gemini unrepresentable output"
+      gemini_observation_config body [ Some 10, None ]);
+  for_both {|"cachedContentTokenCount":20|} {|"candidatesTokenCount":2|} (fun stream body ->
+    exercise_token_usage ~cache_evidence:(None, Some 20) ~attributed_cache:(None, None)
+      ~withdrawn:true ~compatibility:None stream "Gemini cache without a prompt"
+      gemini_observation_config body [ None, Some 2 ]);
+  (* Even when both directions fit, their sum may not. It cannot prove a mismatch. *)
+  let correction = {|"toolUsePromptTokenCount":0,"totalTokenCount":17,"cachedContentTokenCount":null|} in
+  let full = Some max_int, Some 2 in
+  exercise_token_usage ~cache_evidence:(None, Some max_int) ~attributed_cache:(None, Some max_int)
+    ~deltas:[ full; (None, Some 2); full ] ~compatibility:(Some (max_int, 2))
+    true "Gemini recovers only after a valid update" gemini_observation_config
+    (first prompt ^ first tool ^ stop correction) [ full ];
+  let corrected_output = {|"candidatesTokenCount":2,"totalTokenCount":13|} in
+  exercise_token_usage ~cache_evidence:(None, Some 5) ~attributed_cache:(None, Some 5)
+    ~deltas:[ (Some 10, Some max_int); (Some 10, None); (Some 10, Some 3) ]
+    ~reasoning:1 ~compatibility:(Some (10, 3))
+    true "Gemini retains thoughts across output correction" gemini_observation_config
+    (first output ^ first thought ^ stop corrected_output) [ Some 10, Some 3 ]
+;;
+
 let test_replaced_ollama_usage () =
-  let run ?reported_cache ?decode_rate label fields compatibility expected =
+  let run ?reported_cache ?cache_evidence ?decode_rate ?deltas label fields compatibility expected =
     let body =
       {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"eval_duration":1000000000,"prompt_eval_cached_count":2}
 {"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},|}
       ^ fields ^ "}\n"
     in
-    exercise_token_usage ?reported_cache ?decode_rate ~compatibility true label
+    exercise_token_usage ?reported_cache ?cache_evidence ?decode_rate ?deltas ~compatibility true label
       (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
       body expected
   in
@@ -1502,16 +1572,20 @@ let test_replaced_ollama_usage () =
   run ~reported_cache:4 "matching cache aliases count once"
     {|"prompt_eval_count":5,"cached_tokens":4,"prompt_tokens_details":{"cached_tokens":4}|}
     (Some (5, 0)) [ Some 5, None ];
-  run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
-    [ Some 0, Some 0 ];
+  run ~deltas:[ Some 0, Some 0 ] "explicit terminal zero"
+    {|"prompt_eval_count":0,"eval_count":0|} (Some (0, 0)) [ Some 0, Some 0 ];
+  run ~deltas:[ None, Some 0 ] "only output is explicitly zero"
+    {|"eval_count":0|} (Some (0, 0)) [ None, Some 0 ];
+  run ~deltas:[ Some 0, None ] "only input is explicitly zero"
+    {|"prompt_eval_count":0|} (Some (0, 0)) [ Some 0, None ];
   run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))
     [ Some 5, Some 2 ];
-  run ~reported_cache:8 "a cache reading does not report the output"
-    {|"timings":{"cache_n":8}|} (Some (8, 0)) [];
+  run ~cache_evidence:(None, Some 8) "a cache reading cannot supply a total"
+    {|"timings":{"cache_n":8}|} None [];
   run "a zero cache reading also replaces earlier counters"
     {|"timings":{"cache_n":0}|} None [];
-  run ~reported_cache:8 "only the explicit output is measured"
-    {|"timings":{"cache_n":8},"eval_count":0|} (Some (8, 0)) [ None, Some 0 ]
+  run ~cache_evidence:(None, Some 8) "only the explicit output is measured"
+    {|"timings":{"cache_n":8},"eval_count":0|} None [ None, Some 0 ]
 ;;
 
 let test_split_responses_usage () =
@@ -1602,13 +1676,47 @@ data: {"type":"message_stop"}
       [ Some 5, None ]
 ;;
 
+let test_ollama_unmeasured_totals () =
+  let config base_url =
+    Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ()
+  in
+  let exercise stream (label, prompt, field, read) =
+    let body = Yojson.Safe.to_string (`Assoc
+        [ "model", `String "qwen3:8b"; "done", `Bool true; "done_reason", `String "stop"
+        ; "message", `Assoc [ "role", `String "assistant"; "content", `String "ok" ]
+        ; "prompt_eval_count", `Int prompt; field, `Int read; "eval_count", `Int 2 ])
+      ^ (if stream then "\n" else "") in
+    exercise_token_usage ~cache_evidence:(None, Some read) ~attributed_cache:(None, None)
+      ~withdrawn:true ~compatibility:None stream label config body [ None, Some 2 ]
+  in
+  List.iter (fun case -> exercise false case; exercise true case)
+    [ "invalid native count", -1, "prompt_eval_cached_count", 200
+    ; "invalid exclusive count", -1, "cache_n", 200
+    ; "overflowing exclusive input", 1, "cache_n", max_int ];
+  List.iter (fun stream ->
+    let check label fields =
+      let body =
+        {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":11,"eval_count":2,|}
+        ^ fields ^ "}" ^ (if stream then "\n" else "")
+      in
+      exercise_token_usage ~cache_evidence:(None, None) ~attributed_cache:(None, None)
+        ~withdrawn:true ~compatibility:None stream label config body [ None, Some 2 ]
+    in
+    check "unusable exclusive count" {|"cache_n":-1|};
+    check "conflicting count conventions" {|"prompt_eval_cached_count":5,"cache_n":5|})
+    [ false; true ]
+;;
+
 let test_ollama_kv_cache_telemetry_sync_and_stream () =
   let cases =
     [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, Some 3
     ; "native full hit", 11, ["prompt_eval_cached_count", `Int 11], 11, Some 11, Some 0
     ; "reported zero", 11, ["prompt_eval_cached_count", `Int 0], 11, Some 0, Some 11
     ; "unreported cache", 11, [], 11, None, Some 11
-    ; "invalid count with measured cache", -1, ["prompt_eval_cached_count", `Int 200], 200, Some 200, None
+    ; "invalid native read preserves total", 11, ["prompt_eval_cached_count", `Int (-1)], 11, None, None
+    ; "overstated native read", 11, ["prompt_eval_cached_count", `Int 20], 11, Some 20, None
+    ; "read on empty input", 0, ["cached_tokens", `Int 20], 0, Some 20, None
+    ; "largest exclusive sum", 1, ["cache_n", `Int (max_int - 1)], max_int, Some (max_int - 1), Some 1
     ; "llama.cpp timings", 50, ["timings", `Assoc ["cache_n", `Int 120]], 170, Some 120, Some 50
     ; "compatible inclusive count", 100, ["prompt_tokens_details", `Assoc ["cached_tokens", `Int 60]], 100, Some 60, Some 40
     ] in
@@ -1628,6 +1736,7 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
         let endpoint = start_mock_server ~sw ~net:env#net body in
         let config = Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url:endpoint () in
         let delta = ref None and prefill = ref None in
+        let replay = Complete_stream_acc.create_stream_acc () in
         let outcome =
           if stream then
             Complete.complete_stream ~net:env#net ~config ~messages
@@ -1635,7 +1744,9 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
                 | Telemetry_event.Prefill_complete { prompt_eval_tokens; cache_hit; _ } ->
                   prefill := Some (prompt_eval_tokens, cache_hit)
                 | _ -> ())
-              ~on_event:(function
+              ~on_event:(fun event ->
+                Complete_stream_acc.accumulate_event replay event;
+                match event with
                 | Types.MessageDelta { usage = Some u; _ } -> delta := Some (u.input_tokens, u.cache_read_input_tokens)
                 | _ -> ()) ()
           else Complete.complete ~net:env#net ~config ~messages () in
@@ -1647,9 +1758,21 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
            check int (label ^ " cached input") (Option.value ~default:0 cached) usage.cache_read_input_tokens;
            check int (label ^ " output") 15 usage.output_tokens;
            check (option int) (label ^ " reported cache") cached (Types.reported_cache_read_input_tokens resp);
-           check (option int) (label ^ " cache attributable to input")
-             (if wire_count < 0 then None else cached)
-             (Types.attributed_cache_usage resp).cache_read_input_tokens;
+           let verify source response =
+             let valid = Option.for_all (fun n -> n <= total) cached in
+             let accepted = if valid then cached else None in
+             check (option int) (label ^ source ^ " cache attributable to input") accepted
+               (Types.attributed_cache_usage response).cache_read_input_tokens;
+             check (option bool) (label ^ source ^ " hit") (Option.map (fun n -> n > 0) accepted)
+               (Types.cache_hit response);
+             check bool (label ^ source ^ " subtotal") valid
+               (Option.is_some (Provider_http_codec.Token_usage.subtotal response))
+           in
+           verify " response" resp;
+           if stream then (
+             match Complete_stream_acc.finalize_stream_acc replay with
+             | Ok response -> verify " replay" response
+             | Error _ -> fail (label ^ " event replay failed"));
            let timings = match Option.bind resp.Types.telemetry (fun t -> t.Types.timings) with
              | Some t -> t | None -> fail (label ^ " missing timings") in
            check (option int) (label ^ " fresh prefill tokens") evaluated timings.prompt_n;
@@ -1743,9 +1866,11 @@ let suites =
       ; test_case "last cache evidence reaches replay" `Quick test_last_cache_frame
       ; test_case "Anthropic cache observations" `Quick test_anthropic_cache_observations
       ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
+      ; test_case "Gemini exact bounds and independent recovery" `Quick test_gemini_checked_totals
       ] )
   ; ( "totals"
     , [ test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage
+      ; test_case "Ollama rejected and overflowing prompts preserve output" `Quick test_ollama_unmeasured_totals
       ; test_case "Responses created usage" `Quick test_split_responses_usage
       ; test_case "reported token directions" `Quick (test_reported_token_directions false)
       ; test_case "reported streaming token directions" `Quick (test_reported_token_directions true)

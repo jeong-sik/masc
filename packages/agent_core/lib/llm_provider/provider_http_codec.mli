@@ -85,6 +85,8 @@ module Timing : sig
 
   type ollama_cache =
     | No_cache_field
+    | Invalid_inclusive
+    | Invalid_exclusive
     | Invalid_cache
     | Inclusive of int
     | Exclusive of int
@@ -93,7 +95,20 @@ module Timing : sig
   (** Keep a malformed cache reading distinct from a payload with no
       counter. Agreement requires the same prompt accounting convention. *)
 
-  val ollama_counts : Yojson.Safe.t -> (int option * int option) option
+  val ollama_prompt :
+    prompt_eval_count:int option -> cache:ollama_cache -> int option * int option
+  (** Inclusive input and newly evaluated tokens, independently. An
+      inclusive cache read cannot increase the reported input. An
+      exclusive read requires a representable sum. An invalid read leaves
+      only the independent count, if its convention is unambiguous. *)
+
+  type ollama_counts =
+    { evaluated : int option
+    ; decoded : int option
+    ; invalid_count : bool
+    }
+
+  val ollama_counts : Yojson.Safe.t -> ollama_counts option
   (** [None] if neither counter was supplied. Within a reading each
       unmeasured direction stays [None], including malformed counts. *)
 
@@ -151,7 +166,8 @@ module Token_usage : sig
       An explicit usage field takes precedence over a timing. *)
   val prefill_cache_hit : observation -> Types.api_response -> bool option
 
-  (** A visit subtotal requires both directions and a valid price, if any. *)
+  (** A visit subtotal requires both directions, a consistent cache
+      partition and a valid price if reported. *)
   val subtotal : Types.api_response -> Types.api_usage option
 end
 

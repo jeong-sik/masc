@@ -425,6 +425,8 @@ let parse_finished_response ~content_inline_reasoning json =
   let unreadable_tool_uses =
     if stop_reason = MaxTokens then [] else unreadable_tool_uses
   in
+  let module Usage = Provider_http_codec.Token_usage in
+  let observed = Usage.observe Provider_http_codec.ollama_chat Usage.empty json in
   let usage, timings = Ollama_wire.response_measurements json in
   let reported_cache_read = Option.bind timings (fun (t : Types.inference_timings) -> t.cache_n) in
   let telemetry =
@@ -432,29 +434,30 @@ let parse_finished_response ~content_inline_reasoning json =
   in
   let model = Cli_common_json.member_str "model" json in
   Ok
-    { id = json |> member "model" |> to_string_option |> Option.value ~default:"ollama"
-    ; model
-    ; unreadable_tool_uses
-    ; stop_reason
-    ; content =
-        thinking_blocks
-        @ (match content_inline_reasoning with
-           | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks ->
-               if Api_common.string_is_blank text_content then [] else [ Text text_content ]
-           | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay ->
-               List.map (function
-                 | Inline_reasoning_split.Text text -> Text text
-                 | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content })
-                 (Inline_reasoning_split.segments text_content))
-        @ tool_blocks
-    ; usage
-    ; telemetry =
-        Some
-          (Types.with_reported_cache_usage
-             ~cache_creation_input_tokens:None
-             ~cache_read_input_tokens:reported_cache_read
-             (Some (Types.with_reported_model ~model telemetry)))
-    }
+    (Usage.attach Provider_http_codec.ollama_chat observed
+       { id = json |> member "model" |> to_string_option |> Option.value ~default:"ollama"
+       ; model
+       ; unreadable_tool_uses
+       ; stop_reason
+       ; content =
+           thinking_blocks
+           @ (match content_inline_reasoning with
+              | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks ->
+                  if Api_common.string_is_blank text_content then [] else [ Text text_content ]
+              | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay ->
+                  List.map (function
+                    | Inline_reasoning_split.Text text -> Text text
+                    | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content })
+                    (Inline_reasoning_split.segments text_content))
+           @ tool_blocks
+       ; usage
+       ; telemetry =
+           Some
+             (Types.with_reported_cache_usage
+                ~cache_creation_input_tokens:None
+                ~cache_read_input_tokens:reported_cache_read
+                (Some (Types.with_reported_model ~model telemetry)))
+       })
 ;;
 
 let parse_ollama_response_with_json

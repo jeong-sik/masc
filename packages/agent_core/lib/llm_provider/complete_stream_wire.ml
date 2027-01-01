@@ -208,12 +208,19 @@ let chat_payload t ~message_stopped data =
 ;;
 
 let gemini_payload t ~parse data =
-  match (parse data : Gemini_wire.gemini_sse_parse_result) with
+  let parsed, reported = parse data in
+  match (parsed : Gemini_wire.gemini_sse_parse_result) with
   | Gemini_chunk chunk ->
     t.total_token_mismatch <- first_known t.total_token_mismatch chunk.gem_total_token_mismatch;
     t.tool_use_prompt_tokens
     <- first_known chunk.gem_tool_use_prompt_tokens t.tool_use_prompt_tokens;
     (match Streaming.gemini_chunk_to_events (Lazy.force t.blocks) chunk with
+     | Ok (events, telemetry)
+       when reported && Option.is_none chunk.gem_usage && Option.is_none chunk.gem_finish_reason ->
+       (* A nonterminal overflow has no compatibility usage and therefore
+          no MessageDelta of its own. Deliver the withdrawal immediately. *)
+       let delta = Types.MessageDelta { stop_reason = None; usage = Some Types.empty_delta_usage } in
+       of_projection (events @ [ delta ], telemetry)
      | Ok projection -> of_projection projection
      | Error { reason } -> frame_of_event (Types.SSEParseFailed { raw = data; reason }))
   | Gemini_provider_error { message; error_type; provider_status; report; raw } ->
@@ -244,7 +251,14 @@ let decoder t ~message_stopped =
   | Openai_chat | Glm_chat ->
     Payloads (fun ~event_type:_ data -> chat_payload t ~message_stopped data)
   | Gemini_generate_content ->
-    let parse = Gemini_wire.stream_parser ~on_usage_json:(observe_usage t) in
+    let reported = ref false in
+    let on_usage_json json = reported := true; observe_usage t json in
+    let read = Gemini_wire.stream_parser ~on_usage_json in
+    let parse data =
+      reported := false;
+      let result = read data in
+      result, !reported
+    in
     Payloads (fun ~event_type:_ data -> gemini_payload t ~parse data)
 ;;
 

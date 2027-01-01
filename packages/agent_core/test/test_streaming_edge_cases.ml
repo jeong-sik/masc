@@ -1398,13 +1398,13 @@ let test_ollama_event_edge_branches () =
   (match done_unknown_events with
    | [ MessageDelta { stop_reason = Some ContentFilter; _ }; MessageStop ] -> ()
    | _ -> fail "canonical content_filter reason should stay typed");
-  (* Negative prompt_eval_count clamps to >= 0 so cache_read <= input_tokens *)
+  (* A cache read can survive rejection of the total without supplying it. *)
   let input_excl, cache_excl, rep_excl =
     OL.resolve_prompt_tokens
       ~prompt_eval_count:(-1)
       ~kv_cache_read:(Some { tokens = 200; semantics = OL.Exclusive_from_prompt_eval })
   in
-  check int "negative prompt_eval_count exclusive input_tokens" 200 input_excl;
+  check int "negative prompt cannot become a full hit" 0 input_excl;
   check int "negative prompt_eval_count exclusive cache_read" 200 cache_excl;
   check (option int) "negative prompt_eval_count exclusive reported" (Some 200) rep_excl;
   let input_none, cache_none, rep_none =

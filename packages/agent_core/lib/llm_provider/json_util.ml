@@ -75,6 +75,10 @@ let from_string_bounded_exn ?max_depth raw =
 
 let clamp_non_negative n = if n < 0 then 0 else n
 
+let checked_add_non_negative a b =
+  if a < 0 || b < 0 || a > Int.max_int - b then None else Some (a + b)
+;;
+
 let saturating_add_non_negative a b =
   let a = clamp_non_negative a in
   let b = clamp_non_negative b in

@@ -417,6 +417,7 @@ let delta_usage ~cache_n json : Types.delta_usage option =
       ; reasoning_tokens
       ; cache_write_lifetime = None
       ; input_snapshot = false
+      ; output_snapshot = false
       ; cache_snapshot = false
       ; cache_write_breakdown
       ; gateway_spend = reported_gateway_spend_of_usage usage

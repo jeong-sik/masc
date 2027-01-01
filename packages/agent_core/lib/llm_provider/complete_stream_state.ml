@@ -98,7 +98,10 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
           (if delta.input_snapshot then delta.input_tokens
            else latest delta.input_tokens previous.input_tokens)
       ; input_snapshot = delta.input_snapshot || previous.input_snapshot
-      ; output_tokens = latest delta.output_tokens previous.output_tokens
+      ; output_tokens =
+          (if delta.output_snapshot then delta.output_tokens
+           else latest delta.output_tokens previous.output_tokens)
+      ; output_snapshot = delta.output_snapshot || previous.output_snapshot
       ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
       ; cache_creation_input_tokens =
           latest_cache
@@ -487,7 +490,8 @@ let input_withdrawn (usage : Types.delta_usage) =
 ;;
 
 let terminal_usage (usage : Types.delta_usage) : Types.api_usage option =
-  if input_withdrawn usage then None
+  if input_withdrawn usage || (usage.output_snapshot && Option.is_none usage.output_tokens)
+  then None
   else Some
       { input_tokens = Option.value usage.input_tokens ~default:0
       ; output_tokens = Option.value usage.output_tokens ~default:0
@@ -499,8 +503,8 @@ let terminal_usage (usage : Types.delta_usage) : Types.api_usage option =
 
 let telemetry state ~model ~response_replay ~inline_content_replay =
   let usage = Option.value state.usage ~default:Types.empty_delta_usage in
-  (* [input_snapshot] says whether a delta may withdraw a prior total.
-     It does not say that both counts were observed. Preserve omissions
+  (* Each snapshot flag says whether its counter may be withdrawn.
+     Neither means both counts were observed. Preserve omissions
      before [terminal_usage] projects sparse fields onto integer counters. *)
   let reported_token_usage =
     Option.map

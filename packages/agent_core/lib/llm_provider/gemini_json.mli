@@ -15,6 +15,9 @@ val boolean : bool reader
 val object_ : fields reader
 val list : Yojson.Safe.t list reader
 
+(** Preserve signed readings until the cumulative counters are combined. *)
+val integer : int reader
+
 (** A count that a negative number leaves at zero. *)
 val clamped_count : int reader
 

@@ -748,6 +748,9 @@ type delta_usage =
     (** An authoritative inclusive input observation. [None] withdraws a
         previous input without discarding an independently reported output.
         Older deltas leave absent fields alone. *)
+  ; output_snapshot : bool [@default false]
+    (** Replace the cumulative output. [None] withdraws an earlier output
+        without withdrawing a valid input or its cache observation. *)
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)

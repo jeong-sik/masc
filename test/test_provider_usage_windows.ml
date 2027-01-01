@@ -224,9 +224,10 @@ let test_failed_attempt_reaches_the_runtime_row () =
   in
   let candidate = runtime.Runtime_instance.candidate_backpressure in
   let failed () = (runtime_row ~now:0. runtime.id).failed_attempt in
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.For_testing.reset ~candidate;
   check bool "clear before any failure" true (Option.is_none (failed ()));
-  Runtime_candidate_backpressure.note_failed_attempt ~candidate
+  let noted_at = Unix.gettimeofday () in
+  Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at ~candidate
     ~failure:Runtime_candidate_backpressure.Provider_timeout
     ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
   (match failed () with
@@ -235,7 +236,7 @@ let test_failed_attempt_reaches_the_runtime_row () =
        (Runtime_candidate_backpressure.recorder_keeper_name recorded_by)
    | Some (Failed_attempt _) -> fail "the failure kind changed on the way"
    | None -> fail "the failed attempt did not reach the row");
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:(Float.succ noted_at) ~candidate;
   check bool "an answer clears it" true (Option.is_none (failed ()))
 ;;
 

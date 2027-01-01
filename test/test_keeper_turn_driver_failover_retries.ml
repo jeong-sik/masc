@@ -60,7 +60,7 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
       (* An unstated rest ends at the throttle floor, and the walk promotes the
          path then (RFC-provider-path-rest §3.3, 2026-11-06): its release
          shortens the wait as a stated one does. *)
-      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
+      Runtime_candidate_backpressure.For_testing.reset
         ~candidate:(quota_lane_candidate "shared_b.test_model");
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_b.test_model") ~retry_after:None;
@@ -569,8 +569,9 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       Alcotest.(check bool) "the same evidence never moves the deadline forward" true
         (Keeper_owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);
       ready := true;
-      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
-        ~candidate:(quota_lane_candidate next);
+      let recovered_at = Float.succ refused_at in
+      Runtime_candidate_backpressure.note_candidate_success_at ~started_at:recovered_at
+        ~answered_at:recovered_at ~candidate:(quota_lane_candidate next);
       let actual = Eio.Time.with_timeout_exn env#clock 2.0 (fun () -> Eio.Promise.await resumed) in
       Alcotest.(check bool) "owner automatically resumes original operation before old reset" true
         (Operation.Operation_id.equal operation_id actual && now () < old_deadline)))) [false; true]
@@ -855,7 +856,7 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Unix.gettimeofday () in
       let snapshot () = Runtime.keeper_dispatch_snapshot ~keeper_name in
-      Runtime_candidate_backpressure.note_rate_limit
+      Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:now
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 3600.);
       let original = snapshot () in
       let basis =
@@ -872,7 +873,7 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
       Alcotest.(check bool) "the same refusal keeps its wait" false (interrupt ~now);
       reload_runtime_config (config "shared_a");
       Alcotest.(check bool) "an unchanged reload keeps its wait" false (interrupt ~now);
-      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:(Float.succ now)
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check bool) "an observed recovery ends the old wait" true (interrupt ~now);
       let prepared_after_recovery =

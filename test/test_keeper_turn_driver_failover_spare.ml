@@ -92,7 +92,7 @@ let with_spare_lane ?(toml = runtime_toml_spare_lane) f =
       Runtime_quota_window.reset_for_testing ();
       List.iter
         (fun id ->
-           Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
+           Runtime_candidate_backpressure.For_testing.reset
              ~candidate:(spare_lane_candidate id))
         spare_lane_ids
     in

@@ -118,7 +118,8 @@ val note_candidate_success : candidate:candidate -> started_at:float -> unit
 (** Clear rate-limit and failed-attempt evidence that predates the answering
     attempt. An in-flight answer leaves newer and same-time evidence intact.
     The answer is kept as the candidate's last answer in the same update,
-    unless the cell holds one that answered later. *)
+    unless the cell holds one that answered later. A non-finite start is
+    unknown: the answer is recorded as in {!note_unstarted_answer}. *)
 
 val note_unstarted_answer : candidate:candidate -> unit
 (** Keep an answer whose attempt start is unknown as the last answer. It
@@ -126,8 +127,10 @@ val note_unstarted_answer : candidate:candidate -> unit
 
 val note_candidate_success_at :
   answered_at:float -> candidate:candidate -> started_at:float -> unit
+(** As {!note_candidate_success}, with the captured provider result time. *)
+
 val note_unstarted_answer_at : answered_at:float -> candidate:candidate -> unit
-(** Use the provider result time in Unix seconds, captured before reporting. *)
+(** As {!note_unstarted_answer}, with the captured provider result time. *)
 
 type answered =
   { started_at : float option
@@ -182,3 +185,9 @@ val install_rest_observer : (unit -> unit) -> unit
 
 val notify_rest_recorded : unit -> unit
 (** Invoke the currently installed rest observer, if any. *)
+
+module For_testing : sig
+  val reset : candidate:candidate -> unit
+  (** Restore the empty cell of a fixture reused across tests. This forgets
+      the last answer and its clearing boundary as well as outstanding waits. *)
+end

@@ -442,7 +442,7 @@ let reset_quota_lane_rests () =
   Runtime_quota_window.reset_for_testing ();
   List.iter
     (fun id ->
-       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(quota_lane_candidate id))
+       Runtime_candidate_backpressure.For_testing.reset ~candidate:(quota_lane_candidate id))
     [ "shared_a.test_model"; "shared_b.test_model"; "other.test_model" ]
 ;;
 

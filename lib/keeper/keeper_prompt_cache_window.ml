@@ -102,10 +102,11 @@ let opening_boundary ~(base : counts) ~output ~(total : counts) ~outputs (first 
     | Some previous, Some produced, Some frame
       when first.at_output = output && produced >= 0 && produced <= output
            && contains base previous ->
-      (match base.write, first.at_write with
-       | Some before, Some at -> if before = at then candidate frame else Discontinuous
-       | None, None when Option.is_none previous.write -> candidate frame
-       | None, _ | Some _, None -> Unverified)
+      (match base.write, first.at_write, previous.write with
+       | Some before, Some at, Some _ ->
+         if before = at then candidate frame else Discontinuous
+       | None, None, None -> candidate frame
+       | _ -> Unverified)
     | Some _, Some _, Some _ -> Discontinuous
     | None, _, _ | _, None, _ | _, _, None -> Unverified
   else candidate first

@@ -686,13 +686,17 @@ let test_timeline_cache_windows () =
     partial ~cursor (opening ~write:0 ~at_write:0 1120) 57 conversation;
     (* Even if the next frame fits, a missing write on the echoed cursor
        leaves the opening unverified. *)
-    let partial_echo =
-      match opening ~write:6 ~at_write:16 ~at_output:2 ~next:1120 1000 with
-      | O.Counter_request echo ->
-        O.Counter_request { echo with first = { echo.first with at_write = None } }
-      | Client_request _ -> Alcotest.fail "expected an opening counter"
+    let echo ?write ?at_write () =
+      match opening ?write ?at_write ~at_output:2 1000, opening ~write:6 ~at_write:16 1120 with
+      | O.Counter_request before, O.Counter_request next ->
+        O.Counter_request { before with next_distinct = Some next.first }
+      | Client_request _, _ | Counter_request _, Client_request _ ->
+        Alcotest.fail "expected an opening counter"
     in
-    partial ~cursor:writing_cursor partial_echo 58 with_writes;
+    partial ~cursor:writing_cursor (echo ~write:6 ()) 58 with_writes;
+    partial ~cursor:writing_cursor (echo ~at_write:10 ()) 62 with_writes;
+    save ~cursor:writing_cursor ~opening_request:(echo ~write:6 ~at_write:10 ()) 63 with_writes;
+    save ~cursor:writing_cursor ~opening_request:(echo ~write:6 ~at_write:9 ()) 64 with_writes;
     let writing_zero = start "client" S.empty |> client (sample ~write:10 ~output:4 1620 (Some 1100)) in
     save ~cursor:writing_cursor ~opening_request:(opening ~write:0 ~at_write:10 1120) 59 writing_zero;
     (* A previous host stop left a cursor short of the session counter.
@@ -783,7 +787,7 @@ let test_timeline_cache_windows () =
     save ~cursor:writing_cursor ~encode_window:(older_counter `Null) 60 with_writes;
     save ~cursor ~encode_window:(older_counter (`Int 0)) 61 conversation;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 61 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 64 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -828,16 +832,18 @@ let test_timeline_cache_windows () =
         Alcotest.(check string) ("counter start at " ^ string_of_int n) state
           (read n |> member "turn_boundary" |> to_string)) rows
     in
-    boundaries "aligned" [ 4; 10; 25; 34; 59 ];
+    boundaries "aligned" [ 4; 10; 25; 34; 59; 63 ];
+    check "the measured request follows a complete echo" 6
+      (read 63 |> member "first_request") "cache_creation_input_tokens";
     check "measured zero writes" 0 (read 59 |> member "first_request") "cache_creation_input_tokens";
     check "measured writes" 6 (read 25 |> member "first_request") "cache_creation_input_tokens";
-    let partial = [ 52; 53; 54; 55; 56; 57; 58; 60; 61 ] in
+    let partial = [ 52; 53; 54; 55; 56; 57; 58; 60; 61; 62 ] in
     boundaries "unverified" partial;
     List.iter (fun n ->
         let row = read n in
         check "session input survives" 620 row "input_tokens";
         check "session reads survive" 500 row "cache_read_input_tokens";
-        let write = if List.mem n [ 52; 53; 54; 58; 60 ] then `Int 6 else `Null in
+        let write = if List.mem n [ 52; 53; 54; 58; 60; 62 ] then `Int 6 else `Null in
         let single =
           Client_cache.read ~store ~keeper ~turn_ref:(ref_of n) ~captured_at:(now -. 1.)
           |> Client_cache.to_json
@@ -849,7 +855,7 @@ let test_timeline_cache_windows () =
                && member "turn_boundary" view = `String "unverified"))
           [ row; single ])
       partial;
-    boundaries "discontinuous" [ 6; 13; 14; 15; 16; 24; 26; 27 ];
+    boundaries "discontinuous" [ 6; 13; 14; 15; 16; 24; 26; 27; 64 ];
     boundaries "unverified" [ 5; 8; 9; 11; 12; 22; 23; 28; 29; 30; 31; 32; 33 ];
     boundaries "unverified" [49; 50];
     List.iter (fun n ->

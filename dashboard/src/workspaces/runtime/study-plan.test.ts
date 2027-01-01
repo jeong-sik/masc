@@ -60,6 +60,13 @@ describe('study modes', () => {
     for (const state of ['queued', 'running', 'failed_before_effect']) {
       expect(readStudyReceipt({ ...body, state }, request)).toEqual({ kind: 'unknown' })
     }
+    for (const result of [{ success: true }, { reason: 'disabled', ok: true }, { reason: false }]) {
+      expect(readStudyReceipt({ ...body, state: 'failed_before_effect', result }, request)).toEqual({ kind: 'unknown' })
+    }
+    expect(readStudyReceipt({ ...body, state: 'failed_before_effect',
+      result: { reason: 'invalid action', request_id: null } }, request)).toEqual({ kind: 'failed', detail: 'invalid action' })
+    expect(readStudyReceipt({ ...body, state: 'failed_before_effect',
+      result: { reason: 'invalid action', request_id: 'other' } }, request)).toEqual({ kind: 'unknown' })
     const compose = { ...action, mode: 'mixed' }
     const reading = { ...request, action: compose }
     const answered = { ...body, action: compose, result: { session_id: 'round' } }

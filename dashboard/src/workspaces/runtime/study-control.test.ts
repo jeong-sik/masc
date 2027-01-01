@@ -189,7 +189,7 @@ describe('a study installation', () => {
     const study = studyInstallation(source, installation, [])
     expect(study?.kind).toBe('study')
     const send = vi.fn(async (action: Record<string, unknown>) => {
-      if (state === 'unconfirmed') return { kind: 'unconfirmed', requestId: 'lost' } as const
+      if (state === 'unconfirmed') return { kind: 'unconfirmed', requestId: 'lost', reason: 'HTTP 400 · choose fewer questions' } as const
       return { kind: 'accepted', requestId: 'lost', receipt: {
         action, state, instance_id: source.instance_id, incarnation: source.incarnation, request_id: 'lost',
       } } as const
@@ -198,6 +198,7 @@ describe('a study installation', () => {
     const newRound = within(view.container).getByRole<HTMLButtonElement>('button', { name: '지금 출제' })
     fireEvent.click(newRound)
     const prepare = await view.findByRole('button', { name: /새 회차 준비/ })
+    if (state === 'unconfirmed') expect(view.getByText(/HTTP 400 · choose fewer questions/)).toBeDefined()
     expect(newRound.disabled).toBe(true)
     expect(send).toHaveBeenCalledTimes(1)
     fireEvent.click(prepare)

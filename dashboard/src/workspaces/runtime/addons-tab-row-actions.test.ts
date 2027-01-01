@@ -157,6 +157,60 @@ describe('a row action in the Add-ons tab', () => {
     expect(posts).toHaveLength(1)
   })
 
+  it.each([400, 404, 409])('retains the same ID across a lost runtime response (HTTP %i) and reload', async status => {
+    const { posts, lookups, instance, send } = host((method, req) => method === 'POST'
+      ? Response.json({ error: 'cannot publish receipt' }, { status })
+      : receipt(req, 'confirmed'))
+    const first = await send()
+    const requestId = posts[0]!.request_id
+    expect(first).toEqual({ kind: 'unconfirmed', requestId, reason: `HTTP ${status} · cannot publish receipt` })
+    expect(JSON.stringify(sessionStorage)).not.toContain('cannot publish receipt')
+    bumpSessionEpoch()
+    const next = await actionBook(instance)!.send(instance, { kind: 'increment' }, () => true)
+    expect(next).toMatchObject({ kind: 'accepted', requestId, recovered: true })
+    expect(lookups).toEqual([requestId])
+    expect(posts).toHaveLength(1)
+  })
+
+  it('shows the original 400 alongside the scoped absence without repeating the input', async () => {
+    const { posts, lookups, instance, send } = host((method, req) => method === 'POST'
+      ? Response.json({ error: 'missing lane field' }, { status: 400 })
+      : Response.json(absent(req), { status: 404 }))
+    await send()
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    expect(screen.getByText(/HTTP 400 · missing lane field/)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
+    await screen.findByText(/HTTP 404 · unknown action request/)
+    expect(screen.getByText(/HTTP 400 · missing lane field/)).toBeDefined()
+    expect(lookups).toEqual([posts[0]!.request_id])
+    expect(posts).toHaveLength(1)
+  })
+
+  it('retains the host ID for a refusal before the worker decoded the action', async () => {
+    const { posts, instance, send } = host((_, req) => Response.json({
+      ...req, incarnation: req.expected_incarnation, state: 'failed_before_effect',
+      result: { request_id: null, reason: 'missing action context' },
+    }))
+    expect(await send()).toMatchObject({ kind: 'accepted', requestId: posts[0]!.request_id })
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    expect(screen.getByText('missing action context')).toBeDefined()
+    expect(screen.queryByRole('button', { name: '추적 종료' })).toBeNull()
+    expect(JSON.stringify(sessionStorage)).not.toContain(posts[0]!.request_id)
+  })
+
+  it('keeps an explicit pre-dispatch denial editable without looking up a missing request', async () => {
+    let first = true
+    const { posts, lookups, send } = host((_, req) => {
+      if (!first) return receipt(req, 'queued')
+      first = false
+      return Response.json({ error: 'body too large' }, { status: 413 })
+    })
+    expect((await send()).kind).toBe('refused')
+    expect((await send()).kind).toBe('accepted')
+    expect(lookups).toEqual([])
+    expect(posts[0]!.request_id).not.toBe(posts[1]!.request_id)
+  })
+
   it('recovers a POST that never arrived with one request ID, but never retries on a status read', async () => {
     let lost = true
     const { posts, lookups, instance, send } = host((method, req) => {
@@ -189,6 +243,14 @@ describe('a row action in the Add-ons tab', () => {
         { status: 404, headers: { 'Content-Type': 'application/json' } }),
       req => Response.json(confirmed(req), { status: 202 }),
       req => Response.json({ ...confirmed(req), ok: false }),
+      req => Response.json({ ...confirmed(req), result: { request_id: 'another' } }),
+      req => Response.json({ ...confirmed(req), result: { request_id: null, reason: 'wrong stage' } }),
+      req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: { reason: 'invalid', request_id: 'other' } }),
+      req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: { reason: 'invalid', request_id: null, ok: true } }),
+      req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: { success: true } }),
+      req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: 'failed' }),
+      req => Response.json({ ...confirmed(req), state: 'running' }),
+      req => Response.json({ ...confirmed(req), state: 'queued' }),
     ]
     const pending = [...ambiguous]
     const { posts, lookups, send } = host((method, req) => {
@@ -216,9 +278,12 @@ describe('a row action in the Add-ons tab', () => {
   })
 
   it('requires explicit confirmation to stop tracking an unknown outcome before a new request', async () => {
-    const { posts, instance, send } = host((_, req) => receipt(req, 'outcome_unknown'))
+    const { posts, instance, send } = host((method, req) =>
+      receipt(req, method === 'POST' ? 'outcome_unknown' : 'failed_before_effect'))
     await send()
     render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
+    await screen.findByText(/요청과 일치하는 영수증을 확인하지 못했습니다/)
     const confirm = vi.fn<() => boolean>().mockReturnValueOnce(false).mockReturnValueOnce(true)
     vi.stubGlobal('confirm', confirm)
     const dismiss = screen.getByRole('button', { name: '추적 종료' })
@@ -233,10 +298,10 @@ describe('a row action in the Add-ons tab', () => {
     expect(posts[1]!.request_id).not.toBe(posts[0]!.request_id)
   })
 
-  it('leaves an unavailable receipt visible after a reload even if no digest could be made', async () => {
+  it.each([true, false])('requires manual review after a reload without a digest (can read %s)', async readable => {
     vi.stubGlobal('crypto', { randomUUID: () => webcrypto.randomUUID() })
     const { posts, instance, send } = host((method, req) => {
-      if (method === 'GET') return Response.json({ error: 'starting' }, { status: 503 })
+      if (method === 'GET') return readable ? receipt(req, 'confirmed') : Response.json({ error: 'starting' }, { status: 503 })
       if (req.action.kind === 'increment') throw new TypeError('offline')
       return receipt(req, 'queued')
     })
@@ -246,7 +311,7 @@ describe('a row action in the Add-ons tab', () => {
     expect((await next()).kind).toBe('refused')
     render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
     fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
-    await screen.findByText(/starting/)
+    await screen.findByText(readable ? /요청과 일치하는 영수증을 확인하지 못했습니다/ : /starting/)
     vi.stubGlobal('confirm', () => true)
     fireEvent.click(screen.getByRole('button', { name: '추적 종료' }))
     await act(async () => { expect((await next()).kind).toBe('accepted') })

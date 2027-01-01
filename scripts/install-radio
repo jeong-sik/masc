@@ -1,0 +1,5 @@
+#!/bin/sh
+# The checkout supplies the station sources, the worker owns publication.
+set -eu
+repo=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd -P)
+exec masc-addon-worker radio-install --checkout "$repo" "$@"

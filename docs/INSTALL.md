@@ -445,9 +445,21 @@ of these jobs.
 
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running
-context, not the architectural maximum; for a single-model llama.cpp server it
-reads `/props`. When the server does not say, or the model cannot use tools,
-setup says so and does not put the model in the order.
+context. For a single-model llama.cpp server it reads `/props`. Setup leaves out
+models without a reported window and those that cannot use tools. When tool
+support is unknown, the terminal lets you declare it explicitly if you know the
+model supports tool calls. The default and `setup --connect` leave it out.
+For an OpenAI-compatible server, setup prefers the active serving window.
+If the optional `/props` page refuses the read, fails to answer or returns
+an unrelated page, setup tells you why and can use the window reported in
+the current model list. Malformed or contradictory capability fields still
+stop setup from describing the model.
+Leaving out one model keeps the other choices. Setup asks the first model of
+each account and every additional model you described in this save. A template
+that cannot take tools rules a model out. A template that can take tools or a
+manual declaration still needs the ordinary model and tool check before setup
+can report that the model answered. Each result names its model. A failure
+does not remove a saved step from the order. You can edit it on the Models screen.
 
 A key you paste is kept in a private file on this computer. For a key in an
 environment variable the settings name the variable, and the server reads it from

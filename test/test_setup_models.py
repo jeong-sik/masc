@@ -295,6 +295,77 @@ class OneStop(Screen):
             TINY, change='describe_model', max_context=32768, tools_support=True)])
         self.assertEqual([change['steps'] for change in changes['set_order']], [[TINY]])
 
+    def test_unknown_tool_support_is_left_out_unless_explicitly_declared(self):
+        self.workspace(found=[ollama('tiny')], serving=dict(context=32768, tools=None))
+        self.connect('', '', '3', goes_on=False)
+        self.assertEqual(self.calls('models', 'connect'), [])
+        self.assertEqual(self.asked(), [])
+        self.connect('', '2')
+        _, changes = self.saved()
+        self.assertIs(changes['describe_model'][0]['tools_support'], True)
+        self.assertEqual(self.asked(), [[('tiny', 'ollama')]])
+
+    def test_skipping_one_local_model_keeps_both_marks_and_the_extra_key(self):
+        self.workspace(found=[ollama('tiny'), login('claude-code')], serving=dict(context=32768, tools=None))
+        self.connect('1,2,3', '3', '', secrets=[KEY])
+        accounts, changes = self.saved()
+        self.assertEqual(accounts, OWN_LOGINS[:1] + [{'service': 'openrouter', 'with': {'key': KEY}}])
+        self.assertEqual(changes, {'set_order': [set_order(CLAUDE, OPENROUTER)], 'set_default': [SET_DEFAULT]})
+        self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code'), (OPENROUTER['model'], 'openrouter')]])
+
+    def test_a_new_model_is_checked_even_after_an_older_one_on_that_account(self):
+        old = dict(TINY, model='older')
+        self.workspace(**calling(old), found=[dict(ollama('tiny'), account='ollama')],
+                       serving=dict(context=32768, tools=None), silent_models={'tiny': 'tool_not_called'})
+        # The first model answers. The second is reached and fails its own tool check.
+        shown = self.connect('2', '2')
+        self.assertEqual(self.saved()[1]['set_order'], [set_order(old, TINY)])
+        self.assertEqual(self.asked(), [[('older', 'ollama'), ('tiny', 'ollama')]])
+        self.assertTrue(any('✓' in row and 'older' in row for row in shown.splitlines()))
+        self.assertTrue(any('✗' in row and 'tiny' in row for row in shown.splitlines()))
+
+    def test_one_connection_can_have_two_new_models_and_checks_in_reverse_order(self):
+        self.workspace(found=[ollama('tiny', 'other')], silent_models={'tiny': 'tool_not_called'})
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        with typing(self, ['1,2']):
+            step.look()
+            self.assertTrue(step.choose())
+            self.assertTrue(step.answered())
+        accounts, changes = self.saved()
+        self.assertEqual(accounts, [{'service': 'ollama', 'with': {}}])
+        self.assertEqual(changes['set_order'], [set_order(TINY, dict(TINY, model='other'))])
+        self.assertEqual(self.asked(), [[('tiny', 'ollama'), ('other', 'ollama')]])
+        self.assertFalse(step.answers['ollama', 'tiny']['usable'])
+        self.assertEqual(step.answers['ollama', 'other']['model'], 'other')
+        self.later(revision='moved')
+        step.look()
+        self.assertEqual(step.answers, {})
+        self.assertEqual(list(step.checks()), [('ollama', 'tiny')])
+
+    def test_the_saved_model_must_still_be_callable_on_its_account(self):
+        self.workspace(**calling(TINY), found=[dict(ollama('new'), account='ollama')])
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        with typing(self, ['2']):
+            step.look()
+            self.assertTrue(step.choose())
+            self.later(**calling(TINY))
+            step.look()
+            with self.assertRaises(SETUP.SetupError):
+                step.answered()
+        self.assertEqual(self.asked(), [])
+
+    def test_only_this_models_serving_observation_can_be_saved(self):
+        for change in [dict(context=-1), dict(context=True), dict(context=0), dict(tools='yes'),
+                       dict(model='another'), dict(context_source='serving_endpoint'),
+                       dict(context_source='not_reported'), dict(protocol='another'), dict(protocol=None),
+                       dict(error='missing')]:
+            with self.subTest(change=change):
+                self.workspace(found=[ollama('tiny')], serving=dict({'context': 32768, 'tools': True}, **change))
+                with self.assertRaises(SETUP.SetupError):
+                    self.connect('')
+                self.assertEqual(self.calls('models', 'connect'), [])
+                self.assertEqual(self.asked(), [])
+
     def test_one_answer_or_a_used_up_limit_is_enough_to_go_on(self):
         for silent in ({'codex': 'key_refused'}, {'claude-code': 'quota_exhausted', 'codex': 'timed_out'}):
             with self.subTest(silent):
@@ -463,6 +534,13 @@ class WithoutAScreen(Screen):
             self.assertEqual(self.connect_service('openrouter'), 0)
         self.assertEqual((len(self.calls('models', 'connect')), self.asked()), (1, []))
 
+    def test_connect_does_not_claim_support_that_was_not_reported(self):
+        self.workspace(found=[ollama('tiny')], serving=dict(context=32768, tools=None))
+        with self.assertRaises(SETUP.Refused):
+            self.connect_service('ollama')
+        self.assertEqual(self.calls('models', 'connect'), [])
+        self.assertEqual(self.asked(), [])
+
     def test_what_a_person_has_to_choose_start_or_sign_in_to_is_not_connected(self):
         self.workspace(found=[ollama('tiny', 'other')])
         # Claude Code is signed out, and Codex is not installed.
@@ -573,6 +651,90 @@ class OwnServer(Screen):
         self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[KEY])
         self.assertEqual(self.calls('runtime-serving-context'), [
             {'choice': 'openai_compatible', 'endpoint': 'http://127.0.0.1:8080/v1', 'key': KEY}])
+
+    def test_discovery_can_say_what_a_context_read_does_not(self):
+        self.workspace(served=[dict(model='tiny', window=None, takes_tools=True)],
+                       serving={'context': 32768, 'tools': None})
+        self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+        _, order = self.calls('models', 'connect')
+        [model] = [change for change in order['changes'] if change['change'] == 'describe_model']
+        self.assertIs(model['tools_support'], True)
+        self.assertEqual(model['max_context'], 32768)
+
+    def test_an_unknown_capability_in_a_listing_is_not_a_declaration(self):
+        self.workspace(served=[dict(model='tiny', window=32768, takes_tools=None)],
+                       serving={'context': None, 'tools': None})
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        with typing(self, ['http://127.0.0.1:8080/v1', ''], ['']), self.assertRaises(SETUP.Refused):
+            step.own_server()
+        [connection] = self.calls('models', 'connect')
+        self.assertEqual(connection['changes'], [])
+        self.assertEqual(len(self.calls('runtime-serving-context')), 1)
+        self.assertEqual(self.asked(), [])
+
+    def test_own_server_with_no_eligible_model_keeps_other_accounts(self):
+        for listed in (None, True, False):
+            with self.subTest(listed=listed):
+                self.workspace(found=[login('claude-code')],
+                               served=[dict(model='tiny', window=32768, takes_tools=listed)],
+                               serving={'context': None, 'tools': False})
+                self.connect('1,2', '5', 'http://127.0.0.1:8080/v1', secrets=[''])
+                server, other = self.calls('models', 'connect')
+                self.assertEqual(server['changes'], [])
+                self.assertEqual(other['accounts'], OWN_LOGINS[:1])
+                self.assertEqual(other['changes'], [set_order(CLAUDE), SET_DEFAULT])
+                self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code')]])
+                self.assertEqual(len(self.calls('runtime-serving-context')), 0 if listed is False else 1)
+
+    def test_a_private_props_page_still_allows_a_manual_declaration(self):
+        self.workspace(served=[dict(model='tiny', window=8192, takes_tools=None)],
+                       serving=dict(context=None, listed_window=8192, tools=None,
+                                    context_source='props_unavailable', props_http_status=401))
+        shown = self.connect('5', 'http://127.0.0.1:8080/v1', '2', secrets=[''])
+        self.assertIn('HTTP 401', shown)
+        _, order = self.calls('models', 'connect')
+        [saved] = [change for change in order['changes'] if change['change'] == 'describe_model']
+        self.assertEqual(saved['max_context'], 8192)
+        self.assertIs(saved['tools_support'], True)
+        self.assertEqual(self.asked(), [[('tiny', 'own-server')]])
+
+    def test_an_unrelated_props_page_preserves_only_the_observed_listing(self):
+        for reason in ['no_response', 'unexpected_page']:
+            with self.subTest(reason=reason):
+                self.workspace(served=[dict(model='tiny', window=65536, takes_tools=True)],
+                               serving=dict(context=None, listed_window=8192, tools=True,
+                                            context_source='props_unavailable', props_problem=reason))
+                self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+                _, order = self.calls('models', 'connect')
+                [saved] = [change for change in order['changes'] if change['change'] == 'describe_model']
+                self.assertEqual(saved['max_context'], 8192)
+                self.assertEqual(self.asked(), [[('tiny', 'own-server')]])
+
+    def test_local_and_entered_servers_use_the_same_observation(self):
+        self.workspace(found=[ollama('tiny')],
+                       serving=dict(protocol='openai_compatible', context=None, listed_window=8192,
+                                    tools=None, context_source='props_unavailable', props_problem='no_response'))
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        row = dict(ollama('tiny'), service='llama_cpp')
+        with typing(self, ['2']):
+            model = step.local_model(row, 'tiny', interactive=True)
+        self.assertEqual(model.described['max_context'], 8192)
+        self.assertIs(model.described['tools_support'], True)
+        self.later(serving=dict(protocol='ollama', context=None, listed_window=8192, tools=True,
+                                context_source='not_reported'))
+        with self.assertRaises(SETUP.SetupError):
+            step.local_model(ollama('tiny'), 'tiny')
+
+    def test_the_serving_window_takes_precedence_over_an_advertised_maximum(self):
+        self.workspace(served=[dict(model='tiny', window=65536, takes_tools=True)],
+                       serving={'context': 16384, 'tools': None})
+        self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+        _, order = self.calls('models', 'connect')
+        [saved] = [change for change in order['changes'] if change['change'] == 'describe_model']
+        self.assertIs(saved['tools_support'], True)
+        self.assertEqual(saved['max_context'], 16384)
 
     def test_its_model_is_described_once_the_server_is_connected(self):
         self.workspace(served=[{'model': 'embed', 'window': 512, 'takes_tools': False},

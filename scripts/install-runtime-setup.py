@@ -51,6 +51,10 @@ class Refused(SetupError):
         return None
 
 
+class ModelLeftOut(Refused):
+    """Leave this one out. Other choices can still be saved together."""
+
+
 def color_enabled():
     # https://no-color.org: any non-empty NO_COLOR turns color off. Color is
     # only for a person at a terminal; logs and pipes get the same plain text.
@@ -636,7 +640,7 @@ def with_tools(models):
     for row in models:
         if (not isinstance(row, dict) or not nonblank(row.get('model')) or row['model'] in seen
                 or 'window' not in row or 'takes_tools' not in row
-                or (row['window'] is not None and (type(row['window']) is not int or row['window'] <= 0))
+                or (row['window'] is not None and not positive_integer(row['window']))
                 or (row['takes_tools'] is not None and type(row['takes_tools']) is not bool)):
             raise SetupError('Could not identify each model and its capabilities.')
         seen.add(row['model'])
@@ -691,12 +695,41 @@ def serving_context(binary, kind, address, model, key=None):
     code, lines, said = run_masc([str(binary), 'runtime-serving-context', '--model', model, '--load'],
                                  request=json.dumps(connection), waiting=lambda: 'Loading ' + model)
     if code:
-        raise Refused(model + ' could not be loaded. ' + said)
+        raise ModelLeftOut(model + ' could not be loaded. ' + said)
     try:
-        observed = json.loads(''.join(lines))
-        return observed['context'], observed['tools']
+        observed = json.loads(''.join(lines), object_pairs_hook=model_object)
+        context, tools = observed['context'], observed['tools']
+        sources = {
+            'openai_compatible': ('serving_endpoint',),
+            'ollama': ('running_model', 'configured_model'),
+        }[observed['protocol']]
+        source = observed['context_source']
+        listed = observed.get('listed_window')
+        if (observed['model'] != model or 'error' in observed
+                or (tools is not None and type(tools) is not bool)
+                or (listed is not None and (not positive_integer(listed)
+                                            or observed['protocol'] != 'openai_compatible'))
+                or (context is None and source not in ('not_reported', 'props_unavailable'))
+                or (context is not None and (not positive_integer(context) or source not in sources))):
+            raise ValueError('unconfirmed model capabilities')
+        reasons = observed.keys() & {'props_problem', 'props_http_status'}
+        if source == 'props_unavailable':
+            if listed is None or len(reasons) != 1:
+                raise ValueError('missing listing or reason')
+            if 'props_http_status' in reasons:
+                status = observed['props_http_status']
+                if type(status) is not int or not 300 <= status <= 599:
+                    raise ValueError('invalid HTTP status')
+                reason = f'returned HTTP {status}'
+            else:
+                reason = {'no_response': 'did not respond', 'unexpected_page': 'did not return properties'}[
+                    observed['props_problem']]
+            print(paint('! ', 'warn') + f'Optional /props {reason}. Using the listed window.', file=sys.stderr)
+        elif reasons:
+            raise ValueError('unexpected properties failure')
+        return context if context is not None else listed, tools
     except (KeyError, TypeError, ValueError):
-        raise SetupError('MASC could not read what ' + model + ' takes: ' + said)
+        raise SetupError('MASC could not confirm the selected model and its capabilities.')
 
 
 def model_request_id():
@@ -756,6 +789,8 @@ class ModelStep:
         self.binary = binary
         self.arguments = ['--base-path', str(base_path), '--port', str(port)]
         self.answers = {}
+        # A described model may come after an older one on the same account.
+        self.described_calls = set()
         # The variables and logins a save did not find where it looked.
         self.absent = set()
         # The services picked from the list, whose programs may need a sign-in.
@@ -812,6 +847,7 @@ class ModelStep:
             raise SetupError('Could not identify the accounts in the model settings.')
         if getattr(self, 'found', {}).get('revision') != found['revision']:
             self.answers = {}
+            self.described_calls.clear()
         self.found, self.services, self.accounts = found, services, accounts
 
     def looked(self):
@@ -829,12 +865,11 @@ class ModelStep:
         """Whether Keepers call nobody yet."""
         return self.found['default'] is None
 
-    def first_calls(self):
-        """The first step that calls each account, by account, in the order Keepers call them."""
-        calls = {}
+    def default_calls(self):
+        """The model and the one enabled account for each resolved step."""
         default = self.found.get('default')
         if default is None:
-            return calls
+            return
         if not isinstance(default, dict) or not isinstance(default.get('calls'), list):
             raise SetupError('The default order does not identify its model calls.')
         for step in default['calls']:
@@ -843,7 +878,25 @@ class ModelStep:
                     or self.accounts.get(selected[0], {}).get('enabled') is not True
                     or not nonblank(step.get('model')) or self.accounts[selected[0]]['service'] != step.get('service')):
                 raise SetupError('The list of model calls does not identify one enabled account for each step.')
-            calls.setdefault(selected[0], step)
+            yield selected[0], step
+
+    def first_calls(self):
+        """The first step that calls each account, in the order Keepers call them."""
+        calls = {}
+        for account, step in self.default_calls():
+            calls.setdefault(account, step)
+        return calls
+
+    def checks(self):
+        """Ask once per account, plus each model described in this save."""
+        calls, seen = {}, set()
+        for account, step in self.default_calls():
+            key = account, step['model']
+            if account not in seen or key in self.described_calls:
+                calls.setdefault(key, step)
+            seen.add(account)
+        if not self.described_calls.issubset(calls):
+            raise SetupError('Could not find each saved model on its account. Check the order on the Models screen.')
         return calls
 
     def names(self, accounts):
@@ -861,7 +914,7 @@ class ModelStep:
         for row in self.found['found']:
             if row['source'] == 'LOCAL_SERVER':
                 rows += [Row((row['label'], model['model'], 'on this computer'), False,
-                             partial(self.local_model, row, model['model']))
+                             partial(self.local_model, row, model['model'], interactive=True))
                          for model in with_tools(row['models'])
                          if (row['service'], model['model']) not in called]
             elif row['account'] is None or is_new:
@@ -897,20 +950,27 @@ class ModelStep:
 
     # --- What a choice needs before it is saved
 
-    def local_model(self, row, model):
+    def local_model(self, row, model, interactive=False):
         context, tools = serving_context(self.binary, row['service'], row['address'], model)
         return self.described(row['service'], model, context, tools,
-                              way=None if row['account'] else {}, account=row['account'])
+                              way=None if row['account'] else {}, account=row['account'], interactive=interactive)
 
-    def described(self, service, model, context, tools, way, account):
+    def described(self, service, model, context, tools, way, account, interactive):
         if tools is False:
-            raise Refused(model + ' cannot use tools, and a Keeper works with tools.')
+            raise ModelLeftOut(model + ' cannot use tools, and a Keeper works with tools.')
         if context is None:
-            raise Refused('The server does not say how much text ' + model + ' takes in one request. '
+            raise ModelLeftOut('The server does not say how much text ' + model + ' takes in one request. '
                           'Describe it on the Models screen.')
+        if tools is None:
+            if interactive and sys.stdin.isatty():
+                tools = pick('The server did not say whether ' + model + ' supports tool calls.',
+                             ['Leave this model out', 'I know this model supports tool calls'])[0] == 1
+            if tools is not True:
+                raise ModelLeftOut('Tool support is unknown for ' + model + '. '
+                                   'Run masc setup in a terminal to declare support if you know it can call tools.')
         return Choice(service, model, way=way, account=account, described={
             'change': 'describe_model', 'service': service, 'model': model,
-            'max_context': context, 'tools_support': True})
+            'max_context': context, 'tools_support': tools})
 
     def selected_server(self, name, address):
         """Use the entered endpoint, allowing only the API suffix added by MASC."""
@@ -953,13 +1013,19 @@ class ModelStep:
             account = self.selected_server(name, address)
         models = with_tools(models)
         if not models:
-            raise Refused(account['label'] + ' lists no model that uses tools.')
+            raise ModelLeftOut(account['label'] + ' is connected but lists no model that can use tools.')
         row = models[0] if len(models) == 1 else models[pick(
             'Which model of ' + account['label'] + ' do Keepers call?', [row['model'] for row in models])[0]]
         context, tools = row['window'], row['takes_tools']
-        if context is None:
-            context, tools = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
-        return self.described(account['service'], row['model'], context, tools, way=None, account=account['name'])
+        # A listing can advertise tools even when the active template cannot
+        # take them. Read the serving endpoint for this model in either case.
+        window, observed = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
+        if window is not None:
+            context = window
+        if observed is not None:
+            tools = observed
+        return self.described(account['service'], row['model'], context, tools,
+                              way=None, account=account['name'], interactive=True)
 
     def pasted_key(self, service):
         print('Its keys are made at ' + terminal_text(service['page']), file=sys.stderr)
@@ -1017,13 +1083,27 @@ class ModelStep:
             marked = [index for index in picked if first <= index < last]
             if last not in picked:
                 break
-            choice = self.pick_service('What should Keepers call?', 'Back')
+            try:
+                choice = self.pick_service('What should Keepers call?', 'Back')
+            except ModelLeftOut as omitted:
+                if not marked:
+                    raise
+                print(paint('! ', 'warn') + terminal_text(omitted), file=sys.stderr)
+                break
             if choice is not None:
                 from_list.append(choice)
                 break
         for _, mend in (mends[index] for index in picked if index < first):
             mend()
-        self.save([rows[index - first].take() for index in marked] + from_list)
+        choices = []
+        for index in marked:
+            try:
+                choices.append(rows[index - first].take())
+            except Refused as refused:
+                if not choices and not from_list and index == marked[-1]:
+                    raise
+                print(paint('! ', 'warn') + terminal_text(refused), file=sys.stderr)
+        self.save(choices + from_list)
         return True
 
     def not_here(self, service):
@@ -1049,8 +1129,11 @@ class ModelStep:
         wording = {SIGN_IN: ('Sign in to {}', self.sign_in), INSTALL: ('Install {}', self.install_for),
                    NEW_KEY: ('Paste another key for {}', self.replace_key)}
         rows = []
-        for account in filter(self.answers.__contains__, self.first_calls()):
-            _, mend = self.no_answer(account)
+        for account, step in self.first_calls().items():
+            key = account, step['model']
+            if key not in self.answers:
+                continue
+            _, mend = self.no_answer(key)
             if mend is not None:
                 label, act = wording[mend]
                 rows.append((label.format(self.accounts[account]['label']), partial(act, account)))
@@ -1135,9 +1218,22 @@ class ModelStep:
                             'max_context': default['contextLimit'] if default else None})
         if default is None:
             changes.append({'change': 'set_default', 'order': name})
-        accounts = [{'service': choice.service, 'with': choice.way} for choice in choices if choice.way is not None]
+        accounts, local = [], {}
+        for choice in choices:
+            if choice.way is None:
+                continue
+            # Several models of a newly found server share one connection.
+            if choice.described is not None:
+                if choice.service in local:
+                    continue
+                local[choice.service] = len(accounts)
+            accounts.append({'service': choice.service, 'with': choice.way})
         if accounts or changes:
-            self.connect(accounts, changes)
+            made = self.connect(accounts, changes)['accounts']
+            for choice in choices:
+                if choice.described is not None:
+                    account = choice.account if choice.way is None else made[local[choice.service]]['account']
+                    self.described_calls.add((account, choice.model))
 
     def connect(self, accounts, changes):
         revision = self.found['revision']
@@ -1185,19 +1281,22 @@ class ModelStep:
         return answer
 
     def ask(self):
-        """Ask every account that Keepers call one short question."""
+        """Check the first call of each account and any other models just described."""
         self.answers = {}
-        self.question(list(self.first_calls()))
+        calls = self.checks()
+        self.question(calls)
         # Picking a program from the list promised its sign-in.
-        self.question([account for account in self.answers
-                       if self.accounts[account]['service'] in self.by_hand
-                       and self.no_answer(account)[1] == SIGN_IN and self.sign_in(account)])
+        retry = {key: step for key, step in calls.items()
+                 if self.accounts[key[0]]['service'] in self.by_hand
+                 and self.no_answer(key)[1] == SIGN_IN and self.sign_in(key[0])}
+        self.question(retry)
 
     def answered(self):
         """Ask, and say whom Keepers call now. Whether one of them can work."""
         self.ask()
         called = list(self.first_calls())
-        silent = [account for account in called if not self.works(account)]
+        usable = {account for (account, _), answer in self.answers.items() if answer['usable']}
+        silent = [account for account in called if account not in usable]
         works = len(silent) < len(called)
         if works:
             print('Keepers call: ' + terminal_text(', then '.join(self.names(called))), file=sys.stderr)
@@ -1212,13 +1311,13 @@ class ModelStep:
             print('Change this any time on the Models screen.', file=sys.stderr)
         return works
 
-    def question(self, accounts):
-        if not accounts:
+    def question(self, calls):
+        if not calls:
             return
-        calls = self.first_calls()
-        waiting = list(accounts)
-        named = {account: self.accounts[account]['label'] for account in accounts}
-        called = {account: model_name(calls[account]) for account in accounts}
+        keys = list(calls)
+        waiting = list(keys)
+        named = {key: self.accounts[key[0]]['label'] for key in keys}
+        called = {key: model_name(step) for key, step in calls.items()}
         wide, wide_model = max(map(len, named.values())), max(map(len, called.values()))
 
         revision, check_id = self.found['revision'], model_request_id()
@@ -1226,51 +1325,50 @@ class ModelStep:
 
         def heard(answer):
             index = answer.get('step')
-            if type(index) is not int or not 0 <= index < len(accounts):
+            if type(index) is not int or not 0 <= index < len(keys):
                 return
-            account = accounts[index]
-            if account in waiting and confirmed_answer(answer, account, check_id, revision):
-                waiting.remove(account)
-                received[account] = answer
+            key = keys[index]
+            if key in waiting and confirmed_answer(answer, key[0], check_id, revision):
+                waiting.remove(key)
+                received[key] = answer
 
         print('\nAsking each one a short question…', file=sys.stderr)
         try:
             replies = self.models('check', request={
-                'steps': [calls[account] for account in accounts],
+                'steps': list(calls.values()),
                 'check_id': check_id, 'expected_revision': revision,
-            }, on_answer=heard, waiting=lambda: 'Waiting for ' + ', '.join(self.names(waiting)))
-            if waiting or len(replies) != len(accounts):
+            }, on_answer=heard, waiting=lambda: 'Waiting for ' + ', '.join(
+                named[key] + ' ' + called[key] for key in waiting))
+            if waiting or len(replies) != len(keys):
                 raise SetupError('Could not confirm every reply for this model check. Check the settings before retrying.')
         except SetupError:
             self.answers = {}
             raise
         # A later duplicate or a failed command can invalidate the whole batch.
         self.answers.update(received)
-        for account in accounts:
-            self.say(named[account].ljust(wide), account, called[account].ljust(wide_model))
+        for key in keys:
+            self.say(named[key].ljust(wide), key, called[key].ljust(wide_model))
 
-    def say(self, name, account, model):
-        answer = self.answers[account]
+    def say(self, name, key, model):
+        answer = self.answers[key]
         if answer['answered']:
-            mark, style, said = '✓', 'ok', '{}   {:.1f}s'.format(model, answer['seconds'])
-        elif self.works(account):
+            mark, style, said = '✓', 'ok', '{:.1f}s'.format(answer['seconds'])
+        elif answer['usable']:
             mark, style, said = '!', 'warn', 'connected. Its limit is used up for now'
         else:
-            mark, style, said = '✗', 'fail', self.no_answer(account)[0]
-        print(' ' + paint(mark, style) + ' ' + terminal_text(name + '   ' + said), file=sys.stderr)
+            mark, style, said = '✗', 'fail', self.no_answer(key)[0]
+        print(' ' + paint(mark, style) + ' ' + terminal_text(name + '   ' + model + '   ' + said), file=sys.stderr)
 
-    def works(self, account):
-        return self.answers[account]['usable']
-
-    def no_answer(self, account):
-        """Why an account gave no answer, and what mends it."""
-        answer, service = self.answers[account], self.services.get(self.accounts[account]['service'])
+    def no_answer(self, key):
+        """Why this model on this account gave no answer, and what mends it."""
+        account, model = key
+        answer, service = self.answers[key], self.services.get(self.accounts[account]['service'])
         if answer['answered']:
             return '', None
         if 'refusals' in answer:
             return 'it could not be asked (' + ', '.join(row['code'] for row in answer['refusals']) + ')', None
         # A server of the person's own is not in the list; it was let in with its address.
-        ways, model = MENDS[service['by'] if service else 'ADDRESS'], self.first_calls()[account]['model']
+        ways = MENDS[service['by'] if service else 'ADDRESS']
         if answer['code'] == 'provider_auth_refused':
             return NO_ANSWER['client_not_authenticated'] if SIGN_IN in ways else (
                 'this account may not call ' + model, None)

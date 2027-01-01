@@ -1,8 +1,10 @@
 module Discovery = Runtime_model_discovery
-type source = Running_model | Configured_model | Serving_endpoint | Not_reported
+type props_problem = Http_status of int | No_response | Unexpected_page
+type source = Running_model | Configured_model | Serving_endpoint | Not_reported | Props_unavailable of props_problem
 type observation = {
   model : string;
   context : int option;
+  listed_window : int option;
   source : source;
   tools : bool option;
   supports_image_input : bool option;
@@ -51,6 +53,48 @@ let configured_context = function
       | _ -> Ok contexts) (Ok []) lines in
     one_context contexts
   | _ -> Error Discovery.Invalid_response
+(* Template capabilities describe how the server prepares a request. They
+   can rule out tools, but cannot prove that the model can call one. *)
+let tools_with_template ~declared props =
+  match List.assoc_opt "chat_template_caps" props with
+  | None -> Ok declared
+  | Some caps ->
+    let* fields = fields_of_object caps in
+    match List.assoc_opt "supports_tools" fields with
+    | Some (`Bool false) -> Ok (Some false)
+    | None | Some (`Bool true) -> Ok declared
+    | Some _ -> Error Discovery.Invalid_response
+
+(* /props is optional. Keep the reason when it cannot be read, without
+   confusing the model's advertised window with a measured serving window.
+   Malformed or conflicting fields on an actual properties object are errors. *)
+let properties (served : Discovery.model) response =
+  let unavailable problem error =
+    match served.context with
+    | Some _ -> Ok (None, served.tools, Props_unavailable problem)
+    | None -> Error error
+  in
+  match response with
+  | Error (Discovery.Http_error 404) -> Ok (None, served.tools, Not_reported)
+  | Error (Discovery.Http_error status as error) -> unavailable (Http_status status) error
+  | Error (Discovery.Request_failed as error) -> unavailable No_response error
+  | Error (Discovery.(Invalid_connection | Credential_unavailable | Invalid_response
+                     | Repeated_page) as error) -> Error error
+  | Ok body ->
+    match Yojson.Safe.from_string body with
+    | `Assoc fields as props when not (List.mem_assoc "error" fields) ->
+      let* props = fields_of_object props in
+      let* tools = tools_with_template ~declared:served.tools props in
+      let* context = match List.assoc_opt "default_generation_settings" props with
+      | None -> Ok None
+      | Some settings ->
+        let* settings = fields_of_object settings in
+        optional_context (List.assoc_opt "n_ctx" settings) in
+      Ok (context, tools, if context = None then Not_reported else Serving_endpoint)
+    | `Assoc _ | `List _ | `Null | `Bool _ | `Float _ | `Int _ | `Intlit _ | `String _ ->
+      unavailable Unexpected_page Discovery.Invalid_response
+    | exception Yojson.Json_error _ -> unavailable Unexpected_page Discovery.Invalid_response
+
 let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
   let base = Uri.of_string connection.endpoint in
   let valid = model <> "" && model = String.trim model
@@ -85,41 +129,44 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
       | Some value, _ -> Some value, Running_model
       | None, Some value -> Some value, Configured_model
       | None, None -> None, Not_reported in
-    Ok {model; context; source; tools; supports_image_input}
+    Ok {model; context; listed_window=None; source; tools; supports_image_input}
   | Openai ->
     let* models = Discovery.discover_with ~get connection in
-    match models with
-    | [served] when served.id = model ->
+    let selected = List.filter (fun (served : Discovery.model) -> served.id = model) models in
+    match models, selected with
+    | _, ([] | _ :: _ :: _) -> Error Discovery.Invalid_response
+    | ([] | _ :: _ :: _), [served] ->
+      (* A router's /props cannot identify which model the settings belong to. *)
+      Ok { model; context=None; listed_window=served.context; source=Not_reported; tools=served.tools;
+           supports_image_input=served.supports_image_input }
+    | [_], [served] ->
       let root = if String.ends_with ~suffix:"/v1" base_path then
         String.sub base_path 0 (String.length base_path - 3) else base_path in
-      let* context = match get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) with
-        (* Of the servers with this protocol, llama.cpp alone has the page. *)
-        | Error (Discovery.Http_error 404) -> Ok None
-        | Error (Discovery.(Http_error _ | Invalid_connection | Credential_unavailable | Request_failed
-                           | Invalid_response | Repeated_page) as error) -> Error error
-        | Ok props ->
-          let* props = object_fields props in
-          match List.assoc_opt "default_generation_settings" props with
-          | None -> Ok None
-          | Some settings ->
-            let* settings = fields_of_object settings in
-            optional_context (List.assoc_opt "n_ctx" settings) in
-      Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools=None;
+      let* context, tools, source =
+        properties served (get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props")))) in
+      Ok {model; context; listed_window=served.context; source; tools;
           supports_image_input=served.supports_image_input}
-    | _ -> Ok {model; context=None; source=Not_reported; tools=None; supports_image_input=None}
-let to_json observation =
+let to_json ~protocol observation =
   let optional f = function None -> `Null | Some value -> f value in
-  `Assoc ["model", `String observation.model;
+  let source, status = match observation.source with
+    | Running_model -> "running_model", []
+    | Configured_model -> "configured_model", []
+    | Serving_endpoint -> "serving_endpoint", []
+    | Not_reported -> "not_reported", []
+    | Props_unavailable (Http_status code) -> "props_unavailable", ["props_http_status", `Int code]
+    | Props_unavailable No_response -> "props_unavailable", ["props_problem", `String "no_response"]
+    | Props_unavailable Unexpected_page -> "props_unavailable", ["props_problem", `String "unexpected_page"] in
+  `Assoc (["model", `String observation.model; "protocol", `String protocol;
     "context", optional (fun value -> `Int value) observation.context;
+    "listed_window", optional (fun value -> `Int value) observation.listed_window;
     "tools", optional (fun value -> `Bool value) observation.tools;
     "supports_image_input", optional (fun value -> `Bool value) observation.supports_image_input;
-    "context_source", `String (match observation.source with Running_model -> "running_model"
-      | Configured_model -> "configured_model" | Serving_endpoint -> "serving_endpoint" | Not_reported -> "not_reported")]
+    "context_source", `String source] @ status)
 let observe ~sw ~net connection ~model ~load =
   let* key = Discovery.resolve_credential connection in
-  let* kind = match connection.protocol with
-    | Discovery.Ollama -> Ok Llm_provider.Provider_config.Ollama
-    | Openai -> Ok Llm_provider.Provider_config.OpenAI_compat
+  let* kind, protocol = match connection.protocol with
+    | Discovery.Ollama -> Ok (Llm_provider.Provider_config.Ollama, "ollama")
+    | Openai -> Ok (Llm_provider.Provider_config.OpenAI_compat, "openai_compatible")
     | Anthropic | Kimi -> Error Discovery.Invalid_connection in
   let headers = Llm_provider.Provider_config.auth_headers_for_kind_and_key
     ~kind ~api_key:(Llm_provider.Secret.header_value key) in
@@ -134,4 +181,4 @@ let observe ~sw ~net connection ~model ~load =
   let get ~url = Llm_provider.Http_client.get_sync ?clock ?timeout_s:get_timeout_s ~sw ~net ~url ~headers () |> result in
   let post ~url ~body = Llm_provider.Http_client.post_sync ?clock ?timeout_s:post_timeout_s ~sw ~net ~url
     ~headers:(("Content-Type", "application/json") :: headers) ~body () |> result in
-  observe_with ~get ~post connection ~model ~load |> Result.map to_json
+  observe_with ~get ~post connection ~model ~load |> Result.map (to_json ~protocol)

@@ -26,7 +26,11 @@ class ServingContext(unittest.TestCase):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.calls.append((self.path, {key.lower(): value for key, value in self.headers.items()}))
-                code, headers, body = owner.respond(self.path)
+                reply = owner.respond(self.path)
+                if reply is None:
+                    self.close_connection = True
+                    return
+                code, headers, body = reply
                 payload = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(code)
                 for key, value in headers.items():
@@ -122,6 +126,7 @@ class ServingContext(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertEqual(data['context'], 16384)
+        self.assertEqual(data['protocol'], 'ollama')
         self.assertEqual(data['context_source'], 'running_model')
         self.assertEqual([path for path, _, _ in self.posts], ['/api/show', '/api/generate'])
         for _, headers, body in self.posts:
@@ -211,12 +216,72 @@ class ServingContext(unittest.TestCase):
                 self.assertEqual([json.loads(line)['context'] for line in result.stdout.splitlines()],
                                  [None] if returned == 0 else [])
 
+    def test_the_optional_props_page_does_not_erase_a_valid_listing(self):
+        for status in (401, 403, 405, 500):
+            with self.subTest(status=status):
+                models = dict(data=[dict(id='selected-model', context_length=8192)])
+                self.respond = lambda path: ((200, {}, models) if path == '/models' else (status, {}, {}))
+                result = self.serving_context('openai_compatible')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                observed = json.loads(result.stdout)
+                self.assertEqual(observed['props_http_status'], status)
+                self.assertEqual(observed['listed_window'], 8192)
+                self.assertEqual(observed['context_source'], 'props_unavailable')
+                self.assertIsNone(observed['context'])
+                self.assertIsNone(observed['tools'])
+
+    def test_unavailable_or_unrelated_page_is_distinct_from_invalid_properties(self):
+        for page, expected in [(b'<html>Sign in</html>', 'unexpected_page'), ([], 'unexpected_page'),
+                               ({'error': 'not available'}, 'unexpected_page'), (None, 'no_response')]:
+            for window in (8192, None):
+                with self.subTest(page=page, window=window):
+                    models = dict(data=[dict(id='selected-model', context_length=window)])
+                    self.respond = lambda path: ((200, {}, models) if path == '/models'
+                                                 else None if page is None else (200, {}, page))
+                    result = self.serving_context('openai_compatible')
+                    if window is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, '')
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        observed = json.loads(result.stdout)
+                        self.assertEqual(observed['props_problem'], expected)
+                        self.assertEqual(observed['listed_window'], window)
+                        self.assertIsNone(observed['context'])
+                        self.assertIsNone(observed['tools'])
+
+    def test_invalid_capabilities_do_not_enable_a_listing_fallback(self):
+        models = dict(data=[dict(id='selected-model', context_length=8192, supported_parameters=['tools'])])
+        for props in [dict(chat_template_caps=dict(supports_tools='yes')),
+                      dict(default_generation_settings=dict(n_ctx=-1)),
+                      b'{"chat_template_caps":{},"chat_template_caps":{}}']:
+            with self.subTest(props=props):
+                self.respond = lambda path: (200, {}, models if path == '/models' else props)
+                result = self.serving_context('openai_compatible')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+
     def test_llama_router_context_is_not_assigned_to_a_different_model(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='one'), dict(id='two')]))
         result = self.serving_context('llama_cpp', model='one')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(json.loads(result.stdout)['context'])
         self.assertEqual([path for path, _ in self.calls], ['/models'])
+
+    def test_router_reports_tools_only_for_the_unique_selected_model(self):
+        for ids in ([], ['other'], ['one', 'one'], ['other', 'one']):
+            with self.subTest(models=ids):
+                self.calls.clear()
+                rows = [dict(id=name, supported_parameters=['tools'] if name == 'one' else []) for name in ids]
+                self.respond = lambda path: (200, {}, dict(data=rows))
+                result = self.serving_context('openai_compatible', model='one')
+                if ids.count('one') == 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIs(json.loads(result.stdout)['tools'], True)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
+                self.assertEqual([path for path, _ in self.calls], ['/models'])
 
     def test_llama_single_served_model_reads_its_actual_n_ctx(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='selected-model')]) if path == '/models'
@@ -225,6 +290,45 @@ class ServingContext(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['context'], 32768)
         self.assertEqual([path for path, _ in self.calls], ['/models', '/props'])
+
+    def test_tools_come_from_the_single_selected_model(self):
+        for fields, expected in [({}, None), ({'supported_parameters': ['tools']}, True),
+                                 ({'supported_parameters': ['temperature']}, False)]:
+            with self.subTest(fields=fields):
+                model = dict(id='selected-model', **fields)
+                self.respond = lambda path: (200, {}, dict(data=[model]) if path == '/models'
+                                             else dict(default_generation_settings=dict(n_ctx=32768)))
+                result = self.serving_context('llama_cpp')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIs(json.loads(result.stdout)['tools'], expected)
+
+    def test_template_support_cannot_prove_a_tool_call_but_can_rule_it_out(self):
+        for declared, template, expected in [
+            (None, True, None), (None, False, False), (['tools'], False, False),
+            (['tools'], True, True), ([], True, False),
+        ]:
+            with self.subTest(declared=declared, template=template):
+                model = dict(id='selected-model')
+                if declared is not None:
+                    model['supported_parameters'] = declared
+                props = dict(chat_template_caps=dict(supports_tools=template))
+                self.respond = lambda path: (200, {}, dict(data=[model]) if path == '/models' else props)
+                result = self.serving_context('llama_cpp')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = json.loads(result.stdout)
+                self.assertEqual(data['protocol'], 'openai_compatible')
+                self.assertIs(data['tools'], expected)
+                self.assertIsNone(data['context'])
+
+    def test_template_capabilities_must_be_unambiguous(self):
+        for props in (dict(chat_template_caps=None), dict(chat_template_caps=dict(supports_tools=1)),
+                      b'{"chat_template_caps":{"supports_tools":true,"supports_tools":false}}'):
+            with self.subTest(props=props):
+                self.respond = lambda path: (200, {}, dict(data=[dict(id='selected-model')])
+                                             if path == '/models' else props)
+                result = self.serving_context('llama_cpp')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
 
     def test_http_error_does_not_echo_provider_body(self):
         self.respond = lambda path: (401, {}, {'error': 'SECRET_PROVIDER_BODY'})

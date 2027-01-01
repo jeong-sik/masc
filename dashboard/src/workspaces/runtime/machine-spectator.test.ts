@@ -829,6 +829,7 @@ it.each([
   [202, { ok: true, data: { keys_pressed: 1, unsaved: [] } }],
   [200, { ok: true, effect_disposition: 'proven_pre_effect', data: { keys_pressed: 1, unsaved: [] } }],
   [400, { ok: false, effect_disposition: 'effect_outcome_unknown' }],
+  [400, { ok: false, message: 'sangsu holds the controller' }],
   [503, { ok: false }],
 ] as const)('stops after an ambiguous DOS result over HTTP %i', async (status, reply) => {
   let resolve!: (response: Response) => void
@@ -998,7 +999,7 @@ it('sends a DOS key button once for a pointer, when it goes down', async () => {
 })
 
 it('does not send the keys behind one the machine refused, and names them', async () => {
-  const refused = new Response(JSON.stringify({ ok: false, message: 'sangsu holds the controller' }), {
+  const refused = new Response(JSON.stringify({ ok: false, effect_disposition: 'proven_pre_effect', message: 'sangsu holds the controller' }), {
     status: 400, headers: { 'Content-Type': 'application/json' },
   })
   let answer!: (response: Response) => void

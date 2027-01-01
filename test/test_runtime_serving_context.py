@@ -122,6 +122,7 @@ class ServingContext(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertEqual(data['context'], 16384)
+        self.assertEqual(data['protocol'], 'ollama')
         self.assertEqual(data['context_source'], 'running_model')
         self.assertEqual([path for path, _, _ in self.posts], ['/api/show', '/api/generate'])
         for _, headers, body in self.posts:
@@ -236,6 +237,34 @@ class ServingContext(unittest.TestCase):
                 result = self.serving_context('llama_cpp')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIs(json.loads(result.stdout)['tools'], expected)
+
+    def test_template_support_cannot_prove_a_tool_call_but_can_rule_it_out(self):
+        for declared, template, expected in [
+            (None, True, None), (None, False, False), (['tools'], False, False),
+            (['tools'], True, True), ([], True, False),
+        ]:
+            with self.subTest(declared=declared, template=template):
+                model = dict(id='selected-model')
+                if declared is not None:
+                    model['supported_parameters'] = declared
+                props = dict(chat_template_caps=dict(supports_tools=template))
+                self.respond = lambda path: (200, {}, dict(data=[model]) if path == '/models' else props)
+                result = self.serving_context('llama_cpp')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = json.loads(result.stdout)
+                self.assertEqual(data['protocol'], 'openai_compatible')
+                self.assertIs(data['tools'], expected)
+                self.assertIsNone(data['context'])
+
+    def test_template_capabilities_must_be_unambiguous(self):
+        for props in (dict(chat_template_caps=None), dict(chat_template_caps=dict(supports_tools=1)),
+                      b'{"chat_template_caps":{"supports_tools":true,"supports_tools":false}}'):
+            with self.subTest(props=props):
+                self.respond = lambda path: (200, {}, dict(data=[dict(id='selected-model')])
+                                             if path == '/models' else props)
+                result = self.serving_context('llama_cpp')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
 
     def test_http_error_does_not_echo_provider_body(self):
         self.respond = lambda path: (401, {}, {'error': 'SECRET_PROVIDER_BODY'})

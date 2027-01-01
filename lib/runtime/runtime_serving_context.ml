@@ -51,6 +51,18 @@ let configured_context = function
       | _ -> Ok contexts) (Ok []) lines in
     one_context contexts
   | _ -> Error Discovery.Invalid_response
+(* Template capabilities describe how the server prepares a request. They
+   can rule out tools, but cannot prove that the model can call one. *)
+let tools_with_template ~declared props =
+  match List.assoc_opt "chat_template_caps" props with
+  | None -> Ok declared
+  | Some caps ->
+    let* fields = fields_of_object caps in
+    match List.assoc_opt "supports_tools" fields with
+    | Some (`Bool false) -> Ok (Some false)
+    | None | Some (`Bool true) -> Ok declared
+    | Some _ -> Error Discovery.Invalid_response
+
 let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
   let base = Uri.of_string connection.endpoint in
   let valid = model <> "" && model = String.trim model
@@ -92,24 +104,26 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
     | [served] when served.id = model ->
       let root = if String.ends_with ~suffix:"/v1" base_path then
         String.sub base_path 0 (String.length base_path - 3) else base_path in
-      let* context = match get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) with
+      let* context, tools = match get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) with
         (* Of the servers with this protocol, llama.cpp alone has the page. *)
-        | Error (Discovery.Http_error 404) -> Ok None
+        | Error (Discovery.Http_error 404) -> Ok (None, served.tools)
         | Error (Discovery.(Http_error _ | Invalid_connection | Credential_unavailable | Request_failed
                            | Invalid_response | Repeated_page) as error) -> Error error
         | Ok props ->
           let* props = object_fields props in
-          match List.assoc_opt "default_generation_settings" props with
+          let* tools = tools_with_template ~declared:served.tools props in
+          let* context = match List.assoc_opt "default_generation_settings" props with
           | None -> Ok None
           | Some settings ->
             let* settings = fields_of_object settings in
             optional_context (List.assoc_opt "n_ctx" settings) in
-      Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools=served.tools;
+          Ok (context, tools) in
+      Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools;
           supports_image_input=served.supports_image_input}
     | _ -> Ok {model; context=None; source=Not_reported; tools=None; supports_image_input=None}
-let to_json observation =
+let to_json ~protocol observation =
   let optional f = function None -> `Null | Some value -> f value in
-  `Assoc ["model", `String observation.model;
+  `Assoc ["model", `String observation.model; "protocol", `String protocol;
     "context", optional (fun value -> `Int value) observation.context;
     "tools", optional (fun value -> `Bool value) observation.tools;
     "supports_image_input", optional (fun value -> `Bool value) observation.supports_image_input;
@@ -117,9 +131,9 @@ let to_json observation =
       | Configured_model -> "configured_model" | Serving_endpoint -> "serving_endpoint" | Not_reported -> "not_reported")]
 let observe ~sw ~net connection ~model ~load =
   let* key = Discovery.resolve_credential connection in
-  let* kind = match connection.protocol with
-    | Discovery.Ollama -> Ok Llm_provider.Provider_config.Ollama
-    | Openai -> Ok Llm_provider.Provider_config.OpenAI_compat
+  let* kind, protocol = match connection.protocol with
+    | Discovery.Ollama -> Ok (Llm_provider.Provider_config.Ollama, "ollama")
+    | Openai -> Ok (Llm_provider.Provider_config.OpenAI_compat, "openai_compatible")
     | Anthropic | Kimi -> Error Discovery.Invalid_connection in
   let headers = Llm_provider.Provider_config.auth_headers_for_kind_and_key
     ~kind ~api_key:(Llm_provider.Secret.header_value key) in
@@ -134,4 +148,4 @@ let observe ~sw ~net connection ~model ~load =
   let get ~url = Llm_provider.Http_client.get_sync ?clock ?timeout_s:get_timeout_s ~sw ~net ~url ~headers () |> result in
   let post ~url ~body = Llm_provider.Http_client.post_sync ?clock ?timeout_s:post_timeout_s ~sw ~net ~url
     ~headers:(("Content-Type", "application/json") :: headers) ~body () |> result in
-  observe_with ~get ~post connection ~model ~load |> Result.map to_json
+  observe_with ~get ~post connection ~model ~load |> Result.map (to_json ~protocol)

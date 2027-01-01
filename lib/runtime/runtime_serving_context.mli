@@ -7,7 +7,8 @@ type observation = {
   source : source;
   tools : bool option;
   (** Declared by the selected model's capabilities or supported parameters.
-      An absent declaration stays unknown. *)
+      A template that explicitly cannot take tools rules them out. Template
+      support alone does not demonstrate that the model supports tools. *)
   supports_image_input : bool option;
   (** [None] means the selected endpoint did not declare image input support.
       A reported Ollama capabilities list declares [Some false] without [vision]. *)
@@ -15,3 +16,5 @@ type observation = {
 val observe : sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   Runtime_model_discovery.connection -> model:string -> load:bool ->
   (Yojson.Safe.t, Runtime_model_discovery.error) result
+(** Reports the resolved [protocol] together with the serving observations so
+    consumers need not infer the protocol from a service's name. *)

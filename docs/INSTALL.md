@@ -449,8 +449,12 @@ context. For a single-model llama.cpp server it reads `/props`. Setup leaves out
 models without a reported window and those that cannot use tools. When tool
 support is unknown, the terminal lets you declare it explicitly if you know the
 model supports tool calls. The default and `setup --connect` leave it out.
-A declaration still needs the ordinary model and tool check before setup can
-report that the model answered.
+Leaving out one model keeps the other choices. Setup asks the first model of
+each account and every additional model you described in this save. A template
+that cannot take tools rules a model out. A template that can take tools or a
+manual declaration still needs the ordinary model and tool check before setup
+can report that the model answered. Each result names its model. A failure
+does not remove a saved step from the order. You can edit it on the Models screen.
 
 A key you paste is kept in a private file on this computer. For a key in an
 environment variable the settings name the variable, and the server reads it from

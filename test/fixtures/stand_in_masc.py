@@ -86,7 +86,7 @@ def check(workspace, request):
     heard = workspace['stops'].pop(0) if workspace['stops'] else len(steps)
     for index, step in steps[:-heard - 1:-1]:
         [account] = step['accounts']
-        silent = workspace['silent'].get(account)
+        silent = workspace.get('silent_models', {}).get(step['model'], workspace['silent'].get(account))
         say(dict({'step': index, 'account': account, 'answered': silent is None,
                   'check_id': request['check_id'], 'source_revision': workspace['revision'],
                   'usable': silent is None or account in workspace['used_up']},
@@ -129,6 +129,7 @@ def main():
     elif command[0] == 'runtime-serving-context':
         source = ('serving_endpoint' if json.loads(typed)['choice'] == 'openai_compatible' else 'running_model')
         observation = dict(workspace['serving'])
+        observation.setdefault('protocol', 'openai_compatible' if source == 'serving_endpoint' else 'ollama')
         observation.setdefault('model', arguments[arguments.index('--model') + 1])
         observation.setdefault('context_source', source if observation['context'] is not None else 'not_reported')
         say(observation)

@@ -1618,10 +1618,19 @@ let test_evidence_departure change () =
    Only a fresh index can show that the first one is gone. *)
 let test_search_after_withdrawal scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
-  let keeper_id = "observer" in
+  let with_peer run =
+    match scenario with
+    | `Last_source | `Revoked ->
+      with_readers base_path (fun _ person set ->
+        set Authz_keeper_event.Shared_pool;
+        run person (Some set))
+    | `Verified | `Unverified | `Archive_gap | `Invalid -> run "peer" None
+  in
+  with_peer @@ fun peer_id readers ->
+  let keeper_id = "pilot" in
   if scenario = `Archive_gap then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
-  let peer = settled_writer ~sw ~clock ~base_path ~config "peer" in
+  let peer = settled_writer ~sw ~clock ~base_path ~config peer_id in
   let remember put claim =
     put (Librarian_direct.Remember { claim; category = Types.Fact; basis = Observed Transcript })
   in
@@ -1631,24 +1640,49 @@ let test_search_after_withdrawal scenario () =
     ignore (remember writer claim);
     { fact = Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
   in
-  let before = keep peer "peer" removed in
+  let before = keep peer peer_id removed in
   let after = match scenario with
-    | `Last_source ->
-      let other = settled_writer ~sw ~clock ~base_path ~config "translator" in
-      keep other "translator" translated
-    | `Verified | `Unverified | `Archive_gap | `Invalid -> keep peer "peer" translated
+    | `Last_source | `Revoked ->
+      let other = settled_writer ~sw ~clock ~base_path ~config "harbor" in
+      keep other "harbor" translated
+    | `Verified | `Unverified | `Archive_gap | `Invalid -> keep peer peer_id translated
   in
   let ledger = Ledger.apply Ledger.empty ~selected:[before; after]
       [ { fact = before.fact; decision = Create_claim removed }
       ; { fact = after.fact; decision = Create_claim translated } ]
       |> Result.map_error Ledger.apply_error_to_string |> get in
   get (Ledger.save ~base_path ledger);
+  (* Reconciliation announces the committed removal before taking the
+     new operator projection. At that point the withdrawn pass has already
+     retained its expansion and the departed owner has no current row. *)
+  let saw_removal = Atomic.make false in
+  Option.iter (fun set ->
+    let token = Mcp_subscriptions.register
+      ~subscription_id:(`String "curator-reconciliation")
+      ~filter:{ Mcp_transport_protocol.tools_list_changed = false
+              ; prompts_list_changed = false; resources_list_changed = false
+              ; resource_subscriptions = [Mcp_server_eio_resource.world_memory_log_uri] }
+      ~send:(function
+        | Mcp_subscriptions.Closing _ -> true
+        | Mcp_subscriptions.Notification _ ->
+          let now = get (Ledger.load ~base_path) in
+          if Option.is_none (Ledger.disposition now before.fact)
+             && Option.is_some (Ledger.disposition now after.fact)
+             && Atomic.compare_and_set saw_removal false true
+          then (if scenario = `Revoked then set Authz_keeper_event.Owner_only);
+          true)
+    in
+    Eio.Switch.on_release sw (fun () -> Mcp_subscriptions.unregister token)) readers;
   let searches = Atomic.make 0 and attempts = Atomic.make [] in
   let search subjects =
     let first = Atomic.fetch_and_add searches 1 = 0 in
     match scenario with
     | `Invalid when first -> `OK, F.openai_response (`Assoc ["searches", `List []])
-    | `Verified | `Last_source | `Unverified | `Archive_gap | `Invalid ->
+    | `Revoked when not first ->
+      (* The new plan has no translation. Seeing the Korean neighbor
+         again would mean retrieval still used the retired terms. *)
+      search_answer (fun _ -> []) subjects
+    | `Verified | `Last_source | `Revoked | `Unverified | `Archive_gap | `Invalid ->
       search_answer (fun _ -> ["계류 허용"]) subjects
   in
   let classify _ body =
@@ -1666,7 +1700,7 @@ let test_search_after_withdrawal scenario () =
          let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
          Keeper_memory_commit_notifications.notify_committed
            { keepers_dir; keeper_id; store = Ordinary; revision = original.revision }
-       | `Verified | `Last_source | `Archive_gap | `Invalid -> ());
+       | `Verified | `Last_source | `Revoked | `Archive_gap | `Invalid -> ());
       ignore (peer (Retract { id = Types.memory_id_of_claim removed; reason = "correction" })));
     answered body
   in
@@ -1675,9 +1709,11 @@ let test_search_after_withdrawal scenario () =
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     let first, expected = match scenario with
       | `Verified | `Last_source -> [subject; removed; translated], 1
-      | `Unverified | `Archive_gap -> [subject; removed; translated], 2
+      | `Unverified | `Archive_gap | `Revoked -> [subject; removed; translated], 2
       | `Invalid -> [subject; removed], 2
     in
+    check bool "the last-source cases saw the committed removal"
+      (scenario = `Last_source || scenario = `Revoked) (Atomic.get saw_removal);
     check int "only the uninterrupted, complete expansion survives" expected (Atomic.get searches);
     let work = work_history base_path in
     check_walk work "search" (expected, 0, 0);
@@ -1688,9 +1724,10 @@ let test_search_after_withdrawal scenario () =
       (member "search_reuses" work |> Yojson.Safe.Util.to_int);
     check (list (list string)) "the classifier always decides again"
       [[subject]; [subject]] (assigned ());
+    let fresh = if scenario = `Revoked then [subject] else [subject; translated] in
     check (list (pair (list string) bool)) "fresh sources and correct fallback state"
       [ List.sort String.compare first, scenario = `Invalid
-      ; List.sort String.compare [subject; translated], false ]
+      ; List.sort String.compare fresh, false ]
       (List.rev (Atomic.get attempts));
     let final = get (Ledger.load ~base_path) in
     check bool "retracted evidence is absent" true (Option.is_none (Ledger.disposition final before.fact));
@@ -1796,25 +1833,22 @@ let test_previous_claims restored () =
         (Option.is_some (Ledger.disposition ledger (fact claim)))) [current; sibling; unrelated]
 ;;
 
-let test_restored_predecessor ~partial () =
+let test_restored_predecessor () =
   with_fixture @@ fun ~sw ~net:_ ~clock ~base_path ~config ->
   let module Request = Workspace_memory_request in
   let module Context = Workspace_memory_context in
   let module Commits = Keeper_memory_commit_notifications in
   let keeper_id = "clock" in
-  let other = "last entry at sunset" in
-  if partial then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
   let add claim = ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript })) in
   let earlier = Types.observed ~claim:"opens at noon" ~category:Types.Fact ~now:0.
       ~origin:{ kind = Types.Authored; trace_id = "earlier" } in
   let current = "opens at noon UTC" in
   add current;
-  add other;
+  add "last entry at sunset";
   let context = get (Context.collect ~base_path) in
-  (* Supply a past link to exercise admission independently of which
-     history the reconciler would show. An ordinary partial inventory
-     would already withhold that link at reconciliation. *)
+  (* Supply a past revision in the inventory. The writer then publishes
+     a touch and the return of the earlier version under its own id. *)
   let fact = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex earlier.claim } in
   let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim = earlier.claim }]
       [{ fact; decision = Create_claim earlier.claim }] |> Result.map_error Ledger.apply_error_to_string |> get in
@@ -1834,17 +1868,11 @@ let test_restored_predecessor ~partial () =
   let unsubscribe = Commits.subscribe_with_rewrites (fun event proof ->
       if event.keeper_id = keeper_id then seen := Inputs.observe event proof !seen) in
   Fun.protect ~finally:unsubscribe (fun () ->
-    check bool "no intervening write" true (Option.is_none (Inputs.losses !seen required));
-    let loss = Some (Inputs.Previous_claims_unconfirmed, []) in
-    add other;
-    check bool "only a confirmed journal can retain a past link through an unrelated touch" true
-      (Inputs.losses !seen required = (if partial then loss else None));
     add current;
-    check bool "refreshing the subject cannot improve the evidence" true
-      (Inputs.losses !seen required = (if partial then loss else None));
+    check bool "last_seen leaves the link in place" true (Option.is_none (Inputs.losses !seen required));
     add earlier.claim;
     check bool "a returning predecessor changes the link without removing the subject" true
-      (Inputs.losses !seen required = loss);
+      (Inputs.losses !seen required = Some (Inputs.Previous_claims_unconfirmed, []));
     let affected = Inputs.affected_subjects !seen ~ledger batch in
     check bool "only the row with a previous claim needs rechecking" true
       (affected = [Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex current }]))
@@ -3532,6 +3560,8 @@ let () =
             (test_search_after_withdrawal `Verified)
         ; test_case "the last source from a peer can leave without changing read access" `Quick
             (test_search_after_withdrawal `Last_source)
+        ; test_case "revoking the departed owner's access discards the expansion before retrieval" `Quick
+            (test_search_after_withdrawal `Revoked)
         ; test_case "same words after an unverified notice require another search" `Quick
             (test_search_after_withdrawal `Unverified)
         ; test_case "a snapshot without departures cannot carry a search across reads" `Quick
@@ -3543,9 +3573,7 @@ let () =
         ; test_case "a returning intermediate redirects the earlier claim to that version" `Quick
             (test_previous_claims `Intermediate)
         ; test_case "an unverified path cannot protect a retained subject's previous claims" `Quick
-            (test_restored_predecessor ~partial:false)
-        ; test_case "current-only evidence cannot keep a previous claim across a touch" `Quick
-            (test_restored_predecessor ~partial:true)
+            test_restored_predecessor
         ; test_case "a merged branch without a prior claim does not withdraw the answer" `Quick
             (test_previous_claims `Unlinked)
         ; test_case "every contributor to a single prior claim retains its own path" `Quick

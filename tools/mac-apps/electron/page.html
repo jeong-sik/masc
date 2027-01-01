@@ -11,6 +11,11 @@
   .bar, .below { position: absolute; top: 280px; height: 30px; }
   .bar { left: 430px; width: 60px; z-index: 1; }
   .below { left: 380px; width: 160px; }
+  input[type=password], textarea { position: absolute; top: 330px; left: 380px; width: 160px; }
+  textarea { top: 380px; height: 30px; }
+  #screen, [aria-label=Deaf] { position: absolute; left: 380px; width: 160px; margin: 0; }
+  #screen { top: 414px; height: 20px; font: 14px/20px monospace; }
+  [aria-label=Deaf] { top: 440px; }
   /* It is there wherever the page has scrolled to, and no picture shows that it says something else. */
   output { position: fixed; bottom: 8px; left: 20px; color: transparent; }
 </style>
@@ -21,6 +26,10 @@
 <button>Show</button>
 <button>Cover</button>
 <button class="below">Below</button>
+<input type="password" aria-label="Secret" placeholder="Hidden" maxlength="8">
+<textarea aria-label="Shell"></textarea>
+<pre id="screen" aria-hidden="true"></pre>
+<input aria-label="Deaf">
 <output>Ready</output>
 <p id="state"></p>
 <canvas width="240" height="240"></canvas>
@@ -42,6 +51,18 @@
   for (const field of document.querySelectorAll('input, [contenteditable]')) {
     field.addEventListener('input', () => note('text', { name: field.ariaLabel, holds: field.value ?? field.innerText }))
   }
+  // As in a terminal in a page, no key gets into the field itself, and what is typed shows somewhere else.
+  const screen = document.querySelector('#screen')
+  document.querySelector('textarea').addEventListener('keydown', event => {
+    event.preventDefault()
+    if (event.key.length === 1) screen.textContent += event.key
+    if (event.key === 'Enter') {
+      note('command', { holds: screen.textContent })
+      screen.textContent = ''
+    }
+  })
+  // And this one makes nothing of any key.
+  document.querySelector('[aria-label=Deaf]').addEventListener('keydown', event => event.preventDefault())
   for (const kind of ['mousedown', 'mouseup', 'dblclick', 'contextmenu']) {
     canvas.addEventListener(kind, event => note(kind, { x: event.offsetX, y: event.offsetY, clicks: event.detail }))
   }

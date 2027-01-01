@@ -16,6 +16,7 @@ module Make (Mac : S) = struct
     told : Tree.told option;
     seen : Tree.told option;
     at : point option;
+    by_keys : bool;
   }
 
   type t = {
@@ -45,7 +46,8 @@ module Make (Mac : S) = struct
           desk.last <- desk.last + 1;
           forget desk (desk.last - most_kept);
           Numbers.replace desk.numbers element desk.last;
-          Hashtbl.replace desk.known desk.last { pid; element; told = None; seen = None; at = None };
+          Hashtbl.replace desk.known desk.last
+            { pid; element; told = None; seen = None; at = None; by_keys = false };
           desk.last)
 
   let change desk number change =
@@ -55,11 +57,13 @@ module Make (Mac : S) = struct
   let tell desk number told = change desk number (fun known -> { known with told = Some told; seen = Some told })
   let see desk number now = change desk number (fun known -> { known with seen = Some now })
   let tell_place desk number at = change desk number (fun known -> { known with at })
+  let tell_keys desk ~pid element =
+    change desk (number desk ~pid element) (fun known -> { known with by_keys = true })
 
   let known desk number = locked desk (fun () -> Hashtbl.find_opt desk.known number)
 
   let told desk number = match known desk number with
-    | Some { element; told = Some told; pid = _; seen = _; at = _ } -> Some (element, told)
+    | Some { element; told = Some told; pid = _; seen = _; at = _; by_keys = _ } -> Some (element, told)
     | Some _ | None -> None
 
   let place desk number = Option.bind (known desk number) (fun known -> known.at)
@@ -67,6 +71,10 @@ module Make (Mac : S) = struct
   let find desk ~pid number = match known desk number with
     | Some known when known.pid = pid -> told desk number
     | Some _ | None -> None
+
+  let gets_keys desk element =
+    let number = locked desk (fun () -> Numbers.find_opt desk.numbers element) in
+    Option.fold (Option.bind number (known desk)) ~none:false ~some:(fun known -> known.by_keys)
 
   let is_news desk number now = Option.bind (known desk number) (fun known -> known.seen) <> Some now
 

@@ -189,6 +189,29 @@ message. While an input method is on, such as the Korean one, Safari hands a lin
 to its page after the letters that follow it, so there the worker waits until each line
 and each break shows.
 
+Some other apps say that they take a text, and leave the field as it was. When neither the
+caret nor the text has changed after three seconds, the step fails. The app could still put
+the text in, and keys would write it a second time. The Keeper looks at the field, and the
+next text goes in there key by key. A field that does not tell both gets only keys from the
+start.
+
+A fill fails, too, when the field still holds what it did before, holds nothing, or does not
+say what it holds. What comes next would send that. When an app has made something else of
+the text, as of a phone number that gets its dashes, the answer says so and the run goes on.
+
+A field for a password shows a dot for each letter, and not which one it is. The answer says
+so, and the run goes on when there are as many as there should be. One that was cut short is
+not sent. When the new password has as many letters as the old one, a fill empties the field
+first, and after keys the caret has to stand behind the text. Safari tells its page nothing of
+a password that is put there as a whole, so the worker types it there.
+
+After the keys for a page the worker compares the whole field with what it should hold. The
+step fails when the field still holds what it did before, holds nothing, or no longer says
+what it holds. A terminal in a page hands every key to its shell, and its field stays empty.
+So does a field that makes nothing of its keys. The Keeper sees in the picture which of the
+two it is, and the next run goes on from there. A page at rest draws nothing, and then the
+answer says so.
+
 An app that has just opened something can be busy with it, as a chat with a long history
 is, and answers nobody in that time. A look, and the last one of a run, wait some seconds
 for it before they take the picture. When no answer has come by then, they say so.

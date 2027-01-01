@@ -339,28 +339,21 @@ module Make (Mac : S) = struct
     | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)
     | Picture region -> take_picture run ~step:index region
 
-  (* A write may have taken effect or a file may be in a different
-     window. A wait or a picture alone cannot settle either question. *)
-  type check = Input | File
-
+  (* The file may be in a different window. A wait or a picture alone
+     cannot settle that. *)
   let review_after pending index (doubt : Doubt.t option) = match doubt with
-    | Some (Doubt.Insertion_unsaid | Value_unsaid | Value_hidden | Hidden_empty | Holds _ | Unheard_by_its_page) ->
-      Some (index, Input)
-    | Some (Open_before | File_unsaid) -> Some (index, File)
-    | Some (Unheard_in_the_back | Unanswered | Caret_unsaid | At_rest | Moves _ | Old_picture)
+    | Some (Doubt.Open_before | File_unsaid) -> Some index
+    | Some (Unheard_in_the_back | Unanswered | Unheard_by_its_page | Caret_unsaid | Value_unsaid | Value_hidden
+           | Holds _ | At_rest | Moves _ | Old_picture)
     | None -> pending
 
   let before_action pending (step : Steps.t) =
     match pending, step with
     | None, _
     | Some _, (Steps.Wait _ | Wait_for_quiet _ | Wait_for_text _ | Wait_for_window _ | Picture _) -> Ok ()
-    | Some (at, what), (Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _) ->
-      let step = at + 1 in
-      let why = match what with
-        | Input -> Printf.sprintf "Check the input from step %d before continuing in another run" step
-        | File ->
-          Printf.sprintf "Check the file in the window from step %d. Continue with its window number in mac_run without another open" step in
-      Error ("not sent. " ^ why)
+    | Some at, (Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _) ->
+      Error (Printf.sprintf "not sent. Check the file in the window from step %d. Continue with its window number in \
+                             mac_run without another open" (at + 1))
 
   let go run steps =
     let rec from index parts completed pending = function

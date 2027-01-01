@@ -15,6 +15,15 @@ let advance value index units =
   in
   next index units
 
+let units text =
+  let rec from at so_far =
+    if at >= String.length text then so_far
+    else
+      let letter = String.get_utf_8_uchar text at in
+      from (at + Uchar.utf_decode_length letter)
+        (so_far + (Uchar.utf_16_byte_length (Uchar.utf_decode_uchar letter) / 2)) in
+  from 0 0
+
 let expect ~before ~selected ~range ~no_children ~text =
   let open Option.Syntax in
   let whole = match selected with
@@ -45,10 +54,11 @@ let expect ~before ~selected ~range ~no_children ~text =
 
 type comparison = Match | Needs_rich_text | Different
 
-let compare_value { before; expected; empty_paragraph } now =
-  if Words.same_text before now then Different
-  else if Words.same_text expected now then Match
+let compare_value { before = _; expected; empty_paragraph } now =
+  if Words.same_text expected now then Match
   else if Option.fold empty_paragraph ~none:(Words.same_text (expected ^ "\n") now)
             ~some:(fun text -> Words.same_text text now || Words.same_text (text ^ "\n") now)
   then Needs_rich_text
   else Different
+
+let has_changed { before; _ } now = not (Words.same_text before now)

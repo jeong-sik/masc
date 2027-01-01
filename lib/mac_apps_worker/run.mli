@@ -17,7 +17,7 @@ module Make (Mac : S) : sig
     Looks.shared -> Eye.Make(Mac).t -> Desk.Make(Mac).t -> Session.Make(Mac).turns -> front:bool -> longest:float ->
     window option -> Steps.t list -> (answer, string) result
   (** Waits for its turn, does the steps up to the first that fails, and looks at
-      the window. After an unconfirmed insertion or fill the run can still
+      the window. When the file in a window is not confirmed the run can still
       wait and take pictures. It stops before the next action. No step
       and no letter begins after [longest] seconds. [Error]: it has done
       nothing. With [front] the app that was in front comes back afterwards, and

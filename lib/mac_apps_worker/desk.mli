@@ -26,6 +26,11 @@ module Make (Mac : S) : sig
   val place : t -> int -> point option
   (** Where the Keeper takes it to be. *)
 
+  val tell_keys : t -> pid:int -> Mac.element -> unit
+  (** The Keeper hears that this field gets its next text key by key. *)
+
+  val gets_keys : t -> Mac.element -> bool
+
   val told : t -> int -> (Mac.element * Tree.told) option
   (** What the Keeper has read of it last. None for a number that it has never
       read. *)

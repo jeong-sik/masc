@@ -113,6 +113,10 @@ let is_the_same was { told = now; _ } =
 
 let holds_the_same (was : told) { told = now; _ } = was.name <> "" || String.equal was.value now.value
 
+(* https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityRenderObject.cpp
+   looks for the first text that is drawn in the field, and that is the hint while it is there. *)
+let is_a_hint ~hint ~chosen value = String.equal (String.trim value) hint && chosen = Some (0, 0)
+
 let pages items =
   List.filter_map (fun ({ role; element; _ } : _ item) -> if role = web_area then Some element else None) items
 
@@ -193,7 +197,9 @@ module Make (Mac : S) = struct
 
   let value_of element node = match node.value with
     | Text _ when node.role = static_text -> ""
-    | Text whole when node.subrole = secret -> dots whole
+    | Text whole when node.subrole = secret ->
+      let chosen = Value.only Value.span (Mac.read element [ "AXSelectedTextRange" ]) in
+      if is_a_hint ~hint:node.placeholder ~chosen whole then "" else dots whole
     | Text whole ->
       (match node.in_view with
        | Some (from, length) when String.length whole > longest_whole && length > 0 ->

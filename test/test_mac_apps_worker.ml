@@ -2047,6 +2047,7 @@ let a_partial_selection_is_not_replaced () =
   stops_at 0 (S.run [ fill ]);
   check string "a count of zero does not erase the reported contents" "Slow bread" (held S.body)
 
+(* Some apps tell of the text that has come in and not of their caret, and some lose that for a while. *)
 let an_accepted_insertion_is_not_typed_twice () =
   List.iter (fun loses_caret ->
       let module S = Scene () in
@@ -2059,67 +2060,215 @@ let an_accepted_insertion_is_not_typed_twice () =
             set S.body "AXValue" (Text (held S.body ^ text));
             if loses_caret then set S.body "AXSelectedTextRange" Unread
           | _ -> set S.body name value);
-      let doubt = one_doubt (S.run [ write " rises" ]) in
-      check bool "the insertion is not confirmed" true (member "kind" doubt = `String "insertion_unsaid");
+      check bool "the field says that it is there" true (one_doubt (S.run [ write " rises" ]) = `Null);
       check string "the app got the input once" "Slow bread rises" (held S.body);
       check int "one write" 1 !writes;
       check int "no second try with the keyboard" 0 (List.length (S.keys ()))) [ false; true ]
 
-let an_ignored_input_is_not_submitted () =
-  let module S = Scene () in
-  let told = S.look 1 in
-  let send = click [ on (number_of told "button \"New\"") ] in
-  S.Mac.put_caret S.body;
-  let writes = ref 0 in
-  S.body.keeps <- Some (fun name value ->
-      if name = "AXSelectedText" then incr writes else set S.body name value);
-  let ran = S.run [ write " rises"; press "Enter"; send ] in
-  stops_at 1 ran;
-  check bool "the attempt remains in the receipt" true
-    (member "kind" (member "doubt" (List.hd (rows "completed" ran))) = `String "insertion_unsaid");
-  check string "the app left the previous text in place" "Slow bread" (held S.body);
-  check int "one attempt" 1 !writes;
-  S.nothing_is_sent ();
-  let ran = S.run [ write " rises"; wait 20; screenshot; send ] in
-  stops_at 3 ran;
-  check int "only the second run tried again" 2 !writes;
-  S.nothing_is_sent ();
-  went_well (S.run [ send ]);
-  check (list string) "a new run can act on the caller's decision" [ "New" ] !S.pressed
+(* It says that it takes a text, and leaves everything as it is. The Keeper looks, and types it again. A field that
+   hides its text tells how many letters it has. *)
+let an_app_that_ignores_a_text_gets_keys_the_next_time () =
+  List.iter (fun hides ->
+      let module S = Scene () in
+      let field = if hides then S.field "" (at 720. 250. 100. 20.) else S.body in
+      if hides then begin
+        set field "AXSubrole" (Text "AXSecureTextField");
+        add S.window field
+      end;
+      let before = held field and sent = ref [] in
+      S.new_note.does <- [ "AXPress", (fun () -> sent := held field :: !sent; Ok ()) ];
+      let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+      S.Mac.put_caret field;
+      field.keeps <- Some (fun name value -> if name <> "AXSelectedText" then set field name value);
+      S.Mac.on_key := (fun ~code:_ ~text _ -> S.Mac.write_over field text);
+      stops_at 0 (S.run [ write " rises"; send ]);
+      check Alcotest.(pair string (list string)) "the run goes no further" (before, []) (held field, !sent);
+      let ran = S.run [ write " rises"; send ] in
+      went_well ran;
+      let is_doubted = member "doubt" (List.hd (rows "completed" ran)) <> `Null in
+      check bool "only what a field hides is left to doubt" hides is_doubted;
+      check (list string) "the next step finds it there, and once" [ before ^ " rises" ] !sent) [ false; true ]
 
-let an_empty_hidden_field_is_not_submitted () =
+(* Its app answers all the time, and puts the text in when the Keeper has heard that nothing of it shows. *)
+let a_text_that_comes_after_the_run_is_there_once () =
+  List.iter (fun (enter, whole) ->
+      let module S = Scene () in
+      S.Mac.put_caret S.body;
+      S.Mac.takes_text_after := 4.;
+      let told = S.look 1 in
+      stops_at 0 (S.run [ enter told; click [ on (number_of told "button \"New\"") ] ]);
+      S.Mac.sleep 4.;
+      check string "once" whole (held S.body);
+      check (list string) "and nothing was pressed without it" [] !S.pressed)
+    [ (fun _ -> write " rises"), "Slow bread rises";
+      (fun told -> step "fill" [ on (number_of told "text area"); "text", `String "Rye" ]), "Rye" ]
+
+(* Nobody could tell there whether a text that went in as a whole is missing, and keys after it could write it again. *)
+let a_field_that_does_not_tell_all_gets_only_keys () =
+  let takes = [ "AXSelectedText"; "AXSelectedTextRange"; "AXFocused" ] in
+  List.iter (fun has ->
+      let module S = Scene () in
+      let field = element ~takes "AXTextArea" (has @ at 720. 250. 100. 20.) and writes = ref 0 in
+      field.keeps <- Some (fun name _ -> if name = "AXSelectedText" then incr writes);
+      add S.window field;
+      let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+      S.Mac.put_caret field;
+      went_well (S.run [ write "Rye"; send ]);
+      check int "it is not written as a whole" 0 !writes;
+      check (list string) "each letter is typed once" [ "R"; "y"; "e" ]
+        (List.map (fun (_, _, letter, _) -> letter) (S.keys ()));
+      check (list string) "before the next step" [ "New" ] !S.pressed)
+    [ []; [ "AXValue", Text "" ]; [ "AXNumberOfCharacters", Number 0.; "AXSelectedTextRange", Span (0, 0) ] ]
+
+(* A browser of another make than Chromium and WebKit. Its page can be busy, and would have the text twice. The other
+   field takes only keys, and never says what it holds. *)
+let a_page_that_shows_nothing_of_a_text_gets_no_next_step () =
+  List.iter (fun takes_text ->
+      let module S = Scene () in
+      let page = element "AXWebArea" (("AXTitle", Text "Chat") :: at 700. 240. 180. 200.) in
+      let place = at 720. 250. 100. 20. in
+      let field = if takes_text then S.field "" place else element "AXTextArea" place ~takes:[ "AXFocused" ] in
+      let writes = ref 0 in
+      add S.window page;
+      add page field;
+      field.keeps <- Some (fun name value -> if name = "AXSelectedText" then incr writes else set field name value);
+      let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+      S.Mac.put_caret field;
+      stops_at 0 (S.run [ write "Rye"; send ]);
+      check Alcotest.(pair int int) "the text goes out once"
+        (if takes_text then (1, 0) else (0, 3)) (!writes, List.length (S.keys ()));
+      check (list string) "New is not pressed" [] !S.pressed;
+      went_well (S.run [ send ]);
+      check (list string) "another run goes by what the Keeper has seen" [ "New" ] !S.pressed) [ true; false ]
+
+(* The step behind it presses New. *)
+let fill_and_go_on ?(hides = false) ~before ~after text =
   let module S = Scene () in
   let view = element ~takes:[ "AXValue" ] "AXTextField"
-      (("AXSubrole", Text "AXSecureTextField") :: ("AXValue", Text "") :: at 720. 250. 100. 20.) in
+      ((if hides then [ "AXSubrole", Text "AXSecureTextField" ] else [])
+       @ ("AXValue", before) :: at 720. 250. 100. 20.) in
   let writes = ref 0 in
-  view.keeps <- Some (fun _ _ -> incr writes);
+  view.keeps <- Some (fun name _ -> incr writes; set view name after);
   add S.window view;
-  let n = number_of (S.look 1) "secure text field" in
-  let ran = S.run [ step "fill" [ on n; "text", `String "Rye" ]; press "Enter" ] in
-  stops_at 1 ran;
-  check int "one write was accepted" 1 !writes;
-  check bool "reports only the empty state" true
-    (member "doubt" (List.hd (rows "completed" ran)) = `Assoc [ "kind", `String "hidden_empty" ]);
-  S.nothing_is_sent ()
+  let told = S.look 1 in
+  let number = number_of told (if hides then "secure text field" else "text field") in
+  let send = click [ on (number_of told "button \"New\"") ] in
+  let ran = S.run [ step "fill" [ on number; "text", `String text ]; send ] in
+  check int "no retry on missing evidence" 1 !writes;
+  ran, !S.pressed
 
+(* An app can make something else of a text, as when a phone number gets its dashes, and a field can hide what it holds.
+   Neither keeps the run from its next step. *)
 let a_fill_says_what_was_confirmed () =
-  let run after =
+  let doubt_of ?hides ?(before = Text "old") ?(text = "Rye") after =
+    let ran, pressed = fill_and_go_on ?hides ~before ~after text in
+    went_well ran;
+    check (list string) "the next step is done" [ "New" ] pressed;
+    member "doubt" (List.hd (rows "completed" ran)) in
+  let of_kind kind = `Assoc [ "kind", `String kind ] in
+  check bool "the app reported the requested value" true (doubt_of (Text "Rye") = `Null);
+  List.iter (fun now ->
+      check bool "reports what the app has made of it" true
+        (doubt_of (Text now) = `Assoc [ "kind", `String "holds"; "text", `String now ])) [ "Rye\n"; "R-y-e" ];
+  check bool "reports that the value is hidden" true
+    (doubt_of ~hides:true ~before:(Text "") (Text "abc") = of_kind "value_hidden");
+  (* An app can tell of no value where there is none, and an empty box for a message can hold a letter that nobody
+     sees. *)
+  check bool "an emptied field tells of no value" true (doubt_of ~text:"" Nothing = of_kind "value_unsaid");
+  check bool "the box is empty" true (doubt_of ~before:(Text "\u{FEFF}") ~text:"" (Text "\u{FEFF}") = `Null)
+
+(* The app says that it has taken the text. What comes next would send what was there before, or nothing, or what nobody
+   has seen. *)
+let a_fill_that_leaves_no_trace_stops_the_run () =
+  List.iter (fun (hides, before, after, text) ->
+      let ran, pressed = fill_and_go_on ~hides ~before ~after text in
+      stops_at 0 ran;
+      check (list string) "nothing is pressed" [] pressed)
+    [ false, Text "old", Text "old", "Rye"; false, Text "old", Text "", "Rye"; false, Text "old", Nothing, "Rye";
+      false, Text "old", Unread, "Rye"; false, Unread, Unread, "Rye"; false, Text "old", Text "old", "";
+      true, Text "", Text "", "Rye"; true, Text "ab", Text "ab", "Rye"; true, Text "old", Text "old", "Rye";
+      true, Unread, Text "old", "Rye"; true, Text "", Text "R", "Rye"; true, Text "oats", Text "R", "Rye" ]
+
+(* Nothing can show of it the second time, and the field takes the next text as it did before. *)
+let a_field_can_be_emptied_twice () =
+  let module S = Scene () in
+  let area = on (number_of (S.look 1) "text area") in
+  let fill text = step "fill" [ area; "text", `String text ] in
+  went_well (S.run [ fill ""; fill ""; fill "Rye" ]);
+  check string "it has the text" "Rye" (held S.body);
+  check int "without a key" 0 (List.length (S.keys ()))
+
+(* The field shows as many dots before as after. *)
+let a_password_takes_the_place_of_one_as_long () =
+  let module S = Scene () in
+  let secret = S.field "secret" (at 720. 250. 100. 20.) in
+  set secret "AXSubrole" (Text "AXSecureTextField");
+  add S.window secret;
+  let told = S.look 1 in
+  went_well (S.run [ step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ];
+                     click [ on (number_of told "button \"New\"") ] ]);
+  check string "the field has the new one" "s3cret" (held secret);
+  check (list string) "and the run goes on" [ "New" ] !S.pressed
+
+(* It keeps the old one, and nobody can read in between that it does. *)
+let a_password_that_was_not_seen_to_go_is_not_sent () =
+  List.iter (fun in_between ->
+      let module S = Scene () in
+      let secret = S.field "old" (at 720. 250. 100. 20.) and writes = ref 0 in
+      set secret "AXSubrole" (Text "AXSecureTextField");
+      secret.takes <- [ "AXValue" ];
+      secret.keeps <- Some (fun name _ ->
+          incr writes;
+          set secret name (if !writes = 1 then in_between else Text "old"));
+      add S.window secret;
+      let told = S.look 1 in
+      stops_at 0 (S.run [ step "fill" [ on (number_of told "secure text field"); "text", `String "Rye" ];
+                          click [ on (number_of told "button \"New\"") ] ]);
+      check (list string) "nothing is pressed" [] !S.pressed) [ Nothing; Unread ]
+
+(* The field has room for a single letter, whether its app takes a text as a whole or key by key. *)
+let a_password_that_is_cut_short_is_not_sent () =
+  List.iter (fun (takes_text, enter) ->
+      let module S = Scene () in
+      let secret = S.field ~takes_text "" (at 720. 250. 100. 20.) in
+      set secret "AXSubrole" (Text "AXSecureTextField");
+      secret.keeps <- Some (fun name value -> match name, value with
+          | "AXSelectedText", Text whole -> S.Mac.write_over secret (String.sub whole 0 1)
+          | _ -> set secret name value);
+      S.Mac.on_key := (fun ~code:_ ~text _ -> if held secret = "" then S.Mac.write_over secret text);
+      add S.window secret;
+      S.Mac.put_caret secret;
+      let told = S.look 1 in
+      stops_at 0 (S.run [ enter told; click [ on (number_of told "button \"New\"") ] ]);
+      check string "a part of it is there" "s" (held secret);
+      check (list string) "and nothing is pressed" [] !S.pressed)
+    [ true, (fun _ -> write "s3cret"); false, (fun _ -> write "s3cret");
+      true, (fun told -> step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ]) ]
+
+let hidden_typing_never_reports_a_character_count () =
+  let enter ~hides ~interrupt =
     let module S = Scene () in
-    let view = element ~takes:[ "AXValue" ] "AXTextField" (("AXValue", Text "old") :: at 720. 250. 100. 20.) in
-    let writes = ref 0 in
-    view.keeps <- Some (fun name _ -> incr writes; set view name after);
-    add S.window view;
-    let n = number_of (S.look 1) "text field" in
-    let doubt = one_doubt (S.run [ step "fill" [ on n; "text", `String "Rye" ] ]) in
-    check int "no retry on missing evidence" 1 !writes;
-    doubt in
-  List.iter (fun after ->
-      check bool "reports the missing value" true (member "kind" (run after) = `String "value_unsaid"))
-    [ Nothing; Unread ];
-  let mismatch = run (Text "Rye\n") in
-  check bool "a native newline is part of the value" true
-    (member "kind" mismatch = `String "holds" && member "text" mismatch = `String "Rye\n");
-  check bool "the app reported the requested value" true (run (Text "Rye") = `Null)
+    let field = S.field ~takes_text:(not interrupt) "" (at 720. 250. 100. 20.) in
+    if hides then set field "AXSubrole" (Text "AXSecureTextField");
+    add S.window field;
+    S.Mac.put_caret field;
+    let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+    S.Mac.on_key := (fun ~code:_ ~text _ ->
+        S.Mac.write_over field text;
+        S.Mac.time := !S.Mac.time +. limits.longest_run +. 1.);
+    let ran = S.run [ write "sample"; send ] in
+    if interrupt then begin
+      stops_at 0 ran;
+      check string "only the first keystroke arrived" "s" (held field);
+      check (list string) "no submission after interruption" [] !S.pressed
+    end else begin
+      went_well ran;
+      check string "the whole value arrived" "sample" (held field);
+      check (list string) "submission went through" [ "New" ] !S.pressed
+    end;
+    check bool "only ordinary input discloses the requested length" (not hides) (has ran.words "6 letters")
+  in
+  List.iter (fun hides -> enter ~hides ~interrupt:false; enter ~hides ~interrupt:true) [ true; false ]
 
 let fill_replaces_what_is_there () =
   let module S = Scene () in
@@ -2195,6 +2344,8 @@ module Page () = struct
   let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
   let reported_range = ref (fun from length -> Some (from, length))
   let empty_paragraph_only = ref false
+  let hint : string option ref = ref None  (* of a field for a password in Safari *)
+  let choosing_takes = ref 0.  (* seconds until what was chosen in the menu is done *)
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2208,6 +2359,9 @@ module Page () = struct
       if !is_rich then
         (if !empty_paragraph_only && !text <> "" then !text else !text ^ "\n"), length - breaks
       else !text, length in
+    (* While it is empty, Safari gives the hint for its value. It never says how many letters are in it. *)
+    let told = match !hint with Some hint when !text = "" -> hint | Some _ | None -> told in
+    let unless_hidden value = if Option.is_some !hint then Nothing else value in
     let range = match !reported_range from length with
       | Some (at, amount) -> Span (at, amount)
       | None -> Nothing in
@@ -2217,8 +2371,8 @@ module Page () = struct
     fun () ->
       scrolled_as_told := scrolled;
       List.iter (fun (name, value) -> set draft name value)
-        [ "AXValue", Text told; "AXNumberOfCharacters", Number (Float.of_int (String.length told));
-          "AXSelectedTextRange", range; "AXSelectedText", Text chosen_text ];
+        [ "AXValue", Text told; "AXNumberOfCharacters", unless_hidden (Number (Float.of_int (String.length told)));
+          "AXSelectedTextRange", range; "AXSelectedText", unless_hidden (Text chosen_text) ];
       set send "AXEnabled" (Flag is_ready);
       has_now draft parts;
       has_now page (!bar @ draft :: send :: note @ !others);
@@ -2245,12 +2399,12 @@ module Page () = struct
     choose (from + String.length it) 0;
     hears !text
 
-  (* Its script does not hear of one that is put into a rich text. *)
+  (* Its script does not hear of one that is put into a rich text, nor of a password in Safari. *)
   let put_in now =
     incr values;
     text := now;
     choose (String.length now) 0;
-    if not !is_rich then hears now
+    if not (!is_rich || Option.is_some !hint) then hears now
 
   let goes_out () =
     sent := !sent @ [ !heard ];
@@ -2306,7 +2460,8 @@ module Page () = struct
         | "AXValue", Text now -> changes (fun () -> put_in now)
         (* It says that it takes a text over what is chosen, and leaves everything as it is. *)
         | _, _ -> ());
-    let all = entry "Select All" ~does:(fun () -> changes choose_all; Ok ()) and bar = element "AXMenuBar" [] in
+    let choose_later () = Mac.after !choosing_takes (fun () -> changes choose_all); Ok () in
+    let all = entry "Select All" ~does:choose_later and bar = element "AXMenuBar" [] in
     set all "AXMenuItemCmdChar" (Text "A");
     set all "AXMenuItemCmdModifiers" (Number 0.);
     add bar (entry "Edit" ~opens:(menu [ all ]));
@@ -2351,6 +2506,13 @@ module Page () = struct
           Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()))
         end;
         keeps name value)
+
+  let has_a_password_of_safari ~hint:told now =
+    is_of_safari ();
+    hint := Some told;
+    set draft "AXSubrole" (Text "AXSecureTextField");
+    set draft "AXPlaceholderValue" (Text told);
+    has ~rich:false now
 
   let look () = look 3
   let run ?front steps = run ?front ~window:(Some 3) steps
@@ -2458,38 +2620,127 @@ let safari_in_another_space_gets_every_line () =
   check string "the lines stand as they were typed" "Rye\n귀리" !P.heard
 
 (* An Electron page stayed on its old 35-letter draft after Select All
-   and 35 new letters. Neither that nor a partial edit may be submitted. *)
+   and 35 new letters. *)
 let a_page_that_misses_keys_cannot_send_the_old_draft () =
-  List.iter (fun ignore_keys ->
+  let module P = Page () in
+  let before = "Rye\n귀리\n\nOat\nRye\n귀리\n\nOat\nRye\n귀리\n\nOat" in
+  let after = "Oat\n\n귀리\nRye\nOat\n\n귀리\nRye\nOat\n\n귀리\nRye" in
+  P.has ~rich:true before;
+  P.cover 7;
+  let told = P.look () and letters = ref [] in
+  let send = click [ on (number_of told "button \"Send\"") ] in
+  P.Mac.on_key := (fun ~code:_ ~text _ -> if text <> "" then letters := text :: !letters);
+  stops_at 2 (P.run [ click [ P.draft_in told ]; press "Meta+a"; write after; wait 100; send ]);
+  check string "the original keys went out exactly once"
+    (String.concat "" (String.split_on_char '\n' after)) (String.concat "" (List.rev !letters));
+  check string "the page has its old text" before !P.heard;
+  check (list string) "no message left the page" [] !P.sent
+
+(* It looks the same before and after, and is no old draft. *)
+let a_text_over_the_same_one_can_be_sent () =
+  let module P = Page () in
+  P.has ~rich:false "Rye";
+  let told = P.look () in
+  let send = click [ on (number_of told "button \"Send\"") ] in
+  let ran = P.run [ click [ P.draft_in told ]; press "Meta+a"; write "Rye"; send ] in
+  went_well ran;
+  no_doubt ran;
+  check (list string) "it goes out" [ "Rye" ] !P.sent
+
+(* It hands each key to its shell, which writes it somewhere else in the page, and its field stays empty. A list beside
+   a field that makes nothing of its keys can change as much, so only the Keeper can tell that the text is there. *)
+let a_field_that_stays_empty_gets_no_enter () =
+  let module P = Page () in
+  P.has ~rich:false "";
+  let typed = ref "" and commands = ref [] in
+  P.Mac.on_key := (fun ~code ~text _ ->
+      if code = P.Keys.line_break.code then commands := !typed :: !commands else typed := !typed ^ text);
+  P.Mac.grey := (fun _ x _ -> if x < 20 * String.length !typed then '\255' else '\000');
+  let enter = press "Enter" in
+  stops_at 1 (P.run [ click [ P.draft_in (P.look ()) ]; write "ls"; enter ]);
+  check Alcotest.(pair string (list string)) "the letters go out, and no Enter" ("ls", []) (!typed, !commands);
+  went_well (P.run [ enter ]);
+  check (list string) "the Keeper has seen them, and goes on from there" [ "ls" ] !commands
+
+(* Whether the text went in, or the field lost what it had, nobody can tell. *)
+let a_field_that_tells_no_more_what_it_holds_gets_no_enter () =
+  List.iter (fun (before, after) ->
       let module P = Page () in
-      let before = "Rye\n귀리\n\nOat\nRye\n귀리\n\nOat\nRye\n귀리\n\nOat" in
-      let after = "Oat\n\n귀리\nRye\nOat\n\n귀리\nRye\nOat\n\n귀리\nRye" in
-      P.has ~rich:true before;
-      P.cover 7;
-      let told = P.look () and letters = ref [] in
-      let send = click [ on (number_of told "button \"Send\"") ] in
+      P.has ~rich:false before;
+      let draft = P.draft_in (P.look ()) in
+      let enters = ref 0 in
+      P.Mac.on_key := (fun ~code ~text:_ _ ->
+          if code = P.Keys.line_break.code then incr enters;
+          P.Mac.on_ask := ignore;
+          P.Mac.after 0.2 (fun () -> set P.draft "AXValue" after));
+      stops_at 1 (P.run [ click [ draft ]; write "Rye"; press "Enter" ]);
+      check int "the page gets no Enter" 0 !enters) [ "", Nothing; "Oat", Nothing; "", Unread; "Oat", Unread ]
+
+(* A page tells how many letters it hides, and where its caret is. A password looks the same as another that is as long,
+   and as itself. What is chosen cannot always be read, and the caret has not moved because of that. *)
+let a_password_that_a_page_has_not_got_is_not_sent () =
+  let all _ = true and none _ = false and the_first_one letter = letter = "s" in
+  List.iter (fun (before, gets, tells_caret) ->
+      let module P = Page () in
+      set P.draft "AXSubrole" (Text "AXSecureTextField");
+      P.has ~rich:false before;
       let takes = !P.Mac.on_key in
       P.Mac.on_key := (fun ~code ~text held ->
-          if text <> "" then letters := text :: !letters;
-          if not ignore_keys then takes ~code ~text held);
-      P.writes := (function "R" -> "X" | letter -> letter);
-      let ran = P.run [ click [ P.draft_in told ]; press "Meta+a"; write after; wait 100; send ] in
-      stops_at 4 ran;
-      let input = List.nth (rows "completed" ran) 2 in
-      check bool "the page did not confirm the text" true
-        (member "kind" (member "doubt" input) = `String "insertion_unsaid");
-      check string "the original keys went out exactly once"
-        (String.concat "" (String.split_on_char '\n' after)) (String.concat "" (List.rev !letters));
-      check string "what the page heard"
-        (if ignore_keys then before else String.map (function 'R' -> 'X' | c -> c) after) !P.heard;
-      check (list string) "no message left the page" [] !P.sent)
-    [ true; false ]
+          if text = "" || gets text then takes ~code ~text held;
+          if text <> "" && not tells_caret then begin
+            P.Mac.on_ask := ignore;
+            P.Mac.after 0.2 (fun () ->
+                List.iter (fun name -> set P.draft name Unread) [ "AXSelectedText"; "AXSelectedTextRange" ])
+          end);
+      let told = P.look () in
+      let send = click [ on (number_of told "button \"Send\"") ] in
+      let secret = on (number_of told "secure text field \"Draft\"") in
+      let ran = P.run [ click [ secret ]; press "Meta+a"; write "s3cret"; send ] in
+      let is_there = gets "3" in
+      if is_there then begin
+        went_well ran;
+        check bool "the Keeper hears that nobody can read it" true
+          (member "doubt" (List.nth (rows "completed" ran) 2) = `Assoc [ "kind", `String "value_hidden" ])
+      end else stops_at 2 ran;
+      check (list string) "what is sent" (if is_there then [ "s3cret" ] else []) !P.sent)
+    [ "", all, true; "", none, true; "", the_first_one, true; "s3cret", all, true; "s3cret", none, true;
+      "s3cret", the_first_one, true; "s3cret", none, false ]
+
+(* The page tells that the old one is chosen when it is asked after that, and the new one is as long. *)
+let a_password_takes_the_place_of_another_in_a_page_at_rest () =
+  List.iter (fun seconds ->
+      let module P = Page () in
+      set P.draft "AXSubrole" (Text "AXSecureTextField");
+      P.has ~rich:false "h1dden";
+      P.choose 6 0;
+      P.telling () ();
+      P.choosing_takes := seconds;
+      P.cover 7;
+      let told = P.look () in
+      let secret = on (number_of told "secure text field \"Draft\"") in
+      let send = click [ on (number_of told "button \"Send\"") ] in
+      went_well (P.run [ click [ secret ]; press "Meta+a"; write "s3cret"; send ]);
+      check (list string) "the new one is sent" [ "s3cret" ] !P.sent) [ 0.; 0.4 ]
+
+(* The hint has as many letters as either password. *)
+let a_password_goes_into_a_page_of_safari () =
+  let fill secret = [ step "fill" [ secret; "text", `String "s3cret" ] ] in
+  let type_it secret = [ click [ secret ]; press "Meta+a"; write "s3cret" ] in
+  List.iter (fun (before, enter) ->
+      let module P = Page () in
+      P.has_a_password_of_safari ~hint:"Hidden" before;
+      let told = P.look () in
+      check bool "only one that is there has dots" (before <> "") (has (line_of told "secure text field") "•");
+      let send = click [ on (number_of told "button \"Send\"") ] in
+      went_well (P.run (enter (on (number_of told "secure text field \"Draft\"")) @ [ send ]));
+      check (list string) "the script of the page has it" [ "s3cret" ] !P.sent)
+    [ "", fill; "f1lled", fill; "", type_it; "f1lled", type_it ]
 
 (* After a rich editor was cleared, Electron, Safari and Chrome showed a
    lone newline. Typing replaced it with the new text, with no trailing
    newline. A plain text area with the same initial value must keep it. *)
 let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
-  let try_it ?children ~rich ~before ~drop ~may_send () =
+  let try_it ?children ~rich ~before ~drop ~is_sure () =
     let module P = Page () in
     P.empty_paragraph_only := true;
     P.has_the_caret := true;
@@ -2503,26 +2754,23 @@ let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
     let ran = P.run [ write "Rye\n귀리"; send ] in
     let result = "Rye\n귀리" ^ (if drop then "" else before) in
     check string "one insertion reached the page" result !P.heard;
-    if may_send then begin
-      went_well ran;
-      no_doubt ran;
-      check (list string) "confirmed the whole draft" [ result ] !P.sent
-    end else begin
-      stops_at 1 ran;
-      check (list string) "the missing line stopped submission" [] !P.sent
-    end
+    went_well ran;
+    check (list string) "what the field shows is sent" [ result ] !P.sent;
+    check bool "the Keeper hears what that is, unless it was sure to come" true
+      (member "doubt" (List.hd (rows "completed" ran))
+       = if is_sure then `Null else `Assoc [ "kind", `String "holds"; "text", `String result ])
   in
-  try_it ~rich:true ~before:"" ~drop:false ~may_send:true ();
-  try_it ~rich:false ~before:"\n" ~drop:false ~may_send:true ();
-  try_it ~rich:false ~before:"\n" ~drop:true ~may_send:false ();
-  try_it ~rich:true ~before:"\n" ~drop:true ~may_send:false ();
-  try_it ~rich:true ~before:"\n\n" ~drop:true ~may_send:false ();
+  try_it ~rich:true ~before:"" ~drop:false ~is_sure:true ();
+  try_it ~rich:false ~before:"\n" ~drop:false ~is_sure:true ();
+  try_it ~rich:false ~before:"\n" ~drop:true ~is_sure:false ();
+  try_it ~rich:true ~before:"\n" ~drop:true ~is_sure:false ();
+  try_it ~rich:true ~before:"\n\n" ~drop:true ~is_sure:false ();
   List.iter (fun children ->
-      try_it ~children ~rich:true ~before:"" ~drop:false ~may_send:false ())
+      try_it ~children ~rich:true ~before:"" ~drop:false ~is_sure:false ())
     [ Nothing; Unread; Many [| Unread |] ]
 
 let a_page_confirms_the_selection_and_its_surroundings () =
-  let check_range ~reported ~drops_suffix ~can_send =
+  let check_range ~reported ~drops_suffix ~is_sure =
     let module P = Page () in
     P.has ~rich:false "한🌱Rye 끝";
     P.has_the_caret := true;
@@ -2537,21 +2785,18 @@ let a_page_confirms_the_selection_and_its_surroundings () =
         if drops_suffix && text = "리" then P.changes (fun () ->
             P.text := "한🌱귀리"; P.choose (String.length !P.text) 0; P.hears !P.text));
     let send = click [ on (number_of (P.look ()) "button \"Send\"") ] in
-    let ran = P.run [ write "귀리"; send ] in
-    if can_send then begin
-      went_well ran;
-      no_doubt ran;
-      check (list string) "the surrounding text stayed intact" [ "한🌱귀리 끝" ] !P.sent
-    end else begin
-      stops_at 1 ran;
-      check (list string) "no unverified edit was submitted" [] !P.sent
-    end
+    let ran = P.run [ write "귀리"; send ] and shown = if drops_suffix then "한🌱귀리" else "한🌱귀리 끝" in
+    went_well ran;
+    check (list string) "what the field shows is sent" [ shown ] !P.sent;
+    check bool "the Keeper hears what that is, unless it was sure to come" true
+      (member "doubt" (List.hd (rows "completed" ran))
+       = if is_sure then `Null else `Assoc [ "kind", `String "holds"; "text", `String shown ])
   in
-  check_range ~reported:(Some (3, 3)) ~drops_suffix:false ~can_send:true;
-  check_range ~reported:(Some (3, 3)) ~drops_suffix:true ~can_send:false;
+  check_range ~reported:(Some (3, 3)) ~drops_suffix:false ~is_sure:true;
+  check_range ~reported:(Some (3, 3)) ~drops_suffix:true ~is_sure:false;
   (* An offset inside the emoji, a length that contradicts the selected
      text and a missing range cannot establish where the keys went. *)
-  List.iter (fun reported -> check_range ~reported ~drops_suffix:false ~can_send:false)
+  List.iter (fun reported -> check_range ~reported ~drops_suffix:false ~is_sure:false)
     [ Some (2, 3); Some (3, 2); None ]
 
 let what_is_typed_is_told_when_the_page_has_it () =
@@ -2570,9 +2815,13 @@ let a_page_may_change_a_line () =
   P.is_of_safari ();
   P.has ~rich:true "";
   P.writes := (function "-" -> "" | letter -> letter);
-  went_well (P.run [ click [ P.draft_in (P.look ()) ]; write "- Rye\n- 귀리\n- Spelt" ]);
-  P.Mac.sleep 1.;
-  check string "the others keep their places" " Rye\n 귀리\n Spelt" !P.heard
+  let told = P.look () in
+  let send = click [ on (number_of told "button \"Send\"") ] in
+  let ran = P.run [ click [ P.draft_in told ]; write "- Rye\n- 귀리\n- Spelt"; send ] in
+  went_well ran;
+  check (list string) "the others keep their places" [ " Rye\n 귀리\n Spelt" ] !P.sent;
+  check bool "the Keeper hears what the page has made of it" true
+    (member "kind" (member "doubt" (List.nth (rows "completed" ran) 1)) = `String "holds")
 
 let a_field_that_shows_nothing_is_waited_for_once () =
   let module P = Page () in
@@ -2580,7 +2829,7 @@ let a_field_that_shows_nothing_is_waited_for_once () =
   P.has ~rich:true "";
   P.Mac.on_key := (fun ~code:_ ~text:_ _ -> ());
   let draft = P.draft_in (P.look ()) and began = !P.Mac.time in
-  went_well (P.run [ click [ draft ]; write "Rye\n귀리\nOat\nSpelt\nBarley" ]);
+  stops_at 1 (P.run [ click [ draft ]; write "Rye\n귀리\nOat\nSpelt\nBarley" ]);
   check bool "not with every line" true (!P.Mac.time -. began < 5.)
 
 (* It leaves out what is typed, and a clock goes on in it. *)
@@ -4361,9 +4610,18 @@ let () =
       case "after a choice it goes to the box" what_is_typed_after_a_choice_goes_to_its_box;
       case "a prefix is not the whole selection" a_partial_selection_is_not_replaced;
       case "an accepted insertion is not typed twice" an_accepted_insertion_is_not_typed_twice;
-      case "an ignored input is not submitted" an_ignored_input_is_not_submitted;
-      case "an empty hidden field is not submitted" an_empty_hidden_field_is_not_submitted;
+      case "an app that ignores a text gets keys the next time" an_app_that_ignores_a_text_gets_keys_the_next_time;
+      case "a text that comes after the run is there once" a_text_that_comes_after_the_run_is_there_once;
+      case "a field that does not tell all gets only keys" a_field_that_does_not_tell_all_gets_only_keys;
+      case "a page that shows nothing of a text gets no next step"
+        a_page_that_shows_nothing_of_a_text_gets_no_next_step;
       case "a fill says what was confirmed" a_fill_says_what_was_confirmed;
+      case "a fill that leaves no trace stops the run" a_fill_that_leaves_no_trace_stops_the_run;
+      case "a field can be emptied twice" a_field_can_be_emptied_twice;
+      case "a password takes the place of one as long" a_password_takes_the_place_of_one_as_long;
+      case "a password that was not seen to go is not sent" a_password_that_was_not_seen_to_go_is_not_sent;
+      case "a password that is cut short is not sent" a_password_that_is_cut_short_is_not_sent;
+      case "hidden typing reports no character count" hidden_typing_never_reports_a_character_count;
       case "fill replaces what is there" fill_replaces_what_is_there;
       case "a page sends what was written" a_page_sends_what_was_written;
       case "a rich text that no key writes is left alone" a_rich_text_that_no_key_writes_is_left_alone;
@@ -4376,6 +4634,14 @@ let () =
         lines_go_to_the_field_that_was_pressed_when_nobody_says_where_the_caret_is;
       case "Safari in another space gets every line" safari_in_another_space_gets_every_line;
       case "a page that misses keys cannot send the old draft" a_page_that_misses_keys_cannot_send_the_old_draft;
+      case "a text over the same one can be sent" a_text_over_the_same_one_can_be_sent;
+      case "a field that stays empty gets no Enter" a_field_that_stays_empty_gets_no_enter;
+      case "a field that tells no more what it holds gets no Enter"
+        a_field_that_tells_no_more_what_it_holds_gets_no_enter;
+      case "a password that a page has not got is not sent" a_password_that_a_page_has_not_got_is_not_sent;
+      case "a password takes the place of another in a page at rest"
+        a_password_takes_the_place_of_another_in_a_page_at_rest;
+      case "a password goes into a page of Safari" a_password_goes_into_a_page_of_safari;
       case "a page confirms the selection and its surroundings" a_page_confirms_the_selection_and_its_surroundings;
       case "a cleared rich paragraph and a plain newline" a_cleared_paragraph_is_not_a_line_of_a_plain_draft;
       case "what is typed is told when the page has it" what_is_typed_is_told_when_the_page_has_it;

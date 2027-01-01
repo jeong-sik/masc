@@ -6,9 +6,12 @@ module Make (Mac : S) : sig
   type run := Aim.Make(Mac).t
 
   val text : run -> string -> (Aim.done_, string) result
-  (** Where the caret is. A web field must show the insertion with its
-      surrounding text intact. Unconfirmed input carries a doubt and is
-      never repeated automatically. *)
+  (** Where the caret is. It is an error when nothing shows of the text. An app that says it
+      has taken one as a whole can still put it in later, so its field gets keys only the
+      next time. A page that shows something other than the text with its surroundings is a
+      doubt. A field that hides its text has to show as many letters as it should have, or the
+      caret behind them. For a hidden field neither the success message nor the report of
+      an interrupted sequence gives the number of letters typed or requested. *)
 
   val key : run -> Keys.t -> called:string -> times:int -> (Aim.done_, string) result
   (** Where the page is at rest, the item of the menu bar that shows a shortcut stands
@@ -16,6 +19,9 @@ module Make (Mac : S) : sig
 
   val fill : run -> int -> string -> (Aim.done_, string) result
   (** In place of all that the element with this number holds. Only type
-      over a confirmed selection of the whole field. Distinguish hidden
-      and unreadable results from a value the app reports back. *)
+      over a confirmed selection of the whole field. It is an error when the element holds
+      what it did before, or nothing, or no longer tells it, and a doubt when it has made
+      something else of the text. One that hides its text has to show as many letters, and
+      that is a doubt, too. When it hides as many before, it is emptied first. As for
+      {!text}, an interrupted sequence in a hidden field reports no counts. *)
 end

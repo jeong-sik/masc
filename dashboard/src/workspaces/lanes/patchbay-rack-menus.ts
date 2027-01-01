@@ -308,8 +308,16 @@ interface GoalChoices {
 }
 
 /** The query belongs to the open menu. Only the chosen goal filters the patch. */
-function GoalFilter({ view, goalIds, goalTitleById }: GoalChoices) {
+function GoalFilter({ view, goalIds, goalTitleById, close }: GoalChoices & PopoverMenuControls) {
   const [query, setQuery] = useState('')
+  const focused = view.focusedGoalId
+  const missing = focused !== null && !goalIds.includes(focused)
+  function showAll() {
+    view.focusGoal(null)
+    setQuery('')
+    // Clearing the last selection removes this section. Give focus back to the trigger.
+    if (goalIds.length === 0) close()
+  }
   const term = query.trim().normalize().toLowerCase()
   const matches = term === '' ? goalIds : goalIds.filter(id =>
     [id, goalTitleById.get(id)].some(text => text?.normalize().toLowerCase().includes(term)))
@@ -317,29 +325,34 @@ function GoalFilter({ view, goalIds, goalTitleById }: GoalChoices) {
     <div className="pb-pop-section pb-goal-filter">
       <div className="pb-goal-filter-head">
         <span className="pb-bar-label">목표별 집중</span>
-        <button type="button" className="pb-seg-item" aria-pressed=${view.focusedGoalId === null}
-          onClick=${() => { view.focusGoal(null); setQuery('') }}>모든 목표</button>
+        <button type="button" className="pb-seg-item" aria-pressed=${focused === null}
+          onClick=${showAll}>모든 목표</button>
       </div>
-      <input className="pb-quiet-input" type="search" aria-label="목표 이름 또는 ID 검색"
-        placeholder="목표 이름 또는 ID 검색" value=${query}
-        onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
-      <div className="pb-goal-options" role="group" aria-label="목표 선택">
-        ${matches.length === 0 && html`<p className="pb-pop-desc" role="status">일치하는 목표가 없습니다.</p>`}
-        ${matches.map(id => {
-          const name = goalTitleById.get(id) || id
-          const selected = view.focusedGoalId === id
-          return html`
-            <button key=${id} type="button" className="pb-pop-item" data-testid=${`pb-goal-chip-${id}`}
-              aria-pressed=${selected} data-selected=${selected} title=${id} onClick=${() => view.toggleGoal(id)}>
-              <span className="pb-pop-check-mark" aria-hidden="true">${selected ? '✓' : ''}</span>
-              <span>${name}
-                ${name !== id && term && id.normalize().toLowerCase().includes(term)
-                  ? html`<small className="pb-pop-desc">${id}</small>` : null}
-              </span>
-            </button>
-          `
-        })}
-      </div>
+      ${missing && html`<span className="pb-pop-desc" role="status">
+        선택한 목표 <bdi>${focused}</bdi>가 현재 목록에 없습니다. 모든 목표를 누르면 해제됩니다.
+      </span>`}
+      ${goalIds.length > 0 && html`
+        <input className="pb-quiet-input" type="search" aria-label="목표 이름 또는 ID 검색"
+          placeholder="목표 이름 또는 ID 검색" value=${query}
+          onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
+        <div className="pb-goal-options" role="group" aria-label="목표 선택">
+          ${matches.length === 0 && html`<p className="pb-pop-desc" role="status">일치하는 목표가 없습니다.</p>`}
+          ${matches.map(id => {
+            const name = goalTitleById.get(id) || id
+            const selected = focused === id
+            return html`
+              <button key=${id} type="button" className="pb-pop-item" data-testid=${`pb-goal-chip-${id}`}
+                aria-pressed=${selected} data-selected=${selected} title=${id} onClick=${() => view.toggleGoal(id)}>
+                <span className="pb-pop-check-mark" aria-hidden="true">${selected ? '✓' : ''}</span>
+                <span>${name}
+                  ${name !== id && term && id.normalize().toLowerCase().includes(term)
+                    ? html`<small className="pb-pop-desc">${id}</small>` : null}
+                </span>
+              </button>
+            `
+          })}
+        </div>
+      `}
     </div>
   `
 }
@@ -361,7 +374,7 @@ export function FilterMenu(props: GoalChoices & { readonly menu: OpenMenu }) {
       align="right"
       triggerPressed=${activeCount > 0}
     >
-      ${() => html`
+      ${({ close }: PopoverMenuControls) => html`
         <div className="pb-pop-section">
           <span className="pb-bar-label">모듈 분류</span>
           <div className="pb-pop-chips">
@@ -379,7 +392,9 @@ export function FilterMenu(props: GoalChoices & { readonly menu: OpenMenu }) {
             `)}
           </div>
         </div>
-        ${goalIds.length > 0 && html`<${GoalFilter} view=${view} goalIds=${goalIds} goalTitleById=${goalTitleById} />`}
+        ${(goalIds.length > 0 || view.focusedGoalId !== null) && html`
+          <${GoalFilter} view=${view} goalIds=${goalIds} goalTitleById=${goalTitleById} close=${close} />
+        `}
       `}
     <//>
   `

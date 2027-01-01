@@ -262,8 +262,8 @@ class SignalKind(StrEnum):
 REQUEST_RECEIVED = "request_received"
 
 
-# Goes out when a programme's time is over. The station does not choose who
-# hears it or what they make of it. That is up to the cables.
+# Goes out when the report of a programme can be read. The station does not
+# choose who hears it or what they make of it. That is up to the cables.
 PROGRAMME_ENDED = "programme_ended"
 
 

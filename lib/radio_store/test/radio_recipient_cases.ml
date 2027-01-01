@@ -63,17 +63,18 @@ let preparation db =
     notice.id
   | [] | _ :: _ :: _ -> Alcotest.fail "expected one private handover request"
 
-let ending db =
-  let config = station ~next:"sangsu" ~elsewhere:"desk" in
+let endings db config at =
   let outputs = Signal.programme_ended :: connected in
   let returns = ok (Lines.returns config ~outputs) in
-  let tick at =
-    let (_ : bool) = ok (Database.transaction db (fun writer ->
-      let* place, _ = Presenters.enter writer config (main config) ~now:at in
-      let* ctx = context config place at in
-      Cues.publish writer ctx ~current:true ~outputs ~returns)) in
-    ok (Signals.due db ~busy:[] ~early:false ~most:10 ~now:at)
-    |> List.filter (fun (notice : Signal.kept) -> String.equal notice.binding Signal.programme_ended) in
+  let (_ : bool) = ok (Database.transaction db (fun writer ->
+    let* place, _ = Presenters.enter writer config (main config) ~now:at in
+    let* ctx = context config place at in
+    Cues.publish writer ctx ~current:true ~outputs ~returns)) in
+  ok (Signals.due db ~busy:[] ~early:false ~most:10 ~now:at)
+  |> List.filter (fun (notice : Signal.kept) -> String.equal notice.binding Signal.programme_ended)
+
+let ending db =
+  let tick = endings db (station ~next:"sangsu" ~elsewhere:"desk") in
   let slots notices = List.map (fun (notice : Signal.kept) ->
     ok (Radio_store.Fields.need Radio_store.Fields.as_whole "slot_start" notice.payload),
     ok (Radio_store.Fields.need Radio_store.Fields.as_whole "slot_end" notice.payload)) notices in
@@ -82,6 +83,21 @@ let ending db =
   same "until the last second" [] (slots (tick 3599.));
   same "its time is over" [ 0, 3600 ] (slots (tick 3600.));
   same "one notice for one programme" [ 0, 3600 ] (slots (tick 3601.))
+
+let outside_the_lineup db =
+  let config = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "rin"
+|}) in
+  let nothing at = Alcotest.(check int) "an hour is not a programme" 0 (List.length (endings db config at)) in
+  nothing 100.;
+  nothing 3600.;
+  Alcotest.(check (list string)) "though its shift ended" [ "rin" ]
+    (List.map (fun (kept : Radio_store.Shifts.kept) -> kept.shift.sh_host)
+       (ok (Radio_store.Shifts.ended db ~channel:"main" ~at:3600.)))
 
 let recheck id db =
   let decide ?(outputs = connected) ?(next = "sangsu") ?(elsewhere = "desk")

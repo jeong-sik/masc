@@ -77,7 +77,7 @@ lanes = ["radio/requests"]
 [world.outputs.request_received]
 lanes = ["radio/request_received"]
 
-# Once for every programme that was on the air, when its time is over.
+# Once for every programme in the lineup, when its report can be read.
 [world.outputs.programme_ended]
 lanes = ["radio/programme_ended"]
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from zoneinfo import ZoneInfo
 
 import reserve_desk
 from editorial import awaiting_refresh, editorial_current
@@ -176,13 +177,16 @@ class AirSignalsMixin:
         # Reinstalling without an output cannot authorize a retry on a different one.
         return True if sig["return_binding"] in self.wired_outputs else None
 
-    def _tell_programme_ended(self, channel: str, now: float) -> None:
+    def _tell_programme_ended(self, ch: ChannelConfig, tz: ZoneInfo, now: float) -> None:
         if PROGRAMME_ENDED not in self.wired_outputs:
             return
-        for shift in self.store.ended_programmes(channel, now):
+        for shift in self.store.ended_programmes(ch.id, now):
+            # Without a programme in the lineup a shift is only an hour of the clock.
+            if ch.current_show(shift["slot_start"], tz)[0] is None:
+                continue
             self.store.enqueue_signal(
                 binding=PROGRAMME_ENDED, kind=SignalKind.NEWSROOM_BRIEF,
-                payload={"source": "programme", "reason": PROGRAMME_ENDED, "channel": channel,
+                payload={"source": "programme", "reason": PROGRAMME_ENDED, "channel": ch.id,
                          "slot_start": shift["slot_start"], "slot_end": shift["slot_end"], "shift_id": shift["id"]},
                 dedup_key=f"{PROGRAMME_ENDED}:{shift['id']}", now=now,
             )

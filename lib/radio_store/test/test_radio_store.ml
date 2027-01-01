@@ -1030,7 +1030,8 @@ let () =
                     case "preempt before reservation" (test_preemption `Before_claim);
                     case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);
                     case "recheck the private recipient after restart" test_recipient_after_restart;
-                    station "tell of a programme once when its time is over" Radio_recipient_cases.ending ];
+                    station "tell of a programme once when its time is over" Radio_recipient_cases.ending;
+                    station "an hour outside the lineup ends nothing" Radio_recipient_cases.outside_the_lineup ];
       "breaks", [ station "a line across the closing boundary" Radio_break_cases.closing;
                   station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
                   station "a failed review invitation releases the presenter" Radio_break_cases.review;

@@ -5,6 +5,7 @@ module Instant = Radio_store_instant
 module Laws = Radio_shifts_laws
 module Mode = Radio_store_mode
 module Presenters = Radio_store_presenters
+module Schedule = Radio_station.Schedule
 module Shifts = Radio_store_shifts
 module Signal = Radio_store_signal
 module Signals = Radio_store_signals
@@ -100,13 +101,16 @@ let ended db (ctx : Clock.context) ~outputs =
   if not (List.mem Signal.programme_ended outputs) then Ok false
   else
     let channel = ctx.place.channel.id in
+    (* Without a programme in the lineup a shift is only an hour of the clock. *)
+    let listed ({ shift; _ } : Shifts.kept) =
+      Option.is_some (Schedule.at ctx.station.zone ctx.place.channel shift.sh_start).show in
     let* shifts = Shifts.ended (Database.reading db) ~channel ~at:ctx.at in
     let tell ({ shift; _ } : Shifts.kept) =
       Signals.post db ~binding:Signal.programme_ended Signal.Laws.Newsroom_brief
         [ "source", `String Signal.programme; "reason", `String Signal.programme_ended; "channel", `String channel;
           "slot_start", `Int shift.sh_start; "slot_end", `Int shift.sh_end; "shift_id", `String shift.sh_id ]
         ~key:(Signal.programme_ended ^ ":" ^ shift.sh_id) ~returns:(fun _ -> None) ~at:ctx.at () in
-    let+ posted = Masc_result_list.map tell shifts in
+    let+ posted = Masc_result_list.map tell (List.filter listed shifts) in
     List.exists (fun (p : Signals.posted) -> p.wakes) posted
 
 let publish db (ctx : Clock.context) ~current ~outputs ~returns =

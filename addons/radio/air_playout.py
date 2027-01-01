@@ -1173,7 +1173,7 @@ class AirPlayoutMixin(StationTiming):
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
         with self.store.transaction():
             if self.store.complete_expired_shifts(ch.id, now):
-                self._tell_programme_ended(ch.id, now)
+                self._tell_programme_ended(ch, tz, now)
         if ch.shows and 0 < slot_end - now <= st.handover_seconds:
             self._prepare_incoming(ch, now)
         active_host, shift_row, _, _ = self.effective_host(ch, now, tz)

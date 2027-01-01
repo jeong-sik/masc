@@ -31,8 +31,8 @@ val programme : string
 (** The source of the news about a whole programme. *)
 
 val programme_ended : string
-(** The output, and the reason, for a programme whose time is over. The station
-    does not choose who hears it or what they make of it. That is up to the
+(** The output, and the reason, for a programme whose report can be read now.
+    The station does not choose who hears it or what they make of it. That is up to the
     cables. *)
 
 val presenter_line : outputs:string list -> Laws.notice -> string option -> (string, string) result

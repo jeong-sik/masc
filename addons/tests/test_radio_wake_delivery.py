@@ -20,7 +20,7 @@ from models import (
     ShiftStatus,
     SignalKind,
 )
-from radio_fixture import _kst_ts
+from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from store import MAX_SIGNAL_ATTEMPTS
 from panel_inbox import inbox_payload
 
@@ -1251,6 +1251,25 @@ class WakeDelivery(BroadcastCase):
                                 show_title="Missed", host="host-b", status=ShiftStatus.COMMITTED,
                                 now=_kst_ts(12, 0))
         self.assertEqual(await self._endings(self.now, self.now + 1), [])
+
+    async def test_a_programme_its_presenter_left_for_good_has_no_report_to_tell_of(self):
+        self.air.wired_outputs.add(PROGRAMME_ENDED)
+        await self.air.tick(self.now)
+        shift = self.store.get_shift("cinema", int(_kst_ts(16, 0)))
+        self.assertEqual(shift["status"], ShiftStatus.ON_AIR)
+        self.now = _kst_ts(17, 0)
+        self.store.transition_shift(shift["id"], ShiftStatus.RELEASED, now=self.now)
+        end = _kst_ts(18, 0)
+        self.assertEqual(await self._endings(self.now + 60, end, end + 60), [])
+
+    async def test_an_hour_outside_the_lineup_is_not_a_programme(self):
+        self.air.wired_outputs.add(PROGRAMME_ENDED)
+        lineup = MULTI_CHANNEL_TOML.rindex("  [[channels.shows]]")
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML[:lineup] + 'default_host = "host-b"\n')
+        self.config.reload_strict()
+        hour = _kst_ts(17, 0)
+        self.assertEqual(await self._endings(self.now, hour), [])
+        self.assertEqual([row["host"] for row in self.store.ended_programmes("cinema", hour)], ["host-b"])
 
     async def test_a_station_without_the_output_keeps_no_news_of_the_end(self):
         await self._endings(self.now, _kst_ts(18, 0))

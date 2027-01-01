@@ -316,7 +316,25 @@ let observe_settings ~after_key_save ~observed_at data t =
     { t with settings; settings_generation = t.settings_generation + 1 }
   else { t with settings = observation; pending_settings_generation = None }
 
-let invalidate t = { t with settings = Observed.invalidate t.settings }
+let invalidate t =
+  let panel =
+    match t.panel with
+    | Some (Model choice) ->
+        let reason =
+          Say.make ~ko:"모델 설정을 다시 읽고 있습니다. 읽은 뒤 목록을 다시 조회하세요."
+            ~en:"Refreshing model settings. Ask for this list again after the refresh."
+        in
+        Some (Models_panel.Model (Models_choice.lost ~reason choice))
+    | (Some (Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _
+            | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _) | None) as panel ->
+        panel
+  in
+  { t with panel; settings = Observed.invalidate t.settings }
+
+let before_listing t =
+  if Observed.is_stale t.settings then
+    Some (t, if Observed.is_loading t.settings then [] else [ Models_request.Settings Read ])
+  else None
 
 let first_return ~now settings =
   List.fold_left

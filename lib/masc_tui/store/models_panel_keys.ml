@@ -128,12 +128,12 @@ let look_further (settings : Wire_models.t) choice (account : account) listing =
   in
   let ask : act =
    fun t ->
-    if Observed.is_stale t.settings then
-      (t, [ Models_request.Settings Read ])
-    else
-      let request = Wire_model_listing.prepare ~revision:settings.revision ~account:account.name in
-      let choice = Models_choice.ask_account settings ~request choice in
-      (Models_store.change (Model choice) t, [ Models_request.List_models request ])
+    match Models_store.before_listing t with
+    | Some wait -> wait
+    | None ->
+        let request = Wire_model_listing.prepare ~revision:settings.revision ~account:account.name in
+        let choice = Models_choice.ask_account settings ~request choice in
+        (Models_store.change (Model choice) t, [ Models_request.List_models request ])
   in
   on ~key:Enter "Enter" ~ko ~en ask
 

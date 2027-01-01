@@ -1447,6 +1447,29 @@ let test_a_listing_cannot_cross_a_save_conflict () =
   Alcotest.(check bool) "edits without a listing can still follow other changes" true
     (Result.is_ok (Models_edit.changes moved typed))
 
+let test_notice_while_the_listing_is_in_flight () =
+  let store = fst (asked ()) in
+  let request = waiting "openrouter-home" store in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let model = { initial with runtime = { initial.runtime with models = store } } in
+  let stale, _ = Update_models.changed model in
+  let reply model =
+    Update_models.listed ~now:Clock.Mono.zero ~request (Ok (Models on_the_server)) model
+  in
+  let late, commands = reply stale in
+  Alcotest.(check bool) "ignore a reply during refresh" true
+    (commands = [] && Option.is_none (Models_choice.current Fixture.settings (choice late.runtime.models)));
+  Alcotest.check requests "do not ask on stale settings" [ Settings Read ]
+    (snd (press [ enter ] late.runtime.models));
+  let same = fst (read Fixture.settings late.runtime.models) in
+  let back, commands = reply { late with runtime = { late.runtime with models = same } } in
+  Alcotest.(check bool) "the same settings do not renew an old request" true
+    (commands = [] && Option.is_none (Models_choice.current Fixture.settings (choice back.runtime.models)));
+  let fresh, requests = press [ enter ] back.runtime.models in
+  let next = waiting "openrouter-home" fresh in
+  Alcotest.(check bool) "the person can look again with a fresh identity" true
+    (requests = [ Models_request.List_models next ] && next.listing_id <> request.listing_id)
+
 let test_conflict_requests_the_current_settings_once () =
   let store, _ = asked () in
   let request = waiting "openrouter-home" store in
@@ -1816,6 +1839,7 @@ let () =
         [
           case "are listed" test_a_server_is_asked;
           case "retire old listings" test_late_and_replaced_listings;
+          case "a notice retires a request" test_notice_while_the_listing_is_in_flight;
           case "a listing conflict reads settings" test_conflict_requests_the_current_settings_once;
           case "the steps of an unfinished order" test_listed_steps_in_an_unfinished_order;
           case "lost listings do not come back in the queue" test_no_reviving_a_listing_in_the_save_queue;

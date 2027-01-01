@@ -38,9 +38,15 @@ name = "keys"
 type = "array"
 required = true
 items = { type = "string" }
-min_items = 1
 max_items = 64
-description = "Keys in order, e.g. [\"down\", \"return\"] or [\"y\"]."
+description = "Keys in order, e.g. [\"down\", \"return\"] or [\"y\"]. An empty list is only for releasing a named hold."
+
+[[params]]
+name = "hold_id"
+type = "string"
+min_length = 1
+max_length = 64
+description = "Optional fresh identifier for one continuous timed press. Reuse it across that press. Send only keys=[] and its hold_id to release and save without advancing the game or passing the controller."
 
 [[params]]
 name = "hold_frames"

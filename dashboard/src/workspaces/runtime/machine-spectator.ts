@@ -18,6 +18,7 @@ import {
 import type { Hand, KeyMove } from './machine-held-keys'
 import { pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
+import { randomUuid } from '../../lib/uuid'
 
 export const machineStreamSources = [
   { id: 'dos', label: 'DOS', addonId: 'dos-machine', captureKind: 'dos_capture' },
@@ -228,6 +229,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const waiting = useRef<Input[]>([])
   const inputGeneration = useRef(0)
   const sendingInput = useRef<Input | null>(null)
+  const dosHold = useRef<string | null>(null)
+  const releaseAfterInput = useRef<string | null>(null)
   // Counts the times waiting inputs were dropped: a call on its way then may
   // not put its untaken keys back in line.
   const drops = useRef(0)
@@ -254,9 +257,29 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     setWaitingCount(behind.length)
     setInputStatus(behind.length === 0 ? line : line + ' · 다음 차례: ' + behind.join(' '))
   }
+  // Release only this viewer's last timed press. No game step, replay or
+  // controller handoff. A later press gets a new id even on the same machine.
+  const finishHold = async (id: string) => {
+    if (!isEpochCurrent(epoch)) return
+    const released = await apiMutate<unknown>('POST', '/api/v1/dos/press',
+      { keys: [], hold_id: id }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS }).catch(() => null)
+    if (!mounted.current || !isEpochCurrent(epoch) || dosHold.current !== null) return
+    const answer = released?.ok ? released.value : null
+    if (!isRecord(answer) || answer.ok !== true || !isRecord(answer.data)
+        || !isRecord(answer.data.autosave) || answer.data.autosave.saved !== true) {
+      setInputStatus(line => line + ' · 키 해제 후 저장 결과 미확인')
+    }
+  }
   const forgetKeys = () => {
     clearTimeout(nextPiece.current)
     keyboard.clear()
+    const id = dosHold.current
+    dosHold.current = null
+    if (id !== null) {
+      // An unmount can arrive before the worker has received the down event.
+      if (sendingInput.current !== null) releaseAfterInput.current = id
+      else void finishHold(id)
+    }
   }
   // The inputs behind one that did not go through are not sent: they were
   // made for the screen that input was meant to leave. They are named.
@@ -294,7 +317,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const timed = 'hold_frames' in move
     return {
       kind: 'press', path: '/api/v1/' + source.id + '/press', body: move,
-      sent: move.keys.join(timed && !move.sequence ? '+' : ' '), held: timed && move.hold_frames === move.frames,
+      sent: move.keys.join(timed && !move.sequence ? '+' : ' '), held: timed && !move.sequence && move.hold_frames === move.frames,
       ready: live, settle: () => {},
     }
   }
@@ -342,8 +365,12 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       reportInput(sendingLine(input))
       let failure: string | null = null
       let answer: unknown
+      const timedDos = source.id === 'dos' && input.kind === 'press' && 'hold_frames' in input.body
+      if (timedDos && input.held) dosHold.current ??= randomUuid()
+      const body = timedDos && dosHold.current !== null
+        ? { ...input.body, hold_id: dosHold.current } : input.body
       try {
-        const result = await apiMutate<unknown>('POST', input.path, input.body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+        const result = await apiMutate<unknown>('POST', input.path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
         if (result.ok) answer = result.value
         else failure = result.error.message
       } catch (error) {
@@ -351,6 +378,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       } finally {
         sendingInput.current = null
         input.settle()
+        const id = releaseAfterInput.current
+        releaseAfterInput.current = null
+        if (id !== null) void finishHold(id)
       }
       if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
       const stop = (reason: string) => dropKeys(failed === '' ? reason : failed + ' · ' + reason)
@@ -366,12 +396,13 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       let line = input.held && !keyboard.idle ? sendingLine(input) : input.sent + ' 전달됨'
       if (input.kind === 'press') {
         const { keys } = input.body
-        const receipt = pressResult(input.body, answer)
+        const receipt = pressResult(source.id, input.body, answer)
         if (receipt === null) {
           failed = stop(input.sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
           continue
         }
         const { taken, saveIssue } = receipt
+        if (!input.held) dosHold.current = null
         if (saveIssue !== null) {
           // A ledger write can stop a batch even when there is time left.
           // Name the unsent keys alongside the ones that already landed.
@@ -389,6 +420,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           else line += ' · 보내지 않음: ' + rest.sent
         }
       }
+      if (isPass(input)) dosHold.current = null
       outcome = afterFailed(line)
       failed = ''
       reportInput(outcome)

@@ -338,6 +338,43 @@ let test_a_held_key_goes_up_before_it_is_typed () =
     check string "one whole stroke after the held one" "-\u{a1}-\u{a1}" (keys_seen typed))
 ;;
 
+let test_handoff_after_a_periodic_save_releases_the_key () =
+  let after give_up =
+    with_key_watcher (fun base_path ->
+      let held = press_timed ~base_path [ "space" ] ~hold:61 ~frames:61 in
+      check bool "already saved during the hold" true (member "autosave" (Tool_result.data held) <> None);
+      give_up base_path;
+      let again = press_timed ~base_path [ "space" ] ~hold:5 ~frames:5 in
+      check string "the guest sees a break before the next make" (keys_seen held ^ "╣9") (keys_seen again))
+  in
+  after (fun base_path ->
+    check bool "pass" true (is_completed (dispatch ~base_path "masc_dos_pass" [])));
+  after (fun _ ->
+    check bool "departure" true (Dos_lane.release_left ~holder:"dos-test" ~announce:ignore = Ok true))
+;;
+
+let test_a_viewer_ends_only_its_hold () =
+  with_key_watcher (fun base_path ->
+    let down id =
+      dispatch ~base_path "masc_dos_press"
+        [ "keys", `List [ `String "space" ]; "hold_id", `String id; "hold_frames", `Int 5; "frames", `Int 5 ]
+    in
+    let release id =
+      dispatch ~base_path "masc_dos_press" [ "keys", `List []; "hold_id", `String id ]
+    in
+    check string "first hold" "9" (keys_seen (down "first"));
+    let second = down "second" in
+    check string "a new press begins" "9╣9" (keys_seen second);
+    check bool "late cleanup cannot end the new press" false (is_completed (release "first"));
+    let same = down "second" in
+    check string "the new press continued" (keys_seen second) (keys_seen same);
+    let ended = release "second" in
+    check int "no extra time" (int_field "steps" same) (int_field "steps" ended);
+    check int "no extra press" 0 (int_field "keys_pressed" ended);
+    check bool "the release saves progress" true (member "autosave" (Tool_result.data ended) <> None);
+    check string "the key was released" "9╣9╣9" (keys_seen (down "third")))
+;;
+
 let test_keys_go_down_together_or_in_turn () =
   with_key_watcher (fun base_path ->
     let chord = press_timed ~base_path [ "x"; "space" ] ~hold:5 ~frames:10 in
@@ -814,6 +851,8 @@ let suites =
       ; test_case "unknown key" `Quick test_unknown_key_is_refused
       ; test_case "a held key stays down between calls" `Quick
           test_a_key_stays_down_from_one_call_to_the_next
+      ; test_case "pass and departure at a periodic save" `Quick test_handoff_after_a_periodic_save_releases_the_key
+      ; test_case "a viewer releases only its own hold" `Quick test_a_viewer_ends_only_its_hold
       ; test_case "another call lets a held key go" `Quick test_any_other_call_lets_a_held_key_go
       ; test_case "a held key goes up before it is typed" `Quick
           test_a_held_key_goes_up_before_it_is_typed

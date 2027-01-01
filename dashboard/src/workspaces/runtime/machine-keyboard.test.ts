@@ -54,27 +54,32 @@ it('sends the keys typed for one program before those held for the next, and the
 it('requires a positive acknowledgment and the delivered DOS count, even for one key', () => {
   const keys = { keys: ['1', '0', 'return'] }
   const dos = (keys_pressed: unknown) => ({ ok: true, data: { keys_pressed, unsaved: [] } })
-  expect(pressResult(keys, dos(2))).toEqual({ taken: 2, saveIssue: null })
-  expect(pressResult(keys, dos(3))).toEqual({ taken: 3, saveIssue: null })
+  expect(pressResult('dos', keys, dos(2))).toEqual({ taken: 2, saveIssue: null })
+  expect(pressResult('dos', keys, dos(3))).toEqual({ taken: 3, saveIssue: null })
   for (const keys_pressed of [undefined, 0, 4, 1.5, '2']) {
-    expect(pressResult(keys, dos(keys_pressed))).toBeNull()
+    expect(pressResult('dos', keys, dos(keys_pressed))).toBeNull()
   }
   const single = { keys: ['1'] }
   const chord = { keys: ['up', 'space'], hold_frames: 5, frames: 15 }
   for (const ok of [undefined, 'true', false]) {
     const reply = { ...dos(1), ok }
-    expect(pressResult(single, reply)).toBeNull()
-    expect(pressResult(chord, reply)).toBeNull()
+    expect(pressResult('dos', single, reply)).toBeNull()
+    expect(pressResult('msx', chord, reply)).toBeNull()
   }
-  expect(pressResult(single, { ok: true })).toBeNull()
-  expect(pressResult(single, dos(2))).toBeNull()
-  expect(pressResult(single, dos(1))).toEqual({ taken: 1, saveIssue: null })
-  expect(pressResult(chord, { ok: true })).toEqual({ taken: 2, saveIssue: null })
+  expect(pressResult('dos', single, { ok: true })).toBeNull()
+  expect(pressResult('dos', single, dos(2))).toBeNull()
+  expect(pressResult('dos', single, dos(1))).toEqual({ taken: 1, saveIssue: null })
+  expect(pressResult('dos', chord, { ok: true })).toBeNull()
+  expect(pressResult('dos', chord, dos(1))).toBeNull()
+  expect(pressResult('dos', chord, dos(2))).toEqual({ taken: 2, saveIssue: null })
+  expect(pressResult('dos', chord, { ok: true, data: { keys_pressed: 2, unsaved: [], autosave: { saved: false } } }))
+    .toEqual({ taken: 2, saveIssue: 'failed' })
+  expect(pressResult('msx', chord, { ok: true })).toEqual({ taken: 2, saveIssue: null })
 })
 
 it('keeps a DOS press distinct from an incomplete or failed save', () => {
   const move = { keys: ['1', '2'] }
-  const result = (extra: object) => pressResult(move, { ok: true, data: { keys_pressed: 1, ...extra } })
+  const result = (extra: object) => pressResult('dos', move, { ok: true, data: { keys_pressed: 1, ...extra } })
   expect(result({})).toEqual({ taken: 1, saveIssue: 'unconfirmed' })
   expect(result({ unsaved: [], autosave: {} })).toEqual({ taken: 1, saveIssue: 'unconfirmed' })
   expect(result({ unsaved: [], autosave: { saved: false } })).toEqual({ taken: 1, saveIssue: 'failed' })

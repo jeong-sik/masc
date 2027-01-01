@@ -229,6 +229,8 @@ type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
 type recorder = sound_clip Machine_pcm.t
 
+type held_keys = { hold_id : string option; saved_from : int }
+
 type machine = {
   m : Dos_machine.t;
   mutable steps : int;
@@ -253,9 +255,8 @@ type machine = {
       (* What this machine knows about the autosave files and the resume mark.
          [Saves] decides from it what the next autosave may write over; only
          [carry_out] and an install change it. *)
-  mutable unsaved_since : int option;
-      (* The machine's cycle from which the autosave is behind, while calls
-         hold a key down without writing one. See [ran_and_goes_on]. *)
+  mutable held : held_keys option;
+      (* Periodic saves advance [saved_from] without releasing the keys. *)
   sound : recorder;
       (* Made with the machine by [attach_observers]: a load, a restore and an
          eject each start a new incarnation, and none carries samples over. *)
@@ -670,7 +671,8 @@ let with_control ~who f =
         st.controller <- pad_after got;
         match got with
         | Broke_off ->
-          st.unsaved_since <- None;
+          Dos_machine.hold_keys st.m [];
+          st.held <- None;
           leave ~dir:st.checkpoint_dir Saves.leave
         | Not_begun | Answered -> None
       in
@@ -1038,7 +1040,6 @@ let write_checkpoint st ~who ~dir ~slot =
    [Saves.after_run] says what may be written: a new game's first autosave
    keeps the file it finds, and nothing is written when that copy fails. *)
 let autosave_after st ~who =
-  st.unsaved_since <- None;
   let write () =
     Result.map_error error_to_string
       (write_checkpoint st ~who ~dir:st.checkpoint_dir ~slot:autosave_slot)
@@ -1181,6 +1182,7 @@ let lookup_previous_autosave ~dir = lookup_slot ~dir autosave_prev_slot
    after the game's own saves, and the record is built from named results so
    the order is not left to the compiler. *)
 let ran_then_kept st ~who ran =
+  st.held <- None;
   let unsaved = ran.unsaved @ keep_writes st in
   let autosave = autosave_after st ~who in
   Ok (observe st, { ran with unsaved; autosave })
@@ -1193,25 +1195,47 @@ let clock st = Cpu86.cycles (Dos_machine.cpu_of st.m)
    person holds the key, and an autosave is megabytes: one is written for each
    second of the machine's time, and by the call in which the key goes up. So
    a holder who is never heard from again costs the autosave that second. *)
-let ran_and_goes_on st ~who ~from ran =
-  let since = Option.value st.unsaved_since ~default:from in
-  if Dos_machine.exited st.m || clock st - since >= Dos_machine.cpu_hz st.m
-  then ran_then_kept st ~who ran
-  else begin
-    st.unsaved_since <- Some since;
-    Ok (observe st, { ran with unsaved = ran.unsaved @ keep_writes st })
+let ran_and_goes_on st ~who ~hold_id ~from ran =
+  if Dos_machine.exited st.m then begin
+    Dos_machine.hold_keys st.m [];
+    ran_then_kept st ~who ran
+  end else begin
+    let since = match st.held with None -> from | Some held -> held.saved_from in
+    let now = clock st in
+    let due = now - since >= Dos_machine.cpu_hz st.m in
+    let unsaved = ran.unsaved @ keep_writes st in
+    let autosave = if due then autosave_after st ~who else Not_attempted in
+    st.held <- Some { hold_id; saved_from = if due then now else since };
+    Ok (observe st, { ran with unsaved; autosave })
   end
 ;;
 
-(* The controller changes hands: whoever had it holds no key any more, and the
-   autosave is not behind. *)
+let finish_hold st ~who =
+  Dos_machine.hold_keys st.m [];
+  st.held <- None;
+  autosave_after st ~who
+;;
+
+(* A handoff ends even a hold that was saved on the last cycle. *)
 let let_go st ~who =
-  if Option.is_some st.unsaved_since then begin
-    Dos_machine.hold_keys st.m [];
-    match autosave_after st ~who with
+  if Option.is_some st.held then begin
+    let saved = finish_hold st ~who in
+    mark_change ();
+    match saved with
     | Autosaved | Not_attempted -> ()
     | Autosave_failed reason -> note_activity ~who ("autosave failed: " ^ reason)
   end
+;;
+
+let release_hold ~who ~hold_id =
+  with_control ~who (fun st ->
+    match st.held with
+    | Some { hold_id = Some current; _ } when String.equal hold_id current ->
+      let autosave = finish_hold st ~who in
+      Ok (observe st,
+          { steps_run = 0; instructions_run = 0; elapsed_cycles = 0; settled = false
+          ; input_requests = 0; keys_pressed = 0; unsaved = []; autosave })
+    | Some _ | None -> Error (Invalid_request "this key hold is no longer active"))
 ;;
 
 (* The saves over inventory, matched the way DOS matches names. Preparation
@@ -1445,7 +1469,7 @@ let commit_load ~who prepared ~announce =
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
           controller=pad_after_install ~who; incarnation=Random_id.uuid_v7 ();
-          notes=Saves.first_notes None; unsaved_since=None; sound} in
+          notes=Saves.first_notes None; held=None; sound} in
         state := Some st;
         mark_change ();
         note_activity ~who (Printf.sprintf "load %s" prepared.load_program);
@@ -1790,7 +1814,7 @@ let resolve_fingers names =
     names (Ok [])
 ;;
 
-let press_timed_on st ~who ~keys timed =
+let press_timed_on st ~who ~keys ~hold_id timed =
   let* resolved = resolve_fingers keys in
   let whole = if timed.sequence then timed.frames * List.length keys else timed.frames in
   match
@@ -1813,6 +1837,12 @@ let press_timed_on st ~who ~keys timed =
     (* A chord held for the whole call stays down after it: the next call says
        whether it goes on. *)
     let goes_on = (not timed.sequence) && timed.hold_frames = timed.frames in
+    (* A new viewer or a sequence starts with a fresh key-down, even if the
+       preceding press happened to end with the same key. *)
+    (match st.held with
+     | Some held when timed.sequence || not (Option.equal String.equal held.hold_id hold_id) ->
+       Dos_machine.hold_keys st.m []
+     | Some _ | None -> ());
     let from = clock st in
     let (_ : Dos_keymap.finger list), ran =
       List.fold_left
@@ -1846,16 +1876,17 @@ let press_timed_on st ~who ~keys timed =
           } )
         deeds
     in
-    if goes_on then ran_and_goes_on st ~who ~from ran
+    if goes_on then ran_and_goes_on st ~who ~hold_id ~from ran
     else ran_then_kept st ~who ran
 ;;
 
-let press_timed ~who ~keys timed = with_control ~who (fun st -> press_timed_on st ~who ~keys timed)
+let press_timed ?hold_id ~who ~keys timed =
+  with_control ~who (fun st -> press_timed_on st ~who ~keys ~hold_id timed)
 
-let press_timed_into ~saves_name ~who ~keys timed =
+let press_timed_into ?hold_id ~saves_name ~who ~keys timed =
   with_control ~who (fun st ->
     let loaded = saves_name_of st in
-    if String.equal loaded saves_name then press_timed_on st ~who ~keys timed
+    if String.equal loaded saves_name then press_timed_on st ~who ~keys ~hold_id timed
     else Error (Other_program { expected = saves_name; loaded }))
 ;;
 
@@ -2129,11 +2160,14 @@ let commit_admitted ~controller ~by prepared ~announce =
           saves_dir=owned.restore_saves_dir;checkpoint_dir=owned.restore_checkpoint_dir;
           kept=owned.restore_kept;controller;
           incarnation=Random_id.uuid_v7 ();
-          notes=Saves.first_notes (Some owned.restore_slot); unsaved_since=None;
+          notes=Saves.first_notes (Some owned.restore_slot); held=None;
           sound=owned.restore_sound} in
         (* Read before anything changes: the core's readers can raise, and a
            machine must not be published, nor the mark removed, for a commit
            that then fails. *)
+        (* A saved hold belongs to the old viewer. Enqueue its releases
+           before accepting input on the restored machine. *)
+        Dos_machine.hold_keys st.m [];
         let observation = observe st in
         match leave ~dir (fun notes -> Saves.before_restore notes owned.restore_slot) with
         | Some message -> Error (refused_for_mark ~nothing_was:"restored" message)

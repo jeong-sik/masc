@@ -1270,13 +1270,22 @@ let handle_press ~tool_name ~start_time ~base_path ~who args =
       let keys = get_string_list args "keys" in
       let steps = Tool_defaults.read get_int args Tool_defaults.Masc_dos_press.steps in
       let until_ready = Tool_defaults.read get_bool args Tool_defaults.Masc_dos_press.until_ready in
-      Result.bind (pressing args) (fun pressing ->
-        match pressing, get_string_opt args "expected_program" with
-        | Until_ready, None -> Dos_lane.press ~who ~keys ~steps ~until_ready
-        | Until_ready, Some saves_name ->
-          Dos_lane.press_into ~saves_name ~who ~keys ~steps ~until_ready
-        | Timed timed, None -> Dos_lane.press_timed ~who ~keys timed
-        | Timed timed, Some saves_name -> Dos_lane.press_timed_into ~saves_name ~who ~keys timed))
+      let hold_id = get_string_opt args "hold_id" in
+      let* press = pressing args in
+      match press, get_string_opt args "expected_program", hold_id with
+      | Until_ready, None, Some id when keys = [] ->
+        (match args with
+         | `Assoc fields when List.assoc_opt "keys" fields = Some (`List [])
+                              && List.for_all (fun (k, _) -> k = "keys" || k = "hold_id") fields ->
+           Dos_lane.release_hold ~who ~hold_id:id
+         | _ -> Error (Dos_lane.Invalid_request "release needs only keys=[] and hold_id"))
+      | Until_ready, (None | Some _), Some _ ->
+        Error (Dos_lane.Invalid_request "hold_id needs a timed press or keys=[] for release")
+      | Until_ready, None, None -> Dos_lane.press ~who ~keys ~steps ~until_ready
+      | Until_ready, Some saves_name, None ->
+        Dos_lane.press_into ~saves_name ~who ~keys ~steps ~until_ready
+      | Timed timed, None, _ -> Dos_lane.press_timed ?hold_id ~who ~keys timed
+      | Timed timed, Some saves_name, _ -> Dos_lane.press_timed_into ?hold_id ~saves_name ~who ~keys timed)
 
 ;;
 

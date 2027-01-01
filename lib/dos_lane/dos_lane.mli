@@ -547,7 +547,7 @@ type timed = {
 val max_frames_per_call : int
 
 val press_timed :
-  who:string -> keys:string list -> timed -> (observation * ran, error) result
+  ?hold_id:string -> who:string -> keys:string list -> timed -> (observation * ran, error) result
 (** Runs exactly the time it says, whatever the program does with it, unless
     the program exits: {!ran.settled} is always false and {!ran.keys_pressed}
     the number of keys. The whole call is at most {!max_frames_per_call}
@@ -565,14 +565,22 @@ val press_timed :
     of the machine's time, and otherwise none ([Not_attempted]); the one in
     which they go up writes it, and so does a controller that changes hands.
 
+    A viewer can give a continuous press a fresh [hold_id] and use it on
+    each piece of that press. A different id starts a new press.
+
     A program that reads characters gets a held key again 500 ms after it went
     down and then 10.9 times a second, as from a PC keyboard. It gets the key's
     own character, whatever modifier is held by itself beside it. *)
 
 val press_timed_into :
-  saves_name:string -> who:string -> keys:string list -> timed ->
+  ?hold_id:string -> saves_name:string -> who:string -> keys:string list -> timed ->
   (observation * ran, error) result
 (** {!press_timed} with the check of {!press_into}. *)
+
+val release_hold : who:string -> hold_id:string -> (observation * ran, error) result
+(** Let go and save without running a step or giving up the controller.
+    Only the current holder can end its matching press. Late requests
+    cannot release keys from a new press or another machine. *)
 
 val click :
   who:string -> x:int -> y:int -> buttons:int -> steps:int ->

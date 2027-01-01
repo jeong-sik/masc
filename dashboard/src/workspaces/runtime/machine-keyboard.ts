@@ -157,17 +157,20 @@ export type PressResult = {
   saveIssue: 'failed' | 'unconfirmed' | null
 }
 
-export function pressResult(move: KeyMove | TypedMove, answer: unknown): PressResult | null {
+export function pressResult(machine: keyof typeof machines, move: KeyMove | TypedMove, answer: unknown): PressResult | null {
   if (!isRecord(answer) || answer.ok !== true) return null
   // MSX acknowledges the entire move. DOS reports even a single press.
-  if ('hold_frames' in move) return { taken: move.keys.length, saveIssue: null }
+  if (machine === 'msx') return { taken: move.keys.length, saveIssue: null }
   if (!isRecord(answer.data)) return null
   const { keys_pressed: taken, unsaved, autosave } = answer.data
   if (typeof taken !== 'number' || !Number.isSafeInteger(taken) || taken < 1 || taken > move.keys.length) return null
+  // A timed DOS move is one chord or a sequence committed together.
+  // Never retry part of a chord as ordinary text.
+  if ('hold_frames' in move && taken !== move.keys.length) return null
   if ((Array.isArray(unsaved) && unsaved.length > 0) || (isRecord(autosave) && autosave.saved === false)) {
     return { taken, saveIssue: 'failed' }
   }
-  // No autosave is attempted once the program has exited.
+  // No autosave is needed after exit, and a continuing hold may defer it.
   if (!Array.isArray(unsaved) || (autosave !== undefined && !(isRecord(autosave) && autosave.saved === true))) {
     return { taken, saveIssue: 'unconfirmed' }
   }

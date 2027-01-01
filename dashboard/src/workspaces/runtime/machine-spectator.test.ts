@@ -447,17 +447,25 @@ async function liveHeld(machine: MachineStreamSource) {
   setObserverSseInstanceId(fixtureInstance)
   const first = frame(machine, red, 1)
   stream.push('machine_frame', machine.id === 'dos' ? { ...first, watches_keys: true } : first)
-  const moves: KeyMove[] = []
+  const moves: (KeyMove & { hold_id?: string })[] = []
   let answer = Promise.resolve()
+  let loseReply = false
   const answers = {
     release: () => {},
     hold: () => { answer = new Promise(resolve => { answers.release = resolve }) },
+    loseNext: () => { loseReply = true },
   }
   stubFetch(async (input, init) => {
     if (String(input) !== '/ws/alpha/api/v1/' + machine.id + '/press') return stream.response
-    moves.push(JSON.parse(String(init?.body)) as KeyMove)
+    const move = JSON.parse(String(init?.body)) as KeyMove
+    moves.push(move)
     await answer
-    return Response.json({ ok: true })
+    if (loseReply) {
+      loseReply = false
+      throw new Error('lost reply')
+    }
+    if (move.keys.length === 0) return Response.json({ ok: true, data: { autosave: { saved: true } } })
+    return machine.id === 'dos' ? dosTook(move.keys.length) : Response.json({ ok: true })
   })
   capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
@@ -492,6 +500,30 @@ it('keeps an MSX key down for as long as a person holds it', async () => {
   const sent = moves.length
   await pass(1_000)
   expect(moves).toHaveLength(sent)
+})
+
+it.each(['unmount', 'failed release'])('ends only a sent DOS hold after %s', async reason => {
+  const { view, canvas, moves, answers, pass } = await liveHeld(machineStreamSources[0])
+  const key = { key: 'ArrowRight', code: 'ArrowRight' }
+  answers.hold()
+  fireEvent.keyDown(canvas, key)
+  await pass(30)
+  expect(moves).toHaveLength(1)
+  const hold_id = moves[0]!.hold_id
+  expect(hold_id).toBeTruthy()
+  if (reason === 'unmount') {
+    view.unmount()
+    expect(moves).toHaveLength(1)
+    answers.release()
+  } else {
+    answers.release()
+    await pass(10)
+    answers.loseNext()
+    fireEvent.keyUp(canvas, key)
+  }
+  await pass(300)
+  expect(moves.at(-1)).toEqual({ keys: [], hold_id })
+  expect(moves).toHaveLength(reason === 'unmount' ? 2 : 3)
 })
 
 it('holds a key for a DOS program that watches the keys, and types for one that waits for characters', async () => {

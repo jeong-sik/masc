@@ -318,6 +318,19 @@ let test_a_person_plays_in_turn () =
           check int "the operator passes to the invite" 200
             (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}));
           check (option string) "the invite holds the controller" (Some "minsu") (controller ());
+          check int "begin a viewer hold" 200
+            (status_of (post ~headers:player "/api/v1/dos/press"
+               {|{"keys":["shift"],"hold_frames":5,"frames":5,"hold_id":"view-1"}|}));
+          let release headers id =
+            post ~headers "/api/v1/dos/press" (Printf.sprintf {|{"keys":[],"hold_id":"%s"}|} id)
+          in
+          check int "another controller cannot end it" 400 (status_of (release operator "view-1"));
+          check int "a stale hold cannot end it" 400 (status_of (release player "old"));
+          let released = release player "view-1" in
+          check int "release without another key" 200 (status_of released);
+          check bool "the game did not run" true
+            (Yojson.Safe.Util.(body_of released |> member "data" |> member "steps_run") = `Int 0);
+          check (option string) "release preserves control" (Some "minsu") (controller ());
           let pressed = post ~headers:player "/api/v1/dos/press" {|{"keys":["x"]}|} in
           check int "the invite presses on its turn" 200 (status_of pressed);
           let receipt = body_of pressed in

@@ -536,6 +536,7 @@ let test_memory_term_boundaries () =
     ; fact "소주를 좋아한다"
     ; fact "CAT가 task-1을 확인한다"
     ; fact "concatenate task-11 after alpha"
+    ; fact "KeeperBoardQuery now reports v0.96.0 for 6ff31b2a4632"
     ];
   let response query =
     Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
@@ -547,6 +548,13 @@ let test_memory_term_boundaries () =
     Alcotest.(check (list string)) "term interiors cannot select a claim"
       ["CAT가 task-1을 확인한다"] (search term))
     ["cat"; "task-1"; "cat task-1"];
+  List.iter (fun term ->
+    Alcotest.(check (list string)) "an incomplete identifier cannot select the record"
+      [] (search term)) ["Board"; "0.96"; "6ff31b2a46"];
+  let deploy = response "deploy" in
+  Alcotest.(check (list string)) "an English inflection still finds the action"
+    ["alpha deploys tuesday"] (match_texts deploy);
+  check_current_search_selection ~eligible:1 ~offset:0 ~reasons:["query_terms"] deploy;
   let partial = response "cat alpha" in
   check_current_search_selection ~eligible:3 ~offset:0
     ~reasons:["query_terms"; "query_terms"; "query_terms"] partial;

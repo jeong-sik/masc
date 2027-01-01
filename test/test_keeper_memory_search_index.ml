@@ -176,6 +176,10 @@ let test_short_term_bm25 () =
     ["task-10"; "subtask-1"; "Task-1, west."; "task-1은 west에"; "task-11"; "other"];
   same ~short:"cat CAT 계류" ~indexed:"lynx lynx 계류장" ~matches:3
     ["a catalog"; "cat lynx"; "wildcat"; "계류장"; "계류장 CAT lynx"; "other"];
+  same ~short:"reports" ~indexed:"cedar" ~matches:2
+    ["reporting cedar"; "reported report cedar cedar"; "unreported"; "port"; "gate"; "rest"];
+  same ~short:"CAFÉ" ~indexed:"forest" ~matches:2
+    ["Café forest"; "CAFÉ café forest forest"; "xCAFÉ"; "xcafé"; "gate"; "rest"];
   same ~short:"12" ~indexed:"12항" ~matches:2
     ["A12 120"; "12항. 12항"; "112호"; "12항"; "부록"];
   (* Three overlapping bigrams in the first row and one in the second. *)
@@ -482,6 +486,10 @@ let test_transient_ranks_like_the_persistent_index () =
     ; "CAT가 task-1을 확인한다"
     ; "cat cat catalog"
     ; "task-11 and task-12"
+    ; "gamma deploys on friday"
+    ; "redeploys on tuesday"
+    ; "CAFÉ by the lake"
+    ; "xcafé"
     ]
   in
   let facts = List.map fact claims in
@@ -508,7 +516,12 @@ let test_transient_ranks_like_the_persistent_index () =
     [ "db"; "c"; "가"; "50%"; "RC"; "CI"; "no"; "schema db"; "DB rc"; "db c C";
       "migration RC db"; "release 가 CI"; "absent DB"; "absent ZZ"; "schema CI";
       "pipeline service migration 보류한다 policy release 끝났다 notes CI";
-      "cat"; "task-1"; "CAT task-1"; "cat cat schema DB"; "task-1 CI"; "ask-1" ];
+      "cat"; "task-1"; "CAT task-1"; "cat cat schema DB"; "task-1 CI"; "ask-1";
+      "deploy"; "deployed task-1"; "café"; "CAFÉ deploy" ];
+  Alcotest.(check (list string)) "a related form without a trigram match still answers"
+    ["gamma deploys on friday"] (List.map fst (persistent "deployed"));
+  Alcotest.(check (list string)) "an interior occurrence cannot remove a Unicode fold"
+    ["CAFÉ by the lake"] (List.map fst (persistent "café"));
   Alcotest.(check (list string)) "the page excludes numeric and left-edge collisions before limiting"
     [List.nth claims 10] (List.map fst (persistent ~limit:1 "task-1"));
   Alcotest.(check (list string)) "a short-only hit can win before the page limit"

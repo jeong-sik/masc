@@ -11,6 +11,7 @@ val phrase : string -> string
 type words = private
   { indexed : string list
   ; counted : string list  (** Terms counted against the original text. *)
+  ; forms : string list Set_util.StringMap.t
   }
 
 val words : string list -> words option
@@ -19,9 +20,31 @@ val words : string list -> words option
 val matching : words -> string option
 (** Bound MATCH expression covering the indexed terms. *)
 
-val for_corpus : words -> collision:(string -> (bool, 'error) result) -> (words, 'error) result
-(** Move only terms with disallowed interior occurrences to the counted
-    set. Probe each distinct spelling before owner exclusions and limits. *)
+module Vocabulary : sig
+  val replace : Sqlite3.db -> string Seq.t -> (unit, string) result
+  (** Populate SQLite's Porter index with distinct alphabetic tokens
+      within the caller's transaction, using exactly its documents. *)
+
+  val related : Sqlite3.db -> string -> (string list, string) result
+  (** Other whole words with the same English stem. *)
+
+  val needed : words -> bool
+end
+
+val for_corpus :
+  words -> related:(string -> (string list, 'error) result) ->
+  collision:(string -> (bool, 'error) result) -> (words, 'error) result
+(** Count terms with disallowed interior occurrences or related English
+    forms against the text. Each family has one document frequency.
+    Probe each distinct spelling before exclusions and limits. *)
+
+val occurrences : words -> term:string -> string -> int
+(** Count aligned starts of a term or its forms. The original query
+    remains the sole input to literal evidence. *)
+
+val interior : term:string -> string -> bool
+(** Detect a rejected indexed occurrence with the case folding used
+    when counting. This does not broaden literal evidence. *)
 
 val counted_terms : words -> (string * int) list
 (** The counted terms and multiplicities used by both scoring paths, in

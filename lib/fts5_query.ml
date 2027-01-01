@@ -4,6 +4,7 @@ let phrase text = "\"" ^ String.concat "\"\"" (String.split_on_char '"' text) ^ 
 type words =
   { indexed : string list
   ; counted : string list
+  ; forms : string list Set_util.StringMap.t
   }
 
 (* The trigram tokenizer writes no token for a shorter word. *)
@@ -15,7 +16,7 @@ let words = function
     let indexed, counted =
       List.partition (fun word -> String_util.utf8_length word >= trigram_length) words
     in
-    Some { indexed; counted }
+    Some { indexed; counted; forms = Set_util.StringMap.empty }
 ;;
 
 let matching words =
@@ -24,29 +25,112 @@ let matching words =
   | indexed -> Some (String.concat " OR " (List.map phrase indexed))
 ;;
 
+module Vocabulary = struct
+  module Sql = Sqlite_statement.Text
+  open Result.Syntax
+
+  (* Restrict stemming to complete alphabetic words. The short-term
+     index owns abbreviations below the trigram minimum. *)
+  let alphabetic token =
+    String.length token >= trigram_length &&
+    String.for_all (function 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false) token
+  ;;
+
+  let needed words = List.exists alphabetic words.indexed
+
+  let replace db documents =
+    let* () = Sql.exec db ~operation:"create memory vocabulary"
+      "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vocabulary USING fts5(word, tokenize='porter ascii')" in
+    let* () = Sql.exec db ~operation:"clear memory vocabulary" "DELETE FROM memory_vocabulary" in
+    let tokens = Hashtbl.create 128 in
+    let add word = if alphabetic word then Hashtbl.replace tokens word () in
+    Seq.iter (String_util.Memory_term.iter_words add) documents;
+    Sql.run_each db ~operation:"index memory vocabulary"
+      "INSERT INTO memory_vocabulary(word) VALUES (?1)"
+      (Seq.map (fun word -> [Sqlite3.Data.TEXT word]) (Hashtbl.to_seq_keys tokens))
+  ;;
+
+  let related db word =
+    Sql.rows db ~operation:"read related memory words"
+      "SELECT word FROM memory_vocabulary WHERE memory_vocabulary MATCH ?1 AND word <> ?2"
+      [Sqlite3.Data.TEXT (phrase word); Sqlite3.Data.TEXT word]
+      (fun stmt -> Ok (Sqlite3.column_text stmt 0))
+  ;;
+end
+
 (* SQLite records every trigram occurrence. A term with an interior
    occurrence needs a new document frequency, even if the offending row
    will never be shown. Do not also keep its uncorrected SQLite score. *)
-let for_corpus words ~collision =
+let for_corpus words ~related ~collision =
   let module Terms = Set_util.StringMap in
   let open Result.Syntax in
-  let rec loop seen indexed counted = function
-    | [] -> Ok { indexed = List.rev indexed; counted }
+  let rec loop seen indexed counted forms = function
+    | [] -> Ok { indexed = List.rev indexed; counted; forms }
     | term :: rest when not (String_util.Memory_term.needs_boundaries term) ->
-      loop seen (term :: indexed) counted rest
+      loop seen (term :: indexed) counted forms rest
     | term :: rest ->
       let key = String.lowercase_ascii term in
-      let* verify, seen =
+      let* verify, seen, forms =
         match Terms.find_opt key seen with
-        | Some verify -> Ok (verify, seen)
+        | Some verify -> Ok (verify, seen, forms)
         | None ->
-          let+ verify = collision key in
-          verify, Terms.add key verify seen
+          let* variants = if Vocabulary.alphabetic key then related key else Ok [] in
+          match variants with
+          | _ :: _ -> Ok (true, Terms.add key true seen, Terms.add key variants forms)
+          | [] ->
+            let+ verify = collision key in
+            verify, Terms.add key verify seen, forms
       in
-      if verify then loop seen indexed (term :: counted) rest
-      else loop seen (term :: indexed) counted rest
+      if verify then loop seen indexed (term :: counted) forms rest
+      else loop seen (term :: indexed) counted forms rest
   in
-  loop Terms.empty [] words.counted words.indexed
+  loop Terms.empty [] words.counted words.forms words.indexed
+;;
+
+(* SQLite's trigram tokenizer also folds non-ASCII letters. Preserve
+   single-scalar case variants when a second document makes us recount
+   a term. Expanding a scalar would change the number of trigrams. *)
+let fold_indexed text =
+  let length = String.length text in
+  let rec walk buffer start at =
+    if at >= length then
+      if start = 0 then text
+      else (Buffer.add_substring buffer text start (length - start); Buffer.contents buffer)
+    else if Char.code text.[at] < 0x80 then walk buffer start (at + 1)
+    else
+      let decoded = String.get_utf_8_uchar text at in
+      let scalar = Uchar.utf_decode_uchar decoded in
+      let next = at + Uchar.utf_decode_length decoded in
+      match Uucp.Case.Fold.fold scalar with
+      | `Uchars [one] ->
+        Buffer.add_substring buffer text start (at - start);
+        Buffer.add_utf_8_uchar buffer one;
+        walk buffer next next
+      | `Self | `Uchars _ -> walk buffer start next
+  in
+  if String.for_all (fun ch -> Char.code ch < 0x80) text then text
+  else walk (Buffer.create length) 0 0
+;;
+
+let indexed predicate ~term =
+  let test = predicate ~term:(fold_indexed term) in
+  fun text -> test (fold_indexed text)
+;;
+
+let interior ~term = indexed String_util.Memory_term.has_interior_ci ~term
+
+let occurrences words ~term =
+  match Set_util.StringMap.find_opt term words.forms with
+  | None when String_util.utf8_length term >= trigram_length ->
+    indexed String_util.Memory_term.frequency_ci ~term
+  | None -> String_util.Memory_term.frequency_ci ~term
+  | Some variants ->
+    let forms = Set_util.StringSet.of_list (term :: variants) in
+    fun text ->
+      let hits = ref 0 in
+      String_util.Memory_term.iter_words
+        (fun word -> if Set_util.StringSet.mem word forms then incr hits) text;
+      !hits
 ;;
 
 (* Materialize MATCH once (#57194). A LEFT JOIN can still scan its entire
@@ -58,7 +142,9 @@ let scored_documents ~table ~select words =
   match matching words with
   | None -> select ^ ", NULL FROM " ^ table, []
   | Some expression ->
-    let needs_hits = if words.counted = [] then "EXISTS (SELECT 1 FROM f) AND " else "" in
+    let needs_hits =
+      if words.counted = [] && not (Vocabulary.needed words)
+      then "EXISTS (SELECT 1 FROM f) AND " else "" in
     let matched =
       Printf.sprintf
         "WITH f AS MATERIALIZED (SELECT rowid, bm25(%s) AS score FROM %s WHERE %s MATCH ?1) "
@@ -174,7 +260,7 @@ type 'a scan =
 
 let scan words =
   let counter (term, copies) =
-    { count = String_util.Memory_term.frequency_ci ~term; copies; holding = 0 }
+    { count = occurrences words ~term; copies; holding = 0 }
   in
   let terms = Array.of_list (List.map counter (counted_terms words)) in
   { terms; documents = 0; total = 0; hits = [] }

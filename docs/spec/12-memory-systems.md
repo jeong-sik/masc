@@ -359,21 +359,37 @@ is refused before file revalidation. A stale but well-formed cursor can
 report a committed invalidation. The optional limit is an integer from
 1 to 10 and defaults to 5.
 
-Current Memory OS search returns whole-query hits in store order, then hits
-with every literal term in any order, then partial hits. Within each tier
-ordinary claims precede file claims. An exact file path or basename can supply
-a term. SQLite FTS5 trigram BM25 orders indexed fragments within a group.
-One- and two-character terms use literal matching with ASCII word boundaries
-for short ASCII words. The trigram tokenizer cannot score these terms.
-For these terms `Fts5_query` applies [SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function)
-to the count of matching starts in each document, including overlaps.
+Current Memory OS search ranks ordinary claims and verified file candidates
+together before pagination. An exact file path or basename can address a file
+directly. The combined scope adds historical facts and one full page of matching
+conversation to the same ranking before applying the caller's limit. A correction
+does not hide an earlier statement that shares its words. A history-only lookup
+requires every literal term within the message and respects the conversation
+boundary. `total_candidates` counts durable rows submitted for ranking.
+
+At each end of a query term an ASCII letter or digit must coincide with the
+end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes
+`task-10`. Use the complete name for `KeeperBoardQuery`, the full hash for
+a commit or the complete label for `v0.96.0`. Korean search remains literal
+within a word. For indexed English words made entirely of letters the
+[SQLite Porter tokenizer](https://www.sqlite.org/fts5.html#porter_tokenizer)
+retrieves whole words with the same stem. It can find `deploys` for `deploy`.
+The same index is used for Discord recall after restricting personal claims
+to the sender and conversation. A shared vocabulary is built only from the
+documents this reader can read.
+
+For terms below the trigram minimum, terms with interior matches and terms
+with related English forms, `Fts5_query` applies
+[SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) to the
+count of valid starts in each document, including overlaps. Related forms
+share a document frequency. Stemming does not establish literal coverage.
 Document size is the number of trigrams summed across the indexed fields.
 Matches and trigrams stay within a field. Documents with no match still
 contribute to average length. When the entire corpus has zero trigrams,
 all documents have equal length and only the length adjustment is neutral.
 World search ranks both kinds of term over distinct visible indexed documents before pagination.
 A duplicate of a match or a miss counts once. Keeper search computes
-frequencies over the indexed claims. If ranking fails, a partial scan keeps store order within each group
+frequencies over the indexed claims. If ranking fails, a partial literal scan keeps store order
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
 `query_terms` and `unfiltered`. A hit can share a term with an unrelated event.
@@ -1454,12 +1470,14 @@ searched in its place. The question needs a World database.
 
 A `query` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
-`truncated` indicates more results. The first `all_terms_count` matches in the
-unsliced ordering cover every literal query term. On World Memory this can
+`truncated` indicates more results. `all_terms_count` counts all readable
+matches covering every literal term before the limit. The zero-based
+`all_terms_positions` locates them on the returned page. Earlier pages
+without positions used a prefix for the complete hits. On World Memory this can
 include matches on titles and facets. A World query exceeding 2,048 bytes or
 16 distinct terms sets `query_truncated` and leaves `all_terms_count` null.
-A narrower query can recover the missing distinction. Curator search puts
-the whole phrase first and can fall back to literal and all-term hits when
+A narrower query can recover the missing distinction. Curator search
+follows score order and can fall back to all-term literal hits when
 its index fails, with `ranking_unavailable=true`. A search match alone
 cannot establish applicability.
 
@@ -1476,8 +1494,8 @@ For bounded queries on either backend, each partial hit carries
 `matched_terms`, the literal query words found in this row. The words are
 in query order, keeping the first spelling of ASCII case variants.
 For World this uses the same title, body and facets as the complete-hit
-check. For the Curator this uses the claim or conflict text. A short ASCII
-code needs word boundaries. A trigram tokenizer can find a hit without
+check. For the Curator this uses the claim or conflict text. ASCII alphanumeric
+endpoints require word boundaries at every length. An index can find a hit without
 a literal match under the host's ASCII case folding. In that case the list
 is empty. The member is absent on a complete hit or outside the shared
 disclosure bounds of 2,048 bytes and 16 distinct words. Curator ranking

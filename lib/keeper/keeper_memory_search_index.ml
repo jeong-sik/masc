@@ -13,6 +13,9 @@ type batch_stats =
 let error_to_string (Index_unavailable detail) = detail
 open Result.Syntax
 
+module Vocabulary = Fts5_query.Vocabulary
+let vocabulary_result result = Result.map_error (fun detail -> Index_unavailable detail) result
+
 module Sql = Sqlite_statement.Make (struct
     type t = error
 
@@ -167,6 +170,8 @@ type short_term_rows =
   ; mutable eligibility_probes : int
   ; mutable lengths : Fts5_query.lengths option
   ; collisions : (string, bool) Hashtbl.t
+  ; mutable vocabulary_ready : bool
+  ; related : (string, string list) Hashtbl.t
   ; rows_of_term : (string, Fts5_query.posting array) Hashtbl.t
   }
 
@@ -181,6 +186,8 @@ let short_term_rows ~track_remainder ~subject_position texts =
   ; eligibility_probes = 0
   ; lengths = None
   ; collisions = Hashtbl.create 64
+  ; vocabulary_ready = false
+  ; related = Hashtbl.create 64
   ; rows_of_term = Hashtbl.create 1024
   }
 ;;
@@ -249,12 +256,12 @@ let look_up_together memo terms =
 ;;
 
 (* The matching claims in ascending ordinal order. *)
-let rows_holding memo term =
+let rows_holding memo words term =
   let term = String.lowercase_ascii term in
   match Hashtbl.find_opt memo.rows_of_term term with
   | Some rows -> rows
   | None ->
-    let occurrences = String_util.Memory_term.frequency_ci ~term in
+    let occurrences = Fts5_query.occurrences words ~term in
     let rows = ref [] in
     for ordinal = Array.length memo.claims - 1 downto 0 do
       let frequency = occurrences memo.claims.(ordinal) in
@@ -351,18 +358,18 @@ let select_page db ~memo ~limit ~bind =
 (* Walk only the term's FTS postings. Reuse the decision for every
    subsequent question on this immutable index. If the term needs a
    correction, keep its verified frequencies for the same lifetime. *)
-let collision db memo term =
+let collision db memo plan term =
   match Hashtbl.find_opt memo.collisions term with
   | Some found -> Ok found
   | None ->
-    let interior = String_util.Memory_term.has_interior_ci ~term in
+    let interior = Fts5_query.interior ~term in
     let* ordinals = Sql.rows db ~operation:"check memory term boundaries"
       "SELECT ordinal FROM memory_search WHERE memory_search MATCH ?1"
       [Sqlite3.Data.TEXT (Fts5_query.phrase term)]
       (checked_ordinal ~count:(Array.length memo.claims)) in
     let found = List.exists (fun i -> interior memo.claims.(i)) ordinals in
     if found then (
-      let occurrences = String_util.Memory_term.frequency_ci ~term in
+      let occurrences = Fts5_query.occurrences plan ~term in
       let rows = List.filter_map (fun ordinal ->
         let frequency = occurrences memo.claims.(ordinal) in
         if frequency = 0 then None else Some { Fts5_query.ordinal; frequency }) ordinals in
@@ -371,9 +378,26 @@ let collision db memo term =
     Ok found
 ;;
 
+let related db memo term =
+  match Hashtbl.find_opt memo.related term with
+  | Some variants -> Ok variants
+  | None ->
+    let* () =
+      if memo.vocabulary_ready then Ok ()
+      else
+        let+ () = Sql.transaction db Write (fun () ->
+            vocabulary_result (Vocabulary.replace db (Array.to_seq memo.claims))) in
+        memo.vocabulary_ready <- true
+    in
+    let+ variants = vocabulary_result (Vocabulary.related db term) in
+    Hashtbl.add memo.related term variants;
+    variants
+;;
+
 let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
   let count = Array.length memo.claims in
-  let* words = Fts5_query.for_corpus words ~collision:(collision db memo) in
+  let* words = Fts5_query.for_corpus words ~related:(related db memo)
+      ~collision:(collision db memo words) in
   match Fts5_query.matching words, words.counted with
   | None, [] -> Error (Index_unavailable "empty search query")
   | Some expression, [] ->
@@ -405,7 +429,7 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
     let scores = Array.make count None in
     List.iter (fun (ordinal, score) -> scores.(ordinal) <- Some score) matched;
     Fts5_query.add_counted_scores words ~lengths:(lengths memo)
-      ~postings:(rows_holding memo) scores;
+      ~postings:(rows_holding memo words) scores;
     let kept ordinal =
       match filter with
       | All_rows -> true
@@ -695,7 +719,11 @@ let init_persistent_schema db =
 ;;
 
 let facts_content_sha256 (facts : Keeper_memory_os_types.fact list) =
-  let ctx = Agent_core_sha256.init () in
+  (* The copied vocabulary and the trigram rows are one disposable
+     projection. A writer predating the vocabulary can replace the
+     latter on downgrade, so scope the digest to this projection. *)
+  let ctx = Agent_core_sha256.feed_string (Agent_core_sha256.init ())
+      "keeper-memory/trigram+porter-v1\000" in
   let ctx =
     List.fold_left
       (fun ctx (fact : Keeper_memory_os_types.fact) ->
@@ -740,8 +768,9 @@ let run_post_rebuild_maintenance db ~keeper_id =
 
 let sync_facts_in_transaction db ?revision ~expected_sha (facts : Keeper_memory_os_types.fact list) =
   let* stored = read_stored_meta db in
+  let* vocabulary_ready = Sql.table_exists db "memory_vocabulary" in
   match stored with
-  | Some (_, sha) when String.equal sha expected_sha -> Ok (List.length facts, false)
+  | Some (_, sha) when vocabulary_ready && String.equal sha expected_sha -> Ok (List.length facts, false)
   | (Some _ | None) as prior ->
     let stored_revision =
       match revision, prior with
@@ -761,6 +790,8 @@ let sync_facts_in_transaction db ?revision ~expected_sha (facts : Keeper_memory_
            ; Sqlite3.Data.TEXT fact.claim
            ]))
     in
+    let* () = vocabulary_result (Vocabulary.replace db
+      (Seq.map (fun (fact : Keeper_memory_os_types.fact) -> fact.claim) (List.to_seq facts))) in
     let+ () =
       Sql.run db ~operation:"upsert fts_meta"
         "INSERT INTO fts_meta(id, revision, content_sha256) VALUES (1, ?1, ?2) \
@@ -827,12 +858,13 @@ let query_persistent_db db ~query ~limit =
   | Some (_ : Fts5_query.words) when limit <= 0 -> Ok []
   | Some words ->
     let collision term =
-      let interior = String_util.Memory_term.has_interior_ci ~term in
+      let interior = Fts5_query.interior ~term in
       Sql.fold db ~operation:"check stored memory term boundaries"
         "SELECT claim FROM keeper_memory_fts WHERE keeper_memory_fts MATCH ?1"
         [Sqlite3.Data.TEXT (Fts5_query.phrase term)] ~init:false
         (fun found stmt -> Ok (found || interior (Sqlite3.column_text stmt 0))) in
-    let* words = Fts5_query.for_corpus words ~collision in
+    let related term = vocabulary_result (Vocabulary.related db term) in
+    let* words = Fts5_query.for_corpus words ~related ~collision in
     let select = "SELECT ordinal, memory_id, category, claim" in
     let* sql, values =
       match Fts5_query.matching words, words.counted with

@@ -207,6 +207,18 @@ let test_term_coverage_and_privacy () =
      && List.for_all (fun row -> not (List.mem_assoc "matched_terms" (Json.to_assoc row)))
           (items "matches" shortened));
   let cafe = publish base_path keeper_name 9. "Café by the water" in
+  ignore (publish base_path keeper_name 10. "xCAFÉ");
+  let action = publish base_path keeper_name 11. "The pilot deploys on Friday" in
+  ignore (publish base_path keeper_name 12. "The team redeploys on Saturday");
+  let stemmed = search "deployed" in
+  check int "an English inflection cannot certify literal coverage" 0
+    Json.(stemmed |> member "all_terms_count" |> to_int);
+  (match items "matches" stemmed with
+   | [hit] ->
+     check string "the shared vocabulary finds an inflection without its trigram"
+       action (field "target_id" hit);
+     check int "no invented literal words" 0 (List.length (items "matched_terms" hit))
+   | _ -> fail "expected one inflected term");
   let folded = search "CAFÉ" in
   check int "trigram case folding is broader than literal ASCII folding" 0
     Json.(folded |> member "all_terms_count" |> to_int);

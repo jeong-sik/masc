@@ -254,13 +254,28 @@ let rank plan terms (documents, raw, excluded) =
   (* The captured FTS hits are already authorized. Detect collisions
      only in these rows. Hidden documents cannot choose the scorer. *)
   let collision term =
-    let interior = String_util.Memory_term.has_interior_ci ~term in
+    let interior = Fts5_query.interior ~term in
     Ok (Seq.exists (fun key ->
       let row, _ = Hashtbl.find documents key in
       interior row.title || interior row.body || interior row.facets)
       (Hashtbl.to_seq_keys raw))
   in
-  let* words = Fts5_query.for_corpus plan ~collision in
+  let module Vocabulary = Fts5_query.Vocabulary in
+  let* words =
+    if not (Vocabulary.needed plan) || Hashtbl.length documents = 0 then
+      Fts5_query.for_corpus plan ~related:(fun _ -> Ok []) ~collision
+    else
+      (* The shared FTS index also covers other readers. Build the
+         vocabulary from this read's checked documents, field by field. *)
+      World_memory_db.with_search_table (fun db ->
+        let texts = Hashtbl.to_seq_values documents
+          |> Seq.concat_map (fun (row, _) -> List.to_seq [row.title; row.body; row.facets]) in
+        let available result = Result.map_error (fun detail -> World_memory_db.Db_unavailable detail) result in
+        let* () = Sql.transaction db Sqlite_statement.Write (fun () ->
+          available (Vocabulary.replace db texts)) in
+        Fts5_query.for_corpus plan ~related:(fun term -> available (Vocabulary.related db term))
+          ~collision)
+  in
   let+ scores =
     match Fts5_query.matching words with
     | None -> Hashtbl.clear raw; Ok raw

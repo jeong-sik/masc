@@ -4,7 +4,9 @@
     supplied texts, asks it for every text holding any whitespace-separated term of
     the query, and drops the table. SQLite supplies trigram candidates and
     BM25 scores. {!String_util.Memory_term} defines the lexical boundaries.
-    There are no stop-word, stemming or intent rules. Per-Keeper cached
+    For indexed ASCII alphabetic words, SQLite's Porter tokenizer also
+    retrieves related forms. Literal evidence never includes a word solely
+    because its stem matched. Per-Keeper cached
     ranking checks the supplied facts against the stored content digest.
 
     The table is built and queried as one job on the process domain pool when

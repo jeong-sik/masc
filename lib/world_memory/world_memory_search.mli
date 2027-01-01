@@ -56,7 +56,8 @@ val find
   -> (page, World_memory_db.error) result
 (** Rank one list by BM25. Literal term coverage is evidence only.
     ASCII alphanumeric endpoints obey {!String_util.Memory_term} in
-    every searchable field. SQLite FTS5 trigrams and terms counted on
+    every searchable field. Related English forms come from a Porter
+    vocabulary of visible fields only. SQLite FTS5 trigrams and terms counted on
     the original text use the same distinct visible indexed documents, including
     non-matches. The best [limit]
     hits among what this reader gets: the shared facts

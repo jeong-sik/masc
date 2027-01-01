@@ -298,16 +298,18 @@ let with_machine f =
 
 let hex2 = Printf.sprintf "%02x"
 
-(* The name table of the tile modes, in hex. *)
+(* The names of the rows in a tile mode, in hex. *)
 let tiles_of (shown : Msx.shown) =
-  match shown.mode with
-  | Msx.Graphic1 | Msx.Graphic2 | Msx.Graphic3 | Msx.Multicolor ->
-    let pair = function '\000' -> ".." | name -> hex2 (Char.code name) in
-    List.map
-      (fun row -> String.concat "" (List.map pair (List.of_seq (String.to_seq row))))
-      shown.names
-  | Msx.Text1 | Msx.Text2 | Msx.Graphic4 | Msx.Graphic5 | Msx.Graphic6 | Msx.Graphic7
-  | Msx.Undefined _ -> []
+  let pair = function '\000' -> ".." | name -> hex2 (Char.code name) in
+  let tiles (row : Msx.row) =
+    match row.mode with
+    | Msx.Graphic1 | Msx.Graphic2 | Msx.Graphic3 | Msx.Multicolor ->
+      String.concat "" (List.map pair (List.of_seq (String.to_seq row.names)))
+    | Msx.Text1 | Msx.Text2 | Msx.Graphic4 | Msx.Graphic5 | Msx.Graphic6 | Msx.Graphic7
+    | Msx.Undefined _ -> ""
+  in
+  let rows = List.map tiles shown.rows in
+  if List.for_all (String.equal "") rows then [] else rows
 ;;
 
 let sprite_of (s : Msx.sprite) =
@@ -346,12 +348,12 @@ let sound_cartridge_of_machine m =
     |> Option.map (fun cartridge -> Beside_a_disk cartridge)
 ;;
 
-(* The mode, the text, the tiles and the sprites are those of the picture, not
-   what the game has written since for the next one. *)
+(* The text, the tiles and the sprites are those of the picture, not what the
+   game has written since for the next one. *)
 let observe st =
   let shown = Msx.shown st.m in
   { frame = st.frame
-  ; mode = shown.mode
+  ; mode = Msx.display_mode st.m
   ; pc = Msx.dump_pc st.m
   ; halted = Msx.cpu_halted st.m
   ; screen_text = Msx.screen_text st.m
@@ -980,7 +982,7 @@ let frame_of (st : machine) =
         ; width
         ; height
         ; rgb
-        ; mode = (Msx.shown st.m).mode
+        ; mode = Msx.display_mode st.m
         ; cartridge = st.cart
         ; disk = st.disk
         }
@@ -1428,7 +1430,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "54bb0f76f4b9ff32c26c07d93c8788ba"
+let pinned_core_source_digest = "512017204f4c6ed4d0531abee16f2f29"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1436,7 +1438,7 @@ let pinned_core_source_digest = "54bb0f76f4b9ff32c26c07d93c8788ba"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "a5ea16541ccc2ea4fa1a109ced8804d6a47922af"
+let pinned_core_commit = "3b5fec8137ff9cc120c28fc1a72fc9e371e1090c"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

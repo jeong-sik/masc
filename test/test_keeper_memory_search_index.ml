@@ -15,16 +15,14 @@ let ranks ~queries texts =
   | Ok rows -> rows
   | Error error -> Alcotest.fail (Index.error_to_string error)
 
-(* Ties keep the first peer stable while later sources enter the subject
-   set in a different order from their ranking. Compare the projection
-   with fresh, uncapped queries over the same corpus at every prefix. *)
+(* Keep the shown peers stable as the subject set grows. Compare the
+   projection with fresh, uncapped queries at every prefix, including
+   when storage order and score order disagree. *)
 let test_unshown_matches_across_selections () =
-  let inspect (text, lookups) limit outside order =
-    let after = List.map (function
-      | None -> None, ("own", text)
-      | Some index -> Some index, (string_of_int index, text)) order in
-    let sources = List.init limit (fun _ -> None, ("peer", text)) @ after in
-    let sources = if outside then sources @ [None, ("other", text)] else sources in
+  let inspect (text, lookups) limit ~outside sources =
+    let sources = match outside with
+      | None -> sources
+      | Some statement -> sources @ [None, ("other", statement)] in
     let subjects = Array.of_list (List.map fst sources) in
     let subject_position i = subjects.(i) in
     let texts = List.map snd sources in
@@ -56,15 +54,24 @@ let test_unshown_matches_across_selections () =
     in
     let (), _ = Index.with_excluding_owners ~texts ~subject_position fresh in
     Alcotest.(check bool) "only the outside peer remains beyond the page"
-      outside (Index.Remainder.has_more ~selected:4 page.remainder)
+      (Option.is_some outside) (Index.Remainder.has_more ~selected:4 page.remainder)
   in
-  let mixed = [Some 0; Some 2; Some 1; Some 3; None] in
-  let decreasing = [None; Some 3; Some 2; Some 1; Some 0] in
-  List.iter (fun case ->
+  List.iter (fun ((text, _) as case) ->
+      let own = None, ("own", text) in
+      let pending statement i = Some i, (string_of_int i, statement) in
+      let mixed = List.map (pending text) [0; 2; 1; 3] @ [own] in
+      let decreasing = own :: List.map (pending text) [3; 2; 1; 0] in
+      (* The shorter outside peers rank first even though inserted last.
+         The first unshown hit leaves before the last pending match. *)
+      let increasing = List.init 4 (pending (text ^ " report")) in
       List.iter (fun limit ->
-        inspect case limit false mixed;
-        inspect case limit true mixed;
-        inspect case limit false decreasing) [1; 3])
+        let peers = List.init limit (fun _ -> None, ("peer", text)) in
+        let ascending = increasing @ (own :: peers) in
+        inspect case limit ~outside:None (peers @ mixed);
+        inspect case limit ~outside:(Some text) (peers @ mixed);
+        inspect case limit ~outside:None (peers @ decreasing);
+        inspect case limit ~outside:None ascending;
+        inspect case limit ~outside:(Some (text ^ " report for the next shift")) ascending) [1; 3])
     ["berthing", 1; "계류", 0; "berthing 계류", 0]
 
 let test_no_redundant_eligibility_lookup () =

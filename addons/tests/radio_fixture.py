@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -19,6 +20,14 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
         sys.path.insert(0, str(p))
 
 from voice import SpeechTiming, VoiceSynthesizer
+
+
+LOCAL_MASTER = "local:" + "a" * 64
+APPLE_SONG = "apple:112244"
+RECORDINGS = (
+    f'\n[[recordings]]\ntracks = ["{APPLE_SONG}", "{LOCAL_MASTER}", "ABCDEFGHIJK"]\n'
+    f'[recordings.local_sha256]\n"{LOCAL_MASTER}" = "{hashlib.sha256(b"local-audio").hexdigest()}"\n'
+)
 
 
 def publication_companion(folder: Path) -> str:

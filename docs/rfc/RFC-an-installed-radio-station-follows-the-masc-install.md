@@ -3,12 +3,28 @@ rfc: "an-installed-radio-station-follows-the-masc-install"
 title: "masc 를 설치하면 깔려 있는 방송국이 따라 올라간다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-27
+updated: 2027-01-01
 author: claude
 related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"]
 ---
 
 # RFC: masc 를 설치하면 깔려 있는 방송국이 따라 올라간다
+
+## 현재 설치 경로
+
+`scripts/install-radio`는 `masc-addon-worker radio-install --checkout <저장소>`에
+인자를 전달한다. MASC 설치기는 같은 빌드의 워커로 `upgrade`를 실행한다.
+배선과 초대 권한은 배포할 패키지의 `radio-patchbay --plan`에서 계산한다.
+`Radio_install.Publish`가 선언과 패치 두 파일을 게시하고
+`Radio_install.Retention`이 수동 게시 뒤 보존할 패키지를 확인한다.
+이전 설치기는 기본 설정과 별도 설정의 패키지를 같은 경로에 놓았다.
+새 패키지의 `radio-retention.toml`에는 선언 파일 절대 경로의 SHA-256이 들어간다.
+이 기록이 현재 선언과 일치하고 패키지 전체의 해시를 다시 확인한 경우에만 정리한다.
+기록이 없는 패키지는 다른 설정이 여전히 가리킬 수 있어 그대로 둔다.
+아래의 `install-radio.py`는 당시 동작을 설명하기 위한 옛 경로다.
+실행 예시는 [방송국 설치 안내](../../addons/radio/README.md)에 있다.
+
+## 결정 기록
 
 > 2026-12-27 운영자: masc 를 새로 깔면 라디오도 따라와야 한다. 4.1 을 만들었고 `install-local-build.sh` 가 부른다. 12-24 에는 컨트롤러가 OCaml 이 되어 masc 에 실릴 때(`RFC-every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs` 8층)까지 기다리기로 했었다. 그때까지는 이 길로 따라가고, 8층이 라디오를 실으면 `upgrade` 를 지운다. 따로 도는 방송국 서비스가 갈아타는 부분(4.2, 4.3)은 아직 없다. 공개 수신기는 `RFC-the-public-radio-receiver-follows-each-publish-and-shows-in-masc` 층 3 이 맡는다.
 >

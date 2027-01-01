@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, publication_companion
+from radio_fixture import (APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
+                           FakeVoice, MULTI_CHANNEL_TOML, _kst_ts)
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity
@@ -21,14 +22,6 @@ from listening import MusicSlot, master_path, station_interval
 from search import TrackSearcher
 from song_rotation import used_in_rotation
 from store import RadioStore
-
-
-LOCAL = "local:" + "a" * 64
-SONG = "apple:112244"
-RECORDINGS = f'\n[[recordings]]\ntracks = ["{SONG}", "{LOCAL}", "ABCDEFGHIJK"]\n'
-
-
-RECORDINGS += f'[recordings.local_sha256]\n"{LOCAL}" = "{hashlib.sha256(b"local-audio").hexdigest()}"\n'
 
 
 class RecordingTests(unittest.TestCase):
@@ -125,23 +118,6 @@ class RecordingTests(unittest.TestCase):
                 stage("manual")
             self.assertEqual(candidate.read_bytes(), saved)
             self.assertTrue(all(p.read_bytes() == b"approved" for p in current))
-
-    def test_immutable_installer_contains_audio_resolver_and_receiver(self):
-        installer = _load_script("install-radio.py")
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / ".masc").mkdir(mode=0o700)
-            cfg = root / "station.toml"
-            cfg.write_text(MULTI_CHANNEL_TOML + RECORDINGS)
-            cfg.chmod(0o600)
-            args = installer.build_parser().parse_args([
-                "--patchbay-worker", publication_companion(root),
-                "--base-path", str(root), "--masc-port", "8935", "--data-dir", str(root)])
-            with patch.object(installer, "_release_source", return_value="test-main"):
-                installed = Path(installer.install_radio(args)["manifest_path"]).parent
-            self.assertTrue((installed / "listening.py").is_file())
-            self.assertTrue((installed / "site/listening.js").is_file())
-            self.assertTrue((installed / "site/mixer.js").is_file())
 
 
 @unittest.skipIf(TestClient is None, "requires aiohttp")

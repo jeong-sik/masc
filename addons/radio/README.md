@@ -3723,13 +3723,15 @@ checks for enough time again when the song is about to start, including when
 a previous song or a delayed clock tick has used up the remaining time.
 
 A station installed under the name `radio` follows MASC.
-`scripts/install-local-build.sh` builds the two programs below, and after it
-installed MASC it runs:
+The local MASC installer calls the worker it just built when an installed
+radio declaration exists. To preview the same upgrade from a checkout, run
 
 ```bash
-python3 scripts/install-radio.py upgrade --base-path /path/to/masc-workspace \
+_build/default/bin/masc_addon_worker.exe radio-install --checkout "$PWD" upgrade \
+  --base-path /path/to/masc-workspace \
+  --patchbay-worker _build/default/bin/masc_addon_worker.exe \
   --decide _build/default/bin/masc_radio_decide.exe \
-  --recording _build/default/bin/masc_radio_recording.exe
+  --recording _build/default/bin/masc_radio_recording.exe --dry-run
 ```
 
 The upgrade publishes the checkout's radio with the options of the installed
@@ -3806,10 +3808,33 @@ An upgrade removes no older package. The next publish by hand does.
 Everything below is for a first installation, for changed options and for a
 station with another name.
 
-Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
-`main` branch at the current remote `origin/main` commit. The installer checks
-the shipped files, the manifest template, the shared protocol and its own
-source against that commit. If origin is unreachable it leaves the station
+Use `scripts/install-radio` for a manual installation. The shell entry point
+passes the checkout and your arguments to `masc-addon-worker radio-install`
+on PATH. The OCaml publisher stages the programs, validates the planned
+wiring, creates any missing signing keys and promotes the package. It
+records the interpreter path for the current broadcast worker without
+starting that interpreter during publication.
+
+When both the station patch and its declaration change, the publisher
+saves a private recovery record under the configuration directory before
+replacing the patch. The declaration commits the change. If publication
+stops between the two renames, repeat the command with the same options
+and `--publish` ID. Under the configuration lock the publisher restores the
+prior patch, or withdraws the new file on a first installation, before
+computing the plan again. Automatic upgrades do this before their preview.
+After the declaration changes, recovery keeps the new pair. The previous
+ID has been consumed and a further change needs a new preview.
+
+An explicit `--dry-run` reports a pending recovery and leaves both files
+alone. If someone edited either file in the meantime or the record is
+damaged, publication stops. Keep the record and compare both files with
+the intended wiring before intervening. Recovery covers process interruption.
+Readers can still see the two renames separately.
+
+Publish from the local `main` branch at the current remote `origin/main`
+commit. The installer verifies the shipped files, the manifest template,
+the shared protocol, the entry script and the source ID helper against
+that commit. If origin is unreachable it leaves the station
 alone. Feature worktrees can preview with `--dry-run`. Use a separate station
 directory, state and ports for rehearsals.
 
@@ -3820,6 +3845,24 @@ archives the previous directory as `packages/.<id>.previous` and retains
 before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
+
+If `--config-dir` selects another configuration, its declaration owns a
+separate store. Its path is `packages/.<id>.published.<scope>`, where
+`scope` is the SHA-256 of the absolute declaration path. This keeps
+`--keep-releases` local to that configuration. Only the default configuration
+manages the shared public link, previous archive and receiver releases.
+Use the reported `manifest_path` to locate each active package.
+
+Earlier publishers kept packages for all configurations together. A custom
+configuration outside this workspace may still point into that store.
+Each new package includes `radio-retention.toml` in its digest. Only packages
+whose record names the current declaration path by SHA-256 count towards
+`--keep-releases`. Before removing an older candidate the publisher checks
+its complete package digest. An unmarked release stays in place, even after
+the default station is published again with identical options. The default
+station keeps its public receiver directory. When republishing an older
+station with a separate `--config-dir`, [move its receiver to the directory
+in the receipt](#move-a-receiver-to-a-separate-configuration).
 
 The publisher copies `masc-addon-worker` from the MASC installation into the
 immutable station package. It asks that copy for the publication plan,
@@ -3864,7 +3907,7 @@ set -- \
   --python /path/to/web-venv/bin/python \
   --ffmpeg /opt/homebrew/bin/ffmpeg \
   --elevenlabs-key-file /path/to/radio-data/elevenlabs.key
-python3 scripts/install-radio.py "$@"
+scripts/install-radio "$@"
 ```
 
 For an update, build and download the programs of the new commit, then preview
@@ -3873,15 +3916,22 @@ package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.
 
 ```bash
-python3 scripts/install-radio.py "$@" --dry-run
-python3 scripts/install-radio.py "$@" --publish "$publish_id"
+scripts/install-radio "$@" --dry-run
+receipt=$(scripts/install-radio "$@" --publish "$publish_id") || exit 1
+printf '%s\n' "$receipt"
 ```
+
+The preview and receipt both give `receiver_packages`, the directory
+the public receiver uses for `--packages`. The published `manifest_path`
+is `<receiver_packages>/<digest>/lane.toml`. A preview does not create
+that directory. Change the supervisor only after a successful publication.
 
 The ID covers the existing declaration and patch and their proposed contents.
 If either has changed, inspect a fresh preview. Concurrent publishers serialize
 on the configuration directory. An unchanged installation keeps both files.
 The installer writes the patch first and restores it if the declaration write
-fails. After a process crash, inspect both files and preview again. The
+fails. If a preview reports an interrupted publication, follow the recovery
+procedure above before preparing a new plan. The
 receipt proves publication on disk. Check the active worker and the live
 queue separately before sending a new segment. To roll back, revert the
 change on main and publish the reviewed revision through the same path.
@@ -3922,7 +3972,7 @@ connects one.
 
 ```bash
 masc-addon-worker radio-patchbay --routes --config-root "$BASE/.masc/config" --installation radio
-python3 scripts/install-radio.py "$@" --presenter-review script_verdict --dry-run
+scripts/install-radio "$@" --presenter-review script_verdict --dry-run
 ```
 
 The station commits the handoff with the new presenter revision. It fetches
@@ -4662,7 +4712,7 @@ pending webhooks and queued Keeper rows to drain before reinstalling without
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash
-python3 scripts/install-radio.py --print-preset
+scripts/install-radio --print-preset
 ```
 
 ### Route broadcast copy through Patchbay
@@ -5069,8 +5119,11 @@ requests follow their usual routes.
 The receiver's own release still answers schedule and on-air requests
 during a disconnect. A publish that changes those answers, or adds or
 removes a page file, needs the receiver's code replaced as well. Add
-`--packages <base>/.masc/packages/.<installation>.published` to the receiver
-command and it does that itself. The station names the package it runs from
+`--packages "$RECEIVER_PACKAGES"` to the receiver command. Use the absolute
+`receiver_packages` value from the publication receipt for this station.
+The default configuration uses `<base>/.masc/packages/.<installation>.published`.
+An installation with a separate configuration has its own directory under
+`<base>/.masc/packages`. The station names the package it runs from
 on each schedule answer. When that package holds other receiver code, the
 receiver starts it with `--check`. After the check finishes, a new schedule
 request must confirm the same package before the receiver switches. The
@@ -5099,14 +5152,49 @@ to a new directory outside the publish tree. Keep that copy as `PACKAGE` in
 the supervisor command on every restart.
 
 ```sh
-"$PYTHON" -B - "$PACKAGE" "$RADIO_HOME/public-receiver/start" <<'PY'
-import shutil
-import sys
-
-shutil.copytree(sys.argv[1], sys.argv[2])
-PY
-PACKAGE="$RADIO_HOME/public-receiver/start"
+START="$RADIO_HOME/public-receiver/start"
+(
+  umask 077
+  mkdir -p "$RADIO_HOME/public-receiver" &&
+    mkdir "$START" &&
+    cp -RPp "$PACKAGE/." "$START/"
+) || exit 1
+PACKAGE="$START"
 ```
+
+### Move a receiver to a separate configuration
+
+Before the first republication of a station with a separate `--config-dir`,
+its receiver may still use the default station's directory. Keep a copy of
+its original supervisor command and its startup release. The station installer
+does not edit or restart the supervisor.
+
+1. Preview with the station's existing options, including `--config-dir`.
+   Compare `receiver_packages` with the receiver's current `--packages` value.
+   The preview names the destination. The running receiver still uses its old
+   directory.
+2. Publish using the reviewed ID and save the receipt as shown above.
+   Read the path from that receipt. A receiver pointed at the shared directory
+   cannot find the new digest. It keeps running its original code.
+3. Check the published receiver with its own directory and the station's real
+   origin, ports and data path. The command below opens no listening socket.
+
+```sh
+RECEIVER_PACKAGES=$(printf '%s\n' "$receipt" | jq -er '.receiver_packages') || exit 1
+DIGEST=$(printf '%s\n' "$receipt" | jq -er '.digest') || exit 1
+"$PYTHON" -B "$RECEIVER_PACKAGES/$DIGEST/public_receiver.py" \
+  --origin https://radio.example.org --public-port 19424 \
+  --listen-port 19426 --data-dir "$RADIO_HOME" --serve-site \
+  --packages "$RECEIVER_PACKAGES" --check
+```
+
+4. After that check succeeds, put the literal absolute path from
+   `RECEIVER_PACKAGES` in the supervisor's `--packages` argument. Keep its
+   separate startup copy, the tunnel and the other arguments. Restart only
+   this receiver. Verify **Public receiver code** and **Public receiver page**
+   on the station after the next schedule polls. Later publications of this
+   configuration keep this directory. If you restore the old station
+   declaration, also restore the receiver's previous `--packages` value.
 
 If the log shows the same handover again and again, the published receiver
 loads but stops after it starts. Publish the previous radio to end it.

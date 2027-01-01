@@ -1,6 +1,6 @@
 open Cmdliner
 
-external lock_directory : Unix.file_descr -> unit = "masc_install_lock_directory"
+let lock_directory = Deployment_lock.lock_directory
 
 let path index docv =
   Arg.(required & pos index (some string) None & info [] ~docv)

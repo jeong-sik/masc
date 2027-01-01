@@ -10,7 +10,7 @@ module Intake = Radio_worker.Intake
 module Questions = Radio_worker.Questions
 module Reply = Lane_worker_reply
 
-let protocol = Yojson.Safe.to_string (`Assoc [ "radio_patchbay", `Int 1 ])
+let protocol = Radio_install.Programs.protocol
 
 let prepare env db ~reader ~load ~now ~max_reply_bytes () =
   let fetch url =

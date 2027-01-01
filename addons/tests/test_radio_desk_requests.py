@@ -3,10 +3,9 @@
 import json
 from pathlib import Path
 import sys
-import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import _kst_ts, station_plan
+from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
 from models import (PlaybackMode,
                     RequestStatus, SegmentKind, TrackSource)
@@ -824,20 +823,6 @@ class Requests(ScriptDeskCase):
         self.assertEqual((status["state"], status["voice_status"]), ("cancelled", "cancelled"))
         self.assertFalse(self.store.queued_segments())
         self.assertIsNone(self.store.get_newsroom_item(item["item"]["id"])["aired_segment_id"])
-
-    async def test_installation_cable_ids_and_guest_routing(self):
-        config = STATION.replace("host-a", "review-1").replace(
-            "[participants]", '[participants]\nstandby_hosts = ["relief-e", "host-b"]',
-        )
-        self.cfg.write_text(config, encoding="utf-8")
-        self.cfg_live.reload_strict()
-        wiring = station_plan(self.cfg.read_text(), review_to=["group:evening-desk.in.dispatch_one"])
-        cables = tomllib.loads(wiring["patch"])["cables"]
-        self.assertEqual(len({c["id"] for c in cables}), len(cables))
-        routes = {c["from"]: c["to"] for c in cables}
-        self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")
-        self.assertEqual(routes["addon:radio/radio.out.script-review-1"], "keeper:review-1.in.inbox")
-        self.assertEqual(routes["addon:radio/radio.out.script-relief-e"], "keeper:relief-e.in.inbox")
 
     def add_rendition(self, seconds=181):
         self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["ABCDEFGHIJK", "apple:112244"]\n')

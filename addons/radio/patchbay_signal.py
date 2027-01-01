@@ -2,13 +2,9 @@
 
 import asyncio
 import json
-import os
 from pathlib import Path
-import secrets
-import stat
 
 from protocol import webhook_event_id as event_id
-from models import BINDING_SAFE_RE, SLUG_RE
 
 
 class NotSent(OSError):
@@ -17,44 +13,6 @@ class NotSent(OSError):
 
 class ReceiptMismatch(Exception):
     """The receiver retained an event with a different identity."""
-
-
-def signing_key(workspace: Path, installation: str, binding: str, *, create: bool = False) -> bytes:
-    if not SLUG_RE.fullmatch(installation) or len(installation) > 64:
-        raise ValueError("Use a valid installation slug")
-    if not BINDING_SAFE_RE.fullmatch(binding) or ".." in binding:
-        raise ValueError("Use a safe binding name")
-    directory = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        for part in ("secrets", "lane-webhooks", installation, binding):
-            if create:
-                try:
-                    os.mkdir(part, mode=0o700, dir_fd=directory)
-                except FileExistsError:
-                    pass
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
-            os.close(directory)
-            directory = child
-            info = os.fstat(directory)
-            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
-                raise ValueError("The radio webhook secret directory must be owner-controlled")
-        if create:
-            try:
-                fd = os.open("signing", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
-            except FileExistsError:
-                pass
-            else:
-                with os.fdopen(fd, "wb") as output:
-                    output.write(secrets.token_hex(32).encode("ascii"))
-        fd = os.open("signing", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        with os.fdopen(fd, "rb") as source:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                    or info.st_nlink != 1 or info.st_mode & 0o077 or not 0 < info.st_size <= 4096):
-                raise ValueError("Use a private radio webhook signing key")
-            return source.read(4096)
-    finally:
-        os.close(directory)
 
 
 def _distinct_fields(fields: list[tuple]) -> dict:

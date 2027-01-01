@@ -1,6 +1,10 @@
 """Exercise the actual publisher against a local Git remote and a private station."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import ast
+import asyncio
+import filecmp
 import hashlib
 import json
 import os
@@ -14,16 +18,25 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
 import clock_model  # noqa: E402
 from models import binding_id  # noqa: E402
-from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, publication_companion, station_plan  # noqa: E402
-from test_radio_web import SAMPLE_STATION_TOML, _load_script, radio_web  # noqa: E402
+from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, RECORDINGS, publication_companion, station_plan  # noqa: E402
+from test_radio_web import SAMPLE_STATION_TOML, radio_web  # noqa: E402
 import recording_decider  # noqa: E402
+
+SCRIPTED_STATION_TOML = SAMPLE_STATION_TOML.replace("[station]", '[station]\nscript_delivery = "scripted"')
+
+
+def publisher(case):
+    """Give one test a private Git remote and workspace for publishing."""
+    fixture = PublishTests()
+    case.addCleanup(fixture.doCleanups)
+    fixture.setUp()
+    return fixture
 
 
 class PublishTests(unittest.TestCase):
@@ -35,16 +48,15 @@ class PublishTests(unittest.TestCase):
         self.workspace.mkdir(mode=0o700)
         self.repo = self.base / "source"
         (self.repo / "scripts/lib").mkdir(parents=True)
-        shutil.copyfile(ROOT / "scripts/install-radio.py", self.repo / "scripts/install-radio.py")
-        for name in ("stable_executable.py", "radio-source-id.sh"):
-            shutil.copyfile(ROOT / "scripts/lib" / name, self.repo / "scripts/lib" / name)
+        for script in ("scripts/install-radio", "scripts/lib/radio-source-id.sh"):
+            shutil.copy2(ROOT / script, self.repo / script)
         shutil.copytree(ROOT / "addons/radio", self.repo / "addons/radio",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "addons/protocol.py", self.repo / "addons/protocol.py")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         # Create a hermetic fixture. Developer Git templates can install hooks
         # that open external tools, or require a ticket in every test commit.
-        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", HOME=str(self.base))
         self.git("init", "-q", "-b", "candidate")
         # A background repack can race the local clone and teardown of this fixture.
         self.git("config", "maintenance.auto", "false")
@@ -53,8 +65,18 @@ class PublishTests(unittest.TestCase):
         self.git("switch", "-qc", "main")
         self.git("clone", "-q", "--bare", ".", str(self.base / "remote.git"))
         self.git("remote", "add", "origin", str(self.base / "remote.git"))
+        # Resolve the build before changing cwd. Only mutate the separate
+        # program supplied for packaging, never the installer on PATH.
         self.companion = publication_companion(self.base)
-        self.command = [sys.executable, "-B", str(self.repo / "scripts/install-radio.py"),
+        worker = shutil.which("masc-addon-worker")
+        self.assertIsNotNone(worker)
+        tools = self.base / "tools"
+        tools.mkdir(mode=0o700)
+        self.installer = tools / "masc-addon-worker"
+        self.installer.symlink_to(Path(worker).resolve(strict=True))
+        self.assertFalse(self.installer.samefile(self.companion))
+        self.env["PATH"] = os.pathsep.join((str(tools), self.env["PATH"]))
+        self.command = [str(self.repo / "scripts/install-radio"),
                         "--patchbay-worker", self.companion,
                         "--base-path", str(self.base), "--masc-port", "8935"]
         self.declaration = self.workspace / "config/lane-addons/radio.toml"
@@ -67,25 +89,34 @@ class PublishTests(unittest.TestCase):
         ).strip()
 
     def install(self, *args, refused=False):
-        result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
         if refused:
-            self.assertNotEqual(result.returncode, 0)
+            self.refusal(*args)
             return
+        result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        summary = json.loads(result.stdout)
+        self.assertIsInstance(summary, dict)
+        self.assertFalse({"manifest_toml", "declaration_toml", "patch_toml"}.intersection(summary))
+        return summary
 
     def refusal(self, *args) -> str:
         result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.strip())
         return result.stderr
 
     def upgrade(self, *args, refused=False) -> str:
         """What an upgrade says, on the stream that says it."""
-        result = subprocess.run([sys.executable, "-B", str(self.repo / "scripts/install-radio.py"), "upgrade",
+        result = subprocess.run([self.command[0], "upgrade",
                                  "--base-path", str(self.base), "--patchbay-worker", self.companion, *args],
                                 cwd=self.base, env=self.env, capture_output=True, text=True)
-        self.assertEqual(result.returncode != 0, refused, result.stderr)
-        return result.stderr if refused else result.stdout
+        self.assertEqual(result.returncode, 2 if refused else 0, result.stderr)
+        if refused:
+            self.assertEqual(result.stdout, "")
+            self.assertTrue(result.stderr.strip())
+            return result.stderr
+        return result.stdout
 
     def release(self, line: str) -> None:
         """Merge a change to the worker."""
@@ -93,6 +124,20 @@ class PublishTests(unittest.TestCase):
         worker.write_text(worker.read_text(encoding="utf-8") + f"\n# {line}\n", encoding="utf-8")
         self.git("commit", "-qam", line)
         self.git("push", "-q", "origin", "main")
+
+    @contextmanager
+    def companion_probe(self, action: str):
+        """Interpose on one packaged worker, leaving the installer untouched."""
+        source = Path(self.companion)
+        self.assertEqual(source.parent, self.base)
+        self.assertFalse(source.samefile(self.installer))
+        original = source.rename(self.base / "original-companion")
+        try:
+            source.write_text(f'#!/bin/sh\nset -eu\n{action}\nexec {shlex.quote(str(original))} "$@"\n')
+            source.chmod(0o700)
+            yield original
+        finally:
+            original.replace(source)
 
     def test_an_upgrade_changes_the_code_and_keeps_options_webhooks_and_cables(self):
         self.assertIn("No radio is installed", self.upgrade())
@@ -184,33 +229,168 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), ordinary)
         self.assertEqual(self.patch.read_bytes(), before)
 
+    def publish_version(self, port: int, *root: str, keep=1) -> Path:
+        args = [*root, "--web-port", str(port), "--keep-releases", str(keep)]
+        preview = self.install(*args, "--dry-run")
+        result = self.install(*args, "--publish", preview["publish_id"])
+        self.assertEqual(result["gc"]["errors"], [])
+        manifest = Path(result["manifest_path"])
+        self.assertEqual(result["receiver_packages"], preview["receiver_packages"])
+        self.assertEqual(Path(result["receiver_packages"]) / result["digest"] / "lane.toml", manifest)
+        os.utime(manifest.parent, (port, port))
+        return manifest
+
+    def earlier_package(self, declaration: Path, manifest: Path, omitted: tuple[str, ...]) -> Path:
+        """Recreate the former shared store and its content-addressed package."""
+        package = manifest.parent
+        for name in omitted:
+            (package / name).unlink()
+        digest = hashlib.sha256()
+        for file in sorted(package.rglob("*")):
+            if file.is_file():
+                relative = file.relative_to(package).as_posix().encode()
+                digest.update(relative + b"\0" + hashlib.sha256(file.read_bytes()).hexdigest().encode() + b"\n")
+        shared = self.workspace / "packages/.radio.published"
+        moved = package.rename(shared / digest.hexdigest()) / manifest.name
+        source = declaration.read_text()
+        original = tomllib.loads(source)
+        self.assertEqual(original["manifest_path"], str(manifest))
+        line = f"manifest_path = {json.dumps(str(moved))}\n"
+        declaration.write_text("".join(
+            line if row.partition("=")[0].strip() == "manifest_path" else row
+            for row in source.splitlines(keepends=True)))
+        self.assertEqual(tomllib.loads(declaration.read_text()), {**original, "manifest_path": str(moved)})
+        return moved
+
     def test_cli_dry_run_does_not_prune_and_publish_prunes(self):
         packages = self.workspace / "packages"
         published = packages / ".radio.published"
-        receiver = self.workspace / "station-data" / "public-receiver" / "releases"
-        for folder, filename in ((published, "lane.toml"), (receiver, "public_receiver.py")):
-            folder.mkdir(parents=True, mode=0o700)
-            for seed in range(1, 5):
-                subdir = folder / f"{seed:064x}"
-                subdir.mkdir(mode=0o700)
-                (subdir / filename).write_text(f"# release {seed}\n")
-                os.utime(subdir, (1_700_000_000 + seed,) * 2)
-        (packages / "radio").symlink_to(published.name)
+        data_dir = self.workspace / "station-data"
+        data_dir.mkdir(mode=0o700)
+        (data_dir / "station.toml").write_text('[participants]\nhosts = ["dj"]\n')
+        seed = [self.publish_version(port, "--data-dir", str(data_dir), keep=4).parent.name
+                for port in range(19001, 19005)]
+        receiver = data_dir / "public-receiver" / "releases"
+        receiver.mkdir(parents=True, mode=0o700)
+        for number in range(1, 5):
+            subdir = receiver / f"{number:064x}"
+            subdir.mkdir(mode=0o700)
+            (subdir / "public_receiver.py").write_text(f"# release {number}\n")
+            os.utime(subdir, (1_700_000_000 + number,) * 2)
         previous = packages / ".radio.previous"
         previous.mkdir(mode=0o700)
-        data_dir = receiver.parents[1]
-        (data_dir / "station.toml").write_text('[participants]\nhosts = ["dj"]\n')
         args = ["--data-dir", str(data_dir), "--keep-releases"]
-        self.install(*args, "0", refused=True)
-        self.install(*args, "2", "--dry-run")
+        for count in ("0", "-1", "True", "False", "1.5"):
+            with self.subTest(count=count):
+                self.install(*args, count, refused=True)
+        preview = self.install(*args, "2", "--dry-run")
         self.assertTrue(previous.is_dir())
-        for folder in (published, receiver):
-            self.assertEqual({p.name for p in folder.iterdir()}, {f"{i:064x}" for i in range(1, 5)})
-        summary = self.install(*args, "2")
+        self.assertEqual({p.name for p in published.iterdir()}, set(seed))
+        self.assertEqual({p.name for p in receiver.iterdir()}, {f"{i:064x}" for i in range(1, 5)})
+        summary = self.install(*args, "2", "--publish", preview["publish_id"])
         self.assertTrue(summary["gc"]["previous_archive_removed"])
         self.assertFalse(previous.exists())
-        self.assertEqual({p.name for p in published.iterdir()}, {f"{4:064x}", summary["digest"]})
+        self.assertEqual({p.name for p in published.iterdir()}, {seed[-1], summary["digest"]})
         self.assertEqual({p.name for p in receiver.iterdir()}, {f"{3:064x}", f"{4:064x}"})
+
+    def shared_installations(self):
+        primary = self.publish_version(19001)
+        other = self.base / "outside" / "alternate config"
+        custom = self.publish_version(19002, "--config-dir", str(other))
+        declaration = other / "lane-addons" / "radio.toml"
+        legacy = self.earlier_package(declaration, custom, ("radio-retention.toml",))
+        self.assertEqual(legacy.parents[1], primary.parents[1])
+        return primary, other, declaration, legacy
+
+    def test_shared_package_of_an_older_custom_declaration_survives_primary_retention(self):
+        primary, _, declaration, legacy = self.shared_installations()
+        os.utime(legacy.parent, (1, 1))
+        prior = declaration.read_bytes(), legacy.stat().st_ino, legacy.read_bytes()
+        public = self.workspace / "packages" / "radio"
+        self.assertTrue((public / legacy.parent.name / "lane.toml").samefile(legacy))
+        # Use the other station's original options. Its immutable directory
+        # still belongs to the old installation even if every option matches.
+        second = self.publish_version(19002)
+        self.assertFalse(primary.exists())
+        self.assertNotEqual(second, legacy)
+        latest = self.publish_version(19003)
+        self.assertFalse(second.exists())
+        self.assertTrue(latest.is_file())
+        self.assertEqual((declaration.read_bytes(), legacy.stat().st_ino, legacy.read_bytes()), prior)
+        self.assertEqual(Path(tomllib.loads(declaration.read_text())["manifest_path"]).resolve(strict=True), legacy)
+        self.assertFalse((legacy.parent / "radio-retention.toml").exists())
+        self.assertTrue((public / legacy.parent.name / "lane.toml").samefile(legacy))
+
+    def test_receiver_can_follow_the_first_republication_of_a_custom_station(self):
+        from public_receiver import Successor
+        from receiver_version import offered_package, package_code, package_headers
+
+        primary, other, declaration, legacy = self.shared_installations()
+        shared = legacy.parents[1]
+        startup = self.base / "receiver-start"
+        shutil.copytree(legacy.parent, startup)
+        code = package_code(startup, ["public_receiver", "web", "store"])
+        self.assertIn("public_receiver", code)
+        checked = []
+
+        def listener(packages):
+            def command(script):
+                checked.append(script)
+                return [sys.executable, "-B", str(script), "--origin", "https://radio.example",
+                        "--public-port", "19002", "--listen-port", "19003", "--data-dir", str(self.base),
+                        "--serve-site", "--packages", str(packages)]
+            return Successor(packages, code, command)
+
+        running = listener(shared)
+        initial = offered_package(package_headers(legacy.parent))
+        self.assertEqual(initial, legacy.parent.name)
+        asyncio.run(running.prepare(initial))
+        self.assertIsNone(running.checked_package)
+        with (self.repo / "addons/radio/public_receiver.py").open("a", encoding="utf-8") as source:
+            source.write("\n# A new receiver release.\n")
+        self.release("Publish new receiver code for the custom station")
+        args = ["--config-dir", str(other), "--web-port", "19002"]
+        before = declaration.read_bytes()
+        plan = self.install(*args, "--dry-run")
+        self.assertEqual(declaration.read_bytes(), before)
+        report = self.install(*args, "--publish", plan["publish_id"])
+        packages = Path(report["receiver_packages"])
+        self.assertEqual(packages, Path(plan["receiver_packages"]))
+        self.assertNotEqual(packages, shared)
+        current = Path(tomllib.loads(declaration.read_text())["manifest_path"]).parent
+        offered = offered_package(package_headers(current))
+        self.assertEqual(offered, report["digest"])
+        self.assertEqual(current, packages / offered)
+        # The old process stays restricted to its configured directory.
+        # Build the successor for that same startup copy with the new path.
+        # Its actual --check subprocess opens no listening socket.
+        asyncio.run(running.prepare(offered))
+        self.assertIsNone(running.checked_package)
+        self.assertEqual(checked, [])
+        restarted = listener(packages)
+        asyncio.run(restarted.prepare(offered))
+        self.assertEqual(restarted.checked_package, offered)
+        self.assertEqual(checked, [current / "public_receiver.py"])
+        self.assertTrue(legacy.is_file())
+        self.assertTrue(primary.is_file())
+
+    def test_retention_cannot_retire_another_configuration_of_the_same_station(self):
+        other = ["--config-dir", str(self.base / "studio-config")]
+        first = self.publish_version(19000)
+        main_link = self.workspace / "packages/radio"
+        target = main_link.resolve(strict=True)
+        custom = self.publish_version(19001, *other)
+        self.assertNotEqual(first.parent.parent, custom.parent.parent)
+        self.assertTrue(first.is_file())
+        latest = self.publish_version(19002)
+        self.assertFalse(first.exists())
+        self.assertTrue(custom.is_file())
+        updated = self.publish_version(19003, *other)
+        self.assertFalse(custom.exists())
+        self.assertEqual(main_link.resolve(strict=True), target)
+        for cfg, active in ((self.workspace / "config", latest), (Path(other[1]), updated)):
+            declared = tomllib.loads((cfg / "lane-addons/radio.toml").read_text())
+            self.assertEqual(Path(declared["manifest_path"]).resolve(strict=True), active)
 
     def test_an_upgrade_does_not_restore_a_removed_webhook(self):
         self.install()
@@ -306,13 +486,19 @@ class PublishTests(unittest.TestCase):
         self.assertIn("Published", self.upgrade())
         self.assertEqual(self.patch.read_bytes(), patch)
 
-    def multi_channel_station(self) -> Path:
+    def multi_channel_station(self, settings: str = MULTI_CHANNEL_TOML) -> Path:
         data = self.base / "station"
         data.mkdir(mode=0o700)
         station = data / "station.toml"
-        station.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        station.write_text(settings, encoding="utf-8")
         station.chmod(0o600)
         return station
+
+    def write_review_patch(self):
+        from test_radio_station_in_ocaml import JACK, JUDGE, judge_patch
+
+        self.patch.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.patch.with_name("desk.toml").write_text(judge_patch((JACK, JUDGE)))
 
     def cables(self) -> dict[str, tuple[str, str]]:
         rows = tomllib.loads(self.patch.read_text(encoding="utf-8"))["cables"]
@@ -603,6 +789,33 @@ exclude_actor = false
         self.assertEqual(added, ["return-new-a", "return-new-b", "return-new-c"])
         self.assertIn(", ".join(added), refusal)
 
+    def test_checkout_moving_back_after_ancestry_check_cannot_downgrade_the_station(self):
+        older = self.git("rev-parse", "HEAD")
+        self.release("Already live")
+        current = self.install()
+        files = self.declaration, self.patch, Path(current["manifest_path"])
+        before = [path.read_bytes() for path in files]
+        real = shlex.quote(shutil.which("git", path=self.env["PATH"]))
+        switch = shlex.join(["-C", str(self.repo), "switch", "-q", "--detach", older])
+        moved = shlex.quote(str(self.base / "moved"))
+        wrapper = self.installer.with_name("git")
+        wrapper.write_text(f"""#!/bin/sh
+set -eu
+for arg do
+    if [ "$arg" = merge-base ] && [ ! -f {moved} ]; then
+        {real} "$@"
+        {real} {switch}
+        : > {moved}
+        exit 0
+    fi
+done
+exec {real} "$@"
+""")
+        wrapper.chmod(0o700)
+        self.assertIn("HEAD changed during staging", self.upgrade(refused=True))
+        self.assertEqual(self.git("rev-parse", "HEAD"), older)
+        self.assertEqual([path.read_bytes() for path in files], before)
+
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
         first = self.git("rev-parse", "HEAD")
         self.release("What the station runs")
@@ -781,7 +994,7 @@ exclude_actor = false
         ]
         results = [w.communicate() for w in workers]
         codes = [w.returncode for w in workers]
-        self.assertEqual(codes.count(0), 1, results)
+        self.assertCountEqual(codes, [0, 2], results)
         self.assertIn(b"--publish", results[1 - codes.index(0)][1])
         self.assertEqual(tomllib.loads(self.declaration.read_text())["manifest_path"],
                          plans[codes.index(0)]["manifest_path"])
@@ -841,6 +1054,40 @@ exclude_actor = false
         self.assertEqual(prior.read_text(), 'id = "radio"\n')
         self.assertFalse(self.install()["changed"])
 
+    def test_unchanged_upgrade_finishes_only_the_pending_directory_exchange(self):
+        public = self.workspace / "packages/radio"
+        prior = public / "prior/lane.toml"
+        prior.parent.mkdir(parents=True, mode=0o700)
+        prior.write_text('id = "radio"\n')
+        result = self.install()
+        manifest = Path(result["manifest_path"])
+        archive = public.with_name(".radio.previous")
+        key = self.workspace / "secrets/lane-webhooks/radio/cue/signing"
+
+        def snapshot():
+            return [(p.stat().st_ino, p.read_bytes()) for p in
+                    (self.declaration, self.patch, manifest, prior, key)]
+
+        live = snapshot()
+        for marker in (False, True):
+            with self.subTest(marker=marker):
+                # Stop just after activating the declaration or just before
+                # the exchange with the archive's self-link.
+                public.unlink()
+                archive.rename(public)
+                if marker:
+                    archive.symlink_to(archive.name)
+                self.assertFalse(json.loads(self.upgrade("--dry-run"))["changed"])
+                self.assertFalse(public.is_symlink())
+                self.assertEqual(archive.is_symlink(), marker)
+                self.assertIn("already", self.upgrade())
+                self.assertEqual(os.readlink(public), archive.name)
+                self.assertEqual(snapshot(), live)
+                link = public.lstat().st_ino
+                self.assertIn("already", self.upgrade())
+                self.assertEqual(public.lstat().st_ino, link)
+                self.assertEqual(snapshot(), live)
+
     def test_operator_disable_wins_even_with_fresh_preview(self):
         self.install()
         edit = "enabled = false\n" + self.declaration.read_text()
@@ -848,6 +1095,97 @@ exclude_actor = false
         plan = self.install("--dry-run")
         self.install("--publish", plan["publish_id"], refused=True)
         self.assertEqual(self.declaration.read_text(), edit)
+
+    def test_installation_cable_ids_and_guest_routing(self):
+        from models import LiveConfig
+        from radio_script_desk_case import STATION
+
+        config = self.multi_channel_station(STATION.replace("host-a", "review-1").replace(
+            "[participants]", '[participants]\nstandby_hosts = ["relief-e", "host-b"]',
+        ))
+        LiveConfig(config.parent).reload_strict()
+        self.install("--data-dir", str(config.parent), "--review-to", "group:evening-desk.in.dispatch_one")
+        cables = tomllib.loads(self.patch.read_text())["cables"]
+        self.assertEqual(len({c["id"] for c in cables}), len(cables))
+        routes = {c["from"]: c["to"] for c in cables}
+        self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")
+        self.assertEqual(routes["addon:radio/radio.out.script-review-1"], "keeper:review-1.in.inbox")
+        self.assertEqual(routes["addon:radio/radio.out.script-relief-e"], "keeper:relief-e.in.inbox")
+
+    def test_review_output_is_installed_and_manual_rewiring_survives(self):
+        from radio_script_desk_case import STATION
+
+        config = self.multi_channel_station(STATION)
+        args = ("--data-dir", str(config.parent), "--review-to", "group:evening-desk.in.dispatch_one")
+        res = self.install(*args)
+        installed = Path(res["manifest_path"])
+        self.assertTrue((installed.parent / "script_desk.py").is_file())
+        manifest = tomllib.loads(installed.read_text())
+        self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
+        self.assertIn("script_review", manifest["world"]["outputs"])
+        patch_path = Path(res["patch_path"])
+        cables = tomllib.loads(patch_path.read_text(encoding="utf-8"))["cables"]
+        endpoints = {c["from"]: c["to"] for c in cables}
+        self.assertEqual(endpoints["addon:radio/radio.out.script_review"], "group:evening-desk.in.dispatch_one")
+        self.assertEqual(endpoints["addon:radio/radio.out.script-host-a"], "keeper:host-a.in.inbox")
+
+        rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
+        patch_path.write_text(rewired, encoding="utf-8")
+        again = self.install(*args)
+        self.assertTrue(again["patch_preserved"])
+        self.assertEqual(patch_path.read_text(), rewired)
+        self.assertEqual(again["digest"], res["digest"])
+
+    def test_immutable_installer_contains_audio_resolver_and_receiver(self):
+        cfg = self.multi_channel_station(MULTI_CHANNEL_TOML + RECORDINGS)
+        result = self.install("--data-dir", str(cfg.parent))
+        installed = Path(result["manifest_path"]).parent
+        self.assertEqual(installed.name, result["digest"])
+        for name in ("listening.py", "site/listening.js", "site/mixer.js"):
+            with self.subTest(file=name):
+                asset = installed / name
+                self.assertTrue(asset.is_file())
+                self.assertFalse(asset.is_symlink())
+                self.assertEqual(asset.read_bytes(), (self.repo / "addons/radio" / name).read_bytes())
+
+    def test_installer_wires_newsroom_desk_and_standby_outputs(self):
+        from test_radio_realtime_ops import STATION_TOML
+
+        config = self.multi_channel_station(STATION_TOML)
+        preview = self.install("--data-dir", str(config.parent), "--dry-run")
+        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(preview["webhooks"]))
+        self.assertFalse(self.declaration.exists())
+        self.assertFalse(self.patch.exists())
+
+    def test_package_ships_every_radio_module_that_a_shipped_module_imports(self):
+        # A missing module stops the installed worker at import time, and the CLI start below
+        # loads only the receiver. Read imports from the source so lazy imports count too.
+        # The worker finds its own folder before addons/, where the installer ships only protocol.py.
+        package = Path(self.install()["manifest_path"]).parent
+        discovered = {file.name for file in package.glob("*.py") if file.is_file()}
+        self.assertIn("worker.py", discovered)
+        self.assertIn("protocol.py", discovered)
+        shipped = {RADIO_DIR / name for name in discovered - {"protocol.py"}}
+        shipped.add(RADIO_DIR.parent / "protocol.py")
+        for source in shipped:
+            self.assertTrue(filecmp.cmp(source, package / source.name, shallow=False), source.name)
+        pending, reached = sorted(shipped), set()
+        while pending:
+            source = pending.pop()
+            if source in reached:
+                continue
+            reached.add(source)
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    modules = [node.module]
+                else:
+                    continue
+                for module in modules:
+                    found = [folder / f"{module.split('.')[0]}.py" for folder in (RADIO_DIR, RADIO_DIR.parent)]
+                    pending.extend(found[:1] if found[0].is_file() else [path for path in found[1:] if path.is_file()])
+        self.assertEqual({path.relative_to(RADIO_DIR.parent) for path in reached - shipped}, set())
 
     def test_packaging_takes_tracked_files_and_refuses_symlinks(self):
         new_py = self.repo / "addons/radio/new_helper.py"
@@ -968,20 +1306,111 @@ exclude_actor = false
 
     def test_a_package_keeps_its_native_sender_and_refuses_a_changed_or_incompatible_one(self):
         preview = self.install("--dry-run")
-        sender = Path(self.companion)
-        initial = sender.read_bytes()
-        sender.write_bytes(initial + b"# another release\n")
-        self.install("--publish", preview["publish_id"], refused=True)
+        # Even a replacement giving identical answers changes the package.
+        with self.companion_probe(""):
+            self.assertIn("--publish", self.refusal("--publish", preview["publish_id"]))
         self.assertFalse(self.declaration.exists())
-        sender.write_bytes(initial)
         package = Path(self.install("--publish", preview["publish_id"])["manifest_path"]).parent
         command = tomllib.loads((package / "lane.toml").read_text())["command"]
         shipped = package / command[command.index("--patchbay-worker") + 1]
         self.assertEqual(shipped.parent, package)
-        sender.write_bytes(b"#!/bin/sh\necho '{\"radio_patchbay\": true}'\n")
-        self.assertIn("protocol", self.refusal("--dry-run"))
-        self.assertEqual(shipped.read_bytes(), initial)
+        self.assertFalse(shipped.samefile(self.companion))
+        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 1, "radio_patchbay": 1}'):
+            with self.subTest(reply=reply), self.companion_probe(f"echo '{reply}'\nexit 0") as original:
+                self.assertIn("protocol", self.refusal("--dry-run"))
+                self.assertTrue(filecmp.cmp(shipped, original, shallow=False))
         self.assertTrue(os.access(shipped, os.X_OK))
+
+    def test_a_valid_greeting_cannot_authorize_a_different_worker_command(self):
+        source = (self.repo / "addons/radio/lane.toml").read_text()
+        plan = station_plan("", program=self.installer, action="publish", source=source,
+                            command=tomllib.loads(source)["command"])
+        # This is a complete plan for another command. The station has never
+        # approved that command with its own base path and options.
+        reply = shlex.quote(json.dumps(plan))
+        with self.companion_probe(f"""if [ "$2" = --plan ]; then
+    cat >/dev/null
+    printf '%s\\n' {reply}
+    exit 0
+fi"""):
+            self.assertIn("command or bindings", self.refusal())
+        self.assertFalse(self.declaration.exists())
+        self.assertFalse(self.patch.exists())
+
+    def test_a_worker_cannot_swap_its_executable_while_answering(self):
+        station = self.multi_channel_station(SCRIPTED_STATION_TOML)
+        self.write_review_patch()
+        options = ["--data-dir", str(station.parent), "--presenter-review", "script_verdict"]
+        releases = self.workspace / "packages/.radio.published"
+        # The first routes request runs in staging. The second checks the
+        # promoted package before the declaration can point at it.
+        for phase, promoted in (("--protocol", False), ("--plan", False), ("--routes", False), ("--routes", True)):
+            with self.subTest(phase=phase, promoted=promoted):
+                marker = self.base / f"replaced-{phase}-{promoted}"
+                armed = marker.with_suffix(".armed")
+                if not promoted:
+                    armed.touch()
+                trigger = shlex.quote(str(armed))
+                # The genuine program supplies a valid reply after its
+                # pathname has been replaced with a different executable.
+                with self.companion_probe(f"""if [ "$2" = {phase} ]; then
+    if [ -f {trigger} ]; then
+        printf '#!/bin/sh\\nexit 47\\n' > "$0.next"
+        chmod 700 "$0.next"
+        mv "$0.next" "$0"
+        printf '%s' "$0" > {shlex.quote(str(marker))}
+    else
+        : > {trigger}
+    fi
+fi"""):
+                    reason = self.refusal(*options)
+                replaced = Path(marker.read_text())
+                self.assertEqual(replaced.name, "masc-addon-worker")
+                self.assertEqual(replaced.parent.parent == releases, promoted)
+                self.assertIn("masc-addon-worker", reason)
+                self.assertIn("changed", reason)
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
+
+    def test_a_valid_probe_cannot_add_untracked_package_inputs(self):
+        for phase in ("--protocol", "--plan"):
+            with self.subTest(phase=phase):
+                with self.companion_probe(f"""if [ "$2" = {phase} ]; then
+    mkdir -p extras
+    printf 'untracked\\n' > extras/untracked.txt
+fi"""):
+                    for flags in (["--dry-run"], []):
+                        self.assertIn("extras/untracked.txt", self.refusal(*flags))
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
+                self.assertFalse((self.workspace / "packages").exists())
+
+    def test_route_queries_cannot_change_the_previewed_or_promoted_package(self):
+        station = self.multi_channel_station(SCRIPTED_STATION_TOML)
+        self.write_review_patch()
+        flags = ["--data-dir", str(station.parent), "--presenter-review", "script_verdict"]
+        for promoted, target in ((False, "worker.py"), (True, "lane.toml")):
+            with self.subTest(promoted=promoted):
+                armed = self.base / f"armed-{target}"
+                changed = self.base / f"changed-{target}"
+                if not promoted:
+                    armed.touch()
+                trigger = shlex.quote(str(armed))
+                with self.companion_probe(f"""test ./patchbay.toml -ef "$(dirname "$0")/patchbay.toml"
+if [ "$2" = --routes ]; then
+    if [ -f {trigger} ]; then
+        printf '\\n# modified by probe\\n' >> {target}
+        pwd > {shlex.quote(str(changed))}
+    else
+        : > {trigger}
+    fi
+fi"""):
+                    reason = self.refusal(*flags, *([] if promoted else ["--dry-run"]))
+                altered = Path(changed.read_text().strip())
+                self.assertEqual(altered.parent == self.workspace / "packages/.radio.published", promoted)
+                self.assertIn("package changed", reason)
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
 
     def test_unchanged_package_must_still_have_a_runnable_companion(self):
         current = self.install("--no-youtube")
@@ -996,6 +1425,22 @@ exclude_actor = false
                 self.assertIn("masc-addon-worker", self.upgrade(refused=True))
                 self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes(), worker.read_bytes()), before)
         worker.chmod(0o700)
+        self.assertIn("already", self.upgrade())
+
+    def test_reusing_a_package_requires_owned_files_and_directories(self):
+        folder = Path(self.install()["manifest_path"]).parent
+        self.git("fetch", "-q", "origin")
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        for path in (folder / "worker.py", folder / "skills", folder / "skills/radio/SKILL.md"):
+            with self.subTest(path=path):
+                previous = path.stat().st_mode & 0o777
+                try:
+                    path.chmod(previous | 0o022)
+                    self.assertIn(str(path), self.refusal())
+                    self.assertIn(str(path), self.upgrade(refused=True))
+                    self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+                finally:
+                    path.chmod(previous)
         self.assertIn("already", self.upgrade())
 
     def test_a_package_runs_the_programs_it_was_published_with(self):
@@ -1014,6 +1459,64 @@ exclude_actor = false
             # MASC starts a worker inside its package.
             said = subprocess.check_output([command[command.index(flag) + 1]], cwd=package, text=True)
             self.assertTrue(knows(said))
+
+    def test_publish_and_upgrade_record_the_worker_interpreter_without_starting_it(self):
+        from worker import build_parser
+
+        marker = self.base / "interpreter-started"
+        interpreter = self.installer.parent / "python3"
+        interpreter.write_text(f"#!/bin/sh\n: > {shlex.quote(str(marker))}\nexit 1\n")
+        interpreter.chmod(0o700)
+        interpreter.with_name("python").symlink_to(interpreter.name)
+
+        data = self.multi_channel_station().parent
+        music, media, voices, soloist = [data / name for name in ("music", "media", "models", "soloist")]
+        for folder in (music, media, voices, soloist, soloist / "data"):
+            folder.mkdir(mode=0o700)
+        shutil.copy2(interpreter, soloist / "soloist")
+        speech, music_token = data / "voice.key", data / "music.key"
+        for key in (speech, music_token):
+            key.write_bytes(b"fixture")
+            key.chmod(0o600)
+        # Exercise the receiver, guest, speaker and audio options together.
+        # Launching any of the configured programs would touch the marker.
+        args = ["--data-dir", str(data), "--music-dir", str(music), "--media-dir", str(media),
+                "--web-port", "19424", "--local-port", "19425", "--origin", "https://radio.example.org",
+                "--ffmpeg", str(interpreter), "--elevenlabs-key-file", str(speech),
+                "--dialogue-model", "runtime", "--dialogue-chime", "--prepare-panel", "--runtime-tts",
+                "--voice-python", str(interpreter), "--voice-model-dir", str(voices),
+                "--apple-music-token-file", str(music_token), "--spotify-soloist", str(soloist),
+                "--local-channel", "main"]
+        preview = self.install(*args, "--dry-run")
+        first = Path(self.install(*args, "--publish", preview["publish_id"])["manifest_path"])
+        # Reproduce the installed layout before packages carried a wiring
+        # policy and roster. Use its on-disk digest contract as an independent
+        # input to the new publisher, with all other package bytes intact.
+        omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql")
+        moved = self.earlier_package(self.declaration, first, omitted)
+        original = tomllib.loads(self.declaration.read_text())
+        self.assertEqual(original["manifest_path"], str(moved))
+        cables = self.patch.read_bytes()
+        self.release("Upgrade with the same interpreter")
+        self.assertIn("Published", self.upgrade())
+        updated = tomllib.loads(self.declaration.read_text())
+        second = Path(updated["manifest_path"])
+        self.assertNotEqual(moved, second)
+        self.assertEqual(updated["webhooks"], original["webhooks"])
+        self.assertEqual(self.patch.read_bytes(), cables)
+        for name in omitted:
+            self.assertFalse((moved.parent / name).exists())
+            self.assertTrue((second.parent / name).is_file())
+        commands = [tomllib.loads(manifest.read_text())["command"] for manifest in (moved, second)]
+        self.assertEqual(commands[0], commands[1])
+        self.assertEqual(commands[1][0], str(interpreter))
+        command = commands[1]
+        worker_args = [arg.replace("{max_reply_bytes}", "524288") for arg in command[command.index("worker.py") + 1:]]
+        parser = build_parser()
+        base_args = ["--state-dir", "{state_dir}", "--base-path", str(self.base), "--masc-port", "8935",
+                     "--patchbay-worker", "./masc-addon-worker"]
+        self.assertEqual(parser.parse_args(worker_args), parser.parse_args([*base_args, *args]))
+        self.assertFalse(marker.exists())
 
     def test_a_program_that_the_worker_would_refuse_is_not_published(self):
         for flag, name, valid_greeting in (
@@ -1141,408 +1644,326 @@ command = ["keep-subtable-cmd"]
             with self.subTest(damaged=damaged), self.assertRaises(ValueError):
                 render(damaged)
 
-    def setUp(self):
-        self.installer = _load_script("install-radio.py")
-        # The separate publication tests run the real Git check in a private clone.
-        release = patch.object(self.installer, "_release_source", return_value="test-main")
-        release.start()
-        self.addCleanup(release.stop)
-
-    def _base_args(self, root: Path, data_dir: Path, **overrides):
-        ns = self.installer.build_parser().parse_args([
-            "--base-path", str(root),
-            "--patchbay-worker", publication_companion(root),
-            "--masc-port", "8935",
-            "--data-dir", str(data_dir),
-            "--web-port", "19424",
-            "--local-port", "19425",
-            "--origin", "https://radio.example.org",
-            "--local-channel", "main",
-        ])
-        for k, v in overrides.items():
-            setattr(ns, k, v)
-        return ns
+    def station(self, settings: str = SAMPLE_STATION_TOML) -> tuple[PublishTests, Path, list[str]]:
+        pub = publisher(self)
+        config = pub.multi_channel_station(settings)
+        options = [
+            "--data-dir", str(config.parent), "--web-port", "19424", "--local-port", "19425",
+            "--origin", "https://radio.example.org", "--local-channel", "main",
+        ]
+        return pub, config, options
 
     def test_installer_stages_multichannel_package_and_patchbay_cables(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "ws"
-            root.mkdir(mode=0o700)
-            (root / ".masc").mkdir(mode=0o700)
-            data_dir = Path(tmp) / "radio-data"
-            data_dir.mkdir(mode=0o700)
-            cfg = data_dir / "station.toml"
-            cfg.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
-            os.chmod(cfg, 0o600)
+        pub, _, options = self.station()
+        res = pub.install(*options)
+        self.assertEqual(res["channels"], ["main", "cinema"])
+        self.assertIn("mic-host-a", res["webhooks"])
+        self.assertIn("mic-host-b", res["webhooks"])
+        self.assertIn("panel-guest-c", res["webhooks"])
+        self.assertIn("cue", res["webhooks"])
+        self.assertIn("requests", res["webhooks"])
 
-            res = self.installer.install_radio(self._base_args(root, data_dir))
-            self.assertEqual(res["channels"], ["main", "cinema"])
-            self.assertIn("mic-host-a", res["webhooks"])
-            self.assertIn("mic-host-b", res["webhooks"])
-            self.assertIn("panel-guest-c", res["webhooks"])
-            self.assertIn("cue", res["webhooks"])
-            self.assertIn("requests", res["webhooks"])
+        # Generated TOML files must parse cleanly and be owner-only (0600)
+        decl_path = Path(res["declaration_path"])
+        patch_path = Path(res["patch_path"])
+        manifest_path = Path(res["manifest_path"])
+        for p in (decl_path, patch_path, manifest_path):
+            self.assertEqual(p.stat().st_mode & 0o077, 0)
+        decl = tomllib.loads(decl_path.read_text(encoding="utf-8"))
+        patch = tomllib.loads(patch_path.read_text(encoding="utf-8"))
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertTrue(decl["operator_authority"])
+        self.assertIn("mic-host-a", manifest["world"]["outputs"])
+        self.assertIn("panel-guest-c", manifest["world"]["outputs"])
+        self.assertIn("--local-channel", manifest["command"])
+        self.assertNotIn("--dialogue-model", manifest["command"])
+        self.assertNotIn("--dialogue-chime", manifest["command"])
+        cable_ids = {c["id"] for c in patch["cables"]}
+        self.assertIn("mic-host-a", cable_ids)
+        self.assertIn("mic-host-b", cable_ids)
+        self.assertIn("panel-guest-c", cable_ids)
+        self.assertIn("requests-host-a", cable_ids)
 
-            # Generated TOML files must parse cleanly and be owner-only (0600)
-            decl_path = Path(res["declaration_path"])
-            patch_path = Path(res["patch_path"])
-            manifest_path = Path(res["manifest_path"])
-            for p in (decl_path, patch_path, manifest_path):
-                self.assertEqual(p.stat().st_mode & 0o077, 0)
-            decl = tomllib.loads(decl_path.read_text(encoding="utf-8"))
-            patch = tomllib.loads(patch_path.read_text(encoding="utf-8"))
-            manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-            self.assertTrue(decl["operator_authority"])
-            self.assertIn("mic-host-a", manifest["world"]["outputs"])
-            self.assertIn("panel-guest-c", manifest["world"]["outputs"])
-            self.assertIn("--local-channel", manifest["command"])
-            self.assertNotIn("--dialogue-model", manifest["command"])
-            self.assertNotIn("--dialogue-chime", manifest["command"])
-            cable_ids = {c["id"] for c in patch["cables"]}
-            self.assertIn("mic-host-a", cable_ids)
-            self.assertIn("mic-host-b", cable_ids)
-            self.assertIn("panel-guest-c", cable_ids)
-            self.assertIn("requests-host-a", cable_ids)
+        package = manifest_path.parent
+        for module in ("public_receiver.py", "receiver_breaks.py"):
+            self.assertEqual((package / module).read_bytes(), (pub.repo / "addons/radio" / module).read_bytes())
 
-            package = manifest_path.parent
-            for module in ("public_receiver.py", "receiver_breaks.py"):
-                self.assertEqual((package / module).read_bytes(), (RADIO_DIR / module).read_bytes())
+        # Start the receiver CLI outside the checkout using only published files.
+        if radio_web is not None:
+            proc = subprocess.run(
+                [sys.executable, "-B", str(package / "public_receiver.py"), "--help"],
+                cwd=pub.base, env={**pub.env, "PYTHONPATH": ""},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            for filename, _ in radio_web.STATIC_FILES.values():
+                self.assertEqual((package / "site" / filename).read_bytes(),
+                                 (pub.repo / "addons/radio" / "site" / filename).read_bytes())
 
-            # Start the receiver CLI outside the checkout using only published files.
-            if radio_web is not None:
-                proc = subprocess.run(
-                    [sys.executable, "-B", str(package / "public_receiver.py"), "--help"],
-                    cwd=tmp, env={**os.environ, "PYTHONPATH": ""},
-                    capture_output=True, text=True, timeout=15,
-                )
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                for filename, _ in radio_web.STATIC_FILES.values():
-                    self.assertEqual((package / "site" / filename).read_bytes(),
-                                     (RADIO_DIR / "site" / filename).read_bytes())
+        # Reinstalling identical bytes must not rewrite the live pair.
+        before = [(p.read_bytes(), p.stat().st_ino) for p in (decl_path, patch_path)]
+        repeat = pub.install(*options)
+        self.assertEqual(repeat["digest"], res["digest"])
+        self.assertFalse(repeat["changed"])
+        self.assertEqual([(p.read_bytes(), p.stat().st_ino) for p in (decl_path, patch_path)], before)
 
-            # Idempotent reinstall succeeds on same digest
-            res2 = self.installer.install_radio(self._base_args(root, data_dir))
-            self.assertEqual(res2["digest"], res["digest"])
-            self.assertFalse(res2["changed"])
-
-            # Tampering with staged package fails closed on next install
-            (manifest_path.parent / "stray.txt").write_text("tamper", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "digest"):
-                self.installer.install_radio(self._base_args(root, data_dir))
-
-    def test_failed_declaration_write_restores_live_pair(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / ".masc").mkdir(mode=0o700)
-            data = root / "data"
-            data.mkdir(mode=0o700)
-            cfg = data / "station.toml"
-            cfg.write_text(SAMPLE_STATION_TOML)
-            result = self.installer.install_radio(self._base_args(root, data))
-            declaration = Path(result["declaration_path"])
-            cables = Path(result["patch_path"])
-            old = (declaration.read_bytes(), cables.read_bytes())
-            cfg.write_text(SAMPLE_STATION_TOML.replace("host-a", "host-new"))
-            plan = self.installer.install_radio(self._base_args(root, data, dry_run=True))
-            write = self.installer._atomic_write_private
-
-            def fail_declaration(path, content):
-                if path == declaration:
-                    raise OSError("unwritable declaration")
-                write(path, content)
-
-            with patch.object(self.installer, "_atomic_write_private", side_effect=fail_declaration):
-                with self.assertRaises(OSError):
-                    self.installer.install_radio(self._base_args(root, data, publish=plan["publish_id"]))
-            self.assertEqual((declaration.read_bytes(), cables.read_bytes()), old)
-
-            # The operator's editor doesn't take the deployment lock.
-            edit = b"enabled = false\n" + old[0]
-            with patch.object(self.installer, "signing_key", side_effect=lambda *a, **k: declaration.write_bytes(edit)):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data, publish=plan["publish_id"]))
-            self.assertEqual((declaration.read_bytes(), cables.read_bytes()), (edit, old[1]))
+        (package / "stray.txt").write_text("tamper", encoding="utf-8")
+        self.assertIn("digest", pub.refusal(*options))
+        self.assertEqual([(p.read_bytes(), p.stat().st_ino) for p in (decl_path, patch_path)], before)
 
     def test_failed_first_publish_does_not_move_a_live_manifest(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prior = root / ".masc/packages/radio/prior/lane.toml"
-            prior.parent.mkdir(mode=0o700, parents=True)
-            prior.write_text('id = "radio"\n')
-            actual = prior.resolve(strict=True)
-            data = root / "data"
-            data.mkdir(mode=0o700)
-            (data / "station.toml").write_text(SAMPLE_STATION_TOML)
-            with patch.object(self.installer, "signing_key", side_effect=ValueError("key unavailable")):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data))
-            self.assertEqual(prior.resolve(strict=True), actual)
-            self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
-            def edit_roster(*args, **kwargs):
-                (data / "station.toml").write_text(SAMPLE_STATION_TOML.replace("host-a", "host-new"))
+        pub, station, options = self.station(SCRIPTED_STATION_TOML)
+        prior = pub.workspace / "packages/radio/prior/lane.toml"
+        prior.parent.mkdir(mode=0o700, parents=True)
+        prior.write_text('id = "radio"\n')
+        original = prior.resolve(strict=True), prior.read_bytes(), prior.stat().st_ino
 
-            with patch.object(self.installer, "signing_key", side_effect=edit_roster):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data))
-            self.assertEqual(prior.resolve(strict=True), actual)
-            self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
+        def unchanged():
+            self.assertEqual((prior.resolve(strict=True), prior.read_bytes(), prior.stat().st_ino), original)
+            self.assertFalse(pub.declaration.exists())
+            self.assertFalse(pub.patch.exists())
+
+        # An existing empty signing key cannot be used or replaced.
+        key = pub.workspace / "secrets/lane-webhooks/radio/cue/signing"
+        key.parent.mkdir(mode=0o700, parents=True)
+        key.touch(mode=0o600)
+        self.assertIn("signing key", pub.refusal(*options))
+        self.assertEqual(key.read_bytes(), b"")
+        unchanged()
+        key.unlink()
+
+        # Change the station only in the last query, after the staged
+        # routes and signing keys have already been checked.
+        pub.write_review_patch()
+        replacement = station.with_name("next.toml")
+        edited = SCRIPTED_STATION_TOML.replace("host-a", "host-new")
+        replacement.write_text(edited)
+        replacement.chmod(0o600)
+        move = shlex.join(["mv", str(replacement), str(station)])
+        armed = shlex.quote(str(pub.base / "queried"))
+        with pub.companion_probe(f"""if [ "$2" = --routes ]; then
+    if [ -f {armed} ]; then {move}; else : > {armed}; fi
+fi"""):
+            refusal = pub.refusal(*options, "--presenter-review", "script_verdict")
+        self.assertIn("roster changed during preparation", refusal)
+        self.assertEqual(station.read_text(), edited)
+        self.assertTrue(key.is_file())
+        unchanged()
+        retry = pub.install(*options)
+        self.assertIn("mic-host-new", retry["webhooks"])
+        self.assertNotIn("mic-host-a", retry["webhooks"])
 
     def test_publisher_resolves_main_inside_lock(self):
-        from contextlib import contextmanager
+        pub, _, options = self.station()
+        current = pub.git("rev-parse", "HEAD")
+        pub.git("switch", "-qc", "next")
+        pub.git("commit", "--allow-empty", "-qm", "New main")
+        new = pub.git("rev-parse", "HEAD")
+        pub.git("push", "-q", "origin", "next")
+        pub.git("switch", "-q", "main")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / ".masc").mkdir(mode=0o700)
-            data = root / "data"
-            data.mkdir(mode=0o700)
-            (data / "station.toml").write_text(SAMPLE_STATION_TOML)
-            main = self.installer._release_source
-            lock = self.installer._publication_lock
-
-            @contextmanager
-            def advanced(*args, **kwargs):
-                with lock(*args, **kwargs):
-                    main.side_effect = ValueError("origin/main moved while waiting")
-                    yield
-
-            with patch.object(self.installer, "_publication_lock", advanced):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data))
-            self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
+        # The private remote advances main only if the publisher holds the
+        # configuration lock at the moment Git requests the remote refs.
+        serve = """
+import fcntl, os, subprocess, sys
+config, current, new, remote = sys.argv[1:]
+fd = os.open(config, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    subprocess.run(["git", "--git-dir", remote, "update-ref", "refs/heads/main", new, current], check=True)
+os.close(fd)
+os.execlp("git", "git", "upload-pack", remote)
+"""
+        pub.git("config", "remote.origin.uploadpack", shlex.join([
+            sys.executable, "-I", "-c", serve, str(pub.workspace / "config"), current, new,
+        ]))
+        self.assertIn("current origin/main", pub.refusal(*options))
+        self.assertEqual(pub.git("--git-dir", str(pub.base / "remote.git"), "rev-parse", "main"), new)
+        self.assertEqual(pub.git("rev-parse", "HEAD"), current)
+        self.assertFalse(pub.declaration.exists())
+        self.assertFalse(pub.patch.exists())
 
     def test_installed_dialogue_model_reaches_worker(self):
         from worker import build_parser
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / ".masc").mkdir(mode=0o700)
-            data = root / "data"
-            data.mkdir(mode=0o700)
-            (data / "station.toml").write_text(SAMPLE_STATION_TOML, encoding="utf-8")
-            (data / "station.toml").chmod(0o600)
-            for model in ("runtime", "eleven_flash_v2_5", "eleven_v4_turbo"):
-                with self.subTest(model=model):
-                    args = self._base_args(root, data, dialogue_model=model, dialogue_chime=True, dry_run=True)
-                    preview = self.installer.install_radio(args)
-                    args.dry_run = False
-                    args.publish = preview["publish_id"]
-                    result = self.installer.install_radio(args)
-                    cmd = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
-                    argv = [arg.replace("{max_reply_bytes}", "524288") for arg in cmd[cmd.index("worker.py") + 1:]]
-                    options = build_parser().parse_args(argv)
-                    self.assertEqual(options.dialogue_model, model)
-                    self.assertTrue(options.dialogue_chime)
+        pub, _, options = self.station()
+        for model in ("runtime", "eleven_flash_v2_5", "eleven_v4_turbo"):
+            with self.subTest(model=model):
+                args = [*options, "--dialogue-model", model, "--dialogue-chime"]
+                preview = pub.install(*args, "--dry-run")
+                result = pub.install(*args, "--publish", preview["publish_id"])
+                cmd = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+                argv = [arg.replace("{max_reply_bytes}", "524288") for arg in cmd[cmd.index("worker.py") + 1:]]
+                parsed = build_parser().parse_args(argv)
+                self.assertEqual(parsed.dialogue_model, model)
+                self.assertTrue(parsed.dialogue_chime)
 
     def test_installer_opts_in_to_one_return_output_per_participant(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "ws"
-            root.mkdir(mode=0o700)
-            (root / ".masc").mkdir(mode=0o700)
-            home = Path(tmp) / "data"
-            home.mkdir(mode=0o700)
-            station = home / "station.toml"
-            station.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
-            station.chmod(0o600)
-            normal = self.installer.install_radio(self._base_args(root, home))
-            self.assertFalse(any(b.startswith("return-") for b in normal["webhooks"]))
-            declaration_path = Path(normal["declaration_path"])
-            before = declaration_path.read_bytes()
-            # A legal literal handle may equal the spelling chosen for a dotted handle.
-            folded = binding_id("return", "guest.lower").removeprefix("return-")
-            collision = SAMPLE_STATION_TOML.replace('["host-b", "guest-c"]', json.dumps(["guest.lower", folded]))
-            station.write_text(collision)
-            with self.assertRaisesRegex(ValueError, "Conflicting recipients"):
-                self.installer.install_radio(self._base_args(root, home, steer=True, dry_run=True))
-            station.write_text(SAMPLE_STATION_TOML)
-            self.assertEqual(declaration_path.read_bytes(), before)
-            plan = self.installer.install_radio(self._base_args(root, home, steer=True, dry_run=True))
-            active = self.installer.install_radio(self._base_args(root, home, steer=True, publish=plan["publish_id"]))
-            self.assertEqual(active["declaration_path"], normal["declaration_path"])
-            doc = tomllib.loads(Path(active["patch_path"]).read_text())
-            manifest = tomllib.loads(Path(active["manifest_path"]).read_text())
-            hooks = tomllib.loads(Path(active["declaration_path"]).read_text())["webhooks"]
-            by_output = {row["output_id"]: row for row in hooks}
-            for guest in ("guest-c", "host-b"):
-                for output in (f"panel-{guest}", f"return-{guest}"):
-                    role = by_output[output]["fork"]
-                    self.assertEqual(role, {"kind": "radio_panel", "guest": guest})
-                    line, = (cable for cable in doc["cables"] if cable["id"] == output)
-                    self.assertEqual(line["to"], f"keeper:{role['guest']}.in.inbox")
-            self.assertIn("request_received", manifest["world"]["outputs"])
-            self.assertIn("programme_ended", manifest["world"]["outputs"])
-            for ordinary in ("cue", "requests", "request_received", "programme_ended", "mic-host-b", "script-host-b",
-                             "return-host-a"):
-                self.assertNotIn("fork", by_output[ordinary])
-            cues = [c for c in doc["cables"] if c["wake"] == "steer"]
-            people = ["host-a", "host-b", "guest-c"]
-            self.assertCountEqual([c["id"] for c in cues], ["return-" + h for h in people])
-            for cue in cues:
-                self.assertIn(cue["id"], active["webhooks"])
-                self.assertIn(cue["id"], manifest["world"]["outputs"])
-                self.assertEqual(cue["to"], f"keeper:{cue['id'][7:]}.in.inbox")
-            self.assertTrue(all(c["wake"] == "now" for c in doc["cables"]
-                                if c["id"].startswith(("panel-", "mic-"))))
-            back = self.installer.install_radio(self._base_args(root, home, dry_run=True))
-            restored = self.installer.install_radio(self._base_args(root, home, publish=back["publish_id"]))
-            self.assertEqual(normal["digest"], restored["digest"])
+        pub, station, options = self.station()
+        normal = pub.install(*options)
+        self.assertFalse(any(b.startswith("return-") for b in normal["webhooks"]))
+        declaration_path = Path(normal["declaration_path"])
+        before = declaration_path.read_bytes()
+        # A legal literal handle may equal the spelling chosen for a dotted handle.
+        folded = binding_id("return", "guest.lower").removeprefix("return-")
+        collision = SAMPLE_STATION_TOML.replace('["host-b", "guest-c"]', json.dumps(["guest.lower", folded]))
+        station.write_text(collision)
+        self.assertIn("Conflicting recipients", pub.refusal(*options, "--steer", "--dry-run"))
+        station.write_text(SAMPLE_STATION_TOML)
+        self.assertEqual(declaration_path.read_bytes(), before)
+        plan = pub.install(*options, "--steer", "--dry-run")
+        active = pub.install(*options, "--steer", "--publish", plan["publish_id"])
+        self.assertEqual(active["declaration_path"], normal["declaration_path"])
+        doc = tomllib.loads(Path(active["patch_path"]).read_text())
+        manifest = tomllib.loads(Path(active["manifest_path"]).read_text())
+        hooks = tomllib.loads(Path(active["declaration_path"]).read_text())["webhooks"]
+        by_output = {row["output_id"]: row for row in hooks}
+        for guest in ("guest-c", "host-b"):
+            for output in (f"panel-{guest}", f"return-{guest}"):
+                role = by_output[output]["fork"]
+                self.assertEqual(role, {"kind": "radio_panel", "guest": guest})
+                line, = (cable for cable in doc["cables"] if cable["id"] == output)
+                self.assertEqual(line["to"], f"keeper:{role['guest']}.in.inbox")
+        self.assertIn("request_received", manifest["world"]["outputs"])
+        self.assertIn("programme_ended", manifest["world"]["outputs"])
+        for ordinary in ("cue", "requests", "request_received", "programme_ended", "mic-host-b", "script-host-b",
+                         "return-host-a"):
+            self.assertNotIn("fork", by_output[ordinary])
+        cues = [c for c in doc["cables"] if c["wake"] == "steer"]
+        people = ["host-a", "host-b", "guest-c"]
+        self.assertCountEqual([c["id"] for c in cues], ["return-" + h for h in people])
+        for cue in cues:
+            self.assertIn(cue["id"], active["webhooks"])
+            self.assertIn(cue["id"], manifest["world"]["outputs"])
+            self.assertEqual(cue["to"], f"keeper:{cue['id'][7:]}.in.inbox")
+        self.assertTrue(all(c["wake"] == "now" for c in doc["cables"]
+                            if c["id"].startswith(("panel-", "mic-"))))
+        back = pub.install(*options, "--dry-run")
+        restored = pub.install(*options, "--publish", back["publish_id"])
+        self.assertEqual(normal["digest"], restored["digest"])
 
     def test_steer_upgrade_preserves_reviewers_and_return_routes_once(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "ws"
-            (root / ".masc").mkdir(mode=0o700, parents=True)
-            root.chmod(0o700)
-            home = Path(tmp) / "data"
-            home.mkdir(mode=0o700)
-            station = home / "station.toml"
-            station.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
-            station.chmod(0o600)
-            def install(**options):
-                return self.installer.install_radio(self._base_args(root, home, **options))
+        pub, _, options = self.station()
+        result = pub.install(*options, "--review-to", "keeper:first.in.inbox")
+        patch_path = Path(result["patch_path"])
+        manual = patch_path.read_text().replace("keeper:first.in.inbox", "keeper:second.in.inbox")
+        manual += '\n# Drain a return before replacing its receiver.\n[[cables]]\nid = "draining"\n'
+        manual += 'from = "addon:radio/radio.out.return-host-a"\nto = "keeper:host-a.in.inbox"\n'
+        manual += 'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
+        patch_path.write_text(manual)
+        plan = pub.install(*options, "--steer", "--dry-run")
+        self.assertEqual(patch_path.read_text(), manual)
+        self.assertFalse(plan["patch_preserved"])
+        published = pub.install(*options, "--steer", "--publish", plan["publish_id"])
+        self.assertEqual(published["publish_id"], plan["publish_id"])
+        self.assertEqual(published["added_cables"], plan["added_cables"])
+        actual = patch_path.read_text()
+        self.assertTrue(actual.startswith(manual))
+        original = tomllib.loads(manual)["cables"]
+        cables = tomllib.loads(actual)["cables"]
+        self.assertEqual(cables[:len(original)], original)
+        self.assertCountEqual([(c["from"], c["to"], c["wake"]) for c in cables[len(original):]], [
+            ("addon:radio/radio.out.return-host-b", "keeper:host-b.in.inbox", "steer"),
+            ("addon:radio/radio.out.return-guest-c", "keeper:guest-c.in.inbox", "steer"),
+        ])
+        # A return is selected by its role, even if its wake mode changes.
+        policy = (RADIO_DIR / "patchbay.toml").read_text().replace('return = "steer"', 'return = "now"')
+        more = station_plan(SAMPLE_STATION_TOML, policy=policy, patch=manual, steer=True)
+        appended = tomllib.loads(more["patch"])["cables"][len(original):]
+        self.assertEqual({c["id"]: c["wake"] for c in appended},
+                         {"return-host-b": "now", "return-guest-c": "now"})
+        repeat = pub.install(*options, "--steer", "--dry-run")
+        self.assertTrue(repeat["patch_preserved"])
+        self.assertFalse(repeat["changed"])
+        self.assertEqual(patch_path.read_text(), actual)
 
-            patch_path = Path(install(review_to=["keeper:first.in.inbox"])["patch_path"])
-            manual = patch_path.read_text().replace("keeper:first.in.inbox", "keeper:second.in.inbox")
-            manual += '\n# Drain a return before replacing its receiver.\n[[cables]]\nid = "draining"\n'
-            manual += 'from = "addon:radio/radio.out.return-host-a"\nto = "keeper:host-a.in.inbox"\n'
-            manual += 'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
-            patch_path.write_text(manual)
-            plan = install(steer=True, dry_run=True)
-            self.assertEqual(patch_path.read_text(), manual)
-            self.assertFalse(plan["patch_preserved"])
-            published = install(steer=True, publish=plan["publish_id"])
-            self.assertEqual(published["patch_toml"], plan["patch_toml"])
-            self.assertTrue(published["patch_toml"].startswith(manual))
-            original = tomllib.loads(manual)["cables"]
-            cables = tomllib.loads(patch_path.read_text())["cables"]
-            self.assertEqual(cables[:len(original)], original)
-            self.assertCountEqual([(c["from"], c["to"], c["wake"]) for c in cables[len(original):]], [
-                ("addon:radio/radio.out.return-host-b", "keeper:host-b.in.inbox", "steer"),
-                ("addon:radio/radio.out.return-guest-c", "keeper:guest-c.in.inbox", "steer"),
-            ])
-            # A return is selected by its role, even if its wake mode changes.
-            policy = (RADIO_DIR / "patchbay.toml").read_text().replace('return = "steer"', 'return = "now"')
-            more = station_plan(SAMPLE_STATION_TOML, policy=policy, patch=manual, steer=True)
-            appended = tomllib.loads(more["patch"])["cables"][len(original):]
-            self.assertEqual({c["id"]: c["wake"] for c in appended},
-                             {"return-host-b": "now", "return-guest-c": "now"})
-            repeat = install(steer=True, dry_run=True)
-            self.assertTrue(repeat["patch_preserved"])
-            self.assertEqual(repeat["patch_toml"], published["patch_toml"])
-
-            patch_path.write_text(manual.replace('id = "draining"', 'id = "return-host-b"'))
-            with self.assertRaisesRegex(ValueError, "return-host-b"):
-                install(steer=True, dry_run=True)
+        conflicting = manual.replace('id = "draining"', 'id = "return-host-b"')
+        patch_path.write_text(conflicting)
+        self.assertIn("return-host-b", pub.refusal(*options, "--steer", "--dry-run"))
+        self.assertEqual(patch_path.read_text(), conflicting)
 
     def test_installer_preserves_venv_symlink_handles_dotted_names_and_clean_dry_run(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "ws"
-            root.mkdir(mode=0o700)
-            (root / ".masc").mkdir(mode=0o700)
-            data_dir = Path(tmp) / "radio-data"
-            data_dir.mkdir(mode=0o700)
-            dotted_toml = SAMPLE_STATION_TOML.replace('"host-a"', '"dj.alpha"').replace('"guest-c"', '"Guest.Upper"')
-            cfg = data_dir / "station.toml"
-            cfg.write_text(dotted_toml, encoding="utf-8")
-            os.chmod(cfg, 0o600)
+        dotted = SAMPLE_STATION_TOML.replace('"host-a"', '"dj.alpha"').replace('"guest-c"', '"Guest.Upper"')
+        pub, cfg, options = self.station(dotted)
+        venv_bin = pub.base / "fake-venv" / "bin"
+        venv_bin.mkdir(parents=True, mode=0o700)
+        venv_py = venv_bin / "python"
+        venv_py.symlink_to(Path(sys.executable).resolve())
+        args = [*options, "--python", str(venv_py)]
 
-            # Simulate venv/bin/python symlink pointing to real sys.executable
-            venv_bin = Path(tmp) / "fake-venv" / "bin"
-            venv_bin.mkdir(parents=True, mode=0o700)
-            venv_py = venv_bin / "python"
-            venv_py.symlink_to(Path(sys.executable).resolve())
-
-            # A grant may never silently use a case-folded Keeper identity.
-            with self.assertRaises(ValueError):
-                self.installer.install_radio(self._base_args(root, data_dir, python=str(venv_py), dry_run=True))
-            cfg.write_text(dotted_toml.replace('"Guest.Upper"', '"guest.lower"'), encoding="utf-8")
-            # Dry run creates NO packages, secrets, or config files
-            dry = self.installer.install_radio(self._base_args(root, data_dir, python=str(venv_py), dry_run=True))
-            self.assertFalse((root / ".masc" / "packages").exists())
-            self.assertFalse((root / ".masc" / "secrets").exists())
-            self.assertFalse((root / ".masc" / "config").exists())
-
-            # Real install preserves venv symlink path AND produces valid dot-free lowercase bindings
-            res = self.installer.install_radio(self._base_args(root, data_dir, python=str(venv_py)))
-            manifest = tomllib.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
-            declaration = tomllib.loads(Path(res["declaration_path"]).read_text(encoding="utf-8"))
-            patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
-            guest_line, = (cable for cable in patch_doc["cables"] if cable["to"] == "keeper:guest.lower.in.inbox")
-            bound, = (item for item in declaration["webhooks"] if item["output_id"] == guest_line["id"])
-            self.assertEqual(bound["fork"], {"kind": "radio_panel", "guest": "guest.lower"})
-            self.assertEqual(manifest["command"][0], str(venv_bin.resolve() / "python"))
-            for wh in res["webhooks"]:
-                self.assertNotIn(".", wh)
-                self.assertEqual(wh, wh.lower())
-                self.assertLessEqual(len(wh), 63)
+        # A grant may never silently use a case-folded Keeper identity.
+        pub.install(*args, "--dry-run", refused=True)
+        cfg.write_text(dotted.replace('"Guest.Upper"', '"guest.lower"'), encoding="utf-8")
+        dry = pub.install(*args, "--dry-run")
+        self.assertEqual(list(pub.workspace.iterdir()), [])
+        res = pub.install(*args, "--publish", dry["publish_id"])
+        self.assertEqual(res["digest"], dry["digest"])
+        manifest = tomllib.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
+        declaration = tomllib.loads(Path(res["declaration_path"]).read_text(encoding="utf-8"))
+        patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
+        guest_line, = (cable for cable in patch_doc["cables"] if cable["to"] == "keeper:guest.lower.in.inbox")
+        bound, = (item for item in declaration["webhooks"] if item["output_id"] == guest_line["id"])
+        self.assertEqual(bound["fork"], {"kind": "radio_panel", "guest": "guest.lower"})
+        self.assertEqual(manifest["command"][0], str(venv_bin.resolve() / "python"))
+        for wh in res["webhooks"]:
+            self.assertNotIn(".", wh)
+            self.assertEqual(wh, wh.lower())
+            self.assertLessEqual(len(wh), 63)
 
     def test_installer_rejects_injection_symlinks_and_bad_permissions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "ws"
-            root.mkdir(mode=0o700)
-            (root / ".masc").mkdir(mode=0o700)
-            data_dir = Path(tmp) / "radio-data"
-            data_dir.mkdir(mode=0o700)
-            cfg = data_dir / "station.toml"
-            cfg.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
-            os.chmod(cfg, 0o600)
+        pub, cfg, options = self.station()
+        for bad_slug in ("../escape", 'radio"\n[evil]', "RadioCaps", "a" * 65):
+            with self.subTest(installation=bad_slug):
+                self.assertIn("installation", pub.refusal(*options, "--installation", bad_slug))
 
-            for bad_slug in ("../escape", 'radio"\n[evil]', "RadioCaps", "a" * 65):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data_dir, installation=bad_slug))
+        for bad_origin in ("http://public.example.org", "javascript:alert(1)", "https://user:pw@example.org"):
+            with self.subTest(origin=bad_origin):
+                self.assertIn("origin", pub.refusal("--data-dir", str(cfg.parent), "--origin", bad_origin))
 
-            for bad_origin in ("http://public.example.org", "javascript:alert(1)", "https://user:pw@example.org"):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data_dir, origin=bad_origin))
+        port = pub.command.index("--masc-port") + 1
+        default = pub.command[port]
+        for bad_port in ("0", "70000"):
+            with self.subTest(port=bad_port):
+                pub.command[port] = bad_port
+                self.assertIn("masc-port", pub.refusal(*options))
+        pub.command[port] = default
 
-            for bad_port in (0, 70000):
-                with self.assertRaises(ValueError):
-                    self.installer.install_radio(self._base_args(root, data_dir, masc_port=bad_port))
+        link = pub.base / "link-data"
+        link.symlink_to(cfg.parent)
+        self.assertIn("symlink", pub.refusal("--data-dir", str(link)))
+        empty = pub.base / "empty-data"
+        empty.mkdir(mode=0o700)
+        self.assertIn("station.toml", pub.refusal("--data-dir", str(empty), "--dry-run"))
+        (empty / "station.toml").symlink_to(pub.base / "does-not-exist.toml")
+        pub.install("--data-dir", str(empty), "--dry-run", refused=True)
+        self.assertTrue((empty / "station.toml").is_symlink())
 
-            # Symlinked data_dir rejected
-            link_data = Path(tmp) / "link-data"
-            link_data.symlink_to(data_dir)
-            with self.assertRaises(ValueError):
-                self.installer.install_radio(self._base_args(root, link_data))
+        other_cfg = pub.base / "other-cfg"
+        preview = [*options, "--dry-run", "--config-dir", str(other_cfg)]
+        dry = pub.install(*preview)
+        self.assertEqual(Path(dry["declaration_path"]), other_cfg / "lane-addons/radio.toml")
+        self.assertFalse(other_cfg.exists())
+        other_cfg.mkdir(mode=0o700)
+        other_cfg.chmod(0o775)
+        self.assertIn("owner-controlled", pub.refusal(*preview))
+        other_cfg.rmdir()
+        other_cfg.symlink_to(pub.base)
+        self.assertIn("symlink", pub.refusal(*preview))
 
-            # Missing station.toml and dangling symlink inside --data-dir fail closed
-            empty_data = Path(tmp) / "empty-data"
-            empty_data.mkdir(mode=0o700)
-            with self.assertRaises(OSError):
-                self.installer.install_radio(self._base_args(root, empty_data, dry_run=True))
-            (empty_data / "station.toml").symlink_to(Path(tmp) / "does-not-exist.toml")
-            with self.assertRaises(OSError):
-                self.installer.install_radio(self._base_args(root, empty_data, dry_run=True))
+        key_file = cfg.parent / "el.key"
+        key_file.write_text("sk_test_1234567890", encoding="utf-8")
+        key_file.chmod(0o644)
+        self.assertIn("elevenlabs-key-file", pub.refusal(*options, "--elevenlabs-key-file", str(key_file)))
 
-            # --config-dir names the declaration directory and --dry-run validates an existing config_dir
-            other_cfg = root / "other-cfg"
-            dry_other = self.installer.install_radio(
-                self._base_args(root, data_dir, dry_run=True, config_dir=other_cfg))
-            self.assertEqual(
-                Path(dry_other["declaration_path"]),
-                other_cfg.resolve() / "lane-addons" / "radio.toml",
-            )
-            # Group/world-writable permissions on existing config_dir fail even under --dry-run
-            other_cfg.mkdir(mode=0o700)
-            os.chmod(other_cfg, 0o775)
-            with self.assertRaisesRegex(ValueError, "owner-controlled"):
-                self.installer.install_radio(
-                    self._base_args(root, data_dir, dry_run=True, config_dir=other_cfg))
-            other_cfg.rmdir()
-            other_cfg.symlink_to(Path(tmp))
-            with self.assertRaisesRegex(ValueError, "symlink"):
-                self.installer.install_radio(
-                    self._base_args(root, data_dir, dry_run=True, config_dir=other_cfg))
-            other_cfg.unlink()
-
-            # World-readable key file rejected
-            key_file = data_dir / "el.key"
-            key_file.write_text("sk_test_1234567890", encoding="utf-8")
-            os.chmod(key_file, 0o644)
-            with self.assertRaises(ValueError):
-                self.installer.install_radio(self._base_args(root, data_dir, elevenlabs_key_file=key_file))
-
-            # Symlinked packages dir rejected
-            (root / ".masc" / "packages").symlink_to(Path(tmp))
-            with self.assertRaises(OSError):
-                self.installer.install_radio(self._base_args(root, data_dir))
+        self.assertEqual(list(pub.workspace.iterdir()), [])
+        outside = pub.base / "outside"
+        outside.mkdir(mode=0o700)
+        (pub.workspace / "packages").symlink_to(outside)
+        pub.install(*options, refused=True)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse(pub.declaration.exists())
+        self.assertFalse(pub.patch.exists())
 
 
 if __name__ == "__main__":

@@ -6,6 +6,10 @@ type t = {
   installation : string;
 }
 
+val check_key : workspace:string -> installation:string -> output:string -> (unit, string) result
+(** Validate an installed output's private key using the same owner,
+    permissions and snapshot checks as delivery. Returns no key material. *)
+
 val send_reserved :
   _ Eio.Time.clock -> t -> retry:bool -> Radio_calls_letter.t -> Radio_calls_laws.outcome
 (** One attempt for a station that has already reserved the signal. The

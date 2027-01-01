@@ -5,7 +5,7 @@
 # and their transitive local Dune libraries.
 #
 # A MASC build embeds the name of its own checkout (lib/radio_source/dune) and
-# the radio publisher writes the name of what it publishes (install-radio.py).
+# the radio publisher records the name of what it publishes (Radio_install_source).
 # A running station compares the two, so both must ask this script.
 #
 # In --ocaml mode (used when compiling working-tree inputs), any unstaged,

@@ -163,11 +163,11 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
           <li key=${seq} className="kpt-formation-event" data-event-kind=${action} data-new-day=${dayChanged}
             aria-current=${isAnswerVersion || undefined}
             tabIndex=${isAnswerVersion ? -1 : undefined} ref=${isAnswerVersion ? answerEvent : undefined}>
-            ${startsLaterVersions && html`<p className="kpt-world-history-later">입력에 포함된 버전 이후</p>`}
+            ${startsLaterVersions && html`<p className="kpt-world-history-later">보관된 버전 이후</p>`}
             <${FormationEventTime} instant=${instant} day=${day} showDay=${dayChanged} />
             <div className="kpt-world-history-event-label">
               <span>${ACTION_LABELS[action]} · 버전 ${revision}</span>
-              ${isAnswerVersion && html`<strong>이 답변에 포함</strong>`}
+              ${isAnswerVersion && html`<strong>보관 입력의 버전</strong>`}
               ${keeperId !== null && html`<span className="kpt-world-history-keeper">Keeper ${keeperId}</span>`}
               ${wording !== null && html`<p className="kpt-world-history-claim">${wording}</p>`}
             </div>

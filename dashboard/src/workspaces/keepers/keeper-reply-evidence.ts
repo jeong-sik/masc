@@ -204,25 +204,42 @@ function InputPosition({ index, context, current, onClick, caption }: {
   </button>`
 }
 
-export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceTurn, onOpenInput, memoryRequest }: RecordedReplyProps & {
+export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceTurn, onOpenInput, memoryRequest, wireRows, onOpenWireRow }: RecordedReplyProps & {
   readonly onOpenInput?: (index: number) => void
   readonly memoryRequest?: MemoryOpenRequest
+  readonly wireRows?: ReadonlyMap<number, WireMessageRow>
+  readonly onOpenWireRow?: (rowNumber: number, index: number) => void
 }) {
   const headingId = useId()
   const { automaticMemoryDigest: digest, automaticWorldRecall: recall, keeper, turnRef, replyRequest } = snapshot
   if (replyRequest === null || (digest === null && recall === null)) return null
 
+  // Only the exact reply can supply the serializer's row mapping. A row
+  // establishes ancestry of an input, not that every block survived.
+  function position(label: string, index: number) {
+    const row = wireRows?.get(index)
+    return html`
+      ${onOpenInput && html`<${InputPosition} index=${index} context=${label} onClick=${() => onOpenInput(index)} />`}
+      ${row && onOpenWireRow && html`<button className="kp-reply-evidence-position tnum" type="button"
+        aria-label=${`${label} · 요청 메시지 ${row.number} 보기`}
+        onClick=${() => onOpenWireRow(row.number, index)}>요청 메시지 ${row.number} ↗</button>`}
+    `
+  }
+
   return html`
     <section className="kp-reply-evidence-memory kpt-automatic-formation" aria-labelledby=${headingId}>
-      <h3 id=${headingId}>모델 입력에 포함된 기억</h3>
+      <h3 id=${headingId}>보관 입력에서 확인한 기억</h3>
+      <p className="kpt-formation-note">${wireRows === undefined
+        ? '제공자 요청에서 이 입력의 위치를 확인할 수 없습니다.'
+        : '기억을 담은 입력이 어느 요청 메시지로 변환됐는지 확인할 수 있습니다.'}
+        답변에 영향을 줬는지는 알 수 없습니다.</p>
       ${digest && html`
         <article className="kp-reply-evidence-memory-entry">
           <header>
             <h4>자동 기억</h4>
             <span className="kp-reply-evidence-entry-meta">
               <span className="tnum">${digest.facts.length}개 · 버전 ${digest.snapshotRevision}</span>
-              ${onOpenInput && html`<${InputPosition} index=${digest.partIndex} context="자동 기억"
-                onClick=${() => onOpenInput(digest.partIndex)} />`}
+              ${position('자동 기억', digest.partIndex)}
             </span>
           </header>
           <${KeeperAutomaticMemoryFormation} capturedReply=${{ keeper, turnRef, replyId, onOpenSourceTurn }} digest=${digest}
@@ -235,8 +252,7 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
             <h4>공유 기억</h4>
             <span className="kp-reply-evidence-entry-meta">
               <span className="tnum">${recall.facts.length}개</span>
-              ${onOpenInput && html`<${InputPosition} index=${recall.partIndex} context="공유 기억"
-                onClick=${() => onOpenInput(recall.partIndex)} />`}
+              ${position('공유 기억', recall.partIndex)}
             </span>
           </header>
           <${KeeperAutomaticWorldRecall} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} recall=${recall}
@@ -347,6 +363,7 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
           <li className="kp-reply-evidence-stop" data-stop="memory">
             <${KeeperCapturedAutomaticMemory} snapshot=${{ ...snapshot, automaticMemoryDigest: includedDigest, automaticWorldRecall: includedRecall }}
               replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
+              wireRows=${wire?.byPart} onOpenWireRow=${openWireRow}
               onOpenInput=${openInput} memoryRequest=${selection?.kind === 'memory' ? selection : undefined} />
           </li>
         `}

@@ -31,7 +31,7 @@ const worldFact = {
 }
 const worldLabel = '답변 당시 공유 기억'
 const currentWorldLink = '현재 공유 기억에서 같은 기록 보기'
-const automaticWorldLabel = '답변에 자동 포함된 공유 기억'
+const automaticWorldLabel = '보관 입력의 자동 공유 기억'
 const secondWorldFact = {
   fact_id: 'wf-' + 'c'.repeat(24), claim: '공용 검수는 두 번 진행합니다.', revision: 1, updated_seq: 156,
 }
@@ -474,10 +474,10 @@ describe('captured World Memory input evidence', () => {
     expect(promotion?.textContent).toContain('변경 · 버전 2')
     expect(promotion?.textContent).not.toContain(worldHistoryEvents[0]!.claim)
     expect(captured?.textContent).toContain('변경 · 버전 3')
-    expect(captured?.textContent).toContain('이 답변에 포함')
+    expect(captured?.textContent).toContain('보관 입력의 버전')
     expect(captured?.getAttribute('aria-current')).toBe('true')
-    expect(captured?.textContent).not.toContain('입력에 포함된 버전 이후')
-    expect(later?.textContent).toContain('입력에 포함된 버전 이후')
+    expect(captured?.textContent).not.toContain('보관된 버전 이후')
+    expect(later?.textContent).toContain('보관된 버전 이후')
     expect(later?.textContent).toContain('철회 · 버전 4')
     expect(later?.textContent).toContain('Keeper fox')
     expect(later?.textContent).toContain(worldHistoryEvents[2]!.claim)
@@ -753,7 +753,9 @@ describe('automatic World Memory recall in a captured reply', () => {
     expect(within(regular!).queryByText('공유 기억이 포함된 시스템 컨텍스트')).toBeNull()
     expect(within(marked!).getByText('공유 기억이 포함된 시스템 컨텍스트')).toBeTruthy()
     expect(within(marked!).getByText('2개')).toBeTruthy()
-    expect(view.getByRole('heading', { name: '모델 입력에 포함된 기억' })).toBeTruthy()
+    const archive = within(view.getByRole('region', { name: '보관 입력에서 확인한 기억' }))
+    expect(archive.getByText(/요청에서 이 입력의 위치를 확인할 수 없습니다/)).toBeTruthy()
+    expect(archive.queryByRole('button', { name: /요청 메시지/ })).toBeNull()
     const disclosure = view.getByRole('button', { name: automaticWorldLabel })
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
     expect(marked!.open).toBe(false)
@@ -762,7 +764,7 @@ describe('automatic World Memory recall in a captured reply', () => {
     expect(within(marked!).queryByText('캡처 원문')).toBeNull()
     expect(request).not.toHaveBeenCalled()
     fireEvent.click(disclosure)
-    const batch = await view.findByRole('list', { name: '자동으로 포함된 공유 기억' })
+    const batch = await view.findByRole('list', { name: '자동으로 불러온 공유 기억' })
     const [first, second] = within(batch).getAllByRole('listitem')
     expect(within(first!).getByText(worldFact.claim)).toBeTruthy()
     expect(within(first!).getByText('버전 3')).toBeTruthy()
@@ -780,8 +782,8 @@ describe('automatic World Memory recall in a captured reply', () => {
     const secondHistory = within(second!).getByRole('button', { name: '형성 기록', description: secondWorldFact.claim })
     fireEvent.click(secondHistory)
     expect(await within(second!).findByText('확인된 기록만 표시합니다.')).toBeTruthy()
-    expect(within(second!).getByText('이 답변에 포함')).toBeTruthy()
-    expect(within(second!).queryByText('입력에 포함된 버전 이후')).toBeNull()
+    expect(within(second!).getByText('보관 입력의 버전')).toBeTruthy()
+    expect(within(second!).queryByText('보관된 버전 이후')).toBeNull()
     expect(within(first!).queryByRole('list')).toBeNull()
     expect(request).toHaveBeenCalledTimes(2)
     const historyUrl = new URL(request.mock.calls[1]![0], 'http://localhost')

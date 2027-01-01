@@ -292,7 +292,7 @@ describe('the debug companion', () => {
     const readFormationOrigins: (string | null)[] = []
     const readFormationReplyIds: (string | null)[] = []
     const exactTurnReads: string[] = []
-    let omitAutomaticMemory = false
+    let mapping: 'merged' | 'omitted' | 'unknown' = 'merged'
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const reply = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
@@ -343,7 +343,7 @@ describe('the debug companion', () => {
             : {}),
           ...(replyEvidence && turnRef === 'trace#2' ? {
             reply_request: { node_id: 'provider-request-3' },
-            ...(exactManifest ? { wire_message_rows: [omitAutomaticMemory ? [0] : [0, 1]] } : {}),
+            ...(exactManifest && mapping !== 'unknown' ? { wire_message_rows: [mapping === 'omitted' ? [0] : [0, 1]] } : {}),
             automatic_memory_digest: {
               part_index: 1,
               snapshot_revision: 23,
@@ -456,7 +456,14 @@ describe('the debug companion', () => {
     const inputOverview = within(confirmed).getByRole('list', { name: '입력 유형별 바로 열기' })
     expect(within(inputOverview).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
       .toEqual(['도구 결과 1개 · 입력 01 열기', '자동 기억 포함 1개 · 입력 02 형성 보기', '사용자 역할 메시지 1개 · 입력 03 열기'])
-    const memory = within(confirmed).getByRole('region', { name: '모델 입력에 포함된 기억' })
+    const memory = within(confirmed).getByRole('region', { name: '보관 입력에서 확인한 기억' })
+    const rowLink = within(memory).getByRole('button', { name: '자동 기억 · 요청 메시지 1 보기' })
+    fireEvent.click(rowLink)
+    const sourceRow = await within(confirmed).findByRole('listitem', { name: '요청 메시지 01' })
+    await waitFor(() => expect(document.activeElement).toBe(sourceRow))
+    expect(within(sourceRow).getByRole('button', { name: '입력 02 · 자동 기억' }).getAttribute('aria-current')).toBe('true')
+    expect(readParts).toEqual([])
+    expect(readFormationOrigins).toEqual([])
     const automaticFormation = within(memory).getByRole('button', { name: '형성 기록' })
     const memoryJump = within(inputOverview).getByRole('button', { name: '자동 기억 포함 1개 · 입력 02 형성 보기' })
     fireEvent.click(memoryJump)
@@ -524,11 +531,11 @@ describe('the debug companion', () => {
     })
     chat.unmount()
 
-    omitAutomaticMemory = true
+    mapping = 'omitted'
     const omittedChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     fireEvent.click((await omittedChat.findAllByTestId('chat-reply-evidence')).at(-1)!)
     const omitted = within(await omittedChat.findByTestId('keeper-reply-evidence-confirmed'))
-    expect(omitted.queryByRole('region', { name: '모델 입력에 포함된 기억' })).toBeNull()
+    expect(omitted.queryByRole('region', { name: '보관 입력에서 확인한 기억' })).toBeNull()
     const archivedAutomatic = omitted.getByRole('button', { name: '요청 메시지에서 제외된 자동 기억 1개 · 입력 02 열기' })
     fireEvent.click(archivedAutomatic)
     const omittedPart = (await omitted.findAllByTestId('keeper-prompt-part'))[1]!
@@ -536,6 +543,22 @@ describe('the debug companion', () => {
     expect(within(omittedPart).queryByRole('button', { name: '자동 기억 형성 보기' })).toBeNull()
     await within(omittedPart).findByText(automaticContext)
     omittedChat.unmount()
+
+    mapping = 'unknown'
+    const archiveChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    fireEvent.click((await archiveChat.findAllByTestId('chat-reply-evidence')).at(-1)!)
+    const archive = within(await archiveChat.findByTestId('keeper-reply-evidence-confirmed'))
+    const record = within(archive.getByRole('region', { name: '보관 입력에서 확인한 기억' }))
+    expect(record.getByText(/이 입력의 위치를 확인할 수 없습니다/)).toBeTruthy()
+    expect(record.queryByRole('button', { name: /요청 메시지/ })).toBeNull()
+    fireEvent.click(record.getByRole('button', { name: '자동 기억 · 입력 02' }))
+    const saved = (await archive.findAllByTestId('keeper-prompt-part'))[1]!
+    await within(saved).findByText(automaticContext)
+    expect(within(saved).getByText('이 요청의 위치 기록 없음')).toBeTruthy()
+    fireEvent.click(within(saved).getByRole('button', { name: '자동 기억 형성 보기' }))
+    await record.findByRole('list', { name: '자동 기억의 형성 기록' })
+    expect(readFormationReplyIds.at(-1)).toBe('new')
+    archiveChat.unmount()
     const readBeforeWorker = [...observedTurns]
 
     authSession.value = makeSignedInSession({ role: 'worker' })

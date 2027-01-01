@@ -629,8 +629,12 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
       sha256: createHash('sha256').update(text).digest('hex') }
     return { part, text }
   })
+  const automatic = JSON.stringify({ role: 'user', content_blocks: [{ type: 'text', text: '풍향과 강수량을 함께 기록합니다.' }] })
+  parts.push({ part: { index: parts.length, kind: 'message', role: 'user', origin: 'outside_context',
+    bytes: Buffer.byteLength(automatic), sha256: createHash('sha256').update(automatic).digest('hex') }, text: automatic })
   let questions = 0
   let proofs = 0
+  let bodies = 0
   const now = Math.floor(Date.now() / 1000)
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
     const url = new URL(route.request().url())
@@ -669,10 +673,13 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
         wire: { phase: 'Pre_dispatch_serialization', capture_id: 'weather', provider: 'openai-compatible',
           model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192,
           body_sha256: 'a'.repeat(64) }, parts: parts.map(input => input.part),
+        automatic_memory_digest: { part_index: 2, snapshot_revision: 8,
+          facts: [{ memory_id: 'sha256:' + 'e'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
       }) })
     }
     const partReq = parseProviderInputPartGql(req.url(), init)
     if (partReq && partReq.keeper === keeper && partReq.turnRef === turn_ref) {
+      bodies++
       return route.fulfill({ json: providerInputPartRelayData(keeper, turn_ref, {
         schema: 'masc.provider-input-part.v1', keeper, turn_ref, ...parts[partReq.index],
       }) })
@@ -682,8 +689,18 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
   await page.getByTestId('chat-reply-evidence').click()
   const evidence = page.getByTestId('keeper-reply-evidence-confirmed')
-  await evidence.locator('.kp-reply-evidence-inputs > summary').click()
+  const archive = evidence.getByRole('region', { name: '보관 입력에서 확인한 기억' })
+  await archive.getByText(/이 입력의 위치를 확인할 수 없습니다/).waitFor()
+  assert.equal(await archive.getByRole('button', { name: /요청 메시지/ }).count(), 0)
+  assert.equal(bodies, 0)
+  await archive.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await archive.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capture(page, size + '-keeper-memory-position')
+  await archive.getByRole('button', { name: '자동 기억 · 입력 03' }).click()
+  await evidence.getByTestId('keeper-prompt-part').nth(2).getByText('풍향과 강수량을 함께 기록합니다.', { exact: true }).waitFor()
+  assert.equal(bodies, 1)
   const headers = evidence.getByTestId('keeper-prompt-part').locator(':scope > summary')
+  await headers.nth(2).click()
   await headers.nth(0).click()
   const proof = evidence.getByRole('button', { name: '공유 기억 검색 결과 대조' })
   await proof.waitFor()

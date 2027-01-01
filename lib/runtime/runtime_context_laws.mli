@@ -30,3 +30,12 @@ val requested : int -> int option -> int * int
 val tighter : ('a1 -> int) -> 'a1 -> 'a1 -> 'a1
 
 val admits_spare : int -> int option -> bool
+
+type 'a compaction =
+| No_compaction_observed
+| Compacted
+| Compaction_unknown of 'a
+
+val combine_compaction : 'a1 compaction -> 'a1 compaction -> 'a1 compaction
+
+val refresh_required : 'a1 compaction -> bool

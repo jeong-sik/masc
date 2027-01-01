@@ -7,6 +7,7 @@ type prompt =
   ; prior_context_used : int option
       (** What the session held before this prompt, to compare its first count
           with. *)
+  ; project_context : Runtime_acp_compaction.t -> Runtime_acp_protocol.prompt_block list option
   ; tools : Keeper_official_client_host.dynamic_tool list
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; stream : Keeper_acp_stream.stream_projection

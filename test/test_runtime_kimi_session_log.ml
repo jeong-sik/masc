@@ -1068,9 +1068,29 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
               | Ok result -> result.Runtime_acp_client.context_compaction
               | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
             in
+            (* A late compaction while waiting for writer admission. The peer
+               records only the refreshed text. Matching the outgoing delta's
+               old fingerprint would miss the recorded refusal. *)
+            let before = Runtime_acp_connection.session_compactions client ~session_id:session.session_id in
+            let before_send () =
+              Runtime_acp_connection.dispatch_incoming_message client
+                (`Assoc [ "method", `String "session/update"
+                        ; "params", `Assoc [
+                            "sessionId", `String session.session_id
+                          ; "update", `Assoc [ "sessionUpdate", `String "compaction_update"
+                                             ; "compactionId", `String "admission"
+                                             ; "status", `String "completed" ] ] ]);
+              Ok ()
+            in
+            let project_context current =
+              match Runtime_acp_compaction.since ~unconfirmed:() ~previous:before current with
+              | Compacted -> Some [ Runtime_acp_protocol.Text_block "weekly begin-only" ]
+              | No_compaction_observed | Compaction_unknown () -> None
+            in
             (match
                Runtime_acp_client.prompt client ~session_id:session.session_id
-                 ~blocks:[ Runtime_acp_protocol.Text_block "weekly begin-only" ]
+                 ~before_send ~project_context
+                 ~blocks:[ Runtime_acp_protocol.Text_block "delta used=20000" ]
                  ~prior_context_used:20000 ()
              with
              | Error (Runtime_acp_error.Host_turn_failed _) -> ()

@@ -28,6 +28,8 @@ type usage_source =
 
 (** Why {!prompt} cannot tell whether the host compacted its session. *)
 type compaction_unknown =
+  | Session_update_unconfirmed
+      (** An ACP compaction has no usable final status. *)
   | Occupancy_decreased
       (** The session may have lost held inputs. A smaller count alone
           cannot distinguish compaction from another context change. *)
@@ -40,12 +42,14 @@ type compaction_unknown =
 val compaction_unknown_to_string : compaction_unknown -> string
 
 (** What the host reported about compaction during the prompt. *)
-type context_compaction =
+type 'cause observation = 'cause Runtime_context_laws.compaction =
   | No_compaction_observed
   | Compacted
-      (** The Muse or Kimi Code session journal recorded an installed summary. *)
-  | Compaction_unknown of compaction_unknown
+      (** An ACP completion or a host journal recorded a compaction. *)
+  | Compaction_unknown of 'cause
       (** Context retention cannot be established. *)
+
+type context_compaction = compaction_unknown observation
 
 type prompt_result =
   { session_id : string
@@ -196,6 +200,7 @@ val prompt
   -> ?permission_policy:Runtime_acp_permission.permission_policy
   -> ?on_event:(Runtime_acp_protocol.stream_event -> unit)
   -> ?prior_context_used:int
+  -> ?project_context:(Runtime_acp_compaction.t -> Runtime_acp_protocol.prompt_block list option)
   -> unit
   -> (prompt_result, Runtime_acp_error.error) result
 (** [before_send] can refuse the prompt under the writer lock.
@@ -219,6 +224,10 @@ val prompt
     below has one. [prior_context_used] is
     the session's last counted occupancy before this prompt. When using ACP
     usage updates to detect compaction, the first update is compared with it.
+    [project_context] sees the session's compactions after admission, under
+    the writer lock. It can replace the prepared blocks before any bytes go
+    out. Replacement blocks pass the same validation. The result counts
+    compactions since that choice, or since entry if the callback is absent.
 
     When Mistral Vibe fails a prompt because its plan covers no more calls, the
     [Rpc_error] carries that as its [refusal], with the time the plan resets.

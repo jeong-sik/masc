@@ -245,6 +245,37 @@ partial resume, the notice gives the common `sha256:` once and lists the
 first 12 hex digits of each held ID. When a short name is ambiguous among
 the previous and current rows, it lists all 64 digits. Lookups and writes
 still require exact IDs. A reset or changed row needs its complete text.
+
+ACP v1 clients request [session compaction updates](https://agentclientprotocol.com/rfds/session-compaction).
+The connection follows each session separately, including updates replayed
+by `session/load`. The first summary chunk for an ID opens that compaction.
+Further chunks and summary patches leave its status alone. The Keeper has
+no summary viewer and discards the payload. An ID, a summary or a token
+count cannot establish which memory rows survived.
+
+- Before writing the prompt, the client checks the session again after
+  admission. A completed compaction since the last settled input, an
+  unresolved status or an unreadable update triggers a fresh rendering of
+  the current context without held receipts. It keeps the same session and
+  validates the replacement before writing. A different session ID in a
+  load or resume reply cannot inherit that input.
+- While the prompt runs, a completion takes precedence over occupancy
+  and host journal observations. An unresolved signal also clears the
+  holding at settlement. A failure or cancellation resolves only its own
+  ID. It cannot undo another compaction. The next prompt then carries
+  the current bodies, including unchanged rows.
+- Only a successful settlement advances the in-process record to the
+  window used to choose the input. A later update still affects the next
+  prompt. A new connection has no record of which replayed completions
+  it has already covered, so it can resend once on reattachment.
+  A host that sends no updates still uses the existing journal and
+  occupancy checks. Silent compaction can escape those checks.
+
+The [Rocq decision](../../proofs/runtime_context/RuntimeContextLaws.v)
+combines observations and decides whether to refresh. It assumes correct
+session attribution and event decoding. It makes no claim about a host's
+unreported state or which memories a model actually used.
+
 The native provider path can attach `automatic_memory_digest` to a
 reply-bound request. A stored `automatic_world_recall` records the World
 facts captured with that particular reply. Its claims and versions remain

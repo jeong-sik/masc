@@ -20,6 +20,7 @@ type otherwise =
 type resume =
   { session_id : string
   ; delivery : Host.resume_delivery
+  ; resend : unit -> Host.resume_delivery
   ; otherwise : otherwise
   }
 
@@ -48,7 +49,11 @@ type input =
   | Opening of Keeper_acp_start_range.opening
   | Delta of Host.resume_delivery
 
-type opened = { session : Session.t; input : input }
+type opened =
+  { session : Session.t
+  ; input : input
+  ; refresh : Runtime_acp_compaction.t -> Host.resume_delivery option
+  }
 
 let close (entry : Keeper_acp_host.pool_entry) session_id =
   if (Connection.capabilities entry.client).close_session && Connection.is_alive entry.client
@@ -92,7 +97,7 @@ let start ({ host = { entry; _ }; settings; before_send; _ } as turn) from =
         ())
     |> Result.map_error (refused turn)
   in
-  { session; input = Opening opening }
+  { session; input = Opening opening; refresh = (fun _ -> None) }
 ;;
 
 (* The host answered that it would not resume, and did not break: the session
@@ -146,8 +151,14 @@ let unresumable turn =
   |> Claim.before_dispatch turn.claim
 ;;
 
-let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; delivery; otherwise } =
-  let held session = { session; input = Delta delivery } in
+let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; delivery; resend; otherwise } =
+  (* Resolve after both session/load replay and any wait for admission. *)
+  let held session =
+    let refresh observed =
+      if Session.refresh_required session observed then Some (resend ()) else None
+    in
+    { session; input = Delta delivery; refresh }
+  in
   match Session.current entry.session with
   | Some session when String.equal session_id (Session.info session).session_id ->
     let latest = Connection.latest_session_context entry.client ~session_id in

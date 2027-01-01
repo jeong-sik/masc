@@ -9,6 +9,7 @@ type prompt =
   ; session_id : string
   ; blocks : Runtime_acp_protocol.prompt_block list
   ; prior_context_used : int option
+  ; project_context : Runtime_acp_compaction.t -> Runtime_acp_protocol.prompt_block list option
   ; tools : Keeper_official_client_host.dynamic_tool list
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; stream : Keeper_acp_stream.stream_projection
@@ -50,7 +51,7 @@ type first =
 let send
       ~clock
       ~response_clock
-      { host; session_id; blocks; prior_context_used; tools; permission_policy; stream
+      { host; session_id; blocks; prior_context_used; project_context; tools; permission_policy; stream
       ; before_send; on_prompt_write_start; on_sent
       }
   =
@@ -71,6 +72,7 @@ let send
         ~permission_policy
         ~on_event:(fun event -> if Option.is_none !stopped then stream.on_acp_event event)
         ?prior_context_used
+        ~project_context
         ()
     in
     Came_back (Time_compat.now (), reply)

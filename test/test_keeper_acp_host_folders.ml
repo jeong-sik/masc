@@ -49,6 +49,14 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
+def compaction_frames(method):
+    if scenario != "memory" or not supports_compaction:
+        return
+    with open(cwd_marker + ".frames") as f:
+        for frame in json.load(f)[method]:
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": session, **frame}})
+
 # Muse Code keeps a journal of the session under its HOME.
 def muse_journal(session):
     folder = os.path.join(os.environ["HOME"], ".local", "share", "muse", "sessions",
@@ -127,6 +135,10 @@ for line in sys.stdin:
             continue
     if method == "initialize":
         caps = {"loadSession": True, "sessionCapabilities": {"resume": {}}} if scenario in ("recover", "resume") else {}
+        if scenario == "memory":
+            caps = {"loadSession": True}
+            client = msg["params"]["clientCapabilities"]
+            supports_compaction = isinstance(client.get("session", {}).get("compaction"), dict)
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "protocolVersion": 1, "agentCapabilities": caps}})
     elif method == "session/new":
@@ -144,12 +156,14 @@ for line in sys.stdin:
             muse_journal(session).close()
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": session, "configOptions": []}})
-    elif method == "session/resume":
+    elif method in ("session/resume", "session/load"):
         session = msg["params"]["sessionId"]
+        compaction_frames(method)
         send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
     elif method == "session/prompt":
         with open(cwd_marker + ".prompts", "a") as prompts:
             prompts.write(json.dumps(msg["params"]["prompt"]) + "\n")
+        compaction_frames(method)
         if scenario in ("capacity", "body", "body-after-text", "client-limit"):
             first = not os.path.exists(cwd_marker + ".events")
             text = json.dumps(msg["params"]["prompt"])
@@ -1471,6 +1485,26 @@ let acp_delivery (outcome : Keeper_official_client_attempt.outcome) =
     fail "no ACP delivery for the completed answer"
 ;;
 
+let memory_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario
+    ?within ~check_attempt marker =
+  let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:None
+      ~existing_extra_system_context:None ~blocks:[ Prompt_block_id.Memory_os_recall, marker ] in
+  let hooks =
+    { Agent_core.Hooks.empty with before_turn_params = Some (function
+        | Agent_core.Hooks.BeforeTurnParams { current_params; _ } ->
+          Agent_core.Hooks.AdjustParams
+            { current_params with extra_system_context = assembly.extra_system_context }
+        | BeforeTurn _ | AfterTurn _ | AfterRestoredTurn _ | PreToolUse _ | PostToolUse _
+        | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ -> Agent_core.Hooks.Continue) }
+  in
+  let closed =
+    run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+      ~posture:Runtime_native_tools.Native_none ~scenario ~hooks ?within
+      ~composed_context:(fun () -> Some assembly) ~check_attempt Root_switch
+  in
+  check string "evicted between hosts" "closed" (outcome_label closed)
+;;
+
 (* Compare the host decision with the messages the other process read. A
    new host resumes the same session from the Keeper's settled store. *)
 let test_acp_memory_delivery () =
@@ -1479,25 +1513,11 @@ let test_acp_memory_delivery () =
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Eio_main.run (fun env ->
       let send marker expected =
-        let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:None
-            ~existing_extra_system_context:None ~blocks:[ Prompt_block_id.Memory_os_recall, marker ] in
-        let hooks =
-          { Agent_core.Hooks.empty with before_turn_params = Some (function
-              | Agent_core.Hooks.BeforeTurnParams { current_params; _ } ->
-                Agent_core.Hooks.AdjustParams
-                  { current_params with extra_system_context = assembly.extra_system_context }
-              | BeforeTurn _ | AfterTurn _ | AfterRestoredTurn _ | PreToolUse _ | PostToolUse _
-              | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ -> Agent_core.Hooks.Continue) }
-        in
         let check_attempt outcome =
           check bool "the completed input owns this decision" true (acp_delivery outcome = expected)
         in
-        let closed =
-          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
-            ~posture:Runtime_native_tools.Native_none ~scenario:"resume" ~hooks
-            ~composed_context:(fun () -> Some assembly) ~check_attempt Root_switch
-        in
-        check string "evicted between turns" "closed" (outcome_label closed)
+        memory_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario:"resume"
+          ~check_attempt marker
       in
       let first = "MEMORY-ORIGINAL" and changed = "MEMORY-REPLACEMENT" in
       send first D.Acp_start;
@@ -1510,6 +1530,90 @@ let test_acp_memory_delivery () =
         check bool "changed memory sent on resume" true (String_util.contains_substring next changed);
         check bool "superseded memory omitted" false (String_util.contains_substring next first)
       | prompts -> failf "expected three prompts, got %d" (List.length prompts)))
+;;
+
+(* The peer sends compactions only to a client that negotiated v1 support.
+   All counts grow, so no occupancy heuristic can explain these resends. *)
+let test_acp_memory_compaction () =
+  let module D = Runtime_prompt_delivery in
+  let module Store = Keeper_official_client_session_store in
+  let keeper_name = "acp-memory-compaction" in
+  let marker = "RECALL-BODY-828f" in
+  let summary = "PRIVATE-SUMMARY-1c67" in
+  let text = `Assoc [ "type", `String "text"; "text", `String summary ] in
+  let update ?(foreign = false) fields =
+    let target = if foreign then [ "sessionId", `String "a-different-session" ] else [] in
+    `Assoc (("update", `Assoc fields) :: target)
+  in
+  let status ?foreign ?(patch = []) id value =
+    update ?foreign
+      ([ "sessionUpdate", `String "compaction_update"
+       ; "compactionId", `String id; "status", `String value ] @ patch)
+  in
+  let chunk id =
+    update [ "sessionUpdate", `String "compaction_summary_chunk"
+           ; "compactionId", `String id; "content", text ]
+  in
+  let used n =
+    update [ "sessionUpdate", `String "usage_update"; "size", `Int 400000; "used", `Int n ]
+  in
+  let held = D.Acp_resume [ Memory_os_recall, Held ] in
+  let whole = D.Acp_resume [ Memory_os_recall, Whole ] in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let host scenario =
+        let result = ref None in
+        let check_attempt outcome = result := Some outcome in
+        let within turn =
+          let step ?(replay = []) name frames expected keeps =
+            Yojson.Safe.to_file (cwd_marker ^ ".frames")
+              (`Assoc [ "session/load", `List replay; "session/prompt", `List frames ]);
+            result := None;
+            turn ();
+            let outcome = Option.get !result in
+            check bool (name ^ ": delivery") true (acp_delivery outcome = expected);
+            check string (name ^ ": compaction content stays out of the reply") "ANSWER"
+              (Agent_core.Types.text_of_content (Result.get_ok outcome.result).response.content);
+            let sent = In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines
+              |> List.rev |> List.hd in
+            check bool (name ^ ": peer received the current body") (expected <> held)
+              (String_util.contains_substring sent marker);
+            check bool (name ^ ": no summary in the prompt") false
+              (String_util.contains_substring sent summary);
+            let settled = Option.get outcome.settled_session in
+            let frontier = Option.get settled.Store.context_frontier in
+            check bool (name ^ ": retained for the next turn") keeps
+              (List.exists (fun (item : Store.held_context) ->
+                 item.context = Store.Context_block Prompt_block_id.Memory_os_recall)
+                 frontier.held_context)
+          in
+          scenario step
+        in
+        memory_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario:"memory"
+          ~within ~check_attempt marker
+      in
+      host (fun step ->
+        step "opening" [used 100] D.Acp_start true;
+        step "completed even if usage grows"
+          [ chunk "a"; status "a" "completed"; used 200; chunk "a" ] held false;
+        step "failed, cancelled and foreign"
+          [ status "b" "in_progress"; chunk "b"; status "b" "failed"
+          ; status ~foreign:true "c" "completed"; status "c" "cancelled" ] whole true;
+        step "same completion patched"
+          [ status ~patch:["summary", `List [text]] "a" "completed"; chunk "a" ] held true;
+        step "separate ids"
+          [ chunk "d"; status "e" "in_progress"; status "e" "cancelled" ] held false;
+        step "a terminal frame resolves its own id" [status "d" "failed"] whole true;
+        step "a future status" [status "f" "_pending"] held false;
+        step "completion while refreshing" [status "f" "completed"; used 300] whole false;
+        step "stable again" [] whole true;
+        step "invalid identity" [update [ "sessionUpdate", `String "compaction_update"
+                                        ; "status", `String "completed" ]] held false;
+        step "one refresh after the invalid frame" [] whole true);
+      host (fun step ->
+        step ~replay:[ chunk "a"; status ~patch:["summary", `Null] "a" "completed" ]
+          "replay before sending" [] whole true;
+        step "replay was covered by the settled prompt" [] held true)))
 ;;
 
 let test_recovered_session host_switch () =
@@ -2004,7 +2108,9 @@ let () =
                test_a_linked_antigravity_folder_is_refused_and_left
            ] ]
      @ [ "memory delivery",
-           [ test_case "the final input agrees with the ACP peer" `Quick test_acp_memory_delivery ]
+           [ test_case "the final input agrees with the ACP peer" `Quick test_acp_memory_delivery
+           ; test_case "compaction invalidates recall during a prompt and on load" `Quick
+               test_acp_memory_compaction ]
        ; "a Muse Code home"
          , [ test_case "a turn resumes in a home without unnamed sessions" `Quick
                (test_muse_resume_cleanup ~saved:true)

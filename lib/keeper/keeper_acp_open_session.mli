@@ -23,6 +23,8 @@ type otherwise =
 type resume =
   { session_id : string
   ; delivery : Keeper_official_client_host.resume_delivery
+  ; resend : unit -> Keeper_official_client_host.resume_delivery
+      (** Recompose without held receipts if reopening invalidates them. *)
   ; otherwise : otherwise
   }
 
@@ -54,7 +56,13 @@ type input =
 (** The input selected after opening the session. A failed resume may
     produce [Opening]. Only [Delta] carries a resume's block decisions. *)
 
-type opened = { session : Keeper_acp_session.t; input : input }
+type opened =
+  { session : Keeper_acp_session.t
+  ; input : input
+  ; refresh : Runtime_acp_compaction.t -> Keeper_official_client_host.resume_delivery option
+      (** At write admission, replace a delta invalidated by the session's
+          compactions. An opening carries its own context. *)
+  }
 
 val open_session : turn -> plan -> (opened, Agent_core.Error.t) result
 (** A [Resume] can reopen the session, roll over to a new one, or fail.

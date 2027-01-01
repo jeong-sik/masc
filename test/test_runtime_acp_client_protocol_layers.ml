@@ -91,6 +91,7 @@ for line in sys.stdin:
                 update(model(" "))
             update([])
             reply = {
+                "replay-foreign": {"sessionId": "another-session"},
                 "replay-empty": {"configOptions": []},
                 "replay-reset": {"configOptions": model("")},
                 "replay-config": {"configOptions": model("configured")},
@@ -322,6 +323,11 @@ for line in sys.stdin:
             check (option string) (session_id ^ " selected") expected info.current_model_id;
             info.config_options in
         List.iter (fun resume ->
+          let attach = if resume then Runtime_acp_session.resume_session else Runtime_acp_session.load_session in
+          (match attach client ~session_id:"replay-foreign" ~cwd:iso_cwd () with
+           | Error (Runtime_acp_error.Protocol_error _) -> ()
+           | Error err -> fail (Runtime_acp_error.error_to_string err)
+           | Ok _ -> fail "an unrelated session cannot receive a delta for the requested session");
           List.iter (fun (id, expected) ->
             check bool (id ^ " cleared the menu") true (replay ~resume id expected = []))
             ["replay-ack", Some "served"; "replay-empty", Some "served"; "replay-blank", None];

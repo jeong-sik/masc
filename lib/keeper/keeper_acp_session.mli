@@ -28,6 +28,14 @@ val info : t -> Runtime_acp_protocol.session_info
 val baseline : t -> baseline
 val prior_context_used : baseline -> int option
 
+val refresh_required : t -> Runtime_acp_compaction.t -> bool
+(** A replay or a late compaction can invalidate the planned delta before
+    the next prompt. A newly attached session has no observed compactions. *)
+
+val settled_projection : t -> Runtime_acp_compaction.t -> unit
+(** Remember only the boundary observed when choosing the settled input.
+    Changes during or after that prompt remain visible on the next one. *)
+
 val observe_latest : t -> Runtime_acp_connection.session_context option -> unit
 (** A late host count may refresh the preceding completed prompt. It cannot
     restore a count lost when a Gate stopped a prompt. *)

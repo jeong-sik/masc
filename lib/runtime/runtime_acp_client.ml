@@ -27,12 +27,14 @@ type usage_source =
   | Usage_unreadable of Runtime_muse_session_log.error
 
 type compaction_unknown =
+  | Session_update_unconfirmed
   | Occupancy_decreased
   | Muse_journal_unreadable of Runtime_muse_session_log.error
   | Kimi_application_unconfirmed
   | Kimi_session_record_unreadable of Runtime_kimi_session_log.error
 
 let compaction_unknown_to_string = function
+  | Session_update_unconfirmed -> "ACP compaction has no confirmed outcome"
   | Occupancy_decreased -> "context occupancy fell without a compaction report"
   | Muse_journal_unreadable err ->
     "Muse journal: " ^ Runtime_muse_session_log.error_to_string err
@@ -42,21 +44,12 @@ let compaction_unknown_to_string = function
     "Kimi Code session record: " ^ Runtime_kimi_session_log.error_to_string err
 ;;
 
-type context_compaction =
+type 'cause observation = 'cause Runtime_context_laws.compaction =
   | No_compaction_observed
   | Compacted
-  | Compaction_unknown of compaction_unknown
+  | Compaction_unknown of 'cause
 
-(* A compaction either record shows wins: the session lost what was sent.
-   Otherwise a record that could not be read leaves it unknown. *)
-let either_compaction a b =
-  match a, b with
-  | Compacted, (No_compaction_observed | Compacted | Compaction_unknown _)
-  | (No_compaction_observed | Compaction_unknown _), Compacted -> Compacted
-  | (Compaction_unknown _ as unknown), (No_compaction_observed | Compaction_unknown _)
-  | No_compaction_observed, (Compaction_unknown _ as unknown) -> unknown
-  | No_compaction_observed, No_compaction_observed -> No_compaction_observed
-;;
+type context_compaction = compaction_unknown observation
 
 type prompt_result =
   { session_id : string
@@ -481,6 +474,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
                   ; active_turn = None
                   ; session_observers = Hashtbl.create 4
                   ; session_context = Hashtbl.create 4
+                  ; session_compactions = Hashtbl.create 4
                   ; cached_available_modes = []
                   ; cached_available_models = []
                   ; cached_config_options = []
@@ -598,7 +592,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
     let init_params =
       `Assoc
         [ "protocolVersion", `Int Runtime_acp_protocol.protocol_version
-        ; "clientCapabilities", `Assoc []
+        ; "clientCapabilities", `Assoc [ "session", `Assoc [ "compaction", `Assoc [] ] ]
         ; ( "clientInfo"
           , `Assoc
               [ "name", `String (Env_config_runtime.Official_clients.client_name ())
@@ -735,6 +729,15 @@ let mark_usage_journal t ~session_id =
          Runtime_muse_session_log.mark root ~session_id))
 ;;
 
+let expect_kimi_prompt ~blocks since =
+  let text =
+    match blocks with
+    | [ Runtime_acp_protocol.Text_block text ] -> Some (Runtime_acp_protocol.wire_text text)
+    | [] | [ Runtime_acp_protocol.Image_block _ ] | _ :: _ :: _ -> None
+  in
+  Runtime_kimi_session_log.expect_prompt since ~text
+;;
+
 (* The same for a host that records its compactions in its own file. A
    prompt counts from where the session's last count stopped, so a prompt
    that failed or was cancelled leaves its compactions to this one. *)
@@ -742,11 +745,6 @@ let mark_compaction_journal t ~session_id ~blocks =
   match t.Runtime_acp_connection.compaction_journal with
   | Runtime_acp_connection.No_compaction_journal -> None
   | Runtime_acp_connection.Kimi_compaction_journal { root; counted_to } ->
-    let text =
-      match blocks with
-      | [ Runtime_acp_protocol.Text_block text ] -> Some (Runtime_acp_protocol.wire_text text)
-      | [] | [ Runtime_acp_protocol.Image_block _ ] | _ :: _ :: _ -> None
-    in
     let last = Hashtbl.find_opt counted_to session_id in
     let marked =
       let* since =
@@ -758,16 +756,14 @@ let mark_compaction_journal t ~session_id ~blocks =
               let* root = root in
               Runtime_kimi_session_log.mark root ~session_id
           in
-          Ok (Runtime_kimi_session_log.expect_prompt since ~text))
+          Ok (expect_kimi_prompt ~blocks since))
       in
       let carried_compactions =
         match last with
         | Some cursor -> cursor.Runtime_acp_connection.carried_compactions
         | None -> Runtime_kimi_session_log.No_compactions
       in
-      let cursor = { Runtime_acp_connection.since; carried_compactions } in
-      Hashtbl.replace counted_to session_id cursor;
-      Ok cursor
+      Ok { Runtime_acp_connection.since; carried_compactions }
     in
     Some (counted_to, marked)
 ;;
@@ -932,9 +928,11 @@ let prompt
       ?(permission_policy = Runtime_acp_permission.Allow_all)
       ?(on_event = ignore)
       ?prior_context_used
+      ?project_context
       ()
   =
   let* () = validate_prompt_blocks ~driver:t.Runtime_acp_connection.driver ~capabilities:t.Runtime_acp_connection.capabilities blocks in
+  let previous = ref (Runtime_acp_connection.session_compactions t ~session_id) in
   let started_at = Time_compat.now () in
   let text_buf = Buffer.create 1024 in
   let final_message_buf = Buffer.create 1024 in
@@ -1058,7 +1056,15 @@ let prompt
   (* Both marks wait for the pool, so they come before the turn is registered:
      a prompt cancelled there leaves no turn behind. *)
   let journal_mark = mark_usage_journal t ~session_id in
-  let compaction_mark = mark_compaction_journal t ~session_id ~blocks in
+  let compaction_mark = ref (mark_compaction_journal t ~session_id ~blocks) in
+  (* A refused projection has no corresponding journal submission. Only
+     publish the chosen fingerprint as the line starts going out. *)
+  let on_write_start () =
+    (match !compaction_mark with
+     | Some (counted_to, Ok cursor) -> Hashtbl.replace counted_to session_id cursor
+     | Some (_, Error _) | None -> ());
+    Option.iter (fun start -> start ()) on_prompt_write_start
+  in
   Runtime_acp_connection.with_state_lock t (fun () ->
     t.Runtime_acp_connection.active_turn <-
       Some
@@ -1071,11 +1077,27 @@ let prompt
   let clear_active_turn () =
     Runtime_acp_connection.with_state_lock t (fun () -> t.Runtime_acp_connection.active_turn <- None)
   in
-  let params =
+  let params blocks =
     `Assoc
       [ "sessionId", `String session_id
       ; "prompt", `List (List.map prompt_block_to_json blocks)
       ]
+  in
+  (* Admission can yield. Read the window only after it returns, before
+     acknowledging the write. Never retry a prompt to repair its input. *)
+  let refresh_params =
+    Option.map (fun project () ->
+      previous := Runtime_acp_connection.session_compactions t ~session_id;
+      match project !previous with
+      | None -> Ok None
+      | Some replacement ->
+        let+ () = validate_prompt_blocks ~driver:t.driver ~capabilities:t.capabilities replacement in
+        (match !compaction_mark with
+         | Some (counted_to, Ok cursor) ->
+           let since = expect_kimi_prompt ~blocks:replacement cursor.since in
+           compaction_mark := Some (counted_to, Ok { cursor with since })
+         | Some (_, Error _) | None -> ());
+        Some (params replacement)) project_context
   in
   let decoder =
     { Runtime_acp_protocol.decode =
@@ -1110,13 +1132,13 @@ let prompt
   let on_sent () = sent := true; Option.iter (fun f -> f ()) on_prompt_sent in
   let result =
     Fun.protect ~finally:clear_active_turn (fun () ->
-      try Runtime_acp_connection.rpc_call_with_wait ?before_send ~on_sent
-            ?on_write_start:on_prompt_write_start
+      try Runtime_acp_connection.rpc_call_with_wait ?before_send ?refresh_params ~on_sent
+            ~on_write_start
             ?on_write_unknown:on_prompt_delivery_unknown t
-            ~method_name:"session/prompt" ~params ~decoder ~wait:wait_prompt with
+            ~method_name:"session/prompt" ~params:(params blocks) ~decoder ~wait:wait_prompt with
       | Eio.Cancel.Cancelled _ as exn ->
         (* A cancelled local authorization has no remote prompt to stop. *)
-        if Option.is_some before_send && not !sent then raise exn;
+        if (Option.is_some before_send || Option.is_some refresh_params) && not !sent then raise exn;
         Log.Runtime_agent.info
           "ACP session/prompt %s cancelled by its caller; %s"
           session_id
@@ -1128,7 +1150,7 @@ let prompt
   (* A host that keeps its own record of the session writes down how the
      prompt ended, after its answer. *)
   let host_record =
-    match result, compaction_mark with
+    match result, !compaction_mark with
     | Error _, (None | Some _) | Ok _, None -> Host_record_counted No_host_record
     | Ok _, Some (counted_to, marked) ->
       (match Result.bind marked (read_kimi_prompt_until_it_ends ~clock:t.Runtime_acp_connection.clock) with
@@ -1197,18 +1219,23 @@ let prompt
     in
     (* Kimi Code counts the session once, after the response, so a compaction
        the prompt then grew past shows only in the host's session record. *)
-    let context_compaction =
+    let host_compaction =
       match host_count with
       | No_host_record -> usage_compaction
       | Host_record_read No_compactions -> usage_compaction
       | Host_record_read Unconfirmed ->
-        either_compaction (Compaction_unknown Kimi_application_unconfirmed) usage_compaction
+        Runtime_context_laws.combine_compaction (Compaction_unknown Kimi_application_unconfirmed) usage_compaction
       | Host_record_read (Applied _) -> Compacted
       | Host_record_unreadable err ->
-        either_compaction
+        Runtime_context_laws.combine_compaction
           (Compaction_unknown (Kimi_session_record_unreadable err))
           usage_compaction
     in
+    let wire_compaction =
+      Runtime_acp_compaction.since ~unconfirmed:Session_update_unconfirmed ~previous:!previous
+        (Runtime_acp_connection.session_compactions t ~session_id)
+    in
+    let context_compaction = Runtime_context_laws.combine_compaction wire_compaction host_compaction in
     Ok
       { session_id
       ; stop_reason

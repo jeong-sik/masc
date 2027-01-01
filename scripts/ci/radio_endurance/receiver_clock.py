@@ -42,7 +42,7 @@ async def observe(home):
     changed=asyncio.Event()
     offline=True
     async def endpoint(request):
-        codes.add(request.headers[CODE_HEADER])
+        if code:=request.headers.get(CODE_HEADER):codes.add(code)
         if len(codes)>1:
             changed.set()
             if offline:

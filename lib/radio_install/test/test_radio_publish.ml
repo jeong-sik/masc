@@ -173,16 +173,21 @@ let test_operator_choices files =
 let test_rollback files =
   (* Staging a declaration in a missing directory fails even for the owner.
      The patch directory exists, so its rename has already taken place. *)
-  let broken = { files with declaration = files.config / "missing" / "radio.toml" } in
-  let next = plan files 'b' in
+  let declaration = files.config / "missing" / "radio.toml" in
+  let store = Publish.layout ~workspace:files.workspace ~installation:"radio" ~declaration in
+  let broken = { files with declaration; releases = store.releases } in
+  let next = plan broken 'b' in
   refused (submit broken next);
+  Alcotest.(check bool) "package prepared before first activation failed" true (exists next.manifest);
   absent broken.declaration;
   absent files.patch;
   install files;
+  let next = plan broken 'c' in
   let declaration = bytes files.declaration and original = bytes files.patch in
   let old = Unix.openfile files.patch [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
   Fun.protect ~finally:(fun () -> Unix.close old) (fun () ->
     refused (submit ~publish:(preview broken next) broken next);
+    Alcotest.(check bool) "replacement package prepared" true (exists next.manifest);
     (* Holding the initial file open prevents the filesystem recycling its
        inode. This proves we exercised restoration after a real rename. *)
     Alcotest.(check bool) "the former patch was replaced" true ((Unix.fstat old).st_ino <> inode files.patch);

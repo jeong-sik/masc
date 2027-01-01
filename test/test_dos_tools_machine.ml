@@ -421,6 +421,33 @@ let test_a_program_that_waits_for_characters_takes_a_timed_press () =
     check string "and was given one character" "a" (keys_seen result))
 ;;
 
+(* An input's answer and the observation after it carry one PNG, made once. *)
+let test_one_screen_is_encoded_once () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "echo.com" echo_com;
+    boot ~base_path "echo.com";
+    let answered () =
+      match Dos_tools.capture_png () with
+      | Ok { Dos_tools.png; _ } -> png
+      | Error (Dos_tools.Lane error) -> fail (Dos_lane.error_to_string error)
+      | Error (Dos_tools.Encode message) -> fail message
+    in
+    let watched () =
+      match Dos_lane.live ~since:None with
+      | Dos_lane.Changed (_, frame) ->
+        (match Dos_machine_tools.png_of frame with
+         | Ok png -> png
+         | Error message -> fail message)
+      | Dos_lane.Unchanged _ | Dos_lane.Nothing_loaded -> fail "the machine has no frame"
+    in
+    let before = answered () in
+    check bool "the watcher's PNG is the answer's" true (watched () == before);
+    ignore (press_as ~base_path "dos-test" "w" : Tool_result.result);
+    let after = watched () in
+    check bool "a key makes another PNG" false (String.equal before after);
+    check bool "which the next answer carries" true (answered () == after))
+;;
+
 let test_type_treats_line_endings_as_enter () =
   with_workspace (fun base_path ->
     install_program ~base_path "echo.com" echo_com;
@@ -834,6 +861,7 @@ let suites =
       ; test_case "linked core is the pinned one" `Quick
             test_the_linked_core_is_the_pinned_one
       ; test_case "press" `Quick test_press_reaches_the_guest_and_the_ledger
+      ; test_case "one screen is encoded once" `Quick test_one_screen_is_encoded_once
       ; test_case "type line endings" `Quick test_type_treats_line_endings_as_enter
       ; test_case "click reaches the guest" `Quick
             test_click_reaches_the_guest_and_the_ledger

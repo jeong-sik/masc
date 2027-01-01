@@ -248,6 +248,42 @@ let no_staged_ledger ~name fixture =
      |> List.filter (fun file -> String.starts_with ~prefix:".restore-ledger-" file))
 ;;
 
+(* The text of the inputs is kept and added to, not made again for each save.
+   Every autosave still holds all of them, in order, also after a restore, and
+   a key that JSON has to escape reads back as itself. *)
+let test_every_autosave_holds_every_input () =
+  with_fixture (fun fixture ->
+    ignore (require (load_program fixture ~name:"keys.com" keys_forever));
+    let saved () =
+      match
+        Machine_checkpoint.read_meta ~dir:fixture.checkpoints (slot_of "autosave")
+          ~machine:Machine_checkpoint.Dos ~format:Dos_lane.checkpoint_format
+      with
+      | Ok { meta = `Assoc fields; _ } -> Yojson.Safe.to_string (List.assoc "ledger" fields)
+      | Ok _ -> fail "the checkpoint's meta is not an object"
+      | Error e -> fail (Machine_checkpoint.error_to_string e)
+    in
+    let agrees name keys =
+      let inputs = Dos_lane.ledger () in
+      check (list string) (name ^ ": the inputs in order") keys
+        (List.map (fun e -> e.Dos_lane.key_name) inputs);
+      check string (name ^ ": the autosave holds the same")
+        (Yojson.Safe.to_string (`List (List.map Dos_lane.entry_json inputs)))
+        (saved ())
+    in
+    agrees "before any key" [];
+    let first = [ "a"; "\""; "\\"; "enter" ] in
+    List.iteri
+      (fun i key ->
+        ignore (press key);
+        agrees key (List.filteri (fun j _ -> j <= i) first))
+      first;
+    stop_the_process fixture;
+    ignore (require (restore fixture Dos_lane.autosave_slot));
+    ignore (press "b");
+    agrees "after a restore" (first @ [ "b" ]))
+;;
+
 let test_a_start_over_an_autosave_alone_keeps_it_and_asks_nothing () =
   with_fixture (fun fixture ->
     let campaign_steps = play_a_campaign fixture in
@@ -1040,7 +1076,9 @@ let () =
             test_a_mark_that_cannot_be_removed_refuses_the_change
         ] )
     ; ( "how a call ended"
-      , [ test_case "an input the ledger did not take changes nothing" `Quick
+      , [ test_case "every autosave holds every input" `Quick
+            test_every_autosave_holds_every_input
+        ; test_case "an input the ledger did not take changes nothing" `Quick
             test_an_input_the_ledger_did_not_take_changes_nothing
         ; test_case "a change that fails late says the mark is gone" `Quick
             test_a_change_that_fails_late_says_the_mark_is_gone

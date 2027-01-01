@@ -65,8 +65,28 @@ val extension : string
 val path : dir:string -> slot -> string
 (** [dir/<slot>.ckpt]. *)
 
+(** The text of a [meta]. Only JSON values go in, so text that would not read
+    back cannot reach a slot and replace a good checkpoint. *)
+module Meta : sig
+  type t
+
+  val of_json : Yojson.Safe.t -> t
+  val obj : (string * t) list -> t
+
+  type items
+  (** An array that only grows. The text of an item is made when it is added,
+      so a long history costs a copy per checkpoint and not a new encoding. *)
+
+  val no_items : unit -> items
+  val add : items -> Yojson.Safe.t -> unit
+
+  val array : items -> t
+  (** The items so far, in the order they were added. A later {!add} does not
+      change it. *)
+end
+
 val write :
-  dir:string -> slot -> header -> meta:Yojson.Safe.t -> machine_bytes:string ->
+  dir:string -> slot -> header -> meta:Meta.t -> machine_bytes:string ->
   (unit, string) result
 (** Replaces the slot atomically: the file is written beside its target,
     fsynced, and renamed over it. A reader sees the old checkpoint or the new

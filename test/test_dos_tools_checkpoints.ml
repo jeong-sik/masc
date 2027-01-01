@@ -1102,7 +1102,8 @@ let test_an_autosave_with_unsupported_snapshot_format_is_unreadable () =
     let bumped = Bytes.of_string machine_bytes in
     Bytes.set_int64_be bumped magic_len (Int64.of_int (current_format + 1));
     (match
-       Machine_checkpoint.write ~dir Dos_lane.autosave_slot header ~meta
+       Machine_checkpoint.write ~dir Dos_lane.autosave_slot header
+         ~meta:(Machine_checkpoint.Meta.of_json meta)
          ~machine_bytes:(Bytes.to_string bumped)
      with
      | Ok () -> ()

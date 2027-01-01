@@ -426,7 +426,7 @@ class AirLiveActionsMixin:
         check_panel_turn(st, ch, ts)
         if report is not None:
             report = checked_reference(report, datetime.fromtimestamp(ts, st.tz()).date(), "published_on")
-        if script_sources is not None:
+        if script_sources:
             if not actor or (delivery or st.script_delivery) != Delivery.SCRIPTED:
                 raise ValueError("Use script_sources only on a scripted presenter line")
             today = datetime.fromtimestamp(ts, st.tz()).date()

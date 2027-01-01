@@ -422,8 +422,8 @@ class RadioWorker:
         script_sources = None
         if "script_sources" in args:
             named = args["script_sources"]
-            if not isinstance(named, list) or not 1 <= len(named) <= SCRIPT_SOURCES_MAX:
-                raise Refusal("invalid_input", f"script_sources must list 1 to {SCRIPT_SOURCES_MAX} sources")
+            if not isinstance(named, list) or len(named) > SCRIPT_SOURCES_MAX:
+                raise Refusal("invalid_input", f"script_sources must list at most {SCRIPT_SOURCES_MAX} sources")
             script_sources = [fields(source, SCRIPT_SOURCE["required"]) for source in named]
         break_note = (require_str(args["break_note"], "break_note", max_len=PRIVATE_NOTE_MAX)
                       if "break_note" in args else None)

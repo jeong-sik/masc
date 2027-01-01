@@ -1045,6 +1045,7 @@ let () =
           (Radio_citation_cases.amend ~previous:(Some "Eight daily"));
         station "a citation added in review stays private when inviting a guest" Radio_citation_cases.invitation;
         station "an opening names more articles than its guest gets" Radio_citation_cases.opening;
+        station "a revision can take the sources away" Radio_citation_cases.removal;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
       "approved reading", [
         station "a cancelled answer interrupts recording before installation" Radio_approved_cases.interrupted;

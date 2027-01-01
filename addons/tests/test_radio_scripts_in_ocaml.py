@@ -1324,6 +1324,23 @@ host = "host-a"
         self.assertEqual(await self.waiting(), [])
         self.assertEqual(self.voice.calls, [("host-a", words)])
 
+    async def test_a_draft_written_by_another_release_is_not_recorded_on_any_judgment(self):
+        for judged in (True, False):
+            with self.subTest(judged=judged):
+                draft = await self.file("첫차가 다섯 시에 떠납니다." if judged else "막차는 여덟 시에 떠납니다.")
+                with self.store.transaction():
+                    self.store.db.execute(
+                        """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.evidence_of_that_release', ?)
+                           WHERE script_id=?""", ("https://transit.example/times", draft["script_id"]))
+                question, = await self.waiting()
+                if judged:
+                    self.assertTrue(await self.bring(question["request_id"]))
+                await self.air.tick()
+                await asyncio.gather(*self.air.scripts.recordings.values())
+                saved = await self.call("host-a", "radio_scripts", script_id=draft["script_id"])
+                self.assertEqual((saved["state"], saved["cancellation_reason"]), ("cancelled", "draft_format_changed"))
+                self.assertEqual(self.voice.calls, [])
+
     async def test_the_author_reads_the_retrieval_failure_for_this_round_only(self):
         words = "도서관 반납 안내를 준비했습니다."
         first = await self.file(words)

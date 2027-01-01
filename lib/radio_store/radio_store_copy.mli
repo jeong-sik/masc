@@ -154,8 +154,8 @@ val reflection_json : reflection -> Yojson.Safe.t
 val aside_of : Radio_store_fields.fields -> (aside, string) result
 val reflection_of : Radio_store_fields.fields -> (reflection, string) result
 val offer_of_json : Yojson.Safe.t -> (offer, string) result
-val references_of : Radio_store_fields.fields -> (report option * checked list, string) result
-(** An empty list of sources is refused. *)
+val references_of : Radio_store_fields.fields -> (report option * checked list option, string) result
+(** [None] when the field is absent, and a list of sources can be empty. *)
 
 val report_to_json : report -> Yojson.Safe.t
 val to_json : t -> Yojson.Safe.t

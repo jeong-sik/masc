@@ -114,7 +114,7 @@ let references (ctx : Clock.context) ~actor ~scripted (said : Request.spoken) =
   let* report = match said.references.report with
     | None -> Ok None
     | Some report -> Result.map Option.some (by report) in
-  let* sources = Masc_result_list.map by said.references.checked in
+  let* sources = Masc_result_list.map by (Option.value said.references.checked ~default:[]) in
   let+ () = checked (Form.eligible ~scripted:(scripted && Option.is_some actor) ~needs_report report sources) in
   report, sources
 

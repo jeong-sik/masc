@@ -81,7 +81,7 @@ SCRIPT_SOURCE = closed({
 # one script named was three publications.
 SCRIPT_SOURCES_MAX = 4
 SCRIPT_SOURCES = {
-    "type": "array", "minItems": 1, "maxItems": SCRIPT_SOURCES_MAX, "items": SCRIPT_SOURCE,
+    "type": "array", "maxItems": SCRIPT_SOURCES_MAX, "items": SCRIPT_SOURCE,
     "description": "Every article or document behind the facts in these words, one entry each. "
                    "Private to the reviewing desk.",
 }
@@ -186,7 +186,8 @@ TOOL_SPECS = {
         "and renew consent even for unchanged words. Keep listener requests. "
         "Omit listen_for to keep the cue or supply a replacement. "
         "To remove an existing cue, set drop_listen_for=true and omit listen_for. "
-        "Supply the whole list of script_sources to add or replace them on a presenter draft, including an invitation. "
+        "Supply the whole list of script_sources to add or replace them on a presenter draft, including an invitation, "
+        "or an empty list to remove them. "
         "If it has a panel_report, you can correct that report too. "
         "Omitted citations stay with the draft. "
         "You can revise the private break_note and a presenter's or guest's self_review. Removing a guest or "

@@ -214,7 +214,9 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
             | Some (original, _, _, _) ->
               match Copy.sources original.version.copy with
               | [] -> Ok Questions.Ready
-              | _ :: _ as urls -> store r original Initial (List.map read urls) in
+              | _ :: _ as urls ->
+                (* At once. The next script waits for the slowest page alone. *)
+                store r original Initial (Eio.Fiber.List.map read urls) in
           Result.iter_error (fun why -> desk.report (explain r why)) (run ())));
       `Stop_daemon);
     Ok Questions.Preparing in

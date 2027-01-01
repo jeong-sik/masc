@@ -178,10 +178,15 @@ def _recording(track: dict | None) -> dict | None:
     return {key: track[key] for key in ("id", "source", "artist", "title", "seconds")}
 
 
-# What the playout takes from a presenter's stored copy. Everything else there
-# belongs to the author and the reviewing desk.
+# What the playout takes from a presenter's stored copy.
 AIRED_COPY = ("text", "track_id", "listen_for", "ask_guest", "question", "thread_id", "request_id",
               "allow_station_music")
+# The rest of a stored copy. A waiting draft with any other field was written by
+# another release, and nobody here can tell what its reviewer has to check.
+STORED_COPY = frozenset(AIRED_COPY) | {
+    "recording", "break_note", "self_review", "panel_report", "script_sources", "excerpt_id", "music_offer",
+    "previous_segment_id", "repeat_of_ask_id", "panel_reply_id", "panel_reply", "newsroom",
+}
 
 
 def _cited(copy: dict) -> bool:
@@ -1613,7 +1618,10 @@ class ScriptDesk:
                 if reply or "newsroom" in copy:
                     raise ValueError("Only a presenter draft can take script_sources")
                 today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
-                copy["script_sources"] = [checked_reference(source, today, "checked_on") for source in script_sources]
+                copy.pop("script_sources", None)
+                if script_sources:
+                    copy["script_sources"] = [checked_reference(source, today, "checked_on")
+                                              for source in script_sources]
             if drop_invitation:
                 if not copy.get("ask_guest"):
                     raise ValueError("This draft has no guest invitation to remove")
@@ -1913,6 +1921,8 @@ class ScriptDesk:
         if not self._current(row, now):
             return "programme_changed"
         pending = row["state"] in (State.REVIEW, State.CHANGES)
+        if pending and not copy.keys() <= STORED_COPY:
+            return "draft_format_changed"
         if (copy.get("excerpt_id") and (pending or row["started_at"] is None)
                 and not self.air.briefs.current_excerpt(row["channel"], row["author"], copy["excerpt_id"], now)):
             return "excerpt_withdrawn"

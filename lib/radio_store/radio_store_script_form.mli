@@ -26,7 +26,8 @@ type 'source dated
 
 type references = {
   report : Radio_store_copy.report dated option;
-  checked : Radio_store_copy.checked dated list;  (** Empty when the author names none. *)
+  checked : Radio_store_copy.checked dated list option;
+  (** An empty list takes away what the draft had. [None] leaves it alone. *)
 }
 
 val references : Radio_store_fields.fields -> (references, string) result

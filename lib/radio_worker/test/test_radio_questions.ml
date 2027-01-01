@@ -480,7 +480,12 @@ let retry_filing ~copy ~reads ~cancel state =
           issues := why :: !issues;
           if not (Eio.Promise.is_resolved failed) then Eio.Promise.resolve notify () in
         let seen = ref 0 in
-        let fetch url = incr seen; fetch url in
+        let all_asked, last = Eio.Promise.create () in
+        let fetch url =
+          incr seen;
+          if Int.equal !seen reads then Eio.Promise.resolve last ();
+          Eio.Promise.await all_asked;
+          fetch url in
         Eio.Switch.run (fun sw ->
           let reader = Intake.reader ~sw ~report in
           let load () = Ok (station, Radio_store.Excerpt.none) in

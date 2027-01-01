@@ -283,11 +283,8 @@ let references_of fields =
   let given read key =
     if List.mem_assoc key fields then Result.map Option.some (need read key fields) else Ok None in
   let* report = given (as_object published) "panel_report" in
-  let* sources = given (as_list (as_object privately)) "script_sources" in
-  match sources with
-  | Some [] -> Error "Name at least one source in script_sources, or omit it"
-  | Some (_ :: _ as checked) -> Ok (report, checked)
-  | None -> Ok (report, [])
+  let+ checked = given (as_list (as_object privately)) "script_sources" in
+  report, checked
 
 let offer_of fields =
   let proposal fields =
@@ -342,7 +339,8 @@ let presenter_of fields =
   let* repeats = may as_text "repeat_of_ask_id" fields in
   Ok (Presents
         { words; reflection;
-          about = { song; follows; request; thread; invites; report; checked; excerpt; continues; repeats } })
+          about = { song; follows; request; thread; invites; report; checked = Option.value checked ~default:[];
+                  excerpt; continues; repeats } })
 
 let aside_of fields =
   let* says = need as_text "text" fields in

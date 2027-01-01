@@ -38,7 +38,7 @@ let submit ~inviting db =
     Speech.request Speak (`Assoc ([
       "text", `String words; "consent", `Bool true; "delivery", `String delivery ] @ guest @ extra)) in
   List.iter (fun value -> refused "invalid_input" (offer [ "script_sources", value ]))
-    [ `Null; source fact; `List []; `List (List.init 5 (fun _ -> source fact)) ];
+    [ `Null; source fact; `List (List.init 5 (fun _ -> source fact)) ];
   List.iter (fun wrong -> refused "invalid_input" (offer [ references [ source fact; wrong ] ]))
     [ `Null; source ~stamp:"published_on" fact; source ~day:"1970-02-30" fact;
       source ~url:"http://example.org/bus" fact; source ~url:"https://admin@example.org/bus" fact ];
@@ -109,6 +109,17 @@ let amend ~previous db =
   approve [ timetable; holidays ] ~at:124.;
   let take = Retake.only (Radio_store.Retakes.create db) 124. in
   Alcotest.(check (option string)) "record only the spoken words" (Some words) (Copy.words take.version.copy)
+
+(* The author takes back what the article said, and with it the article. *)
+let removal db =
+  let copy = ok (Copy.of_json (`Assoc [ "text", `String words; reference fact ])) in
+  let _notice = Revision.send_back db "host" copy in
+  let plain = "See you at the stop" in
+  let _ = accepted (Revision.invoke db (Revision.edit ~words:plain [ references [] ])) in
+  view "no source is left" [] (Copy.to_json (Revision.saved db Draft.draft).version.copy);
+  Submission.settle db (Radio_verdict_cases.answer "approve") ~at:122.;
+  let take = Retake.only (Radio_store.Retakes.create db) 122. in
+  Alcotest.(check (option string)) "the words need no confirmation" (Some plain) (Copy.words take.version.copy)
 
 let invitation db =
   let copy = ok (Copy.of_json (`Assoc [ "text", `String words; "ask_guest", `String "guest" ])) in

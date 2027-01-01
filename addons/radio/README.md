@@ -5040,7 +5040,8 @@ what, and exceptions to any advice. Approve the exact revision with
 `verified_source=true` and feedback, or return `revise` with the correction.
 
 On `radio_script_revise`, supply the whole list to add or replace sources.
-Omission retains them, including after a wording change. A source change alone
+Omission retains them, including after a wording change, and an empty list
+removes them together with the fact that they supported. A source change alone
 needs fresh consent and review. Repeating the same pending words with
 different sources in `radio_speak` cannot substitute for a revision.
 The references stay in private script history. They are absent from speech,
@@ -5048,6 +5049,9 @@ the player, guest invitations and wake signals. A new topic on a show with
 `review_panel_sources` requires the dated `panel_report` described above.
 Only that report reaches the guest. A later scripted turn on the same
 thread can cite another fact privately without changing the opening report.
+A draft that waits while the station moves to a release with other draft
+fields closes with `cancellation_reason = "draft_format_changed"`. Its author
+files it again, so nobody approves it without the check its sources need.
 An opening that names further articles takes them in `script_sources` beside
 its `panel_report`.
 

@@ -151,8 +151,8 @@ let references ~today (prior : Copy.presenter) (given : Form.references) =
     | Some _, None -> invalid "Only a sourced opening can revise its panel report"
     | Some fresh, Some _ -> Result.map Option.some (by fresh) in
   let+ sources = match given.checked with
-    | [] -> Ok prior.checked
-    | _ :: _ as fresh -> Masc_result_list.map by fresh in
+    | None -> Ok prior.checked
+    | Some fresh -> Masc_result_list.map by fresh in
   report, sources
 
 let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~words ~song =

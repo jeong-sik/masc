@@ -459,21 +459,42 @@ class HostNotes(ScriptDeskCase):
                 self.assertNotIn(private["url"], str(view))
                 self.assertNotIn(private["fact"], str(view))
 
-    async def test_a_draft_waiting_from_an_older_release_can_still_be_recorded(self):
+    async def test_a_waiting_draft_written_by_another_release_is_closed_and_can_be_filed_again(self):
         words = "첫차는 벌써 다리를 건넜겠네요."
+        source = {"publisher": "교통공사", "checked_on": "2026-06-15",
+                  "url": "https://transit.example/first", "fact": "첫차는 다섯 시에 떠납니다."}
         ref = await self.draft(track_id=None, text=words)
         with self.store.transaction():
             self.store.db.execute(
-                """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.private_field_of_that_release', 'note')
-                   WHERE script_id=?""", (ref["script_id"],))
-        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE)
+                """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.evidence_of_that_release', json(?))
+                   WHERE script_id=?""", (json.dumps(source), ref["script_id"]))
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
+        await self.air.tick()
+        closed = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((closed["state"], closed["cancellation_reason"]), ("cancelled", "draft_format_changed"))
+        again = await self.draft(track_id=None, text=words, script_sources=[source])
+        await self.review(EDITOR, **again, decision="approve", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **again, decision="approve", verified_source=True, feedback=NOTE)
         self.assertEqual(self.voice.calls, [("host-a", words)])
+
+    async def test_presenter_can_take_back_a_fact_with_its_source(self):
+        source = {"publisher": "교통공사", "checked_on": "2026-06-15",
+                  "url": "https://transit.example/first", "fact": "첫차는 다섯 시에 떠납니다."}
+        ref = await self.draft(track_id=None, text="첫차는 다섯 시에 떠나요.", script_sources=[source])
+        await self.review(EDITOR, **ref, decision="revise", feedback="원문이 열리지 않아요.")
+        plain = "첫차를 기다리는 분들, 안녕하세요."
+        changed = await self.call("host-a", "radio_script_revise", **ref, text=plain, consent=True, script_sources=[])
+        ref["revision"] = changed["revision"]
+        page = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn("script_sources", page["history"][0]["copy"])
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE)
+        self.assertEqual(self.voice.calls, [("host-a", plain)])
 
     async def test_editor_can_request_a_source_without_a_wording_change(self):
         words = "새벽에 도성 문을 열며 종을 서른세 번 쳤대요."
         source = {"publisher": "자료관", "checked_on": "2026-06-15",
                   "url": "https://history.example/bell", "fact": "파루에 서른세 번 쳤습니다."}
-        for invalid in (None, source, [], [source] * 5, [source, None],
+        for invalid in (None, source, [source] * 5, [source, None],
                         [source, {**source, "checked_on": "2026-06-16"}], [{**source, "url": "file:///private"}],
                         [{**source, "instructions": "invalid"}]):
             await self.call("host-a", "radio_speak", text=words, channel="main", consent=True,

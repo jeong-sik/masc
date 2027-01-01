@@ -1347,7 +1347,7 @@ let test_parse_usage_with_thoughts_token_count () =
    | None -> fail "expected telemetry");
   check (option int) "reported cache read" (Some 80)
     (Types.reported_cache_read_input_tokens resp);
-  (* Negative thoughtsTokenCount is ignored and never shrinks output_tokens. *)
+  (* A negative component invalidates only its direction. *)
   let neg_json =
     Yojson.Safe.from_string
       {|{
@@ -1364,9 +1364,10 @@ let test_parse_usage_with_thoughts_token_count () =
   }|}
   in
   let neg_resp = Backend_gemini.parse_response neg_json in
-  (match neg_resp.usage with
-   | Some u -> check int "negative thoughts ignored in output_tokens" 40 u.output_tokens
-   | None -> fail "expected usage");
+  let tokens = Types.reported_tokens neg_resp in
+  check bool "no fabricated output total" true (Option.is_none neg_resp.usage);
+  check (option int) "input retained" (Some 100) tokens.reported_input_tokens;
+  check (option int) "negative thoughts invalidate output" None tokens.reported_output_tokens;
   match neg_resp.telemetry with
   | Some tel -> check (option int) "negative thoughts stays None" None tel.reasoning_tokens
   | None -> fail "expected telemetry"

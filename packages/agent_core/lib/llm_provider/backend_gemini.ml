@@ -1303,8 +1303,8 @@ type reported_usage =
   ; total : int option
   }
 
-(* A whole answer is kept whatever its counts say: a negative count is read as
-   one Gemini did not send. *)
+(* Decode compatibility counters separately from the raw observation below.
+   Invalid counters must never discard the answer itself. *)
 let usage_of_response json =
   let open Yojson.Safe.Util in
   match json |> member "usageMetadata" with
@@ -1370,12 +1370,15 @@ let parse_response json =
   let content = content_of_candidate candidate in
   let usage = usage_of_response json in
   let model = Cli_common_json.member_str "modelVersion" json in
-  { id = ""
-  ; model
-  ; unreadable_tool_uses = []
-  ; stop_reason = stop_reason_of_response ~candidate ~content json
-  ; content
-  ; usage = Option.map (fun usage -> Gemini_usage.billed usage.counts) usage
-  ; telemetry = Some (telemetry_of_response ~model usage)
-  }
+  let module Usage = Provider_http_codec.Token_usage in
+  let codec = Provider_http_codec.gemini_generate_content in
+  Usage.attach codec (Usage.observe codec Usage.empty json)
+    { id = ""
+    ; model
+    ; unreadable_tool_uses = []
+    ; stop_reason = stop_reason_of_response ~candidate ~content json
+    ; content
+    ; usage = Option.bind usage (fun usage -> Gemini_usage.billed usage.counts)
+    ; telemetry = Some (telemetry_of_response ~model usage)
+    }
 ;;

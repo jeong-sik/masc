@@ -69,14 +69,18 @@ type kv_cache_read =
 
 (** Normalize [(prompt_eval_count, kv_cache_read)] into
     [(inclusive_input_tokens, cache_read_input_tokens, reported_cache_read_opt)]
-    matching {!Types.api_usage}'s inclusive [input_tokens] contract. *)
+    matching {!Types.api_usage}'s inclusive [input_tokens] contract.
+    This legacy integer projection uses zero for an unavailable total.
+    Use the parsed response telemetry for measurements. *)
 val resolve_prompt_tokens
   :  prompt_eval_count:int
   -> kv_cache_read:kv_cache_read option
   -> int * int * int option
 
 (** Usage and inference timings from the same sync response or NDJSON
-    terminal chunk. Usage includes cached input. [timings.prompt_n] counts
+    terminal chunk. Usage includes cached input. An unmeasured prompt
+    with a reported cache count cannot yield a compatibility total.
+    [timings.prompt_n] counts
     the fresh tokens underlying [prompt_ms] and [prompt_per_second].
     Rates are derived from paired counts and durations. Invalid, duplicate
     and negative timing fields leave that measurement unavailable. *)

@@ -23,7 +23,10 @@ val from_string_bounded_exn : ?max_depth:int -> string -> Yojson.Safe.t
 (** Clamp a parsed token count to non-negative ([>= 0]). *)
 val clamp_non_negative : int -> int
 
-(** Saturating non-negative integer addition for token counters: clamps each
+(** Count only a representable sum of two nonnegative observations. *)
+val checked_add_non_negative : int -> int -> int option
+
+(** Saturating non-negative integer addition for size bounds: clamps each
     operand to [>= 0] and saturates at [Int.max_int] instead of wrapping
     negative on signed 63-bit overflow. *)
 val saturating_add_non_negative : int -> int -> int

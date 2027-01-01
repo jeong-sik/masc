@@ -56,43 +56,42 @@ type kv_cache_read =
   ; semantics : kv_cache_semantics
   }
 
-let cache_value = function
-  | Provider_http_codec.Timing.Inclusive tokens ->
-    Some { tokens; semantics = Inclusive_in_prompt_eval }
-  | Exclusive tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
-  | No_cache_field | Invalid_cache -> None
+module Timing = Provider_http_codec.Timing
+
+let cache_tokens = function
+  | Timing.Inclusive tokens | Exclusive tokens when tokens >= 0 -> Some tokens
+  | No_cache_field | Invalid_inclusive | Invalid_exclusive | Invalid_cache
+  | Inclusive _ | Exclusive _ -> None
 ;;
 
 let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
-  let prompt_eval_count = Json_util.clamp_non_negative prompt_eval_count in
-  match kv_cache_read with
-  | None -> prompt_eval_count, 0, None
-  | Some { tokens; semantics = Exclusive_from_prompt_eval } ->
-    let tokens = Json_util.clamp_non_negative tokens in
-    Json_util.saturating_add_non_negative prompt_eval_count tokens, tokens, Some tokens
-  | Some { tokens; semantics = Inclusive_in_prompt_eval } ->
-    let tokens = Json_util.clamp_non_negative tokens in
-    max prompt_eval_count tokens, tokens, Some tokens
+  let cache =
+    match kv_cache_read with
+    | None -> Timing.No_cache_field
+    | Some { tokens; semantics = Exclusive_from_prompt_eval } -> Timing.Exclusive tokens
+    | Some { tokens; semantics = Inclusive_in_prompt_eval } -> Timing.Inclusive tokens
+  in
+  let total, _ = Timing.ollama_prompt ~prompt_eval_count:(Some prompt_eval_count) ~cache in
+  let read = cache_tokens cache in
+  Option.value total ~default:0, Option.value read ~default:0, read
 ;;
 
 let measurements ~counts ~cache json =
-  let prompt_count, predicted_n = Option.value counts ~default:(None, None) in
-  let cache = cache_value cache in
-  let input_tokens, cache_read_input_tokens, cache_n =
-    resolve_prompt_tokens ~prompt_eval_count:(Option.value ~default:0 prompt_count)
-      ~kv_cache_read:cache in
+  let { Timing.evaluated = prompt_eval_count; decoded = predicted_n; invalid_count } =
+    Option.value counts ~default:{ Timing.evaluated = None; decoded = None; invalid_count = false }
+  in
+  let input, prompt_n = Timing.ollama_prompt ~prompt_eval_count ~cache in
+  let cache_n = cache_tokens cache in
   let output_tokens = Option.value ~default:0 predicted_n in
   let usage =
-    if input_tokens = 0 && output_tokens = 0 then None
-    else Some { input_tokens; output_tokens; cache_creation_input_tokens = 0;
-                cache_read_input_tokens; cost_usd = None } in
-  (* The native duration measures newly evaluated tokens. Compatible engines
-     reporting an exclusive prompt count have already removed the cache hits. *)
-  let prompt_n =
-    match cache with
-    | Some { tokens; semantics = Inclusive_in_prompt_eval } ->
-      Option.map (fun total -> max 0 (total - tokens)) prompt_count
-    | Some { semantics = Exclusive_from_prompt_eval; _ } | None -> prompt_count in
+    match input, cache with
+    | None, (Timing.Inclusive _ | Exclusive _ | Invalid_inclusive | Invalid_exclusive | Invalid_cache) -> None
+    | (Some _, _ | None, No_cache_field) ->
+      let input_tokens = Option.value ~default:0 input in
+      if invalid_count || (input_tokens = 0 && output_tokens = 0) then None
+      else Some { input_tokens; output_tokens; cache_creation_input_tokens = 0;
+                  cache_read_input_tokens = Option.value cache_n ~default:0; cost_usd = None }
+  in
   let prompt_ms = Provider_http_codec.Timing.ollama_ms json "prompt_eval_duration" in
   let predicted_ms = Provider_http_codec.Timing.ollama_ms json "eval_duration" in
   let timings =
@@ -106,7 +105,6 @@ let measurements ~counts ~cache json =
 ;;
 
 let response_measurements json =
-  let module Timing = Provider_http_codec.Timing in
   measurements ~counts:(Timing.ollama_counts json) ~cache:(Timing.ollama_cache json) json
 ;;
 

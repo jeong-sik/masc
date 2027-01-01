@@ -130,8 +130,8 @@ let read_usage ~(previous : Gemini_usage.t) payload =
   | None -> Ok None
   | Some report ->
     let count read key = Json.optional read ~path:"gemini.usageMetadata" key report in
-    let* prompt = count Json.clamped_count "promptTokenCount" in
-    let* candidates = count Json.clamped_count "candidatesTokenCount" in
+    let* prompt = count Json.integer "promptTokenCount" in
+    let* candidates = count Json.integer "candidatesTokenCount" in
     let* thoughts = count Json.natural "thoughtsTokenCount" in
     let* cached = count Json.clamped_count "cachedContentTokenCount" in
     let* reported = count Json.natural "totalTokenCount" in
@@ -165,7 +165,7 @@ let read_payload ~previous json =
   ( { gem_model
     ; gem_parts
     ; gem_finish_reason
-    ; gem_usage = Option.map Gemini_usage.billed usage
+    ; gem_usage = Option.bind usage Gemini_usage.billed
     ; gem_reasoning_tokens = extra (fun usage -> usage.thoughts)
     ; gem_tool_use_prompt_tokens = extra (fun usage -> usage.tool_prompt)
     ; gem_total_token_mismatch = Option.bind report snd

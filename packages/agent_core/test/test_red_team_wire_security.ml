@@ -331,13 +331,10 @@ let test_ollama_tolerant_numbers_and_non_negative_clamping () =
   in
   (match Llm_provider.Ollama_wire.parse_ollama_ndjson_chunk body with
    | Llm_provider.Ollama_wire.Ollama_chunk chunk ->
-     (match chunk.oll_usage with
-      | Some u ->
-        check int "ollama ndjson input_tokens clamped" 0 u.input_tokens;
-        check int "ollama ndjson output_tokens preserved" 7 u.output_tokens
-      | None -> fail "expected ollama ndjson usage");
+     check bool "invalid ndjson input withheld" true (Option.is_none chunk.oll_usage);
      (match chunk.oll_timings with
       | Some t ->
+        check (option int) "ndjson output retained" (Some 7) t.predicted_n;
         check (option (float 0.001)) "ollama float prompt_eval_duration decoded to ms"
           (Some 1.5) t.prompt_ms;
         check bool "ollama huge intlit eval_duration decoded to finite positive ms" true
@@ -351,16 +348,15 @@ let test_ollama_tolerant_numbers_and_non_negative_clamping () =
   in
   (match Llm_provider.Ollama_wire.parse_ollama_ndjson_chunk all_neg_body with
    | Llm_provider.Ollama_wire.Ollama_chunk chunk ->
-     check bool "ollama all-negative counts clamp to 0 and map to None usage" true
+     check bool "ollama all-negative counts cannot establish usage" true
        (Option.is_none chunk.oll_usage)
    | _ -> fail "Ollama_wire failed on all-negative counts");
   match Llm_provider.Backend_ollama.parse_ollama_response_with_json body with
   | Ok (_, resp) ->
-    (match resp.usage with
-     | Some u ->
-       check int "backend_ollama input_tokens clamped" 0 u.input_tokens;
-       check int "backend_ollama output_tokens preserved" 7 u.output_tokens
-     | None -> fail "expected backend_ollama usage")
+    let tokens = Llm_provider.Types.reported_tokens resp in
+    check bool "invalid prompt cannot supply usage" true (Option.is_none resp.usage);
+    check (option int) "negative prompt stays unknown" None tokens.reported_input_tokens;
+    check (option int) "independent output preserved" (Some 7) tokens.reported_output_tokens
   | Error error ->
     failf "Backend_ollama failed on float/intlit durations: %s"
       (Llm_provider.Backend_ollama.response_error_message error)
@@ -373,31 +369,25 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
       {|{"modelVersion":"gemini-2.5-pro","candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":-12,"candidatesTokenCount":-7,"thoughtsTokenCount":-3,"cachedContentTokenCount":-9}}|}
   in
   let gemini_resp = Llm_provider.Backend_gemini.parse_response gemini_neg_thoughts_json in
-  (match gemini_resp.usage with
-   | Some u ->
-     check int "gemini sync input clamped" 0 u.input_tokens;
-     check int "gemini sync output clamped" 0 u.output_tokens;
-     check int "gemini sync cache_read clamped" 0 u.cache_read_input_tokens
-   | None -> fail "expected gemini sync usage");
+  let tokens = Llm_provider.Types.reported_tokens gemini_resp in
+  check bool "invalid Gemini totals withheld" true (Option.is_none gemini_resp.usage);
+  check (option int) "invalid Gemini input" None tokens.reported_input_tokens;
+  check (option int) "invalid Gemini output" None tokens.reported_output_tokens;
+  check (option bool) "invalid Gemini hit" None (Llm_provider.Types.cache_hit gemini_resp);
   (match
      Llm_provider.Gemini_wire.parse_gemini_sse_chunk
        (Yojson.Safe.to_string gemini_neg_thoughts_json)
    with
    | Llm_provider.Gemini_wire.Gemini_parse_failed _ -> ()
    | _ -> fail "Gemini_wire must fail closed on negative thoughtsTokenCount");
-  let gemini_sse_clamp_json =
+  let gemini_sse_negative_json =
     {|{"modelVersion":"gemini-2.5-pro","candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":-12,"candidatesTokenCount":-7,"thoughtsTokenCount":2,"cachedContentTokenCount":-9}}|}
   in
-  (match Llm_provider.Gemini_wire.parse_gemini_sse_chunk gemini_sse_clamp_json with
+  (match Llm_provider.Gemini_wire.parse_gemini_sse_chunk gemini_sse_negative_json with
    | Llm_provider.Gemini_wire.Gemini_chunk chunk ->
-     (match chunk.gem_usage with
-      | Some u ->
-        check int "gemini sse input clamped" 0 u.input_tokens;
-        check int "gemini sse output folds thoughts without negative candidates" 2
-          u.output_tokens;
-        check int "gemini sse cache_read clamped" 0 u.cache_read_input_tokens
-      | None -> fail "expected gemini sse usage")
-   | _ -> fail "Gemini_wire failed on clampable negative usage");
+     check bool "negative bases cannot yield totals" true (Option.is_none chunk.gem_usage);
+     check (option int) "Gemini retains reported thoughts" (Some 2) chunk.gem_reasoning_tokens
+   | _ -> fail "Gemini_wire lost content to invalid counters");
   (* Anthropic SSE message_start & message_delta *)
   let start_events =
     Llm_provider.Streaming.parse_sse_events
@@ -556,7 +546,7 @@ let () =
     ; ( "P1-12 non-negative saturating usage and tolerant Ollama numbers"
       , [ test_case "Json_util and Types.add_usage clamp and saturate" `Quick
             test_saturating_non_negative_helpers_and_usage_addition
-        ; test_case "Ollama wire and backend tolerate floats/intlit and clamp negatives" `Quick
+        ; test_case "Ollama keeps valid timings and rejects negative counters" `Quick
             test_ollama_tolerant_numbers_and_non_negative_clamping
         ; test_case "provider usage omits invalid evidence and keeps compatibility counts nonnegative" `Quick
             test_provider_usage_parsers_clamp_negatives_and_saturate

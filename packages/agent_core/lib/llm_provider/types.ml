@@ -971,6 +971,7 @@ type delta_usage =
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
   ; input_snapshot : bool [@default false]
+  ; output_snapshot : bool [@default false]
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)
@@ -1001,6 +1002,7 @@ let empty_delta_usage : delta_usage =
   ; cache_creation_input_tokens = None
   ; cache_read_input_tokens = None
   ; input_snapshot = false
+  ; output_snapshot = false
   ; cache_snapshot = false
   ; cost_usd = None
   ; reasoning_tokens = None

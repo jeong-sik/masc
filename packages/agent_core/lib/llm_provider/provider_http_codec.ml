@@ -226,7 +226,7 @@ module Cache_usage = struct
     | Openai_responses -> responses_fields usage
     | Anthropic_messages -> anthropic_fields usage
     | Gemini_generate_content ->
-      { empty with read = count usage "cachedContentTokenCount" }
+      { empty with read = optional_count usage "cachedContentTokenCount" }
     | Ollama_chat -> empty
   ;;
 
@@ -415,6 +415,8 @@ module Timing = struct
 
   type ollama_cache =
     | No_cache_field
+    | Invalid_inclusive
+    | Invalid_exclusive
     | Invalid_cache
     | Inclusive of int
     | Exclusive of int
@@ -444,17 +446,42 @@ module Timing = struct
     | Absent, Absent -> No_cache_field
     | Reported count, Absent -> Inclusive count
     | Absent, Reported count -> Exclusive count
-    | Invalid, _ | _, Invalid | Reported _, Reported _ -> Invalid_cache
+    | Invalid, Absent -> Invalid_inclusive
+    | Absent, Invalid -> Invalid_exclusive
+    | (Invalid | Reported _), (Invalid | Reported _) -> Invalid_cache
+  ;;
+
+  let ollama_prompt ~prompt_eval_count ~cache =
+    match prompt_eval_count with
+    | None -> None, None
+    | Some n when n < 0 -> None, None
+    | Some n ->
+      match cache with
+      | No_cache_field -> Some n, Some n
+      | Invalid_inclusive -> Some n, None
+      | Invalid_exclusive -> None, Some n
+      | Invalid_cache -> None, None
+      | Inclusive read ->
+        Some n, (if read >= 0 && read <= n then Some (n - read) else None)
+      | Exclusive read -> Json_util.checked_add_non_negative n read, Some n
   ;;
 
   let ollama_fields json =
     ollama_counter json "prompt_eval_count", ollama_counter json "eval_count"
   ;;
 
+  type ollama_counts =
+    { evaluated : int option
+    ; decoded : int option
+    ; invalid_count : bool
+    }
+
   let ollama_counts json =
     let prompt, output = ollama_fields json in
     if prompt = Absent && output = Absent then None
-    else Some (value prompt, value output)
+    else
+      Some { evaluated = value prompt; decoded = value output
+           ; invalid_count = prompt = Invalid || output = Invalid }
   ;;
 
   let ollama_ms fields key = Option.map (fun ns -> ns /. 1e6) (value (number fields key))
@@ -549,14 +576,17 @@ module Token_usage = struct
     { input : int field
     ; output : int field
     ; reasoning : int field
+    ; tool_prompt : int field
     ; cache : Cache_usage.counts
     ; timing : int field
     }
 
   let empty =
-    { input = Absent; output = Absent; reasoning = Absent; cache = Cache_usage.empty; timing = Absent }
+    { input = Absent; output = Absent; reasoning = Absent
+    ; tool_prompt = Absent; cache = Cache_usage.empty; timing = Absent }
   let invalid =
-    { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid; timing = Invalid }
+    { input = Invalid; output = Invalid; reasoning = Invalid
+    ; tool_prompt = Invalid; cache = Cache_usage.invalid; timing = Invalid }
 
   let chat_metadata_only json =
     match member "choices" json with
@@ -576,7 +606,21 @@ module Token_usage = struct
     match first, extra with
     | Invalid, _ | _, Invalid -> Invalid
     | Absent, x | x, Absent -> x
-    | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b)
+    | Reported a, Reported b ->
+      (match Json_util.checked_add_non_negative a b with
+       | Some count -> Reported count
+       | None -> Invalid)
+  ;;
+
+  (* Keep the four cumulative counters separate across sparse frames. Adding
+     an extra before merging would either lose the base or add it twice. *)
+  let normalize codec observed =
+    match codec with
+    | Gemini_generate_content ->
+      { observed with
+        input = gemini_billed_count observed.input observed.tool_prompt
+      ; output = gemini_billed_count observed.output observed.reasoning }
+    | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses | Ollama_chat -> observed
   ;;
 
   let frame codec json =
@@ -606,24 +650,41 @@ module Token_usage = struct
          ; input = aliases fields "prompt_tokens" "input_tokens"
          ; output = aliases fields "completion_tokens" "output_tokens"
          ; reasoning = details fields "completion_tokens_details"
+         ; tool_prompt = Absent
          }
        | Anthropic_messages | Openai_responses ->
          { cache; timing
          ; input = count fields "input_tokens"
          ; output = count fields "output_tokens"
          ; reasoning = details fields "output_tokens_details"
+         ; tool_prompt = Absent
          }
        | Gemini_generate_content ->
-         let reasoning = optional_count fields "thoughtsTokenCount" in
          { cache; timing
-         ; input = gemini_billed_count (optional_count fields "promptTokenCount")
-                     (optional_count fields "toolUsePromptTokenCount")
-         ; output = gemini_billed_count (optional_count fields "candidatesTokenCount") reasoning
-         ; reasoning
+         ; input = optional_count fields "promptTokenCount"
+         ; output = optional_count fields "candidatesTokenCount"
+         ; reasoning = optional_count fields "thoughtsTokenCount"
+         ; tool_prompt = optional_count fields "toolUsePromptTokenCount"
          }
        | Ollama_chat ->
-         let input, output = Timing.ollama_fields fields in
-         { cache; timing; input; output; reasoning = Absent })
+         let prompt, output = Timing.ollama_fields fields in
+         let kv = Timing.ollama_cache fields in
+         let input =
+           match prompt with
+           | Invalid -> Invalid
+           | Absent -> Absent
+           | Reported n ->
+             (match Timing.ollama_prompt ~prompt_eval_count:(Some n) ~cache:kv with
+              | Some count, _ -> Reported count
+              | None, _ -> Invalid)
+         in
+         let read = match kv with
+           | Timing.No_cache_field -> Absent
+           | Invalid_cache | Invalid_inclusive | Invalid_exclusive -> Invalid
+           | Inclusive count | Exclusive count -> Reported count
+         in
+         { cache = { cache with read }; timing; input; output
+         ; reasoning = Absent; tool_prompt = Absent })
   ;;
 
   let merge codec previous next =
@@ -633,6 +694,7 @@ module Token_usage = struct
       { input = (if next.input = Absent then previous.input else next.input)
       ; output = replace codec previous.output next.output
       ; reasoning = replace codec previous.reasoning next.reasoning
+      ; tool_prompt = replace codec previous.tool_prompt next.tool_prompt
       ; timing = replace codec previous.timing next.timing
       ; cache = Cache_usage.merge codec previous.cache next.cache
       }
@@ -697,6 +759,7 @@ module Token_usage = struct
     let delta : Types.delta_usage =
       { input_tokens = value total
       ; input_snapshot = total <> Absent
+      ; output_snapshot = false
       ; output_tokens = value update.output
       ; cache_creation_input_tokens = (if creation then writes.total_input_tokens else None)
       ; cache_read_input_tokens = value update.cache.read
@@ -749,9 +812,38 @@ module Token_usage = struct
     }
   ;;
 
+  let missing_prompt observed =
+    observed.input = Absent && observed.cache.read <> Absent
+  ;;
+
   let iter_events codec observed emit (events : Types.sse_event list) =
     match codec with
-    | Gemini_generate_content | Ollama_chat -> List.iter emit events
+    | Gemini_generate_content | Ollama_chat ->
+      let observed = normalize codec observed in
+      (* Compatibility records cannot express a withdrawn direction.
+         Replay the actual observations, keeping the other direction. *)
+      List.iter (function
+        | Types.MessageDelta frame
+          when Option.is_some frame.usage || observed.input = Invalid || observed.output = Invalid
+               || missing_prompt observed
+               || (codec = Ollama_chat && (observed.input <> Absent || observed.output <> Absent)) ->
+          let usage =
+            { Types.empty_delta_usage with
+              input_snapshot = observed.input <> Absent || missing_prompt observed
+            ; input_tokens = value observed.input
+            ; output_snapshot = observed.output <> Absent
+            ; output_tokens = value observed.output
+            ; reasoning_tokens = value observed.reasoning
+            ; cache_snapshot = true
+            ; cache_read_input_tokens = value observed.cache.read }
+          in
+          emit (Types.MessageDelta { frame with usage = Some usage })
+        | (MessageDelta _ | MessageStart _ | Connected | MessageStop
+          | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
+          | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
+          | Timeout _ | StreamIncomplete _ | SSEError _ | NDJSONError _ | SSEParseFailed _
+          | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _ | SSEUnknownEventType _
+          | SSEUnsupportedPart _ | SSEUnsupportedResponse _) as event -> emit event) events
     | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses ->
       let rec iter (events : Types.sse_event list) =
         match events with
@@ -790,7 +882,8 @@ module Token_usage = struct
   let invalid_cache_partition codec observed =
     match codec with
     | Anthropic_messages -> inclusive_input observed = Invalid
-    | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+    | Gemini_generate_content | Ollama_chat -> observed.input = Invalid || missing_prompt observed
+    | Openai_chat | Glm_chat | Openai_responses ->
       observed.input = Invalid || observed.cache.creation = Invalid
   ;;
 
@@ -811,6 +904,7 @@ module Token_usage = struct
   ;;
 
   let attach codec observed (response : Types.api_response) =
+    let observed = normalize codec observed in
     let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
     let base = match codec with
       | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses ->
@@ -839,6 +933,8 @@ module Token_usage = struct
     in
     let usage =
       match response.usage, reported_cache_usage with
+      | Some _, _ when (codec = Gemini_generate_content || codec = Ollama_chat)
+                       && (input = Invalid || observed.output = Invalid || missing_prompt observed) -> None
       | Some _, _ when codec = Anthropic_messages && input = Invalid -> None
       | Some u, Some captured ->
         let cache_read_input_tokens = Option.value captured.cache_read_input_tokens ~default:0 in
@@ -855,15 +951,14 @@ module Token_usage = struct
     let measured field get =
       match field, usage with
       | Reported _, Some usage -> let n = get usage in if n >= 0 then Some n else None
-      | Reported 0, None when codec = Ollama_chat -> Some 0
       | (Invalid | Absent), _ | Reported _, None -> None
     in
     let reported_token_usage : Types.reported_token_usage =
       match codec with
-      | Anthropic_messages ->
-        (* Rejecting an unrepresentable prompt must not erase valid output. *)
+      | Anthropic_messages | Ollama_chat | Gemini_generate_content ->
+        (* An unrepresentable direction must not erase its independent peer. *)
         { reported_input_tokens = value input; reported_output_tokens = value observed.output }
-      | Openai_chat | Glm_chat | Ollama_chat | Gemini_generate_content | Openai_responses ->
+      | Openai_chat | Glm_chat | Openai_responses ->
         { reported_input_tokens = measured input (fun u -> u.input_tokens)
         ; reported_output_tokens = measured observed.output (fun u -> u.output_tokens)
         }
@@ -878,12 +973,16 @@ module Token_usage = struct
     match response.telemetry with
     | Some { reported_token_usage =
                Some { reported_input_tokens = Some input; reported_output_tokens = Some output }; _ } ->
-      (match response.usage with
-       | Some usage when usage.cache_creation_input_tokens >= 0 && usage.cache_read_input_tokens >= 0
-                      && Option.fold ~none:true ~some:(fun cost -> Float.is_finite cost && cost >= 0.) usage.cost_usd ->
+      (match Types.cache_partition ~input_tokens:(Some input) response.telemetry, response.usage with
+       | Cache_rejected _, _ -> None
+       | _, Some usage
+         when usage.input_tokens = input && usage.output_tokens = output && output >= 0
+              && Prompt_cache_counts.consistent ~input:(Some input)
+                   ~read:(Some usage.cache_read_input_tokens) ~write:(Some usage.cache_creation_input_tokens)
+              && Option.fold ~none:true ~some:(fun cost -> Float.is_finite cost && cost >= 0.) usage.cost_usd ->
          Some usage
-       | None when input = 0 && output = 0 -> Some Types.zero_api_usage
-       | Some _ | None -> None)
+       | _, None when input = 0 && output = 0 -> Some Types.zero_api_usage
+       | (Cache_reported _ | Cache_unreported), _ -> None)
     | Some _ | None -> None
   ;;
 end

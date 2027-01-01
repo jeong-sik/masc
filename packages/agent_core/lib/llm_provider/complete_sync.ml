@@ -91,7 +91,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
         (match Backend_ollama.parse_ollama_response_with_json ~content_inline_reasoning body with
          | Ok (json, response) ->
            Generation_dispatch.terminal generation_dispatch ~evidence:body;
-           Ok (attach_and_project json response)
+           Ok (project json response)
          | Error (Backend_ollama.Provider_error { detail; error_type }) ->
            Error
              (Http_error.ProviderFailure
@@ -171,7 +171,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
          Error (Http_error.empty_completion_error ~stop_reason:empty.stop_reason))
     | Provider_http_codec.Gemini_generate_content ->
       let json = Json_util.from_string_bounded_exn body in
-      without_observation (Ok (attach_and_project json (Backend_gemini.parse_response json)))
+      without_observation (Ok (project json (Backend_gemini.parse_response json)))
     | Provider_http_codec.Glm_chat ->
       without_observation (match Backend_glm.parse_response_with_json ~content_inline_reasoning body with
        | Ok (json, response) -> Ok (attach_and_project json response)

@@ -158,16 +158,25 @@ class PresenterClock:
         asks = air.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
         self.open_asks = [ask for ask in asks if air.question_live(ask, now)]
 
-    def notice(self, *, recorded_discussion: bool = False) -> dict | None:
+    def track_timing(self, *, recorded_discussion: bool = False) -> dict:
+        """Keep the programme cut visible even when no campaign is booked."""
         air, ch, cur = self.air, self.channel, self.playing
-        unbooked = not self.count and self.next_break["state"] == BreakState.UNCOVERED
-        if ((unbooked or recorded_discussion) and self.actor and self.actor == self.host
-                and self.show and cur and cur["kind"] == SegmentKind.TRACK and not air.config.last_error
-                and not self.next_break["request_holds_fill"] and not self.open_asks
-                and not self.next_break.get("song_reserved") and self.shift and self.shift["channel"] == ch.id
-                and not self.pending and not (air.stage_active_fn and air.stage_active_fn(ch.id, self.now))):
-            return _timed_notice(air, self.station, ch, cur["ends_at"], self.end)
-        return None
+        state = self.next_break["state"]
+        free = not self.count and state in (BreakState.UNCOVERED, BreakState.HANDOVER)
+        if (not (free or recorded_discussion) or not self.actor or self.actor != self.host
+                or not self.show or not cur or cur["kind"] != SegmentKind.TRACK or air.config.last_error
+                or self.next_break["request_holds_fill"] or self.open_asks or self.next_break.get("song_reserved")
+                or not self.shift or self.shift["channel"] != ch.id or self.pending
+                or (air.stage_active_fn and air.stage_active_fn(ch.id, self.now))):
+            return {}
+        timing = {}
+        cut = cur["ends_at"]
+        if free:
+            timing["programme_end"] = {"ends_at": self.end, "seconds_after_track": max(0, int(self.end - cut))}
+        if state != BreakState.HANDOVER:
+            if notice := _timed_notice(air, self.station, ch, cut, self.end):
+                timing["timed_notice"] = notice
+        return timing
 
 
 def status_payload(
@@ -543,10 +552,11 @@ def status_payload(
     if actor and actor == active_host:
         recorded = (discussion and channel_break["state"] == BreakState.READY and not offset
                     and count == len(queued) and count >= 3 and not pending_callout)
-        if notice := clock.notice(recorded_discussion=recorded):
-            if not recorded:
-                channel_break["timed_notice"] = notice
-            elif room := _after_discussion(air, ch, actor, now, slot_end, queued, notice):
+        timing = clock.track_timing(recorded_discussion=recorded)
+        if not recorded:
+            channel_break.update(timing)
+        elif notice := timing.get("timed_notice"):
+            if room := _after_discussion(air, ch, actor, now, slot_end, queued, notice):
                 channel_break["after_discussion"] = room
         notes = air.scripts.presenter_notes(ch, actor, now, for_author=True)
         status["channel"].update(notes)

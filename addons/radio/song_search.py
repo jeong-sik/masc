@@ -227,20 +227,21 @@ def _presenter_result(air: AirEngine, hub: BroadcastHub, actor: str | None, revi
     if context:
         result["music_context"] = context
     rows = result["tracks"] + result.get("comparison", {}).get("tracks", [])
-    notice = None
+    timing = {}
     if context and reserve_desk.has_proposal(air, ch, actor, now):
         # Returning from a guest can make an existing offer readable
         # before the desk may cue the mic. Use the same authorized view.
         channel = status_payload(air, hub, actor, channel_id, station, 0, files=files, now=now)["channel"]
         if choice := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
             context["music_offer"] = choice
-        notice = channel["next_break"].get("timed_notice")
-    elif rows and ch.shows and air.breaks and air.effective_host(ch, now, station.tz())[0] == actor:
-        notice = PresenterClock(air, station, ch, now, actor).notice()
-    if rows and notice:
-        result["timed_notice"] = notice
-        for row in rows:
-            row["notice_margin_seconds"] = notice["seconds_after_track"] - row["seconds"]
+        timing = channel["next_break"]
+    elif rows and ch.shows and air.effective_host(ch, now, station.tz())[0] == actor:
+        timing = PresenterClock(air, station, ch, now, actor).track_timing()
+    for field, margin in (("timed_notice", "notice_margin_seconds"), ("programme_end", "handover_margin_seconds")):
+        if rows and (window := timing.get(field)):
+            result[field] = window
+            for row in rows:
+                row[margin] = window["seconds_after_track"] - row["seconds"]
     return result
 
 

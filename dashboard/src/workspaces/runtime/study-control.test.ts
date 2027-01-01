@@ -212,6 +212,7 @@ describe('a study installation', () => {
     const refresh = vi.fn()
     const statusReads: { readonly instanceId: string; readonly requestId: string }[] = []
     let confirmed = false
+    let wrongRequest = true
     let sentAction: Record<string, unknown> = {}
     const baseFetch = globalThis.fetch
     globalThis.fetch = async (input, init) => {
@@ -225,7 +226,7 @@ describe('a study installation', () => {
               request_id: 'poll-1',
               state: 'confirmed',
               action: sentAction,
-              result: { session_id: 'sess-42' },
+              result: wrongRequest ? { session_id: 'other', request_id: 'poll-2' } : { session_id: 'sess-42' },
               detail: null,
             }))
           : Response.json(laneAddonActionStatusRelayUnavailable('worker offline'))
@@ -249,9 +250,16 @@ describe('a study installation', () => {
     await view.findByRole('button', { name: /새 회차 준비/ })
     expect(statusReads).toEqual([{ instanceId: source.instance_id, requestId: 'poll-1' }])
     confirmed = true
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '요청 확인' })) })
+    expect(statusReads).toHaveLength(2)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(view.queryByText(/회차를 열었습니다/)).toBeNull()
+    expect((view.getByRole('button', { name: '지금 출제' }) as HTMLButtonElement).disabled).toBe(true)
+    wrongRequest = false
     fireEvent.click(view.getByRole('button', { name: '요청 확인' }))
     await view.findByText('회차를 열었습니다. 문제가 준비되면 어디서든 풀 수 있습니다.')
-    expect(statusReads).toHaveLength(2)
+    expect(statusReads).toHaveLength(3)
+    expect(send).toHaveBeenCalledOnce()
     expect(refresh).toHaveBeenCalledOnce()
   })
 })

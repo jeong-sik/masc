@@ -3,6 +3,7 @@ import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/au
 import { decodeStudyLanes } from '../../api/addon-asks'
 import { readLaneAddonAsks } from './addon-asks-read'
 import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
+import { sameJson } from '../../lib/json-equality'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
@@ -12,7 +13,7 @@ import { configurationOf } from './addon-rack'
 import { StudyTotals } from './study-feedback'
 import { fileVersionLabel, installationVersions, offersFileVersions } from './study-file-versions'
 import { studyJobs } from './study-model-orders'
-import { starterPlan, studyAction, StudyPlanFields, type StudyPlan } from './study-plan'
+import { starterPlan, storedPlan, studyAction, StudyPlanFields, type StudyPlan } from './study-plan'
 import { openFeedback } from './study-session'
 import { readStudyRows, type StudyResults, type StudyTarget } from './study-results'
 import { studyPages, type StudyPages } from './study-pages'
@@ -64,23 +65,32 @@ type Answer =
 /** A confirmed command starts a session. Only an Ask means there is a question. */
 export function readStudyReceipt(raw: unknown, request: Request): Answer {
   const unknown = { kind: 'unknown' } as const
-  if (!isRecord(raw) || raw.instance_id !== request.instance || raw.incarnation !== request.incarnation ||
-      raw.request_id !== request.id) return unknown
-  const action = raw.action
-  if (!isRecord(action) || Object.keys(action).length !== Object.keys(request.action).length ||
-      !Object.entries(request.action).every(([name, value]) => action[name] === value)) return unknown
+  const plan = storedPlan(request.action)
+  if (!plan || !isRecord(raw) || raw.instance_id !== request.instance || raw.incarnation !== request.incarnation
+    || !request.id.trim() || raw.request_id !== request.id || !sameJson(raw.action, request.action)) return unknown
   const result = isRecord(raw.result) ? raw.result : null
+  if (raw.result != null && (!result || ('request_id' in result && result.request_id !== request.id))) return unknown
   switch (raw.state) {
-    case 'queued': case 'running': return { kind: 'pending' }
+    case 'queued': case 'running': return result == null ? { kind: 'pending' } : unknown
     case 'outcome_unknown': return { kind: 'outcome_unknown' }
     case 'failed_before_effect':
-      if (result?.request_id !== undefined && result.request_id !== request.id) return unknown
-      return { kind: 'failed', detail: typeof result?.reason === 'string' ? result.reason
-        : typeof raw.detail === 'string' ? raw.detail : '출제 요청을 시작하지 못했습니다.' }
-    case 'confirmed':
-      if (request.action.mode === 'review' && result?.review === 'empty') return { kind: 'empty' }
-      return typeof result?.session_id === 'string' && result.session_id.trim() !== ''
-        ? { kind: 'started', session: result.session_id } : unknown
+      if (result && ('session_id' in result || 'review' in result)) return unknown
+      return { kind: 'failed', detail: typeof result?.reason === 'string' && result.reason.trim() ? result.reason
+        : typeof raw.detail === 'string' && raw.detail.trim() ? raw.detail : '출제 요청을 시작하지 못했습니다.' }
+    case 'confirmed': {
+      // Operator_quiz_worker_state.compose has three outcomes. A review
+      // with nothing due never opens a session, even on a replay.
+      if (!result || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)
+        || raw.error != null || raw.error_code != null
+        || Object.keys(result).some(key => key !== 'session_id' && key !== 'review' && key !== 'request_id')) return unknown
+      if (plan.mode === 'review') {
+        if (result.review === 'empty') return 'session_id' in result ? unknown : { kind: 'empty' }
+        if (result.review !== 'asked') return unknown
+      } else if ('review' in result) return unknown
+      const id = result.session_id
+      return typeof id === 'string' && id.length > 0 && id === id.trim()
+        ? { kind: 'started', session: id } : unknown
+    }
     default: return unknown
   }
 }

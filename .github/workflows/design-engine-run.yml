@@ -24,9 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: through-android-was }
-          - { os: ubuntu-24.04, what: through-flutter-was }
-          - { os: ubuntu-24.04, what: through-rn-was }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: macos-26, what: fades-rn }
+          - { os: ubuntu-24.04, what: fades-flutter }
+          - { os: ubuntu-24.04, what: fades-android }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

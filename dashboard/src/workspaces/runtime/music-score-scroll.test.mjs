@@ -98,15 +98,28 @@ function phoneScore() {
   pane.append(inspector)
   let edge = 320
   const box = vi.spyOn(inspector, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, edge, 390, 55))
-  const { host, hit, click, center, surface, scroll } = editor(undefined, 390, inspector)
+  const { host, hit, click, center, surface, scroll, draw } = editor(undefined, 390, inspector)
   pane.prepend(host)
   document.body.append(pane)
   onTestFinished(() => pane.remove())
   click(hit(0, 'tab'))
   const fret = () => center(hit(0, 'tab')).y
   const controlsAt = top => { edge = top }
-  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret }
+  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret, draw }
 }
+
+it('uses the new control edge for the first TAB entry after a whole-bar selection', () => {
+  const { draw, controlsAt, notify, inspector, box, fret } = phoneScore()
+  draw({ range: range(0), picked: new Set(), entry: null })
+  const edge = fret() - 12
+  controlsAt(edge)
+  notify(inspector)
+  box.mockClear()
+  draw({ entry: { tick: 0, pitch: 64, string: 1 } })
+  expect(fret()).toBeGreaterThan(0)
+  expect(fret()).toBeLessThan(edge)
+  expect(box).not.toHaveBeenCalled()
+})
 
 it.each(['paper', 'document'])('keeps a fret visible when %s scrolls before the height change is delivered', target => {
   const { notify, pane, controlsAt, host, scroll, fret } = phoneScore()

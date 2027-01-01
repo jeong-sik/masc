@@ -17,6 +17,7 @@ const semitones = by => by === 0 ? '같은 조' : Math.abs(by) + '반음 ' + (by
 export function scoreEditBar(host, actions) {
   host.innerHTML = `
     <output data-edit="scope" aria-label="고른 자리"></output>
+    <button data-edit="toBars" aria-keyshortcuts="M" title="고른 음이 있는 마디 전체를 선택합니다 (M)">마디 선택 M</button>
     <button type="button" data-edit="ask" aria-keyshortcuts="K" title="고른 마디에 관해 질문 쓰기 (K)" hidden>Keeper에게 묻기 K</button>
     <span data-edit="hint">음을 누르면 길이와 높이를, 빈 곳이나 마디 번호를 누르면 마디를 여기서 바꿉니다.</span>
     <span data-edit="original">원본 연주는 그대로 두고 사본에서 고칩니다.</span>
@@ -93,8 +94,7 @@ export function scoreEditBar(host, actions) {
         </form>
         <p data-edit="varyHint" role="status"></p>
       </div>
-    </details>
-    <button data-edit="toBars" aria-keyshortcuts="M" title="고른 음이 있는 마디 전체를 선택합니다 (M)">마디 선택 M</button>`
+    </details>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-edit]')].map(el => [el.dataset.edit, el]))
   for (const name of ['duplicate', 'convert']) ui[name] = host.querySelector('[data-tool=' + name + ']')
   const menus = [ui.meterMenu, ui.signMenu, ui.keyMenu, ui.varyMenu]

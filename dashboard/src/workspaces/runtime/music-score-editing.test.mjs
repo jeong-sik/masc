@@ -1118,6 +1118,42 @@ it('keeps a chosen low string across bar navigation, including the unwritten bar
   expect(sheet.staves[0].positions.map(p => p.string)).toEqual([3, 3, 3])
 })
 
+it('does not paint the last fret over a pasted bar and continues on the same string', async () => {
+  const { field, bar, saved } = await studio([lead([])])
+  bar(1)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  type(field, 'ArrowDown', 'ArrowDown', '0', 'ArrowRight', '5', 'm')
+  const caret = () => field('paper').querySelector('.ms-sheet-cell')
+  expect(caret()).toBeNull()
+  type(field, 'Control+c', 'ArrowRight', 'Control+v')
+  expect(caret()).toBeNull()
+  type(field, 'ArrowRight')
+  expect(caret()).toBeTruthy()
+  type(field, '2', 'Enter')
+  const { sheet, notes } = await saved()
+  expect(notes.Lead).toEqual([[0, 55, 480], [480, 60, 480], [1920, 55, 480], [2400, 60, 480], [3840, 57, 480]])
+  expect(sheet.staves[0].positions.map(p => p.string)).toEqual([3, 3, 3, 3, 3])
+})
+
+it('keeps the cell and the saved fingering after a rejected step, and reveals properties on the next selection', async () => {
+  const { field, bar, saved } = await studio([lead([note('here', 0, 64)])])
+  bar(1)
+  const strip = field('properties')
+  strip.scrollLeft = 80
+  strip.dispatchEvent(new Event('scroll'))
+  type(field, '0', 'ArrowRight')
+  expect(field('undo').disabled).toBe(true)
+  type(field, 'ArrowDown', '0', 'ArrowRight')
+  expect(field('noteDetails').hidden).toBe(true)
+  type(field, 'Shift+ArrowDown')
+  expect(field('noteDetails').hidden).toBe(false)
+  expect(strip.scrollLeft).toBe(0)
+  const { sheet, notes } = await saved()
+  expect(notes.Lead.map(([tick, pitch]) => [tick, pitch])).toEqual([[0, 64], [0, 59]])
+  expect(sheet.staves[0].positions).toContainEqual(expect.objectContaining({ string: 2 }))
+})
+
 it('copies the just-finished bar, pastes after the song and reverses that paste in a single step', async () => {
   const { host, field, bar, saved } = await studio([lead([])])
   bar(2)

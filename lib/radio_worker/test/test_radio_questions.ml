@@ -326,6 +326,45 @@ let excerpt state =
       (accepted db "intro-1-1" (approval ~excerpt:id ()));
     ended "the approval stands" (Some "approve") (ending db "intro-1-1"))
 
+let busy_reader state =
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+      opened state (fun db ->
+        file db "first" plain;
+        ok (prepare db);
+        file db "waiting" cited;
+        file ~channel:"other" db "second" plain;
+        let seen = ref 0 in
+        let active, started = Eio.Promise.create () in
+        let release, resume = Eio.Promise.create () in
+        let rechecking, writing = Eio.Promise.create () in
+        let fetch address =
+          incr seen;
+          Eio.Promise.resolve started ();
+          Eio.Promise.await release;
+          fetch address in
+        Eio.Switch.run (fun sw ->
+          let reader = Intake.reader ~sw ~report:(fun why -> Alcotest.fail why) in
+          let load () =
+            if Eio.Promise.is_resolved release then Eio.Promise.resolve writing ();
+            Ok (station, Radio_store.Excerpt.none) in
+          let prepare () = Intake.prepare ~reader db ~load ~now ~max_reply_bytes:roomy ~fetch in
+          let host = Questions.answer ~prepare db ~now ~max_reply_bytes:roomy in
+          let visible () = read (host List_requests (`Assoc [])) |> Json.member "requests"
+                           |> Json.to_list |> List.map id_of in
+          Alcotest.(check (list string)) "existing and later questions" ["first-1-1"; "second-1-1"] (visible ());
+          Eio.Promise.await active;
+          let response = read (host Take_result
+              (`Assoc ["request_id", `String "first-1-1"; "result", approval ()])) in
+          Alcotest.(check bool) "other answers are durable during a read" true
+            Json.(member "accepted" response |> to_bool);
+          Alcotest.(check (list string)) "another page while blocked" ["second-1-1"] (visible ());
+          Eio.Promise.resolve resume ();
+          Eio.Promise.await rechecking;
+          listed "after the writer commits" [["second-1-1"; "waiting-1-1"]] (ids (pages db));
+          Alcotest.(check int) "one read despite another page" 1 !seen;
+          ended "settled while waiting" (Some "approve") (ending db "first-1-1")))))
+
 let host_preparation state =
   opened state (fun db ->
     file db "missing" (ok (Copy.of_string {|{"text":"From the interview","excerpt_id":"gone"}|}));
@@ -364,4 +403,5 @@ let () =
         Alcotest.test_case "rewriting during a source read" `Quick (in_a_folder rewritten);
         Alcotest.test_case "the request belongs to a presenter without an editor" `Quick (in_a_folder other_desks);
         Alcotest.test_case "the show's excerpt and its current rights" `Quick (in_a_folder excerpt);
+        Alcotest.test_case "the host keeps working during a source read" `Quick (in_a_folder busy_reader);
         Alcotest.test_case "only the first valid page prepares questions" `Quick (in_a_folder host_preparation) ] ]

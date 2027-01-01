@@ -1,6 +1,13 @@
 (** Presenter revisions explicitly submitted to the station's patch. *)
 
+type reader
+
+val reader : sw:Eio.Switch.t -> report:(string -> unit) -> reader
+(** One source reader for the lifetime of the desk. Repeated pages share
+    outstanding reads. Close the switch before closing the station file. *)
+
 val prepare :
+  ?reader:reader ->
   Radio_store.Database.t ->
   load:(unit -> (Radio_station.Config.t * Radio_store.Excerpt.rights, string) result) ->
   now:(unit -> float) ->
@@ -14,7 +21,10 @@ val prepare :
     the stored timetable and assignments.
 
     [fetch] reads the cited page on behalf of the station outside any
-    transaction. Its [Error] is the station's reason for having no source text.
+    transaction. Given a [reader], the host never waits on the network.
+    The question becomes visible on a later page once the source is read
+    and this revision is checked again. Without a reader the caller waits.
+    A read error is the station's reason for having no source text.
     A station that cannot confirm permission supplies [Excerpt.none].
 
     Already asked rounds, withdrawn copies and other desks' scripts are left

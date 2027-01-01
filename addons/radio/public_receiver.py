@@ -62,6 +62,7 @@ FOLLOW_SECONDS = 5.0
 # A receiver that replaces itself leaves its listening socket open for the next
 # one under this name, so a new connection waits instead of being refused.
 LISTEN_FD = "MASC_RADIO_RECEIVER_LISTEN_FD"
+CURRENT_WINDOWS = "MASC_RADIO_RECEIVER_WINDOWS_V1"
 # A receiver that stops lets what listeners are downloading finish for this
 # long. An event stream never finishes; the browser opens it again.
 STOP_SECONDS = 3.0
@@ -74,6 +75,7 @@ CHECK_AGAIN_SECONDS = 300.0
 CONNECTOR_LIMIT = 64
 BREAKS_CHECKED = web.AppKey("radio.receiver.breaks_checked", asyncio.Event)
 SCHEDULE_CHECKED = web.AppKey("radio.receiver.schedule_checked", asyncio.Event)
+STATION_CLOCK = web.AppKey("radio.receiver.clock", Continuity)
 
 
 def _response_headers(headers):
@@ -193,7 +195,7 @@ def _stop():
 
 
 def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpeg: str | None = None,
-                   serve_site: bool = False, packages: Path | None = None):
+                   serve_site: bool = False, packages: Path | None = None, handover: str | None = None):
     public = urlsplit(origin)
     if (not public.hostname or public.username is not None or public.password is not None
             or public.scheme not in ("http", "https") or public.path not in ("", "/")
@@ -299,6 +301,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     snapshots: ClientSession
     relays: ClientSession
     fallback = Continuity()
+    app[STATION_CLOCK] = fallback
+    previous = Continuity.resume(handover, clock(), HERE.name) if handover else None
     observations = count()
     media = asyncio.Semaphore(4)
     channel_locks: dict[str, asyncio.Lock] = {}
@@ -312,8 +316,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                        if ffmpeg else await asyncio.to_thread(Reserve.load, data))
             fallback.replace(reserve)
             LOG.info("Verified %d station break recordings", len(fallback.reserve.clips))
-        except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError):
-            LOG.warning("Waiting for approved station breaks")
+        except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError) as exc:
+            LOG.warning("Waiting for approved station breaks (%s)", type(exc).__name__)
         finally:
             app[BREAKS_CHECKED].set()
 
@@ -344,11 +348,11 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                     return None
                 state = await res.json()
                 selected = state["selected_channel"]
-                fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
+                accepted = fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
                 if ch is None:
                     offered = offered_page(res.headers)
                     station_package = offered_package(res.headers)
-                    if successor and checked is not None and station_package == checked:
+                    if accepted and successor and checked is not None and station_package == checked:
                         successor.hand_over(checked)
                 return selected
 
@@ -404,13 +408,22 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
 
     app.cleanup_ctx.append(lifespan)
 
+    def disconnected_clock():
+        return fallback.during_restart(previous, clock()) if previous else fallback
+
+    def unavailable():
+        return _bridge_response(web.json_response(
+            {"error": "The station connection is unavailable", "continuity": True}, status=503,
+        ))
+
     async def bridge_audio(req):
         async with media:
-            item = fallback.audio_for(req.path, clock())
-            if not item or not fallback.reserve:
+            source = disconnected_clock()
+            item = source.audio_for(req.path, clock())
+            if not item or not source.reserve:
                 raise web.HTTPNotFound()
-            body = await asyncio.to_thread(fallback.reserve.audio, item.clip)
-        if not body or fallback.audio_for(req.path, clock()) is not item:
+            body = await asyncio.to_thread(source.reserve.audio, item.clip)
+        if not body or disconnected_clock().audio_for(req.path, clock()) is not item:
             raise web.HTTPNotFound()
         headers = {"Accept-Ranges": "bytes"}
         status = 200
@@ -433,50 +446,56 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             body = await asyncio.to_thread(_read_static_safe, filename)
             if body:
                 return _bridge_response(web.Response(body=body, headers={"Content-Type": mime}))
-        if fallback.channels and req.method in {"GET", "HEAD"} and req.path in {"/station", "/on-air"}:
-            cid = fallback.channel_id(req.query.get("ch"))
-            if cid not in fallback.channels:
+        source = disconnected_clock()
+        if source.channels and req.method in {"GET", "HEAD"} and req.path in {"/station", "/on-air"}:
+            cid = source.channel_id(req.query.get("ch"))
+            at = clock()
+            # Only the active span came across. Its end says nothing about
+            # the next programme, or a channel that wasn't on air then.
+            if source is previous and not source.window(cid, at):
+                return unavailable()
+            if cid not in source.channels:
                 raise web.HTTPBadRequest(text="Unknown channel")
             if req.path == "/station":
-                return _bridge_response(web.json_response(fallback.station_view(cid, clock())))
+                return _bridge_response(web.json_response(source.station_view(cid, at)))
             # Only advertise a recording if its current approval and bytes still match.
             lock = channel_locks.setdefault(cid, asyncio.Lock())
             async with lock:
                 excluded = set()
                 while True:
-                    if (cid not in fallback.channels or fallback.air_at.get(cid, -1) > seq
-                            or fallback.revoked_at > seq):
+                    if (source is not disconnected_clock() or cid not in source.channels
+                            or source.air_at.get(cid, -1) > seq or source.revoked_at > seq):
                         raise web.HTTPServiceUnavailable()
                     now = clock()
-                    view = fallback.air_view(cid, now, excluded)
+                    if source is previous and not source.window(cid, now):
+                        return unavailable()
+                    view = source.air_view(cid, now, excluded)
                     slot = view["playing"]
                     if not slot or slot["kind"] != "spot":
                         break
-                    item = fallback.audio_for(slot["audio_url"], now)
-                    reserve = fallback.reserve
+                    item = source.audio_for(slot["audio_url"], now)
+                    reserve = source.reserve
                     if not item or not reserve:
                         raise web.HTTPServiceUnavailable()
                     async with media:
                         valid = await asyncio.to_thread(reserve.audio, item.clip)
-                    if (cid not in fallback.channels or fallback.air_at.get(cid, -1) > seq
-                            or fallback.revoked_at > seq or fallback.reserve is not reserve):
+                    if (source is not disconnected_clock() or cid not in source.channels
+                            or source.air_at.get(cid, -1) > seq or source.revoked_at > seq or source.reserve is not reserve):
                         # A live response, revocation or reload won during the disk check.
                         raise web.HTTPServiceUnavailable()
                     if not valid:
                         excluded.add(item.clip.filename)
                         continue
                     after = clock()
-                    if fallback.audio_for(item.path, after) is not item:
-                        if fallback.playing.get(cid) is item and after >= item.end:
+                    if source.audio_for(item.path, after) is not item:
+                        if source.playing.get(cid) is item and after >= item.end:
                             # The clip reached its boundary during the disk read; advance cleanly.
                             continue
                         raise web.HTTPServiceUnavailable()
                     break
             return _bridge_response(web.json_response(view))
         # Never retry a mutation or report a successful intake without a receipt.
-        return _bridge_response(web.json_response(
-            {"error": "The station connection is unavailable", "continuity": True}, status=503,
-        ))
+        return unavailable()
 
     async def forward(req):
         values = req.headers.getall("Host", [])
@@ -605,9 +624,10 @@ def main(argv=None):
         parser.error("Choose a separate listener port")
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    windows = os.environ.pop(CURRENT_WINDOWS, None)
     app = build_receiver(
         origin=args.origin, port=args.public_port, data=args.data_dir, ffmpeg=args.ffmpeg, serve_site=args.serve_site,
-        packages=args.packages,
+        packages=args.packages, handover=windows if LISTEN_FD in os.environ and not args.check else None,
     )
     if args.check:
         return
@@ -625,6 +645,8 @@ def main(argv=None):
     if successor and successor.script:
         os.set_inheritable(held.fileno(), True)
         os.environ[LISTEN_FD] = str(held.fileno())
+        if windows := app[STATION_CLOCK].handover(time.time(), successor.script.parent.name):
+            os.environ[CURRENT_WINDOWS] = windows
         os.execv(sys.executable, _command(successor.script))
 
 

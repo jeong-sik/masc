@@ -18,8 +18,8 @@ for p in (ADDONS, ADDONS / "radio"):
 try:
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
-    from public_receiver import BREAKS_CHECKED, CONNECTOR_LIMIT, SCHEDULE_CHECKED, build_receiver
-    from receiver_breaks import Continuity, Reserve
+    from public_receiver import BREAKS_CHECKED, CONNECTOR_LIMIT, SCHEDULE_CHECKED, STATION_CLOCK, build_receiver
+    from receiver_breaks import HANDOVER_SECONDS, Continuity, Reserve
 except ModuleNotFoundError as exc:
     if exc.name != "aiohttp":
         raise
@@ -152,6 +152,115 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
 
     async def get(self, path="/on-air", **headers):
         return await self.client.get(path, headers={**self.address, **headers})
+
+    async def restart_without_origin(self):
+        clock = self.client.server.app[STATION_CLOCK]
+        self.assertEqual((await self.get("/on-air?song=1")).status, 200)
+        handover = clock.handover(self.now, "radio")
+        self.assertNotIn("older-song", handover)
+        self.assertNotIn("Presenter", handover)
+        await self.origin.close()
+        await self.client.close()
+        app = build_receiver(origin="https://radio.example", port=self.port, data=self.home,
+                             clock=lambda: self.now, handover=handover)
+        self.client = TestClient(TestServer(app))
+        self.addAsyncCleanup(self.client.close)
+        await self.client.start_server()
+        await self.ready(app)
+        # Nothing heard from the producer yet. A second restart cannot extend this lease.
+        self.assertIsNone(app[STATION_CLOCK].handover(self.now, "radio"))
+
+    async def test_receiver_carries_only_a_current_window_and_rechecks_a_spoken_id(self):
+        await self.restart_without_origin()
+        response = await self.get("/station")
+        self.assertEqual((response.status, response.headers["X-Radio-Receiver"]), (200, "continuity"))
+        data = await response.json()
+        self.assertTrue(data["schedule"][0]["is_current"])
+        self.assertEqual([v["id"] for v in data["channels"]], ["main"])
+        air = await (await self.get()).json()
+        self.assertEqual(air["playing"]["kind"], "spot")
+        audio = air["playing"]["audio_url"]
+        part = await self.get(audio, Range="bytes=0-4")
+        self.assertEqual((part.status, await part.read()), (206, b"ID3ID"))
+        self.inventory.unlink()
+        self.assertEqual((await self.get(audio)).status, 404)
+        self.now += 81
+        # The old receiver knew a cinema slot would start 80 seconds later.
+        # A disconnected successor cannot say the channel is off or on air.
+        for route in ("/on-air?ch=cinema", "/station?ch=cinema"):
+            self.assertEqual((await self.get(route)).status, 503)
+        self.now = self.start + HANDOVER_SECONDS
+        self.assertEqual((await self.get("/station")).status, 503)
+        self.assertEqual((await self.get()).status, 503)
+
+    async def test_origin_pause_during_a_carried_id_permanently_revokes_it(self):
+        await self.restart_without_origin()
+        audio = (await (await self.get()).json())["playing"]["audio_url"]
+        self.mode = "paused"
+        async with TestServer(self.source(), port=self.port):
+            fresh = await self.get("/station")
+            self.assertEqual((await fresh.json())["station"]["mode"], "paused")
+        self.assertEqual((await self.get(audio)).status, 404)
+        self.assertIsNone((await (await self.get()).json())["playing"])
+        self.assertIsNone(self.client.server.app[STATION_CLOCK].handover(self.now, "radio"))
+
+    async def test_carried_windows_cannot_outlive_a_programme_or_restart_a_stopped_station(self):
+        self.now = self.start + 142
+        state = self.client.server.app[STATION_CLOCK]
+        await self.get("/station")
+        await self.restart_without_origin()
+        playing = (await (await self.get()).json())["playing"]
+        self.assertEqual(playing["ends_at"], self.start + 150)
+        self.now += 8
+        for route in ("/on-air", "/station"):
+            self.assertEqual((await self.get(route)).status, 503)
+        state.withdraw(900)
+        self.assertIsNone(state.handover(self.now, "radio"))
+
+    async def test_only_the_intended_release_can_take_the_active_hours(self):
+        state = self.client.server.app[STATION_CLOCK]
+        payload = state.handover(self.now, "b" * 64)
+        self.assertIsNotNone(Continuity.resume(payload, self.now, "b" * 64))
+        self.assertIsNone(Continuity.resume(payload, self.now, "c" * 64))
+        self.assertIsNone(Continuity.resume(payload, self.now + HANDOVER_SECONDS, "b" * 64))
+        self.assertIsNone(Continuity.resume(payload, self.now - 1, "b" * 64))
+        state.channels["main"]["name"] = "N" * 17000
+        self.assertIsNone(state.handover(self.now, "b" * 64))
+
+    async def test_unknown_default_channel_cannot_silently_switch_to_another(self):
+        state = self.client.server.app[STATION_CLOCK]
+        self.now += 85
+        state.schedule["main"] = []
+        payload = state.handover(self.now, "radio")
+        await self.origin.close()
+        app = build_receiver(origin="https://radio.example", port=self.port, data=self.home,
+                             clock=lambda: self.now, handover=payload)
+        async with TestClient(TestServer(app)) as listener:
+            await self.ready(app)
+            self.assertEqual((await listener.get("/station", headers=self.address)).status, 503)
+            response = await listener.get("/station?ch=cinema", headers=self.address)
+            self.assertEqual((await response.json())["selected_channel"], "cinema")
+
+    async def test_origin_recovery_withdraws_even_a_response_waiting_for_station_audio(self):
+        await self.restart_without_origin()
+        checking, release = threading.Event(), threading.Event()
+        read = Reserve.audio
+
+        def held(reserve, clip):
+            checking.set()
+            if not release.wait(5):
+                raise TimeoutError("Station did not resume")
+            return read(reserve, clip)
+
+        with patch.object(Reserve, "audio", held):
+            pending = asyncio.create_task(self.get())
+            try:
+                self.assertTrue(await asyncio.to_thread(checking.wait, 5))
+                async with TestServer(self.source(), port=self.port):
+                    self.assertEqual((await self.get("/on-air")).headers["X-Radio-Receiver"], "origin")
+            finally:
+                release.set()
+            self.assertEqual((await pending).status, 503)
 
     async def test_receiver_site_keeps_one_player_while_the_station_supplies_live_audio(self):
         self.assertEqual(await (await self.get("/player.js")).text(), "station player")

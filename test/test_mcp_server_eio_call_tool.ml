@@ -685,11 +685,14 @@ let test_modern_failure_text_and_explicit_data_stay_structured () =
       Tool_result.make_err
         ~tool_name:"masc_status"
         ~class_:Tool_result.Workflow_rejection
+        ~effect_disposition:Tool_result.Proven_post_effect
         ~start_time:(Tool_timing.start ())
         ~data:(`String message)
         message
     in
     let explicit_response = call_with_result ~protocol:stateless_protocol ~env ~sw state explicit in
+    check yojson "the failure is known to follow the effect" (`String "proven_post_effect")
+      (call_meta explicit_response |> U.member "effect_disposition");
     check yojson "explicit failure string stays structured" (`String message)
       (result_fields explicit_response |> U.member "structuredContent");
     let message_only =
@@ -700,6 +703,8 @@ let test_modern_failure_text_and_explicit_data_stay_structured () =
         message
     in
     let message_response = call_with_result ~protocol:stateless_protocol ~env ~sw state message_only in
+    check bool "a class alone gives no evidence of when it failed" false
+      (has_field "effect_disposition" (call_meta message_response));
     check bool "modern failure message has structured content" true
       (has_field "structuredContent" (result_fields message_response));
     check yojson "modern failure message stays structured" (`String message)

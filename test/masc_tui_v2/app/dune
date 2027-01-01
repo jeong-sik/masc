@@ -16,6 +16,7 @@
    test_app_addons
    test_app_board
    test_app_decisions
+   test_app_work_receipts
    test_app_dictation
    test_app_fixture
    test_app_keeper_writes

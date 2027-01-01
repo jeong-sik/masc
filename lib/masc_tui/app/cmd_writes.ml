@@ -69,25 +69,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     Executor_http.post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode
   in
   (* These send it and say on the screen what it did. *)
-  let mcp_from_modal tool_name modal label =
-    let acknowledged result =
-      say
-        (Reply_action_ack
-           {
-             label;
-             ack_scope = Ack_close_modal_and_refresh;
-             for_modal = Some modal;
-             result;
-           })
-    in
-    match
-      read_mcp ~method_:"tools/call" ~tool_name:(Some tool_name)
-        Wire_goals.decode_mcp_tool_call_ack
-    with
-    | Ok Accepted -> acknowledged (Ok ())
-    | Ok (Refused reason) -> say (Reply_mcp_action_refused { modal; reason })
-    | Error err -> acknowledged (Error err)
-  in
   let decided ?attention_id ?keeper ~send ~target_id decision_kind label =
     say
       (Reply_work_mutation
@@ -363,16 +344,21 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_github_token { keeper; _ } ->
       let result = read Wire_keeper_oauth.decode_github_identity in
       say (Reply_github_token_save { keeper; result })
-  | Post_task_create { modal_submission_id; _ } ->
+  | Post_task_create
+      { modal_submission_id; creation_request_id; title; priority; description;
+        goal_id; expected_workspace; _ } ->
       let result =
         read_mcp ~method_:"tools/call" ~tool_name:(Some "masc_add_task")
-          Wire_goals.decode_mcp_tool_call_ack
+          (Wire_task_write.create ~creation_request_id ~title ~priority ~description
+             ~goal_id ~workspace:expected_workspace)
       in
       say (Reply_task_create { modal_submission_id; result })
-  | Post_task_transition { task_id; _ } ->
-      mcp_from_modal "masc_transition"
-        (Nav.Task_transition_form { task_id })
-        (Say.make ~ko:"작업 상태 전환 완료" ~en:"Task transitioned")
+  | Post_task_transition { modal_submission_id; task_id; action; expected_workspace; _ } ->
+      let result =
+        read_mcp ~method_:"tools/call" ~tool_name:(Some "masc_transition")
+          (Wire_task_write.transition ~task_id ~action ~workspace:expected_workspace)
+      in
+      say (Reply_task_transition { modal_submission_id; task_id; result })
   | Post_task_link_goal { task_id; goal_id; _ } ->
       let result = read (Wire_tasks.decode_task_link_goal ~task_id ~goal_id) in
       let label =
@@ -393,11 +379,13 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
           workspace_masc_root = request.expected_workspace.masc_root }
       in
       say (Reply_goal_measure { modal_submission_id; target; result })
-  | Post_goal_upsert { id; _ } ->
-      mcp_from_modal "masc_goal_upsert" (Nav.Goal_upsert_form id)
-        (match id with
-        | Some _ -> Say.make ~ko:"목표 수정 완료" ~en:"Goal updated"
-        | None -> Say.make ~ko:"목표 생성 완료" ~en:"Goal created")
+  | Post_goal_upsert
+      { modal_submission_id; id; title; measure; procedure; priority; due_date; _ } ->
+      let result =
+        read_mcp ~method_:"tools/call" ~tool_name:(Some "masc_goal_upsert")
+          (Wire_goal_save.decode ~id ~title ~measure ~procedure ~priority ~due_date)
+      in
+      say (Reply_goal_upsert { modal_submission_id; id; result })
   | Post_board_author { post_id; modal_submission_id; version; change } ->
       let result = read (Wire_board.decode_author_change version change) in
       say (Reply_board_author { post_id; modal_submission_id; result })

@@ -177,6 +177,8 @@ let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
   let extra_headers = Wire_mcp_tools.mcp_headers ~method_ ?tool_name () in
   match post_response_for ~wait t ~extra_headers ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
+  | Ok response when not (Int.equal response.status 200) ->
+      Error (Msg.Decode_error "Expected HTTP 200 for MCP response")
   | Ok response ->
       run_cpu_if_large t ~name:"tui_mcp_decode" ~bytes:(String.length response.body)
         (fun () ->

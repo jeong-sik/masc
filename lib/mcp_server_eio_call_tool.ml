@@ -786,6 +786,12 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
        | None -> []
        | Some confirmation ->
          [ "board_action_recording", board_action_recording_to_yojson confirmation ])
+    @ (match result with
+       | Tool_result.Failed
+           { effect_disposition = ((Proven_pre_effect | Proven_post_effect) as disposition); _ } ->
+           [ "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string disposition) ]
+       | Tool_result.Failed { effect_disposition = Effect_outcome_unknown; _ }
+       | Completed _ | Deferred _ -> [])
     @ (match Tool_result.failure_class result with
        | Some failure_class ->
          [ ( "failure_class"

@@ -10,6 +10,7 @@ let () =
        ; Test_app_schedules.suites
        ; Test_app_commands.suites
        ; Test_app_decisions.suites
+       ; Test_app_work_receipts.suites
        ; Test_app_addons.suites
        ; Test_app_board.suites
        ; Test_app_lifecycle.suites

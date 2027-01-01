@@ -127,6 +127,7 @@ let ok_assoc fields : Yojson.Safe.t =
     envelope carries cannot disagree (#27742). *)
 let error_result_typed
       ?tool_name
+      ?effect_disposition
       ~start_time
       ~code
       msg
@@ -140,6 +141,7 @@ let error_result_typed
   let tool_name = Option.value ~default:"" tool_name in
   Tool_result.make_err
     ~tool_name
+    ?effect_disposition
     ~class_:(failure_class_of_error_code code)
     ~start_time
     ~data
@@ -207,11 +209,12 @@ let validation_error_assoc (errors : field_error list) : Yojson.Safe.t =
       ("message", `String (Printf.sprintf "%d field error(s)" (List.length errors)));
     ]
 
-let validation_error_result ?tool_name ~start_time errors =
+let validation_error_result ?tool_name ?effect_disposition ~start_time errors =
   let data = validation_error_assoc errors in
   let tool_name = Option.value ~default:"" tool_name in
   Tool_result.make_err
     ~tool_name
+    ?effect_disposition
     ~class_:(failure_class_of_error_code Validation_error)
     ~start_time
     ~data

@@ -23,7 +23,7 @@ let temp_dir () =
 let cleanup_dir dir =
   try Fs_compat.remove_tree dir with _ -> ()
 
-let with_workspace f =
+let with_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -34,7 +34,9 @@ let with_workspace f =
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
-      f ~base_path ~config)
+      f ~env ~base_path ~config)
+
+let with_workspace f = with_workspace_env (fun ~env:_ ~base_path ~config -> f ~base_path ~config)
 
 let ok_or_fail label = function
   | Ok v -> v
@@ -301,47 +303,132 @@ let test_live_graphql_unavailable_roundtrip () =
         "error names RESET_GOAL_STORE" true
         (contains_substring ~needle:"RESET_GOAL_STORE" msg)
 
-let test_measure_from_the_terminal () =
-  let module Record = Masc_tui_protocol.Wire_goal_record in
-  let module U = Yojson.Safe.Util in
-  with_workspace @@ fun ~base_path ~config ->
-  let goal_id = "stock" in
+let test_terminal_work_receipts () =
+  let open Masc_tui_protocol in
+  let module Record = Wire_goal_record in
+  let module Write = Wire_mcp_write in
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.ensure_rng_initialized ();
+  let clock = Eio.Stdenv.clock env in
+  Masc.Mcp_server_eio.set_clock clock;
+  Masc.Mcp_server_eio.set_net (Eio.Stdenv.net env);
+  let state = Masc.Mcp_server_eio.For_testing.create_state ~base_path () in
+  ignore (Workspace.bind_session config ~agent_name:"test-operator" ~capabilities:[] ());
+  let workspace : Wire_common.expected_workspace =
+    { base_path = Unix.realpath base_path; masc_root = Unix.realpath (Workspace_utils.masc_dir config) }
+  in
+  let deliver ?(sender = Masc_test_deps.operator_principal) body =
+    let reply =
+      Masc.Mcp_server_eio.handle_request ~sw ~clock ~sender
+        state (Mcp_request_body.parse (Yojson.Safe.to_string body))
+    in
+    let member = Yojson.Safe.Util.member in
+    Alcotest.(check bool) "RPC correlation" true (Yojson.Safe.equal (member "id" body) (member "id" reply));
+    ok_or_fail "wire result" (Wire_common.validate_response_json reply);
+    reply
+  in
+  let send id tool_name arguments decode =
+    let body = Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String id) ~tool_name ~arguments in
+    let reply = deliver body in
+    match decode reply with
+    | Ok (Write.Recorded receipt) -> receipt
+    | Ok (Write.Refused reason | Write.Unconfirmed reason) -> Alcotest.failf "%s: %s" tool_name reason
+    | Error issue -> Alcotest.failf "%s: %s (%s)" tool_name issue (Yojson.Safe.to_string reply)
+  in
   let measure =
     Goal_measure.count
       ~noun:(ok_or_fail "noun" (Goal_measure.make_label "boxes"))
       ~total:(ok_or_fail "total" (Goal_measure.make_count 3))
   in
-  let goal =
-    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
-            ~id:goal_id ~title:"Count stock" ~measure ~procedure:"Count the boxes"
-            ~priority:1 () with
-    | Ok (goal, _, _) -> goal
-    | Error e -> Alcotest.fail (Goal_store.write_error_to_string e)
+  let title = "Count stock" and procedure = "Count the boxes" in
+  let saved = send "create-goal" "masc_goal_upsert"
+      (Wire_goals.encode_goal_upsert ~title ~measure ~procedure ~priority:1 ~expected_workspace:workspace ())
+      (Wire_goal_save.decode ~id:None ~title ~measure:(Some measure) ~procedure
+         ~priority:(Some 1) ~due_date:None) in
+  Alcotest.(check bool) "the creation event reached the ledger" true (saved.events = Wire_goal_save.Recorded);
+  let goal_id = saved.goal_id in
+  let goal = match Goal_store.find_goal config ~goal_id with
+    | Goal_store.Goal_found value -> value
+    | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> Alcotest.fail "missing saved Goal" in
+  let creation_request_id = "stock-task-request" and title = "Count the first shelf" in
+  let read_only =
+    let allowed_effects = Authz_types.Effect_scope.only
+        (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state) in
+    let scope = { Authz_types.Authorization_scope.all with allowed_effects } in
+    Masc_test_deps.gate_principal ~role:Masc_domain.Admin
+      ~pat_binding:(Authz_types.Pat_binding.Pat { scope; expires_at = None }) "reader"
   in
-  let workspace : Masc_tui_protocol.Wire_common.expected_workspace =
-    { base_path = Unix.realpath base_path; masc_root = Unix.realpath (Workspace_utils.masc_dir config) }
+  let before = (Workspace.read_backlog config).version in
+  let must_refuse sender id arguments =
+    let body = Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String id)
+        ~tool_name:"masc_add_task" ~arguments in
+    let reply = deliver ~sender body in
+    let open Yojson.Safe.Util in
+    let call = reply |> member "result" |> member "_meta" |> member Masc.Mcp_server.tool_call_meta_key in
+    Alcotest.(check string) "the server refused before calling the handler" "proven_pre_effect"
+      (call |> member "effect_disposition" |> to_string);
+    (match Wire_task_write.create ~creation_request_id ~title ~priority:2 ~description:None
+             ~goal_id:(Some goal_id) ~workspace reply with
+     | Ok (Write.Refused reason) -> Alcotest.(check bool) "reason supplied" true (String.trim reason <> "")
+     | Ok (Write.Recorded _) -> Alcotest.fail "refused call reported success"
+     | Ok (Write.Unconfirmed reason) | Error reason -> Alcotest.fail reason);
+    Alcotest.(check int) "refusal left the backlog untouched" before (Workspace.read_backlog config).version
   in
+  must_refuse read_only "read-only"
+    (Wire_tasks.encode_task_create ~creation_request_id ~title ~priority:2 ~goal_id
+       ~expected_workspace:workspace ());
+  must_refuse Masc_test_deps.operator_principal "bad-field"
+    (`Assoc ["title", `Bool false]);
+  let task_id = send creation_request_id "masc_add_task"
+      (Wire_tasks.encode_task_create ~creation_request_id ~title ~priority:2 ~goal_id
+         ~expected_workspace:workspace ())
+      (Wire_task_write.create ~creation_request_id ~title ~priority:2 ~description:None
+         ~goal_id:(Some goal_id) ~workspace) in
+  let transition id action =
+    send id "masc_transition"
+      (Wire_tasks.encode_task_transition ~task_id ~action ~expected_workspace:workspace ())
+      (Wire_task_write.transition ~task_id ~action ~workspace)
+  in
+  Alcotest.(check bool) "claim changed the task" true
+    (transition "claim" Wire_tasks.Task_claim = Wire_task_write.Changed);
+  Alcotest.(check bool) "release changed the task" true
+    (transition "release" Wire_tasks.Task_release = Wire_task_write.Changed);
+  Alcotest.(check bool) "duplicate release changed nothing" true
+    (transition "again" Wire_tasks.Task_release = Wire_task_write.Unchanged);
+  let primary = Workspace.backlog_path config in
+  let original = Fs_compat.load_file primary in
+  Fun.protect ~finally:(fun () -> Fs_compat.save_file primary original) (fun () ->
+    Fs_compat.save_file primary "{";
+    let action = Wire_tasks.Task_claim in
+    let arguments = Wire_tasks.encode_task_transition ~task_id ~action ~expected_workspace:workspace () in
+    let reply = deliver (Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "damaged")
+        ~tool_name:"masc_transition" ~arguments) in
+    (match Wire_task_write.transition ~task_id ~action ~workspace reply with
+     | Ok (Write.Unconfirmed _) -> ()
+     | Ok (Write.Recorded _ | Write.Refused _) -> Alcotest.fail "I/O failure cannot decide the transition"
+     | Error message -> Alcotest.fail message);
+    Alcotest.(check string) "no mutation from the mirror" "{" (Fs_compat.load_file primary));
   let request ?(expected_workspace = workspace) ?(criterion_revision = goal.criterion_revision)
       ?(evidence = " note:west shelf ") ?(observed_value = " 3 ") () =
     ok_or_fail "measurement" (Record.make ~goal_id ~criterion_revision
       ~observed_value ~evidence ~expected_workspace)
   in
+  let number = ref 0 in
   let dispatch input =
-    let params = Record.body input |> U.member "params" in
-    let name = U.member "name" params |> U.to_string in
-    let args = U.member "arguments" params in
-    match Masc_test_deps.dispatch_workspace_as_person
-            { Masc.Tool_workspace.config; agent_name = "tester" } ~name ~args with
-    | None -> Alcotest.fail "measurement was not dispatched"
-    | Some reply ->
-        `Assoc [ "result", `Assoc
-          [ "isError", `Bool (not (Tool_result.is_success reply))
-          ; "structuredContent", Tool_result.data reply ] ]
+    incr number;
+    deliver (Record.body ~modal_submission_id:!number input)
   in
   let refused input =
-    match Record.decode input (dispatch input) with
-    | Ok (Wire_goals.Refused _) -> ()
-    | Ok Wire_goals.Accepted | Error _ -> Alcotest.fail "expected a server refusal"
+    let reply = dispatch input in
+    let call = Yojson.Safe.Util.(reply |> member "result" |> member "_meta"
+      |> member Masc.Mcp_server.tool_call_meta_key) in
+    Alcotest.(check string) "measurement refused before recording" "proven_pre_effect"
+      Yojson.Safe.Util.(member "effect_disposition" call |> to_string);
+    match Record.decode input reply with
+    | Ok (Write.Refused _) -> ()
+    | Ok (Write.Recorded ()) -> Alcotest.fail "expected a server refusal"
+    | Ok (Write.Unconfirmed reason) | Error reason -> Alcotest.fail reason
   in
   refused (request ~expected_workspace:{ workspace with masc_root = workspace.base_path } ());
   refused (request ~criterion_revision:"different" ());
@@ -349,8 +436,8 @@ let test_measure_from_the_terminal () =
   let input = request () in
   let reply = dispatch input in
   (match Record.decode input reply with
-   | Ok Wire_goals.Accepted -> ()
-   | Ok (Wire_goals.Refused reason) | Error reason -> Alcotest.fail reason);
+   | Ok (Write.Recorded ()) -> ()
+   | Ok (Write.Refused reason | Write.Unconfirmed reason) | Error reason -> Alcotest.fail reason);
   let unconfirmed input reply =
     Alcotest.(check bool) "unrelated or incomplete receipt" true
       (Result.is_error (Record.decode input reply))
@@ -581,8 +668,8 @@ let () =
         ; Alcotest.test_case
             "live Graphql_api GoalStoreUnavailable decodes to explicit error"
             `Quick test_live_graphql_unavailable_roundtrip
-        ; Alcotest.test_case "measure the selected criterion through the workspace tool"
-            `Quick test_measure_from_the_terminal
+        ; Alcotest.test_case "read terminal Goal and Task receipts through the MCP server"
+            `Quick test_terminal_work_receipts
         ; Alcotest.test_case
             "union normalizer and GraphQL errors envelope" `Quick
             test_normalizer_and_errors

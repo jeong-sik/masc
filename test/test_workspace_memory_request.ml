@@ -432,6 +432,40 @@ let test_short_term_neighbors () =
     (pending "pilot" "계류장 점검, 계류장 보수")
     (pending "reporter" "계류장 점검, 주차장 보수")
 
+(* Growing the selection can hide the only extra match without changing
+   any displayed neighbor. Shrinking it must make that match eligible again. *)
+let test_depth_tracks_eligible_sources () =
+  let subject = pending "writer" "계류" and own = pending "writer" "계류 허용" in
+  let peer = pending "pilot" "계류 허용" in
+  let extra = pending "dock" "계류 관련 항만 시설과 접안 일정을 함께 점검했습니다" in
+  let run ?(others = [extra]) ?(frame = max_int) size =
+    let pending = subject :: others in
+    get (Request.prepare ~search:(originals 1 pending) ~render ~ledger:Ledger.empty
+      ~current:(subject :: own :: peer :: others) ~pending ~size ~frame
+      ~previous_claims:Ledger.Fact_map.empty ~measure:(fun batch -> Ok (List.length batch.rows)))
+  in
+  let verify label more (batch : Request.batch) =
+    let row = List.hd batch.rows in
+    Alcotest.(check bool) "only the best eligible peer is delivered" true (row.neighbors = [peer]);
+    Alcotest.(check int) "a further hit is not a frame omission" 0 row.omitted_neighbors;
+    Alcotest.(check (option (pair int bool))) label (Some (1, more))
+      (Option.map (fun (d : Request.search_depth) -> d.per_query, d.has_more) row.search_depth)
+  in
+  let one = run (Request.Up_to 1) in
+  verify "an extra eligible source" true one;
+  Alcotest.(check int) "no second query to observe the next hit" 1 one.index_stats.queries_executed;
+  let exact = run ~others:[] (Request.Up_to 1) in
+  verify "own sources cannot create an overflow" false exact;
+  Alcotest.check json "lookahead has no effect on model input" exact.input one.input;
+  let grown = run Request.Fill_frame in
+  Alcotest.(check int) "both subjects are selected" 2 (List.length grown.rows);
+  verify "the extra source became a subject" false grown;
+  verify "the cut restored that source" true (run ~frame:1 (Request.Up_to 2));
+  let reduced = get (Request.reduce_evidence ~render ~ledger:Ledger.empty one) in
+  let row = List.hd reduced.rows in
+  Alcotest.(check bool) "independent evidence survives a frame reduction" true
+    (row.neighbors = [] && row.omitted_neighbors = 1 && row.search_depth = (List.hd one.rows).search_depth)
+
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in
   let id_of = local_id batch in
@@ -798,6 +832,8 @@ let () =
                          test_a_common_word_does_not_take_the_one_neighbor
                        ; Alcotest.test_case "short queries select evidence in either input order" `Quick
                            test_short_term_neighbors
+                       ; Alcotest.test_case "search depth follows eligible matches across frame cuts" `Quick
+                           test_depth_tracks_eligible_sources
                        ; Alcotest.test_case "a mixed backlog restores peers after bisection" `Quick
                          test_mixed_backlog_recovers_peers_after_bisection
                        ; Alcotest.test_case "model answer uses request-local ids" `Quick

@@ -134,13 +134,14 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     button === document.activeElement && button.contains(document.elementFromPoint(x, y)), point)
   const row = title => region.getByText(title, { exact: true }).locator('..')
   const subjects = () => region.locator('.kn-curator-status > strong data').evaluate(node => Number(node.value))
-  const values = title => row(title).locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value)))
+  const values = title => row(title).locator('data').evaluateAll(nodes =>
+    nodes.filter(node => !node.closest('details')).map(node => Number(node.value)))
   const report = region.locator('dl[aria-label="공유 기억 분류 기록"]')
+  const idSummary = region.locator('.kn-curator-ids summary')
   const showIds = async (expected, close) => {
-    const summary = region.locator('summary')
     const ids = region.locator('code')
     assert(await ids.first().isHidden())
-    await summary.evaluate(node => node.focus({ preventScroll: true }))
+    await idSummary.evaluate(node => node.focus({ preventScroll: true }))
     await page.keyboard.press('Enter')
     await ids.first().waitFor()
     assert.deepEqual(await ids.allTextContents(), expected)
@@ -262,10 +263,12 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
       activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
         stage: { kind: 'http', slot_id: slot }, visit: { kind: 'classify', other_sources: 7,
           coverage: { original_only: 1, omitted_neighbors: 0,
+            search_depths: [{ per_query: 1, subjects: 1, with_more: 1 },
+              { per_query: 5, subjects: 1, with_more: 0 }],
             search_problems: ['invalid_plan', 'http_429'] } } },
     })
   }
-  await region.locator('summary').waitFor()
+  await idSummary.waitFor()
   assert.equal(await subjects(), 2)
   assert.equal(await revisit.count(), 0)
   const searchProblems = region.getByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
@@ -308,6 +311,29 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await page.keyboard.press('Space')
   await retired.waitFor({ state: 'detached' })
   assert.equal(await rejections.count(), 0)
+  const depthSummary = row('비교 자료').locator('summary')
+  const depthTable = region.getByRole('table', { name: '이번 분류 검색 범위' })
+  assert(await depthTable.isHidden())
+  assert.deepEqual(await depthSummary.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value))), [2, 1])
+  await depthSummary.evaluate(node => node.focus({ preventScroll: true }))
+  await page.keyboard.press('Enter')
+  await depthTable.waitFor()
+  assert.deepEqual(await depthTable.locator('tbody tr').evaluateAll(rows =>
+    rows.map(row => Array.from(row.querySelectorAll('data'), cell => Number(cell.value)))), [[1, 1, 1], [5, 1, 0]])
+  assert(await fits())
+  // On phones the detail follows the entire history. Return to the
+  // original viewport for the refresh button's focus and hit test.
+  const restore = await depthTable.evaluateHandle(table => {
+    const positions = []
+    for (let el = table.parentElement; el; el = el.parentElement) positions.push([el, el.scrollTop])
+    table.scrollIntoView({ block: 'center', behavior: 'instant' })
+    return () => { for (const [el, y] of positions) el.scrollTop = y }
+  })
+  await capture(page, size + '-memory-jobs-depth')
+  await restore.evaluate(reset => reset())
+  await restore.dispose()
+  await page.keyboard.press('Space')
+  await depthTable.waitFor({ state: 'hidden' })
   await showIds([slot], true)
 
   // A stage notice asks the status again, without a map or writer read.
@@ -343,6 +369,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const queues = region.getByRole('list', { name: '대기 직전의 실행 대기열' })
   await queues.waitFor()
   assert.equal(await subjects(), 2)
+  assert.equal(await depthSummary.count(), 0)
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await queues.getByRole('listitem').count(), 1)
   const reasons = region.getByRole('list', { name: '직전 요청을 거둔 이유' })

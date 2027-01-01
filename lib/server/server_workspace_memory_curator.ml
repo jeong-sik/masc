@@ -387,26 +387,43 @@ let awaits_tick = function
   | Withdrawn _ | Lane_silent | Not_asked Replacement_in_progress | Host_failed _ -> true
 ;;
 
+module Search_depths = Map.Make (Int)
+
+type depth_counts = { subjects : int; with_more : int }
+
 (* What the owner is doing, from when. A projection for operators: the
    curator's own flow never reads it, so it decides nothing. *)
 type coverage =
   { original_only : int
   ; omitted_neighbors : int
+  ; search_depths : depth_counts Search_depths.t
   ; search_problems : Search.Problems.t
   }
-let complete = { original_only = 0; omitted_neighbors = 0; search_problems = Search.Problems.empty }
+let complete =
+  { original_only = 0; omitted_neighbors = 0
+  ; search_depths = Search_depths.empty; search_problems = Search.Problems.empty }
 
 let add_coverage a b =
+  let combine _ x y =
+    Some { subjects = x.subjects + y.subjects; with_more = x.with_more + y.with_more }
+  in
   { original_only = a.original_only + b.original_only
   ; omitted_neighbors = a.omitted_neighbors + b.omitted_neighbors
+  ; search_depths = Search_depths.union combine a.search_depths b.search_depths
   ; search_problems = Search.Problems.union a.search_problems b.search_problems }
 ;;
 
 let coverage (batch : Request.batch) =
   List.fold_left (fun total (row : Request.row) ->
+    let search_depths = match row.search_depth with
+      | None -> Search_depths.empty
+      | Some { per_query; has_more } ->
+        Search_depths.singleton per_query { subjects = 1; with_more = Bool.to_int has_more }
+    in
     add_coverage total
       { original_only = Bool.to_int (not (Search.Problems.is_empty row.search_problems))
       ; omitted_neighbors = row.omitted_neighbors
+      ; search_depths
       ; search_problems = row.search_problems }) complete batch.rows
 ;;
 
@@ -1314,13 +1331,20 @@ module Status = struct
   ;;
 
   let coverage_json (coverage : coverage) =
+    let depth (per_query, { subjects; with_more }) =
+      `Assoc [ "per_query", `Int per_query; "subjects", `Int subjects; "with_more", `Int with_more ]
+    in
+    let depths = match Search_depths.bindings coverage.search_depths with
+      | [] -> []
+      | rows -> [ "search_depths", `List (List.map depth rows) ]
+    in
     let details = match Search.Problems.elements coverage.search_problems with
       | [] -> []
       | problems ->
         [ "search_problems", `List (List.map (fun p -> `String (search_problem_code p)) problems) ]
     in
     `Assoc (("original_only", `Int coverage.original_only)
-            :: ("omitted_neighbors", `Int coverage.omitted_neighbors) :: details)
+            :: ("omitted_neighbors", `Int coverage.omitted_neighbors) :: (depths @ details))
   ;;
 
   let activity_to_json = function

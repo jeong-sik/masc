@@ -3,6 +3,11 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val verification_workspace_changed : Say.t
+
+val same_verification_workspace :
+  Nav.verification_target -> base_path:string -> masc_root:string -> bool
+
 val check_verification_verdict_precondition :
   Model.t -> Wire_verification.verification_request -> (Wire_common.expected_workspace, Say.t) result
 

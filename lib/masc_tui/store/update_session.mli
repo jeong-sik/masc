@@ -37,7 +37,9 @@ val apply_auth_session_transition :
 (** Transition [model.auth_session] to [next_session], handling initial auth
     completion, [Nav.Auth_gate] entry on auth loss, and in-place privilege
     demotion / identity-switch cleanup (epoch bump, modal/editor teardown,
-    restricted cache purge, and SSE stream resync). *)
+    restricted cache purge, and SSE stream resync). A successful workspace
+    move with the same verified identity and binding retains an open unsent
+    rejection reason on its original target with a review notice. *)
 
 
 val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list

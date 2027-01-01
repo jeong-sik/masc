@@ -302,9 +302,28 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
        (Some (Nav.Inline_action Nav.Schedule_form)));
 
   (* Verification_inspector: [a] approve, [x] -> Verification_reject modal -> submit, [Space] JSON *)
+  let operator : Wire_common.auth_whoami =
+    { principal = { kind = Rbac.Human; id = "reviewer-1" }; role = Rbac.Admin;
+      binding = { kind = Rbac.Session; id = "review-session" } }
+  in
+  let reconnect (m : Model.t) health who =
+    let probing, reads =
+      Update.step ~now:t1 m (Msg.Server_health_result { epoch = m.epoch; result = Ok health })
+    in
+    let connected, effects =
+      Update.step ~now:t2 probing
+        (Msg.Http_reply { epoch = probing.epoch; reply = Msg.Reply_auth_whoami (Ok who) })
+    in
+    Alcotest.(check bool) "reconnecting never sends a decision" false
+      (has_cmd (function Cmd.Http_post _ -> true | _ -> false) (reads @ effects));
+    connected
+  in
+  let original = { (sample_health ()) with scope = Wire_common.Full_health ws_id } in
+  let connected = reconnect (Model.initial ()) original operator in
   let m_vdive =
     {
-      m_work with
+      connected with
+      work = m_work.work;
       nav = { m_work.nav with inspector = Some (Nav.Verification_inspector "ver-100") };
     }
   in
@@ -340,12 +359,38 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
           { task_id = "task-100"; verification_id = "ver-100";
             workspace_base_path = "/repo"; workspace_masc_root = "/repo/.masc" }))));
   let m_vrej_typed, _ = step m_vrej (char_key "b") in
+  let check_kept (m : Model.t) =
+    match m.inline_modal with
+    | None -> Alcotest.fail "the unsent reason was lost"
+    | Some modal ->
+        Alcotest.(check string) "the original reason is still visible" "b"
+          (Modal_form.modal_field_value ~key:"reason" modal);
+        Alcotest.(check bool) "the original form is open and explains the refusal" true
+          (Option.equal Nav.equal_overlay m.nav.overlay m_vrej.nav.overlay
+           && Option.is_some modal.error && not modal.submitting)
+  in
   let refuse_move (m : Model.t) =
     let after, cmds = step m (key Keymap.Input.Enter) in
-    Alcotest.(check bool) "changed target keeps the reason, never submits" true
-      (not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds)
-       && Option.is_some after.inline_modal)
+    Alcotest.(check bool) "changed target never submits" false
+      (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds);
+    check_kept after
   in
+  let moved = reconnect m_vrej_typed (sample_health ()) operator in
+  Alcotest.(check bool) "the old list was cleared on a fresh epoch" true
+    (not (Epoch.equal m_vrej_typed.epoch moved.epoch)
+     && Work_store.verifications_list moved.work = []);
+  check_kept moved;
+  refuse_move moved;
+  (* An identically named submission in the new workspace cannot claim the draft. *)
+  refuse_move { moved with work = m_work.work };
+  List.iter (fun who ->
+    let next = reconnect m_vrej_typed (sample_health ()) who in
+    Alcotest.(check bool) "another identity, role or session cannot see the reason" true
+      (Option.is_none next.inline_modal
+       && not (Option.equal Nav.equal_overlay next.nav.overlay m_vrej.nav.overlay)))
+    [ { operator with principal = { operator.principal with id = "reviewer-2" } };
+      { operator with role = Rbac.Worker };
+      { operator with binding = { operator.binding with id = "session-2" } } ];
   List.iter (fun workspace ->
     refuse_move { m_vrej_typed with server_identity =
       { m_vrej_typed.server_identity with workspace } })

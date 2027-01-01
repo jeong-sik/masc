@@ -650,6 +650,30 @@ let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_sess
     (next, sync_cmd :: View_fetches.bootstrap_fetches next)
   else ({ m with auth_session = next_session }, [])
 
+(* A successful re-identification at another workspace can preserve an
+   unsent reason for the same operator. Never copy the old work list or
+   rebind a draft to a new workspace, even when request ids coincide. *)
+let keep_verification_reason ~next_session (before : Model.t) (cleared : Model.t) =
+  (match before.chat_origin, before.server_identity.workspace, before.inline_modal with
+   | Some (prev, Some origin), Some here,
+     Some ({ kind = Nav.Verification_reject target; submitting = false; _ } as modal)
+     when Rbac.is_authenticated prev
+          && not (Rbac.session_identity_changed ~prev ~next:next_session)
+          && Rbac_policy.can_access_inline_action next_session modal.kind
+          && Option.equal Nav.equal_overlay before.nav.overlay
+               (Some (Nav.Inline_action modal.kind))
+          && Work_decisions.same_verification_workspace target
+               ~base_path:origin.base_path ~masc_root:origin.masc_root
+          && not (Work_decisions.same_verification_workspace target
+                    ~base_path:here.base_path ~masc_root:here.masc_root) ->
+       let error = Some (Say.resolve cleared.lang Work_decisions.verification_workspace_changed) in
+       let nav =
+         { cleared.nav with overlay = Some (Nav.Inline_action modal.kind);
+           modal_edit_cursor = before.nav.modal_edit_cursor }
+       in
+       { cleared with nav; inline_modal = Some { modal with error } }
+   | _ -> cleared) [@warning "-4"]
+
 (* Health may already have replaced a signed-in session with Probing_identity.
    Resolve who owns the drafts before any bootstrap read can use an operation id. *)
 let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
@@ -679,12 +703,14 @@ let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
         let m, stop =
           if not moved then m, []
           else
+            let before = m in
             let m, stop = forget_owner m in
             (* A direct sign-in change already rotates the epoch and clears
                the fleet in finish_auth_transition. A probe can hide that change. *)
             if Rbac.session_identity_changed ~prev:m.auth_session ~next:next_session then m, stop
             else
-              purge_session_scoped_state { m with epoch = Epoch.next m.epoch }, stop
+              let cleared = purge_session_scoped_state { m with epoch = Epoch.next m.epoch } in
+              keep_verification_reason ~next_session before cleared, stop
         in
         { m with chat_origin = Some (next_session, here) }, stop
   in

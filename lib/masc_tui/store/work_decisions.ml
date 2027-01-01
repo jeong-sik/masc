@@ -1,6 +1,14 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let verification_workspace_changed =
+  Say.make ~ko:"작업공간이 바뀌었습니다. 반려 사유를 보관했습니다. 검증 요청을 다시 확인해 주세요."
+    ~en:"Workspace changed. The reason is still here. Review the verification request again."
+
+let same_verification_workspace (target : Nav.verification_target) ~base_path ~masc_root =
+  String.equal base_path target.workspace_base_path
+  && String.equal masc_root target.workspace_masc_root
+
 let check_verification_verdict_precondition (m : Model.t)
     (v : Wire_verification.verification_request) : (Wire_common.expected_workspace, Say.t) result =
   let open Result.Syntax in

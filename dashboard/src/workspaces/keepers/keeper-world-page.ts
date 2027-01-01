@@ -38,7 +38,8 @@ export function recordedQuestion(raw: unknown): QuestionPage | null {
   if (page.status !== 'available' || !Array.isArray(rows)) return null
   const { question, read_count: readCount, left_since_count: leftSinceCount } = page
   if (typeof question !== 'string' || !question.trim() || page.semantic_verification !== 'not_performed'
-    || 'query' in page || 'total_matches' in page || 'all_terms_count' in page || 'found' in page || 'fact' in page
+    || 'query' in page || 'total_matches' in page || 'all_terms_count' in page || 'all_terms_positions' in page
+    || 'found' in page || 'fact' in page
     || !isCount(readCount) || !isCount(leftSinceCount) || rows.length > readCount - leftSinceCount) return null
   const facts: CapturedWorldFact[] = []
   const seen = new Set<string>()

@@ -557,15 +557,16 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
        respond [fact] (fun () ->
          world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
            [ "fact", `Assoc (captured_fields fact) ])
-     | World_search, World_reader.Search_page {query; all_terms_count; facts} ->
+     | World_search, World_reader.Search_page {query; all_terms_count; all_terms_positions; facts} ->
        respond (List.map (fun (hit : World_reader.captured_hit) -> hit.fact) facts) (fun () ->
          let hit ({ position; fact; matched_terms } : World_reader.captured_hit) =
            `Assoc (("position", `Int position) :: captured_fields fact
                    @ Workspace_memory_terms.fields matched_terms) in
          world_capture_json ~schema:"masc.reply-world-search.v1" ~turn_ref ~index
-           [ "query", `String query
+           ([ "query", `String query
            ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
-           ; "facts", `List (List.map hit facts) ])
+           ; "facts", `List (List.map hit facts) ]
+            @ Workspace_memory_terms.position_fields all_terms_positions))
      | World_question, World_reader.Question_page {question; read_count; left_since_count; facts} ->
        respond facts (fun () ->
          world_capture_json ~schema:"masc.reply-world-question.v1" ~turn_ref ~index

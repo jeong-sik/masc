@@ -36,6 +36,17 @@ val partial : t -> text:string -> evidence
 val fields : evidence -> (string * Yojson.Safe.t) list
 (** Emit [matched_terms] only when evidence was available. *)
 
+val positions : t -> evidence list -> int list option
+(** Positions with complete coverage on an unshortened result page. *)
+
+val position_fields : int list option -> (string * Yojson.Safe.t) list
+
+val recorded_positions :
+  total:int -> shown:int -> complete:int option -> (string * Yojson.Safe.t) list ->
+  int list option option
+(** [None] rejects a malformed or impossible page. [Some None] means this
+    record had no positions. Counts include hits beyond the page. *)
+
 val recorded :
   t -> partial:bool -> (string * Yojson.Safe.t) list -> evidence option
 (** Read recorded evidence for one hit. Absent evidence is [Some Omitted].

@@ -43,6 +43,9 @@ type captured =
   | Search_page of
       { query : string
       ; all_terms_count : int option
+      ; all_terms_positions : int list option
+        (** Zero-based positions among facts and resources on this page.
+            No positions were recorded on a shortened or prefix-ordered page. *)
       ; facts : captured_hit list
       }
   | Question_page of

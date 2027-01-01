@@ -415,6 +415,26 @@ describe('captured World Memory input evidence', () => {
     expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
   })
 
+  it('keeps the history closed if the complete hits moved between capture and confirmation', async () => {
+    const request = vi.fn(async () => Response.json({
+      schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,
+      query: '공유 공차', all_terms_count: 2, all_terms_positions: [0, 2],
+      facts: [{ ...worldFact, position: 0, matched_terms: ['공유'] }, { ...secondWorldFact, position: 2 }],
+    }))
+    vi.stubGlobal('fetch', request)
+    const result = worldPage({
+      all_terms_positions: [1, 2],
+      matches: worldPage().workspace_memory.matches.map((hit, i) =>
+        i === 0 ? { ...hit, matched_terms: ['공유'] } : hit),
+    })
+    const capture = capturedWorld([worldToolBlock({ content: JSON.stringify(result) })])
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldSearchLabel }))
+    await view.findByRole('alert')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+  })
+
   it('does not attach another partial match to an identical version and position', async () => {
     const request = vi.fn(async () => Response.json({
       schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,

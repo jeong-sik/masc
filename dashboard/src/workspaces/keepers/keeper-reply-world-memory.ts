@@ -52,6 +52,7 @@ interface WordSearchPage {
   readonly kind: 'search'
   readonly query: string
   readonly allTermsCount: number | null
+  readonly allTermsPositions: readonly number[] | undefined
   readonly facts: readonly (CapturedWorldFact & {
     readonly position: number
     readonly matchedTerms: readonly string[] | undefined
@@ -84,22 +85,36 @@ export function capturedWorldPage(
   const all = page.all_terms_count
   if (all !== null && !isCount(all)) return null
   if (page.query_truncated !== (all === null) || (all !== null && all > page.total_matches)) return null
+  const positions = page.all_terms_positions
+  if (positions !== undefined) {
+    if (!Array.isArray(positions) || all === null || positions.length > all
+      || page.matches.length - positions.length > page.total_matches - all) return null
+    let last = -1
+    for (const position of positions) {
+      if (!isCount(position) || position <= last || position >= page.matches.length) return null
+      last = position
+    }
+  }
   const facts: Array<WordSearchPage['facts'][number]> = []
   const seen = new Set<string>()
   for (const [position, hit] of page.matches.entries()) {
     if (!isRecord(hit)) return null
     const terms = hit.matched_terms
-    if (terms !== undefined && (all === null || position < all || !Array.isArray(terms)
+    const full = positions === undefined ? all !== null && position < all : positions.includes(position)
+    if (positions !== undefined && !full && terms === undefined) return null
+    if (terms !== undefined && (all === null || full || !Array.isArray(terms)
       || !terms.every((word: unknown) => typeof word === 'string' && word.length !== 0))) return null
     if (hit.entry_type !== 'world_fact') continue
     const fact = distinctFact(hit, seen)
     if (fact === null) return null
     facts.push({ ...fact, position, matchedTerms: terms })
   }
-  return facts.length === 0 ? null : { kind: 'search', query: page.query, facts, allTermsCount: all }
+  return facts.length === 0 ? null : {
+    kind: 'search', query: page.query, facts, allTermsCount: all, allTermsPositions: positions,
+  }
 }
 
-function sameTerms(expected: readonly string[] | undefined, raw: unknown): boolean {
+function sameItems(expected: readonly (string | number)[] | undefined, raw: unknown): boolean {
   if (expected === undefined) return raw === undefined
   return Array.isArray(raw) && raw.length === expected.length && expected.every((term, i) => raw[i] === term)
 }
@@ -107,7 +122,9 @@ function sameTerms(expected: readonly string[] | undefined, raw: unknown): boole
 function matchLabel(page: WordSearchPage, index: number): string {
   const hit = page.facts[index]
   if (hit === undefined || page.allTermsCount === null) return '검색어가 잘려 전체 일치 여부 미확인'
-  if (hit.position < page.allTermsCount) return '제목·본문·분류에서 모든 검색어 일치'
+  if (page.allTermsPositions?.includes(hit.position) ?? (hit.position < page.allTermsCount)) {
+    return '제목·본문·분류에서 모든 검색어 일치'
+  }
   if (hit.matchedTerms === undefined) return '검색어 일부 일치'
   if (hit.matchedTerms.length === 0) return '색인 일치 · 그대로 일치한 검색어 없음'
   return `검색어 일부 일치 · ${hit.matchedTerms.join(' · ')}`
@@ -138,12 +155,14 @@ function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefin
       || !sameWorldVersion(source.expected, fact)) throw mismatch()
     return { kind: 'lookup', fact }
   }
-  if (source.kind === 'search' && (raw.query !== source.query || raw.all_terms_count !== source.allTermsCount)) {
+  if (source.kind === 'search' && (raw.query !== source.query || raw.all_terms_count !== source.allTermsCount
+    || !sameItems(source.allTermsPositions, raw.all_terms_positions))) {
     throw mismatch()
   }
   const facts = raw.facts
   if (source.kind === 'question' && (raw.question !== source.question || raw.read_count !== source.readCount
-    || raw.left_since_count !== source.leftSinceCount || 'query' in raw || 'all_terms_count' in raw)) throw mismatch()
+    || raw.left_since_count !== source.leftSinceCount || 'query' in raw || 'all_terms_count' in raw
+    || 'all_terms_positions' in raw)) throw mismatch()
   const schema = {
     search: 'masc.reply-world-search.v1',
     question: 'masc.reply-world-question.v1',
@@ -162,7 +181,7 @@ function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefin
         const hit = source.facts[index]
         if (rawFact.selection_use !== undefined || hit === undefined ||
           hit.claim !== fact.claim || hit.position !== rawFact.position ||
-          !sameTerms(hit.matchedTerms, rawFact.matched_terms)) throw mismatch()
+          !sameItems(hit.matchedTerms, rawFact.matched_terms)) throw mismatch()
         return { ...fact, selectionUse: undefined }
       }
       if (source.kind === 'question') {

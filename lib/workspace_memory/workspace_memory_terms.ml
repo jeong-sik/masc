@@ -104,6 +104,36 @@ let fields = function
   | Matched words -> [ field, `List (List.map (fun term -> `String term) words) ]
 ;;
 
+let positions query page =
+  if query.shortened then None
+  else
+    Some (List.mapi (fun i -> function Omitted -> Some i | Matched _ -> None) page
+      |> List.filter_map Fun.id)
+;;
+
+let positions_key = "all_terms_positions"
+
+let position_fields = function
+  | None -> []
+  | Some indices -> [ positions_key, `List (List.map (fun n -> `Int n) indices) ]
+;;
+
+let recorded_positions ~total ~shown ~complete fields =
+  let rec parse prev acc = function
+    | [] -> Some (List.rev acc)
+    | `Int n :: rest when n > prev && n < shown -> parse n (n :: acc) rest
+    | _ :: _ -> None
+  in
+  match List.filter (fun (key, _) -> String.equal key positions_key) fields, complete with
+  | [], _ -> Some None
+  | [ _, `List raw ], Some count ->
+    let open Option.Syntax in
+    let* indices = parse (-1) [] raw in
+    let n = List.length indices in
+    if n <= count && shown - n <= total - count then Some (Some indices) else None
+  | _ :: _, _ -> None
+;;
+
 let recorded query ~partial row =
   (* A proper subsequence needs no new word, duplicate or case variant.
      The old receipt is authoritative even after the fact has changed. *)

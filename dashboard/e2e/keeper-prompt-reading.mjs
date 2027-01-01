@@ -627,23 +627,23 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await checkWorldTerms({ page, origin, base, capture, size })
 }
 
-// The reply has one partial World match, one indexed resource and a
-// second partial match for a different term. The evidence read is lazy.
+// The first hit is partial. The complete one follows an indexed resource.
 async function checkWorldTerms({ page, origin, base, capture, size }) {
   const turn_ref = 'trace-one#7'
   const query = '관측 강설'
   const facts = [
     { fact_id: 'wf-' + '1'.repeat(24), claim: '바람은 해가 뜨기 전에 관측합니다.', revision: 2,
       updated_seq: 31, position: 0, matched_terms: ['관측'] },
-    { fact_id: 'wf-' + '2'.repeat(24), claim: '강설 기록은 북쪽 능선에서 받습니다.', revision: 1,
-      updated_seq: 36, position: 2, matched_terms: ['강설'] },
+    { fact_id: 'wf-' + '2'.repeat(24), claim: '강설 관측 기록은 북쪽 능선에서 받습니다.', revision: 1,
+      updated_seq: 36, position: 2 },
   ]
   const row = fact => ({
     entry_type: 'world_fact', target_id: fact.fact_id, title: 'workspace:fact', body: fact.claim,
     revision: fact.revision, updated_seq: fact.updated_seq, matched_terms: fact.matched_terms, lifecycle: 'working',
   })
   const result = { ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
-    status: 'available', query, total_matches: 3, all_terms_count: 0, query_truncated: false, truncated: false,
+    status: 'available', query, total_matches: 3, all_terms_count: 1, all_terms_positions: [2],
+    query_truncated: false, truncated: false,
     matches: [row(facts[0]), { entry_type: 'wiki_page', target_id: 'winter', title: '강설 기록',
       body: '기록지', matched_terms: ['강설'] }, row(facts[1])],
   } }
@@ -690,7 +690,8 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
         assert.equal(url.searchParams.get('origin'), 'world_search')
         assert.equal(url.searchParams.get('index'), '0')
         proofs++
-        return send({ schema: 'masc.reply-world-search.v1', turn_ref, index: 0, query, all_terms_count: 0, facts })
+        return send({ schema: 'masc.reply-world-search.v1', turn_ref, index: 0, query,
+          all_terms_count: 1, all_terms_positions: [2], facts })
       default: return route.fallback()
     }
   })
@@ -744,7 +745,10 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
   assert.equal(await rows.count(), facts.length)
   for (const [index, fact] of facts.entries()) {
     await rows.nth(index).getByText(fact.claim, { exact: true }).waitFor()
-    await rows.nth(index).getByText('검색어 일부 일치 · ' + fact.matched_terms[0], { exact: true }).waitFor()
+    const coverage = fact.matched_terms
+      ? '검색어 일부 일치 · ' + fact.matched_terms[0]
+      : '제목·본문·분류에서 모든 검색어 일치'
+    await rows.nth(index).getByText(coverage, { exact: true }).waitFor()
   }
   assert.equal(proofs, 1)
   await list.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))

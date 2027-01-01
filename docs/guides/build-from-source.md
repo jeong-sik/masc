@@ -68,9 +68,8 @@ undone and what to do next. It names the log that holds everything the steps
 printed. `--verbose` prints all of it as it happens, as every run without a
 terminal does.
 
-With Docker running, it also builds the image that exports documents and
-artifacts to Word, Excel, PDF and other formats, when this build needs a new
-one. A server that still runs an older build exports again after
+It also builds the image that exports documents and artifacts to Word, Excel,
+PDF and other formats, when this build needs a new one. A server that still runs an older build exports again after
 `masc restart`. All installations on a computer share the image; pass
 `--no-document-image` to a trial installation beside a running server.
 The reserved `.worktrees/deploy` checkout only updates the shared image
@@ -86,11 +85,52 @@ place. To select a specific commit, use `--from`:
 git fetch origin main && scripts/install-local-build.sh --from origin/main
 ```
 
-For a new source install, choose Docker in setup. To use Apple Container, first
-[build and install the Linux ARM64 guest shim from the same checkout](../MICROVM-REMOTE-RUNBOOK.md#shim-받기).
+A new workspace has no `masc-exec-shim`, the program that runs commands inside a
+virtual machine. To run Keepers in Apple Container, [build it once from the same
+checkout](../MICROVM-REMOTE-RUNBOOK.md#shim-받기); later installs rebuild it.
 Routine local installs validate `runtime.toml` but do not scan stored history or
 restart a running server. For storage-format changes, run the candidate build's
 audit first; see [stored-state deployment checks](DURABLE-STORE-HARD-CUT.md).
+
+## Update an installed masc
+
+A Mac needs Apple Container running. It also needs Docker while documents are
+converted there, which is the default; [they can be converted without
+it](artifact-export.ko.md#docker-없이-변환하기).
+
+1. Check that Apple Container is running. `container system start` starts it.
+
+   ```bash
+   container system status
+   ```
+
+2. Install.
+
+   ```bash
+   git fetch origin main && scripts/install-local-build.sh --from origin/main
+   ```
+
+3. Restart right after the install. The old server runs until then.
+
+   ```bash
+   masc restart
+   ```
+
+On Linux, check in step 1 that Docker is running (`docker version`).
+
+When the workspace has a `masc-exec-shim`, the installer rebuilds it for every
+new commit, in Apple Container on a Mac and in Docker on Linux. If that is not
+running, the install says so and stops before the build.
+
+When an install stops halfway:
+
+- `nothing installed` means the masc you had is unchanged. Do not restart.
+- Fix the reason given above that line and run the same command again. For the
+  same commit it reuses what it has built.
+- If only the document export image failed, masc is installed. Run the command
+  the warning names to build the image again.
+
+## Other install options
 
 Pass `--no-browser-addon` to `install-local-build.sh` to skip building and
 configuring the browser Lane Add-on (`masc-native-addon-launcher`,

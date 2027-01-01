@@ -17,6 +17,9 @@
 #   scripts/remote-ssh/build-shim.sh [--arch amd64|arm64|all] [--out DIR] [--dns IP] [--notices]
 #   scripts/remote-ssh/build-shim.sh --arch amd64|arm64 --print-builder-config
 #     Print tag/compiler/packages key-value lines without an engine or filesystem writes.
+#   scripts/remote-ssh/build-shim.sh --check-engine
+#     Exit 0 when the engine this host builds in answers, and say what to start
+#     when it does not. Builds nothing.
 #
 #   --dns IP is the nameserver of the VM in which Apple Container prepares the
 #   builder image. Without it that VM asks the Mac. Docker does not use it.
@@ -37,6 +40,7 @@ OUT_DIR="dist/remote-ssh"
 PRINT_BUILDER_CONFIG=false
 NOTICES=false
 DNS=""
+CHECK_ENGINE=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,6 +49,9 @@ while [ $# -gt 0 ]; do
       ;;
     --notices)
       NOTICES=true
+      ;;
+    --check-engine)
+      CHECK_ENGINE=true
       ;;
     --arch)
       shift
@@ -107,6 +114,38 @@ if [ "$PRINT_BUILDER_CONFIG" = true ]; then
   exit 0
 fi
 
+case "$(uname -s)" in
+  Darwin)
+    engine=container
+    engine_answers=(container system status)
+    engine_missing="install Apple Container (https://github.com/apple/container)"
+    engine_start="start Apple Container: container system start"
+    # A container is a VM of its own there, with 1 GB unless a size is named,
+    # and the one that prepares images has 2 GB. The first runs Dune with a
+    # compiler per CPU, the second builds the OCaml compiler.
+    vm_memory=4g
+    run_options=(--memory "$vm_memory")
+    ;;
+  *)
+    engine=docker
+    engine_answers=(docker version)
+    engine_missing="install Docker Engine"
+    engine_start="start the Docker daemon"
+    run_options=()
+    ;;
+esac
+if ! command -v "$engine" >/dev/null 2>&1; then
+  echo "build-shim: $engine is not on PATH; $engine_missing" >&2
+  exit 1
+fi
+if ! "${engine_answers[@]}" >/dev/null; then
+  echo "build-shim: $engine does not answer; $engine_start" >&2
+  exit 1
+fi
+if [ "$CHECK_ENGINE" = true ]; then
+  exit 0
+fi
+
 # RFC host-and-shim-share-one-build-identity. The shim declares the source
 # identity lib/build_commit/probe-commit.sh computes, and a server runs only a
 # shim whose identity equals its own. Inside the container the dune rule sees
@@ -122,25 +161,6 @@ done <<<"$identity_env"
 mkdir -p "$repo_root/$OUT_DIR"
 # The unprivileged image user must be able to write to the Linux bind mount.
 chmod a+rwx "$repo_root/$OUT_DIR"
-
-case "$(uname -s)" in
-  Darwin)
-    engine=container
-    # A container is a VM of its own there, with 1 GB unless a size is named,
-    # and the one that prepares images has 2 GB. The first runs Dune with a
-    # compiler per CPU, the second builds the OCaml compiler.
-    vm_memory=4g
-    run_options=(--memory "$vm_memory")
-    ;;
-  *)
-    engine=docker
-    run_options=()
-    ;;
-esac
-if ! command -v "$engine" >/dev/null 2>&1; then
-  echo "build-shim: $engine is not on PATH; a Mac builds the shim with Apple Container (https://github.com/apple/container), Linux with Docker" >&2
-  exit 1
-fi
 
 prepare_builder() {
   arch="$1"

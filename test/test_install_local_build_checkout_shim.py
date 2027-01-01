@@ -40,7 +40,8 @@ BY_HAND = "scripts/remote-ssh/build-shim.sh --arch"
 # <checkout>/<--out>/masc-exec-shim-linux-<arch>, so an --out that is not
 # relative to the checkout leaves nothing there. It copies the shim the case
 # put at fixture-shim-<arch>, and fails as a Docker that is not running when
-# fixture-build-fails exists.
+# fixture-build-fails exists. --check-engine fails while fixture-engine-stopped
+# exists.
 FAKE_BUILD_SHIM = '''#!/bin/sh
 top=$(pwd -P)
 printf '%s %s\\n' "$top" "$*" >> "$(dirname "$0")/../../build-shim-calls"
@@ -50,6 +51,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --arch) arch=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
+    --check-engine) [ ! -f "$top/fixture-engine-stopped" ]; exit ;;
     *) echo "unexpected argument $1" >&2; exit 2 ;;
   esac
 done
@@ -650,6 +652,36 @@ fi
                              sorted(["masc-exec-shim", PREVIOUS, *(p.name for p in hand_copies)]))
             for path, content in hand_copies.items():
                 self.assertEqual(path.read_bytes(), content, str(path))
+
+    # The engine is not running. The helper the last install left says that the
+    # workspace's shim must be rebuilt, so the install stops before Dune. A shim
+    # of this checkout needs no engine, and without that helper nobody knows
+    # yet: both builds start. The stand-in for Dune ends the install.
+    def test_an_engine_that_is_not_running_stops_the_install_before_the_build(self):
+        for shim_source, helper, builds in ((OTHER_SOURCE, True, False), (None, True, False),
+                                            (BUILD_SOURCE, True, True), (OTHER_SOURCE, False, True)):
+            with self.subTest(shim_source=shim_source, helper=helper), \
+                    tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                repo = checkout(root)
+                (repo / "fixture-engine-stopped").touch()
+                dune = repo / "scripts/dune-local.sh"
+                dune.write_text(f"#!/bin/sh\ntouch '{root}/dune-ran'\nexit 9\n")
+                dune.chmod(0o755)
+                old = elf(EM_AARCH64, shim_source)
+                base, shim, _ = workspace_with_shim(root, content=old, sidecar=None)
+                prefix = root / "prefix"
+                prefix.mkdir()
+                if helper:
+                    local_build.preflight_helper(prefix).rename(prefix / "masc-deployment-preflight-helper")
+                result = subprocess.run(
+                    ["bash", str(repo / "scripts" / local_build.SCRIPT.name), "--prefix", str(prefix),
+                     "--base-path", str(base)],
+                    env=dict(hooked_env(root), MASC_DUNE_LOCK_HELD="1"), cwd=root, capture_output=True, text=True)
+                self.assertEqual((root / "dune-ran").exists(), builds, result.stderr)
+                self.assertEqual(result.returncode, 9 if builds else 1, result.stderr)
+                self.assertEqual(shim.read_bytes(), old)
+                self.assertFalse((prefix / "masc").exists())
 
     # Docker is not running: the shim, the prefix and the checkout stay as
     # they were, and the refusal says how to build the shim by hand.

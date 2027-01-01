@@ -54,8 +54,9 @@ let view db kept ~offset ~limit =
   let* log = Log.read db cut in
   let s = kept.shift in
   let* chosen = Songs.for_hours db ~channel:s.sh_channel ~start:s.sh_start ~past:s.sh_end in
+  let* played = Log.songs db ~channel:s.sh_channel ~start:s.sh_start ~past:s.sh_end in
   let+ dialogue = Turns.page db cut log ~offset ~limit in
-  [ "slot", slot kept; "untrusted_content", `Bool true; "song_list", `List chosen ]
+  [ "slot", slot kept; "untrusted_content", `Bool true; "song_list", `List chosen; "songs", `List played ]
   @ Log.fields log ~observed:cut.observed @ dialogue
 
 let run db ~station ~by ~now ~fits ~mark_effect { id; channel; action } =

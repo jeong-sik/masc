@@ -342,10 +342,8 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["bulletins_started"], 1)
 
     async def test_the_report_sets_the_songs_the_team_chose_beside_the_songs_that_played(self):
-        both, unplayed, own = (
-            self.store.upsert_track(track_id=f"apple:155000123{n}", source=TrackSource.APPLE_MUSIC, artist="A",
-                                    title=title, seconds=200)["id"]
-            for n, title in enumerate(("Chosen and played", "Chosen only", "The host's own")))
+        both, unplayed, own = (self.song(n, title) for n, title in enumerate(
+            ("Chosen and played", "Chosen only", "The host's own")))
         slot = {"channel": "cinema", "slot_start": self.start}
 
         async def desk(**args):
@@ -367,11 +365,51 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(song["track_id"], song["reason"], song["chosen_by"]) for song in report["song_list"]],
                          [(both, "Opens the story", "editor"), (unplayed, "Closes it", "editor")])
         self.assertEqual(report["songs"], [
-            {"started_at": self.start + 20, "track_id": both, "artist": "A", "title": "Chosen and played",
-             "played_by": "host-b", "introduced": True},
-            {"started_at": self.start + 300, "track_id": own, "artist": "A", "title": "The host's own",
-             "played_by": "host-b", "introduced": False},
+            {"started_at": self.start + 20, "status": "finished", "seconds": 200, "track_id": both,
+             "artist": "A", "title": "Chosen and played", "played_by": "host-b"},
+            {"started_at": self.start + 300, "status": "finished", "seconds": 200, "track_id": own,
+             "artist": "A", "title": "The host's own", "played_by": "host-b"},
         ])
+
+    def song(self, number, title):
+        return self.store.upsert_track(track_id=f"apple:155000123{number}", source=TrackSource.APPLE_MUSIC,
+                                       artist="A", title=title, seconds=200)["id"]
+
+    async def test_a_song_cut_short_is_not_shown_as_one_that_played_out(self):
+        cut = self.piece(20, kind=SegmentKind.TRACK, duration=200, track=self.song(1, "Cut"),
+                         status=SegmentStatus.SKIPPED)
+        self.store.finish_segment(cut, SegmentStatus.SKIPPED, self.start + 21)
+        never = self.piece(30, kind=SegmentKind.TRACK, duration=200, track=self.song(2, "Never heard"),
+                           status=SegmentStatus.SKIPPED)
+        self.store.finish_segment(never, SegmentStatus.SKIPPED, self.start + 30)
+        song, = (await self.report())["songs"]
+        self.assertEqual((song["title"], song["status"], song["seconds"]), ("Cut", "skipped", 1))
+
+    async def test_the_songs_cover_the_programme_when_its_presenter_changes(self):
+        before, after = self.song(1, "Before the change"), self.song(2, "After the change")
+        self.store.transition_shift(self.shift["id"], ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(self.shift["id"], self.key, self.start)
+        self.piece(20, kind=SegmentKind.TRACK, duration=200, track=before)
+        change = self.start + 3600
+        self.store.transition_shift(self.shift["id"], ShiftStatus.RELEASED, now=change)
+        self.shift = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Old title",
+            host="host-a", status=ShiftStatus.ON_AIR, now=change)
+        self.key = programme_identity("cinema", "Old title", self.start, self.end, "host-a",
+                                      self.shift["programme_booking_id"])
+        self.store.record_shift_programme(self.shift["id"], self.key, change)
+        self.piece(3620, kind=SegmentKind.TRACK, speaker="host-a", duration=200, track=after)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
+        report = await self.report()
+        self.assertEqual([(song["title"], song["played_by"]) for song in report["songs"]],
+                         [("Before the change", "host-b"), ("After the change", "host-a")])
+        self.assertEqual(report["tracks_started"], 1)
+
+    async def test_a_song_keeps_the_name_it_aired_with(self):
+        self.piece(20, kind=SegmentKind.TRACK, duration=200, track=self.song(1, "Aired title"))
+        self.song(1, "Edited later")
+        song, = (await self.report())["songs"]
+        self.assertEqual(song["title"], "Aired title")
 
     async def test_follow_up_uses_first_same_host_line_after_actual_expiry(self):
         self.question(5)

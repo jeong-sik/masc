@@ -473,9 +473,8 @@ def _events(db, channel, start, end, key, after, bounds):
                p.category, music.music_at, r.segment_id IS NOT NULL AS host_read,
                (SELECT n.kind FROM newsroom_items n
                  WHERE n.aired_segment_id=s.id AND n.channel=s.channel AND n.status='aired') AS news_kind,
-               intro.started_at AS intro_start, s.track_id, t.artist, t.title
+               intro.started_at AS intro_start
           FROM segments s
-          LEFT JOIN tracks t ON t.id=s.track_id
           LEFT JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
           LEFT JOIN interludes music ON music.segment_id=s.id
           LEFT JOIN newsroom_host_reads r ON r.segment_id=s.id
@@ -584,6 +583,26 @@ def chosen_songs(db, channel, start, end):
         (channel, start, end))]
 
 
+def played_songs(db, channel, start, end):
+    """What the channel played in the same hours, under the names it aired with.
+
+    The counts of a report stop where its presenter's turn does. A song the
+    team chose can have played before that turn, so this list goes by the hours.
+    """
+    return [dict(row) for row in db.execute(
+        """SELECT s.started_at, s.status,
+                  CASE WHEN s.status!='playing' THEN MIN(s.ends_at, s.started_at + s.duration) - s.started_at
+                  END AS seconds,
+                  s.track_id, COALESCE(c.artist, t.artist) AS artist, COALESCE(c.title, t.title) AS title,
+                  s.speaker AS played_by
+             FROM segments s
+             LEFT JOIN track_air_credits c ON c.segment_id=s.id
+             LEFT JOIN tracks t ON t.id=s.track_id
+            WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
+              AND s.ends_at>s.started_at AND s.status IN ('playing', 'finished', 'skipped')
+            ORDER BY s.started_at, s.rowid""", (channel, start, end))]
+
+
 def report(store, shift, *, offset, limit):
     channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
     # Public programme totals can use the booked occurrence. Only the
@@ -599,8 +618,7 @@ def report(store, shift, *, offset, limit):
     presenter_starts = Counter()
     host_lines = defaultdict(list)
     breaks = Counter()
-    songs = []
-    originals = bulletins = starts = 0
+    tracks = introduced = originals = bulletins = starts = 0
     cursor = start
     unlogged = 0.0
     longest = None
@@ -651,11 +669,8 @@ def report(store, shift, *, offset, limit):
             continue
         starts += 1
         if row["kind"] == SegmentKind.TRACK:
-            songs.append({
-                "started_at": at, "track_id": row["track_id"], "artist": row["artist"], "title": row["title"],
-                "played_by": row["speaker"],
-                "introduced": row["intro_start"] is not None and continuous(row["intro_start"], at),
-            })
+            tracks += 1
+            introduced += row["intro_start"] is not None and continuous(row["intro_start"], at)
         elif row["kind"] == SegmentKind.SPOT:
             breaks[row["category"] or "unclassified"] += 1
         elif row["voiced"] and not row["is_panel"]:
@@ -680,8 +695,9 @@ def report(store, shift, *, offset, limit):
         "clock": {"starts": starts, "unlogged_seconds": unlogged, "longest_gap": longest,
                   "identity_source": "airtime" if recorded else "booking"},
         "presenter_starts": dict(presenter_starts),
-        "tracks_started": len(songs), "tracks_with_intro": sum(song["introduced"] for song in songs),
-        "song_list": chosen_songs(store.db, channel, start, end), "songs": songs,
+        "tracks_started": tracks, "tracks_with_intro": introduced,
+        "song_list": chosen_songs(store.db, channel, start, end),
+        "songs": played_songs(store.db, channel, start, end),
         "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,
         "questions_started": sum(r["asked_at"] >= start for r in turns),
         "answers_started": sum(r["replied_at"] is not None for r in turns),

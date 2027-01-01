@@ -2658,9 +2658,15 @@ the stored assignment. Both sources exclude segments without a matching key.
   links to finished introductions. Separate station originals count when
   music starts, even if the announcement plays first.
 - `song_list` is what the team left for these hours, with their reasons.
-  `songs` is what played, in order. `played_by` is the presenter who put a
-  song on, or `station`. Read the two side by side. The report does not grade
-  a choice, and a presenter was free to take another song.
+  `songs` is what the channel played in the same hours, in order. Read the two
+  side by side. The report does not grade a choice, and a presenter was free
+  to take another song.
+- Both lists cover the whole programme. If another presenter took over partway,
+  `songs` also has the songs from before the change, while `tracks_started`
+  and the other counts cover only the presenter in `slot`.
+- In `songs`, `status` is `skipped` for a song that was cut short, and `seconds`
+  is how long it was on the air, or null while it still plays. `played_by` is
+  the presenter who put it on, or `station`.
 - `clock` measures recorded intervals. `unlogged_seconds` includes the first
   and last gaps. `longest_gap` is null on full coverage. Check the listener
   and audio evidence separately. A provider can refuse a track during a

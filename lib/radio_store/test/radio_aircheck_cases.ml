@@ -183,12 +183,17 @@ let songs db =
        SELECT channel,slot_start,?,slot_end+?,'brief',?,'Opens the story','editor',1 FROM shifts WHERE id=?"
       [ Db.number position; Db.number until; Db.text key; Db.text shift ])
     [ 0, "apple:1", 0; 1, "apple:2", 0; 2, "apple:3", 60 ];
-  List.iter (fun (n, key, speaker) ->
+  (* Somebody else had the microphone before this turn. The first song of the
+     turn is cut short, and the catalogue renames it after it aired. *)
+  List.iter (fun (n, key, speaker, programme, status, seconds) ->
     change db
       "INSERT INTO segments(id,kind,status,speaker,track_id,duration,programme_key,created_at,started_at,ends_at,start_seq) \
-       VALUES (?1,'track','finished',?2,?3,20,'show',100,100+20*?4,120+20*?4,?4)"
-      [ Db.text (id n); Db.text speaker; Db.text key; Db.number n ])
-    [ 1, "apple:1", host; 2, "apple:3", "station" ];
+       VALUES (?1,'track',?5,?2,?3,20,?6,100,100+20*?4,100+20*?4+?7,?4)"
+      [ Db.text (id n); Db.text speaker; Db.text key; Db.number n; Db.text status; Db.text programme;
+        Db.number seconds ])
+    [ 0, "apple:3", "lee", "earlier", "finished", 20; 1, "apple:1", host, "show", "skipped", 1;
+      2, "apple:3", "station", "show", "finished", 20 ];
+  change db "INSERT INTO track_air_credits(segment_id,artist,title) VALUES (?,'A','Aired title')" [ Db.text (id 1) ];
   Alcotest.(check int) "the programme ends" 1
     (write db (fun writer -> Shifts.complete writer ~channel:"main" ~now:ended));
   let view = page db editor in
@@ -201,8 +206,14 @@ let songs db =
   let same = Alcotest.(check (list (pair string string))) in
   same "the songs left for these hours" [ "apple:1", "editor"; "apple:2", "editor" ]
     (listed "song_list" "track_id" "chosen_by");
-  same "the songs that played, and who played them" [ "apple:1", host; "apple:3", "station" ]
-    (listed "songs" "track_id" "played_by")
+  same "the songs of the whole programme, and who played them"
+    [ "apple:3", "lee"; "apple:1", host; "apple:3", "station" ]
+    (listed "songs" "track_id" "played_by");
+  same "how each one ended, under the name it aired with"
+    [ "finished", "The host's own"; "skipped", "Aired title"; "finished", "The host's own" ]
+    (listed "songs" "status" "title");
+  Alcotest.(check int) "the count stays with this presenter" 2
+    (ok (Field.need Field.as_whole "tracks_started" view))
 
 let later_programmes db =
   (* Both observations have a low row number but follow the last start

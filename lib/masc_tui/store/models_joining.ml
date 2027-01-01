@@ -315,14 +315,16 @@ let listed ~request (result : (Wire_model_listing.answer, Say.t) result) : step 
  fun t ->
   match t.panel, Observed.to_option t.settings with
   | Some (Model choice), Some settings ->
-      let result =
+      let heard reply = change (Model (Models_choice.heard settings ~request reply choice)) t in
+      if not (Models_choice.awaits settings ~request choice) then (t, [])
+      else (
         match result with
-        | Ok (Models models) -> Ok models
+        | Ok Settings_changed ->
+            (Models_store.revision_conflict t, [ Models_request.Settings Read ])
+        | Ok (Models models) -> heard (Ok models)
         | Ok (Declined refusals) ->
-            Error (Say.concat ~sep:" " (List.map (not_listed settings) refusals))
-        | Error why -> Error why
-      in
-      change (Model (Models_choice.heard settings ~request result choice)) t
+            heard (Error (Say.concat ~sep:" " (List.map (not_listed settings) refusals)))
+        | Error why -> heard (Error why))
   | Some (Model _), None
   | ( ( Some
           ( Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _

@@ -1398,7 +1398,7 @@ let test_a_server_is_asked () =
               Some
                 {
                   max_context = 2_000_000; tools_support = Some true; efforts = None;
-                  images_support = None;
+                  images_support = None; listing = Listed_on Fixture.settings.revision;
                 };
           };
       }
@@ -1419,6 +1419,122 @@ let test_a_server_is_asked () =
   let store, sent = press [ enter ] store in
   Alcotest.check requests "and what the server does not say is asked first" [] sent;
   Alcotest.(check bool) "in the window" true (Option.is_some (choice store).question)
+
+let test_a_listing_cannot_cross_a_save_conflict () =
+  let original = Fixture.settings in
+  let store = answers (Ok (Models on_the_server)) (fst (asked ())) in
+  let edit, call =
+    match Models_decision.decide original (choice store) with
+    | Save (Add_step { call; _ } as edit) -> (edit, call)
+    | _ -> Alcotest.fail "the selected model can be added"
+  in
+  let moved = { original with revision = "r2" } in
+  let saving, sent = Models_save.ask original (Change edit) Models_save.quiet in
+  Alcotest.(check int) "once on its original settings" 1 (List.length sent);
+  let waiting, _ = Models_save.answered original (Ok Revision_conflict) saving in
+  let stopped, commands, landed = Models_save.read moved waiting in
+  Alcotest.(check bool) "neither sent again nor reported as saved" true
+    (commands = [] && Option.is_none landed);
+  Alcotest.(check bool) "the account has to be asked again" true
+    (match stopped.progress with Stopped { why = Obstacle Listing_changed; _ } -> true | _ -> false);
+  let first : Models_edit.call = { call with describe = None } in
+  let order : Models_edit.t =
+    New_order { name = "another"; first; next = [ call ]; limit = None; for_everybody = false }
+  in
+  Alcotest.(check bool) "a later step can also carry a listing" true
+    (Models_edit.changes moved order = Error Listing_changed);
+  let typed : Models_edit.t = Add_step { owner = In_order "main"; call = first } in
+  Alcotest.(check bool) "edits without a listing can still follow other changes" true
+    (Result.is_ok (Models_edit.changes moved typed))
+
+let test_conflict_requests_the_current_settings_once () =
+  let store, _ = asked () in
+  let request = waiting "openrouter-home" store in
+  let conflict = Models_joining.listed ~request (Ok Settings_changed) in
+  let fresh = fst (asked ()) in
+  Alcotest.check requests "a conflict from a closed window asks nothing" [] (snd (conflict fresh));
+  let changed, sent = conflict store in
+  Alcotest.check requests "ask for settings, not another old listing" [ Settings Read ] sent;
+  Alcotest.(check bool) "an older settings read cannot answer it" true
+    (changed.settings_generation > store.settings_generation);
+  Alcotest.check requests "one read per attempt" [] (snd (conflict changed));
+  let stale = told (Models_joining.listed ~request (Ok (Models on_the_server))) changed in
+  Alcotest.check requests "a late success cannot be used" [] (snd (press [ enter ] stale));
+  let newer = { Fixture.settings with revision = "new" } in
+  let next, _ = read newer stale in
+  let next, sent = press [ down; enter ] next in
+  let request = waiting "openrouter-home" next in
+  Alcotest.(check string) "the next lookup uses the new settings" newer.revision request.source_revision;
+  Alcotest.check requests "one fresh lookup" [ List_models request ] sent
+
+let test_listed_steps_in_an_unfinished_order () =
+  let original = Fixture.settings in
+  let newer = { original with revision = "new" } in
+  let picker chosen =
+    let request = Wire_model_listing.prepare ~revision:original.revision ~account:"openrouter-home" in
+    let choice =
+      Models_choice.start original (New_order { for_everybody = false; chosen })
+      |> Models_choice.type_text "grok-9"
+      |> Models_choice.look_at original ~service:"openrouter" ~request
+    in
+    Models_store.show (Model choice) (opened original) |> answers (Ok (Models on_the_server))
+  in
+  let first, commands = press (letters "+") (picker []) in
+  Alcotest.check requests "the new order waits for its last model" [] commands;
+  let staged =
+    match Models_choice.ready (choice first) with
+    | Some (picked, []) -> picked
+    | _ -> Alcotest.fail "one listed model is in the unfinished order"
+  in
+  Alcotest.(check bool) "same revision lets the person complete the order" true
+    (List.length (snd (press [ enter ] (fst (read original first)))) = 1);
+  let retired store =
+    let moved = fst (read newer store) in
+    let back = fst (read original moved) in
+    List.iter
+      (fun store ->
+        Alcotest.check requests "Enter after losing the selection is not completion" []
+          (snd (press [ enter ] store));
+        Alcotest.(check bool) "not a finished order" true
+          (Option.is_none (Models_choice.ready (choice store))))
+      [ moved; back ];
+    choice back
+  in
+  let lost = retired first in
+  Alcotest.(check bool) "a staged listing is retired even after + cleared the list" true
+    (match lost.purpose with New_order { chosen = []; _ } -> true | _ -> false);
+  let direct = { staged with call = { staged.call with describe = None } } in
+  let kept = retired (picker [ direct ]) in
+  Alcotest.(check bool) "an earlier independent step stays in the draft" true
+    (match kept.purpose with New_order { chosen; _ } -> chosen = [ direct ] | _ -> false)
+
+let test_no_reviving_a_listing_in_the_save_queue () =
+  let original = Fixture.settings in
+  let selected = answers (Ok (Models on_the_server)) (fst (asked ())) in
+  let edit =
+    match Models_decision.decide original (choice selected) with
+    | Save edit -> edit
+    | _ -> Alcotest.fail "can save the listed model"
+  in
+  let sending, _ = Models_save.ask original (Change edit) Models_save.quiet in
+  let queued, sent = Models_save.ask original (Change edit) sending in
+  Alcotest.(check bool) "second edit queued, not sent" true
+    (sent = [] && List.length queued.waiting = 1);
+  let expired (save, commands) =
+    Alcotest.(check bool) "the old capabilities never go on the wire again" true
+      (commands = [] &&
+       match (save : Models_save.t).progress with
+       | Stopped { why = Obstacle Listing_changed; _ } -> true
+       | _ -> false)
+  in
+  let moved, _, _ = Models_save.read { original with revision = "other" } queued in
+  let back, _, _ = Models_save.read original moved in
+  let stopped, _ =
+    Models_save.answered original
+      (Error { reason = Say.literal "not saved"; may_be_saved = false }) back
+  in
+  expired (Models_save.go_on original stopped);
+  expired (Models_save.let_go original stopped)
 
 let test_a_server_that_does_not_answer () =
   let asks_again store =
@@ -1518,11 +1634,25 @@ let test_two_accounts_that_say_different_things () =
       };
     ]
   in
-  let choice =
+  let home =
     Models_choice.start settings (Add (In_order "main"))
     |> hear "openrouter-home" on_the_server
-    |> hear "openrouter-team" of_the_team
   in
+  let team = "openrouter-team" in
+  let request = Wire_model_listing.prepare ~revision:settings.revision ~account:team in
+  let empty =
+    Models_choice.look_at settings ~service:"openrouter" ~request home
+    |> Models_choice.heard settings ~request (Ok [])
+  in
+  Alcotest.(check bool) "an empty answer does not select another account's model" true
+    (Option.is_none (Models_choice.current settings empty));
+  let incomplete =
+    hear team [ { (List.hd of_the_team) with window = None } ] home
+    |> Models_choice.type_text "x-ai/grok-9"
+  in
+  Alcotest.(check bool) "a window one server does not report must be asked for" true
+    (match Models_decision.decide settings incomplete with Ask_first _ -> true | _ -> false);
+  let choice = hear team of_the_team home in
   let typed name = Models_choice.type_text name choice in
   let grok = typed "x-ai/grok-9" in
   let both : Wire_model_listing.model =
@@ -1686,6 +1816,10 @@ let () =
         [
           case "are listed" test_a_server_is_asked;
           case "retire old listings" test_late_and_replaced_listings;
+          case "a listing conflict reads settings" test_conflict_requests_the_current_settings_once;
+          case "the steps of an unfinished order" test_listed_steps_in_an_unfinished_order;
+          case "lost listings do not come back in the queue" test_no_reviving_a_listing_in_the_save_queue;
+          case "do not retry listings across files" test_a_listing_cannot_cross_a_save_conflict;
           case "are not" test_a_server_that_does_not_answer;
           case "cannot all do the work" test_a_model_that_cannot_do_the_work;
           case "are told of differently" test_two_accounts_that_say_different_things;

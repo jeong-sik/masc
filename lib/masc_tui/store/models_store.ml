@@ -196,7 +196,24 @@ let on_settings t act =
   | None -> (t, [])
   | Some settings -> goes_on settings (act settings t.save) t
 
-let answered answer t = on_settings t (fun settings -> Models_save.answered settings answer)
+let revision_conflict t =
+  { t with
+    settings = Observed.invalidate t.settings;
+    settings_generation = t.settings_generation + 1;
+    panel = Option.map Models_panel.retire_listings t.panel;
+    save = Models_save.retire_listings t.save;
+    asked = Models_asked.retire_listings t.asked }
+
+let answered answer t =
+  let t =
+    match answer with
+    | Ok Wire_models_answer.Revision_conflict -> (
+        match t.save.progress with
+        | Sending _ -> revision_conflict t
+        | Quiet | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> t)
+    | Ok (Saved _ | Refused _) | Error _ -> t
+  in
+  on_settings t (fun settings -> Models_save.answered settings answer)
 
 let sent chosen_in action t =
   let asked = Models_asked.add chosen_in action t.asked in

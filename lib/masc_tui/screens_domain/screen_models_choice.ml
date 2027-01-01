@@ -485,4 +485,4 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
       let columns = if List.exists has_context items then [ columns view ] else [] in
       let below = Window.sentences view ~most:explanation_lines unfit @ under_the_list in
       sheet ~above:(chosen view choice @ (search :: columns)) ~items:(List.map (item view choice) items)
-        ~cursor:choice.cursor ~below selected
+        ~cursor:(Models_choice.cursor choice) ~below selected

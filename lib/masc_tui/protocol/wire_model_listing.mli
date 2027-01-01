@@ -15,6 +15,8 @@ type model = {
 
 type answer =
   | Models of model list
+  | Settings_changed
+      (** Read settings again before choosing which account to ask. *)
   | Declined of Wire_models_answer.refusal list
       (** The server of the account did not say. *)
 

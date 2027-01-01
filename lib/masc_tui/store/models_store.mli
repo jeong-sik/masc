@@ -62,6 +62,10 @@ val reserve : generation:int -> Observed.read -> t -> t
 val discard_settings_reply : generation:int -> t -> t
 val invalidate : t -> t
 
+val revision_conflict : t -> t
+(** Retire listing-dependent drafts and supersede any read started before
+    this conflict. The caller requests the new settings. *)
+
 val arrived :
   ?after_key_save:bool ->
   now:float ->

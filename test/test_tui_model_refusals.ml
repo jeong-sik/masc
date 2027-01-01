@@ -379,8 +379,11 @@ let test_the_models_of_a_server () =
       thinking_switch = true;
     }
   in
-  check bool (Yojson.Safe.to_string listed) true
-    (Listing.decode ~status:200 (`Assoc [ ("models", listed) ]) = Ok (Models [ known; unknown ]))
+  let request = Listing.prepare ~account:"house" ~revision:"current" in
+  let fields = Runtime_model_listing_result.receipt request in
+  let answer = `Assoc (("models", listed) :: fields) in
+  check bool (Yojson.Safe.to_string answer) true
+    (Listing.decode request ~status:200 answer = Ok (Models [ known; unknown ]))
 
 let () =
   let case name test = test_case name `Quick test in

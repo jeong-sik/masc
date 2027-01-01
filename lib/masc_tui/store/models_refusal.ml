@@ -258,6 +258,9 @@ let obstacle settings : Models_edit.obstacle -> Say.t = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 계정을 찾을 수 없습니다." account)
         ~en:(Printf.sprintf "Account “%s” no longer exists." account)
+  | Listing_changed ->
+      Say.make ~ko:"설정이 바뀌었습니다. 모델 목록을 다시 조회한 뒤 모델을 선택하세요."
+        ~en:"Settings changed. Look up the models again and make a new selection."
   | Settings_moved_on ->
       Say.make ~ko:"그 사이에 설정이 변경되어 연결을 끊지 않았습니다. 다시 d를 누르세요."
         ~en:"Settings changed in the meantime, so the account was not disconnected. Press d again."

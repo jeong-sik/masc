@@ -12,10 +12,14 @@ let follows action t =
 let on_origins change = List.map (fun (action, origin) -> (action, change origin))
 let left_behind = on_origins (fun origin -> { origin with follows = false })
 
-let follow ~before ~after =
-  on_origins (fun origin ->
-      let chosen_in = Option.map (Models_panel.follow ~before ~after) origin.chosen_in in
-      { origin with chosen_in })
+let update settings panel =
+  List.map (fun (action, origin) ->
+      let chosen_in = Option.map panel origin.chosen_in in
+      (Models_save.follow_action settings action, { origin with chosen_in }))
+
+let retire_listings = update None Models_panel.retire_listings
+
+let follow ~before ~after = update (Some after) (Models_panel.follow ~before ~after)
 
 (* What was chosen is not needed any more once it is saved, and the window it was
    chosen in can hold a key. *)

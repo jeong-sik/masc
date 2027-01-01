@@ -128,19 +128,24 @@ let look_further (settings : Wire_models.t) choice (account : account) listing =
   in
   let ask : act =
    fun t ->
-    let request = Wire_model_listing.prepare ~revision:settings.revision ~account:account.name in
-    let choice = Models_choice.ask_account settings ~request choice in
-    (Models_store.change (Model choice) t, [ Models_request.List_models request ])
+    if Observed.is_stale t.settings then
+      (t, [ Models_request.Settings Read ])
+    else
+      let request = Wire_model_listing.prepare ~revision:settings.revision ~account:account.name in
+      let choice = Models_choice.ask_account settings ~request choice in
+      (Models_store.change (Model choice) t, [ Models_request.List_models request ])
   in
   on ~key:Enter "Enter" ~ko ~en ask
 
 let model settings (choice : Models_choice.t) =
   let line = Models_choice.current settings choice in
   match choice.question, Models_choice.under_cursor settings choice with
-  | None, Some (More { listing = Some (Asked _); _ }) -> [ give_up ]
-  | None, Some (More _) when Option.is_some (Wire_models.unread settings) -> [ give_up ]
-  | None, Some (More { account; listing; _ }) ->
-      [ look_further settings choice account listing; give_up ]
+  | None, Some (More { account; listing; _ }) -> (
+      match listing with
+      | Some (Asked _) -> [ give_up ]
+      | Some (Answered _ | Not_answered _) | None ->
+          if Option.is_some (Wire_models.unread settings) then [ give_up ]
+          else [ look_further settings choice account listing; give_up ])
   | None, (Some (Line _) | None) ->
       List.concat
         [

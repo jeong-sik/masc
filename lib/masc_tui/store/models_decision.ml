@@ -31,11 +31,14 @@ type described =
   | Goes_along of Models_edit.description
   | Has_to_be_asked
 
+let origin (settings : Wire_models.t) choice line : Models_edit.listing =
+  match listed_as choice line with Some _ -> Listed_on settings.revision | None -> Unlisted
+
 let what_is_known settings choice line ~is_refused =
   let efforts = efforts_to_state settings choice line in
   let images_support = images_to_state settings choice line in
   let goes_along max_context tools_support =
-    Goes_along { max_context; tools_support; efforts; images_support }
+    Goes_along { max_context; tools_support; efforts; images_support; listing = origin settings choice line }
   in
   let said = said_so_far choice line in
   (* Changing accounts or reasoning on an accepted step does not declare
@@ -106,7 +109,10 @@ let not_found settings choice =
     (passed_over settings choice)
 
 let why_nothing settings choice =
-  if items settings choice = [] then not_found settings choice
+  if choice.focus = Listing_expired then
+    Say.make ~ko:"설정이 바뀌어 이전 목록에서 고른 모델을 뺐습니다. 다시 조회해 선택하세요."
+      ~en:"Settings changed. Models from the old listing were removed. Look them up again."
+  else if items settings choice = [] then not_found settings choice
   else Say.make ~ko:"모델을 선택하세요." ~en:"Choose a model."
 
 type decision =
@@ -183,7 +189,7 @@ let save settings (choice : Models_choice.t) line describe =
   | Describe { service; model } -> (
       match describe with
       | None -> Same_as_now
-      | Some { max_context; tools_support; efforts; images_support } ->
+      | Some { max_context; tools_support; efforts; images_support; listing = _ } ->
           Save
             (Set
                (Describe_model
@@ -226,7 +232,7 @@ let answered settings choice line ({ window; tools = said; images = reads } : qu
 let facts settings (choice : Models_choice.t) line =
   match choice.question, described settings choice line with
   | Some asked, _ -> Some (answered settings choice line asked)
-  | None, Goes_along { max_context; tools_support; efforts; images_support } ->
+  | None, Goes_along { max_context; tools_support; efforts; images_support; listing = _ } ->
       Some
         {
           size = Some max_context;
@@ -257,6 +263,7 @@ let answer settings choice line asked =
              tools_support = uses_tools;
              efforts = takes_efforts;
              images_support = reads_images;
+             listing = origin settings choice line;
            })
 
 let decide settings (choice : Models_choice.t) =

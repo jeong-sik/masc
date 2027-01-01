@@ -10,7 +10,7 @@ type model = {
   thinking_switch : bool;
 }
 
-type answer = Models of model list | Declined of Wire_models_answer.refusal list
+type answer = Models of model list | Settings_changed | Declined of Wire_models_answer.refusal list
 
 open Result.Syntax
 let path = "/api/v1/runtime/models/listed"
@@ -48,4 +48,5 @@ let decode_declined ~status json =
   let* answer = Wire_models_answer.decode_declined ~status json in
   match answer with
   | Refused refusals -> Ok (Declined refusals)
-  | Saved _ | Revision_conflict -> Error "code: nothing was to be saved"
+  | Revision_conflict -> Ok Settings_changed
+  | Saved _ -> Error "code: nothing was to be saved"

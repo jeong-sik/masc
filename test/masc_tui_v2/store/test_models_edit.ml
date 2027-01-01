@@ -593,7 +593,7 @@ let test_an_effort_nobody_knows_of_is_written_down () =
   let call effort : Models_edit.call =
     { spec = { mini with effort = Some effort }
     ; describe = Some { max_context = 262_144; tools_support = Some true;
-                        efforts = Some [ effort ]; images_support = None }
+                        efforts = Some [ effort ]; images_support = None; listing = Unlisted }
     }
   in
   let first = call Effort_low and second = call Effort_high in

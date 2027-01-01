@@ -81,7 +81,7 @@ let both (one : Wire_model_listing.model) (other : Wire_model_listing.model) :
     window =
       (match one.window, other.window with
       | Some one, Some other -> Some (Int.min one other)
-      | (Some _ as said), None | None, said -> said);
+      | Some _, None | None, (Some _ | None) -> None);
     takes_tools = able one.takes_tools other.takes_tools;
     takes_images = able one.takes_images other.takes_images;
     efforts =

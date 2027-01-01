@@ -186,6 +186,12 @@ val go_on : Wire_models.t -> t -> t * request list
 val let_go : Wire_models.t -> t -> t * request list
 (** {!put_down}, and goes on with what waits. *)
 
+val retire_listings : t -> t
+(** A revision conflict retires descriptions even before the next read. *)
+
+val follow_action : Wire_models.t option -> action -> action
+(** Keep the origin of an action in step with its saved description. *)
+
 val afresh : action -> action
 (** As the person asked for it: a change is {!Models_edit.afresh}. *)
 

@@ -490,6 +490,12 @@ let test_an_account_lists_its_models () =
        (read
           {|"window":null,"takes_tools":null,"takes_images":null,"efforts":["huge"],
             "thinking_switch":false|}));
+  let conflict status =
+    Wire_model_listing.decode_declined ~status
+      (json {|{"error":"read the settings again","code":"revision_conflict"}|})
+  in
+  Alcotest.(check bool) "read settings after a conflict" true
+    (conflict 409 = Ok Settings_changed && Result.is_error (conflict 400));
   let declined text = Wire_model_listing.decode_declined ~status:400 (json text) in
   Alcotest.(check bool) "why there is no list is read as why a change is not saved" true
     (declined

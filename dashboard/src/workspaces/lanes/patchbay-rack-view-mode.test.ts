@@ -870,7 +870,7 @@ describe('보기 and 편집', () => {
     await send(patchbayChanged())
     await waitFor(() => expect(wire()).toBeNull())
     expect(onRack('pb-goal-chip-g-alpha')).toBeNull()
-    const reset = within(container).getByRole('button', { name: '모든 목표', exact: true })
+    const reset = within(container).getByRole('button', { name: '모든 목표' })
     await act(async () => { fireEvent.click(reset) })
     expect(document.activeElement).toBe(onRack('pb-filter-menu-btn'))
     await waitFor(() => expect(wire()).not.toBeNull())

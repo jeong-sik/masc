@@ -1,0 +1,6 @@
+let health = "/health"
+let liveness = health ^ "/live"
+let readiness = health ^ "/ready"
+let server_field = "server"
+let server_name = "masc"
+let ready_field = "ready"

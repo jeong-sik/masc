@@ -261,7 +261,19 @@ type server_health = {
   active_keepers : int option;
 }
 
-let health_path = "/health"
+module Probe = Shared_types.Health_probe
+
+let health_path = Probe.health
+let readiness_path = Probe.readiness
+
+let decode_readiness json =
+  let* _ = object_fields ~context:readiness_path ~required:[ Probe.ready_field ]
+      ~optional:[ "phase"; "step" ] json in
+  let* ready = required_bool_field json Probe.ready_field in
+  let* _ = optional_string_field json "phase" in
+  let* _ = optional_string_field json "step" in
+  if ready && has_field json "step" then Error "ready while a startup step is pending"
+  else Ok ready
 
 let check_account_mode json =
   match assoc_member_opt "account_mode" json with
@@ -357,23 +369,15 @@ let decode_server_health json =
         match (ready, phase, live) with
         | Some true, _, _ -> Ok "ready"
         | _, Some p, _ -> Ok p
-        | _, None, Some true -> Ok "live"
-        | Some false, None, (Some false | None) -> Ok "not_ready"
-        | None, None, (Some false | None) -> Ok "ok")
+        | Some false, None, _ -> Ok "not_ready"
+        | None, None, Some true -> Ok "live"
+        | None, None, (Some false | None) -> Ok "unknown")
     | Error _ as err -> err
   in
-  let* ok =
-    match optional_bool_field json "ok" with
-    | Ok (Some b) -> Ok b
-    | Ok None -> (
-        match (ready, live) with
-        | Some r, _ -> Ok r
-        | None, Some l -> Ok l
-        | None, None ->
-            Ok
-              (String.equal status "ok" || String.equal status "healthy"
-             || String.equal status "ready"))
-    | Error _ as err -> err
+  let* reported = optional_bool_field json "ok" in
+  let ok =
+    (reported = Some true || ready = Some true)
+    && reported <> Some false && ready <> Some false && live <> Some false
   in
   let* uptime_display, uptime_sec =
     match assoc_member_opt "uptime" json with
@@ -461,6 +465,31 @@ let decode_server_health json =
       gc;
       active_keepers;
     }
+
+(* The public multi-account route names the server and the login methods.
+   It need not repeat readiness. Check any flags it does send, including
+   startup data when the server also supplies the full health response. *)
+let confirm_local_health json =
+  let* () = require_string_value json Probe.server_field Probe.server_name in
+  let* _ = decode_server_health json in
+  let consistent obj =
+    let check valid key =
+      let* valid = valid in
+      if has_field obj key then
+        let+ flag = required_bool_field obj key in
+        flag && valid
+      else Ok valid
+    in
+    if List.exists (has_field obj) [ "error"; "errors"; "error_code" ]
+    then Error "server health also reported an error"
+    else List.fold_left check (Ok true) [ "ok"; "live"; Probe.ready_field; "success" ]
+  in
+  let* public = consistent json in
+  if not (has_field json "startup") then Ok public
+  else
+    let* startup = required_object_field json "startup" in
+    let+ also = consistent startup in
+    public && also
 
 type auth_whoami = {
   principal : Rbac.principal;

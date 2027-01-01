@@ -1,9 +1,8 @@
 (** The local server the TUI starts when none answers. *)
 
-val is_health_body_ready : string -> bool
-(** Pure [/health] readiness predicate: [true] iff [body] decodes via
-    {!Masc_tui_protocol.Wire_common.decode_server_health} with [ok = true] and
-    [ready <> Some false]. *)
+val probe : Executor_state.t -> (unit, string) result option
+(** One attempt at the public readiness and identity probes. [None] while
+    starting, [Some (Error _)] for a refusal or an invalid response. *)
 
 val execute_start_local_server : Executor_state.t -> unit
 (** Publishes {!Msg.Server_start_result} once the server is ready, refuses the

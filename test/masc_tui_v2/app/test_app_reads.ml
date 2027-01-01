@@ -1422,18 +1422,80 @@ let test_bus_key_hash_and_stream_frames () =
   | Msg.Inspector_image_fetched _
   | Msg.Voice_event _
   | Msg.Stream_gap _ ->
-      Alcotest.fail "expected Sse_models_metrics_snapshot");
+      Alcotest.fail "expected Sse_models_metrics_snapshot")
 
-  (* P1-6: /health readiness check distinguishes ready=false from ready=true. *)
-  Alcotest.(check bool) "health ready=false is not ready" false
-    (Owned_local_server.is_health_body_ready
-       {|{"ok":true,"ready":false,"status":"starting","version":"0.1.0"}|});
-  Alcotest.(check bool) "health ok=false is not ready" false
-    (Owned_local_server.is_health_body_ready
-       {|{"ok":false,"ready":true,"status":"degraded","version":"0.1.0"}|});
-  Alcotest.(check bool) "health ok=true ready=true is ready" true
-    (Owned_local_server.is_health_body_ready
-       {|{"ok":true,"ready":true,"status":"ok","version":"0.1.0","account_mode":"Multi_account"}|})
+let test_local_server_readiness () =
+  let module W = Masc_tui_protocol.Wire_common in
+  let public =
+    [ "server", `String "masc"; "version", `String "0.1.0";
+      "account_mode", `String "Multi_account" ]
+  in
+  let ready = `Assoc [ "ready", `Bool true ] in
+  let readiness = ref (200, ready) and identity = ref (200, `Assoc public) in
+  let requests = ref [] in
+  let on_headers headers =
+    let private_header header =
+      let key = String.lowercase_ascii (List.hd (String.split_on_char ':' header)) in
+      List.mem key [ "authorization"; "cookie" ]
+    in
+    Alcotest.(check bool) "both probes are public" false (List.exists private_header headers)
+  in
+  let exchange ~meth ~path ~request_body:_ =
+    Alcotest.(check string) "probe method" "GET" meth;
+    requests := path :: !requests;
+    if String.equal path W.readiness_path then Some !readiness
+    else if String.equal path W.health_path then Some !identity
+    else Alcotest.failf "unexpected probe %s" path
+  in
+  with_loopback_exchange ~on_headers ~exchange @@ fun _ _ (exec : Executor_state.t) ->
+  Account_connection.set_credential exec.account
+    (Credential_explicit (Bearer_token "unused-in-probes"));
+  let check label ~paths verdict =
+    requests := [];
+    let actual =
+      match Owned_local_server.probe exec with
+      | Some (Ok ()) -> "started"
+      | Some (Error _) -> "refused"
+      | None -> "starting"
+    in
+    Alcotest.(check string) label verdict actual;
+    Alcotest.(check (list string)) "probe sequence" paths (List.rev !requests)
+  in
+  let first = [ W.readiness_path ] and both = [ W.readiness_path; W.health_path ] in
+  List.iter
+    (fun (status, body, verdict) ->
+      readiness := (status, body);
+      check "identity cannot make a server ready" ~paths:first verdict)
+    [ 503, ready, "starting";
+      200, `Assoc [ "ready", `Bool false ], "starting";
+      202, ready, "refused";
+      403, ready, "refused";
+      200, `Assoc public, "refused";
+      200, `Assoc [ "live", `Bool true ], "refused";
+      200, `Assoc [ "status", `String "ready" ], "refused";
+      200, `Assoc [ "ready", `String "true" ], "refused";
+      200, `Assoc [ "ready", `Bool true; "ready", `Bool false ], "refused";
+      200, `Assoc [ "ready", `Bool true; "error", `String "failed" ], "refused" ];
+  readiness := (200, ready);
+  List.iter
+    (fun (status, fields, verdict) ->
+      identity := (status, `Assoc fields);
+      check "confirm the server after readiness" ~paths:both verdict)
+    [ 200, public, "started";
+      200, ("ok", `Bool true) :: ("ready", `Bool false) :: public, "starting";
+      200, ("ok", `Bool false) :: ("ready", `Bool true) :: public, "starting";
+      200, ("live", `Bool false) :: public, "starting";
+      200, ("ready", `Bool true) :: ("startup", `Assoc [ "ready", `Bool false ]) :: public, "starting";
+      200, ("server", `String "other") :: List.remove_assoc "server" public, "refused";
+      200, List.remove_assoc "account_mode" public, "refused";
+      200, ("error", `String "failure") :: public, "refused";
+      200, ("ready", `Null) :: public, "refused";
+      200, ("ok", `Bool true) :: ("ok", `Bool false) :: public, "refused";
+      202, public, "refused";
+      503, public, "starting" ];
+  readiness := (200, `Assoc [ "ready", `Bool true; "phase", `String "ready" ]);
+  identity := (200, `Assoc (("live", `Bool true) :: ("ready", `Bool true) :: public));
+  check "the startup phase and public flags agree" ~paths:both "started"
 
 (* A chat stream that drops while the server reports its operation queued or
    running is posted again with its last journal seq, and only to the server
@@ -2163,6 +2225,8 @@ let suites =
             `Quick test_queue_drawer_walks_all_http_pages
       ; Alcotest.test_case "roster replies survive an older generation finishing last"
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last
+      ; Alcotest.test_case "local startup needs both readiness and a server identity"
+            `Quick test_local_server_readiness
       ; Alcotest.test_case "Harness follow-up keeps the last settled read"
             `Quick test_harness_followup_preserves_undrained_sample
       ; Alcotest.test_case "direct JSON reads and renderer retries ignore ambiguous replies"

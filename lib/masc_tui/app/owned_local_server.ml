@@ -2,19 +2,6 @@ open Masc_tui_net
 open Masc_tui_protocol
 open Masc_tui_store
 
-let is_health_body_ready body =
-  match Yojson.Safe.from_string body with
-  | json -> (
-      match Wire_common.decode_server_health json with
-      | Ok health -> (
-          health.ok
-          &&
-          match health.ready with
-          | Some false -> false
-          | Some true | None -> true)
-      | Error _ -> false)
-  | exception Yojson.Json_error _ -> false
-
 let start_owned_server ~base_path t =
   let cli = t.Executor_state.cli in
   let discovery =
@@ -44,29 +31,34 @@ let start_owned_server ~base_path t =
              | None -> ());
              owned)
 
-let await_ready t owned =
-  let answer () =
-    let ep =
-      Http_client.with_credential (Executor_state.current_endpoint t)
-        Http_client.No_credential
-    in
-    (* The pool turns a host away for seconds after one refused connect, and
-       this one refuses until the server listens. *)
+let probe t =
+  let ep =
+    Http_client.with_credential (Executor_state.current_endpoint t) Http_client.No_credential
+  in
+  let read path decode =
+    (* The pool backs off a refused connection for seconds. The child refuses
+       connections until it starts listening. *)
     Io_domain.run t.Executor_state.io (fun () ->
-        Masc_http_client.forget_connect_failure
-          ~url:(Http_client.build_url ep ~path:Wire_common.health_path));
-    match
-      Http_client.get_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec:1.0
-        ep ~path:Wire_common.health_path
-    with
-    | Ok body -> if is_health_body_ready body then Some (Ok ()) else None
+        Masc_http_client.forget_connect_failure ~url:(Http_client.build_url ep ~path));
+    match Http_client.get_response ~io:t.io ~clock:t.clock ~timeout_sec:1.0 ep ~path with
+    | Ok response when response.status <> 200 ->
+        Some (Error (Printf.sprintf "unexpected HTTP %d from %s" response.status path))
+    | Ok response -> (
+        match Result.bind (Wire_common.parse_response_json response.body) decode with
+        | Ok true -> Some (Ok ())
+        | Ok false -> None
+        | Error why -> Some (Error (path ^ ": " ^ why)))
     | Error error ->
-        (* A server that boots refuses the connection or answers 5xx. One that
-           refuses the request itself refuses the next one too. *)
         let error = Executor_http.msg_error_of_http error in
         if Msg.http_error_retryable error then None
         else Some (Error (Msg.http_error_detail error))
   in
+  match read Wire_common.readiness_path Wire_common.decode_readiness with
+  | Some (Ok ()) -> read Wire_common.health_path Wire_common.confirm_local_health
+  | (None | Some (Error _)) as answer -> answer
+
+let await_ready t owned =
+  let answer () = probe t in
   let child_exit () =
     Eio_unix.run_in_systhread (fun () -> Masc_server_lifecycle.exit_report owned)
   in

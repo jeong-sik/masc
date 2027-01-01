@@ -1,9 +1,9 @@
-let server_field = "server"
-let server_name = "masc"
+let server_field = Shared_types.Health_probe.server_field
+let server_name = Shared_types.Health_probe.server_name
 let version_field = "version"
 let auth_methods_field = "auth_methods"
 let live_field = "live"
-let ready_field = "ready"
+let ready_field = Shared_types.Health_probe.ready_field
 let phase_field = "phase"
 
 type auth_methods =

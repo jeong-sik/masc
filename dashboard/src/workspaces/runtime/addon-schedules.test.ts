@@ -24,6 +24,7 @@ import {
   SCHEDULE_CREATE_TOOL_PATH,
   SCHEDULE_UPDATE_TOOL_PATH,
 } from './addon-schedules-card'
+import { scheduleGet } from '../../test-support/schedule-get'
 import { cancelledLane, storedLane, studyReceipt } from '../../test-support/lane-schedule'
 import { starterPlan } from './study-plan'
 import { newWhenEdit, storedWhenEdit } from '../work/schedule-when'
@@ -334,7 +335,7 @@ describe('AddonSchedulesCard', () => {
       const body = JSON.parse(String(init?.body))
       calls.push({ url: String(input), body })
       const due = Date.parse(body.due_at_iso)
-      return jsonRes({ ok: true, data: storedLane(body, 'copy', 'operator', due - 60000, due,
+      return jsonRes({ ok: true, data: storedLane(body, 'copy', makeSignedInSession().accountId, due - 60000, due,
         { kind: 'interval', interval_sec: 3600 }) }, 201)
     }) as typeof fetch
     const onChanged = vi.fn()
@@ -385,21 +386,25 @@ describe('AddonSchedulesCard', () => {
       wireScheduleRow({ schedule_id: 'sched-done', schedule_instance_id: 'inst-done', status: 'succeeded' }),
     ]
     const calls: { readonly url: string; readonly body: Record<string, unknown> }[] = []
-    let createResponse: 'refused' | 'incomplete' | 'saved' = 'refused'
+    const lookups: string[] = []
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
-        calls.push({ url, body })
-        if (url === SCHEDULE_CREATE_TOOL_PATH) {
-          if (createResponse === 'incomplete') return jsonRes({ ok: true, data: { schedule_id: body.schedule_id } }, 201)
-          if (createResponse === 'refused') return jsonRes({ ok: false, error: 'due_already_past: in the past' }, 400)
-          const due = Date.parse(body.recurrence_start_date + 'T08:30:00Z') // 10:30 in Paris in June
-          const saved = storedLane(body, 'inst-new', 'operator', due - 604800000, due,
+        if (url.endsWith('/mcp')) return scheduleGet(body, id => {
+          lookups.push(id)
+          if (lookups.length === 1) return { schedule_id: id }
+          const original = calls[0]!.body
+          const due = Date.parse(original.recurrence_start_date + 'T08:30:00Z')
+          const saved = storedLane(original, 'inst-new', makeSignedInSession().accountId, due - 604800000, due,
             { kind: 'cron', expression: '30 10 1 * *', timezone: 'Europe/Paris' })
           rows = [...rows, saved]
-          return jsonRes({ ok: true, data: saved }, 201)
+          return saved
+        })
+        calls.push({ url, body })
+        if (url === SCHEDULE_CREATE_TOOL_PATH) {
+          return jsonRes({ ok: false, error: 'receipt publication failed' }, 400)
         }
         if (url === SCHEDULE_UPDATE_TOOL_PATH) {
           const saved = storedLane(body, 'inst-1-v2', 'operator', Date.parse('2026-12-07T23:59:00Z'),
@@ -452,7 +457,7 @@ describe('AddonSchedulesCard', () => {
     expect(actionInput().value).toBe('{"kind":"compose","questions":7}')
     expect(calls).toHaveLength(0)
 
-    // Server refusal preserves draft and shows exact server message.
+    // The route can return a runtime failure after the write. Keep the draft and message.
     fireEvent.change(rule, { target: { value: '30 10 1 * *' } })
     fireEvent.change(getByRole('combobox', { name: '시간대' }), { target: { value: 'Europe/Paris' } })
     fireEvent.click(getByRole('button', { name: '시작 날짜' }))
@@ -463,26 +468,29 @@ describe('AddonSchedulesCard', () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
     expect(calls).toHaveLength(1)
-    expect(container.querySelector('[data-testid="addon-schedule-form-error"]')?.textContent).toContain('due_already_past')
+    expect(container.querySelector('[data-testid="addon-schedule-form-error"]')?.textContent).toContain('receipt publication failed')
     expect(onChanged).not.toHaveBeenCalled()
     expect(actionInput().value).toBe('{"kind":"compose","questions":7}')
 
     // A matching public ID is insufficient evidence of a committed occurrence.
-    createResponse = 'incomplete'
+    expect(getByRole('button', { name: '등록 결과 확인' })).toBeDefined()
+    expect(actionInput().disabled).toBe(true)
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
-    expect(calls[1]!.body.schedule_id).toBe(calls[0]!.body.schedule_id)
+    expect(lookups).toEqual([calls[0]!.body.schedule_id])
+    expect(calls).toHaveLength(1)
     expect(container.querySelector('[data-testid="addon-schedule-form-error"]')).toBeTruthy()
     expect(onChanged).not.toHaveBeenCalled()
     expect(actionInput().value).toBe('{"kind":"compose","questions":7}')
 
-    createResponse = 'saved'
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
     expect(calls[0]!.body.schedule_id).toEqual(expect.any(String))
-    expect(calls[2]).toEqual({
+    expect(calls).toHaveLength(1)
+    expect(lookups).toEqual([calls[0]!.body.schedule_id, calls[0]!.body.schedule_id])
+    expect(calls[0]).toEqual({
       url: SCHEDULE_CREATE_TOOL_PATH,
       body: {
         schedule_id: calls[0]!.body.schedule_id,
@@ -495,7 +503,7 @@ describe('AddonSchedulesCard', () => {
       },
     })
     expect(container.querySelector('[data-testid="addon-schedule-form"]')).toBeNull()
-    expect(shellToasts.value.some((t) => t.message.includes('새 예약 등록됨'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('새로 등록하지 않았습니다'))).toBe(true)
     expect(onChanged).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="addon-schedule-row"]')).toHaveLength(4))
 
@@ -505,7 +513,7 @@ describe('AddonSchedulesCard', () => {
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
-    expect(calls[3]).toEqual({
+    expect(calls[1]).toEqual({
       url: SCHEDULE_UPDATE_TOOL_PATH,
       body: {
         schedule_id: 'sched-1',
@@ -521,7 +529,7 @@ describe('AddonSchedulesCard', () => {
     fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="sched-1 취소"]')!)
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-cancel-confirm-btn"]')!)
     expect(container.querySelector('[data-testid="addon-schedule-form-error"]')?.textContent).toContain('취소 이유')
-    expect(calls).toHaveLength(4)
+    expect(calls).toHaveLength(2)
 
     fireEvent.input(container.querySelector<HTMLInputElement>('[data-testid="addon-schedule-cancel-reason"]')!, {
       target: { value: 'operator pause' },
@@ -529,7 +537,7 @@ describe('AddonSchedulesCard', () => {
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-cancel-confirm-btn"]')!)
     })
-    expect(calls[4]).toEqual({
+    expect(calls[2]).toEqual({
       url: SCHEDULE_CANCEL_TOOL_PATH,
       body: {
         schedule_id: 'sched-1',

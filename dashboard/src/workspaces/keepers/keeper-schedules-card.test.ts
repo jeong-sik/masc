@@ -25,6 +25,7 @@ import {
   gqlScheduledAutomationPageData,
   gqlScheduledAutomationUnavailableData,
 } from '../../test-support/gate-graphql'
+import { scheduleGet } from '../../test-support/schedule-get'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 
 vi.mock(import('../../core/transport'), async (importOriginal) => ({
@@ -161,6 +162,8 @@ function registered(input: unknown) {
     ...lookup.request,
     schedule_id: input.schedule_id,
     schedule_instance_id: 'new-instance',
+    requested_by: { id: makeSignedInSession().accountId, kind: 'human_operator' },
+    scheduled_by: { id: makeSignedInSession().accountId, kind: 'human_operator' },
     prior_instance_ids: [],
     due_at: due, next_due_at: due, due_at_iso: input.due_at_iso, next_due_at_iso: input.due_at_iso,
     payload: { kind: 'masc.keeper_wake', body: { keeper_name: KEEPER, message: input.message } },
@@ -298,14 +301,31 @@ describe('Keeper schedules card', () => {
     expect(apiMutate).toHaveBeenCalledTimes(1)
     const input = vi.mocked(apiMutate).mock.calls[0]![2]
     const existing = registered(input)
-    const data = { status: 'error', error_kind: 'schedule_already_exists', schedule_id: existing.schedule_id,
-      existing_instance_id: existing.schedule_instance_id, existing }
-    vi.mocked(apiMutate).mockResolvedValueOnce(
-      err({ kind: 'validation', status: 400, message: 'duplicate', body: { ok: false, data } }) as never,
-    )
-    submitDialog()
-    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
-    expect(vi.mocked(apiMutate).mock.calls[1]![2]).toEqual(input)
+    const reads: string[] = []
+    const actor = { kind: 'human_operator', id: makeSignedInSession().accountId }
+    const answers = [
+      { requested_by: actor, scheduled_by: { ...actor, id: 'another-operator' } },
+      { requested_by: { ...actor, kind: 'automated_actor' }, scheduled_by: actor },
+      { requested_by: actor, scheduled_by: actor },
+    ]
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+      scheduleGet(JSON.parse(String(init?.body)), id => {
+        reads.push(id)
+        return { ...existing, ...answers.shift() }
+      }))
+    try {
+      for (let index = 1; index <= 3; index++) {
+        await waitFor(() => expect(button(document.body, '등록 결과 확인').getAttribute('aria-disabled')).toBe('false'))
+        expect(field('message').value).toBe('Only once')
+        submitDialog()
+        await waitFor(() => expect(reads).toHaveLength(index))
+      }
+      await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    } finally {
+      request.mockRestore()
+    }
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    expect(reads).toEqual(Array(3).fill(existing.schedule_id))
     expect(shellToasts.value.map(t => t.tone)).toEqual(['info'])
   })
 

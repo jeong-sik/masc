@@ -15,6 +15,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { randomUuid } from '../../lib/uuid'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { submitSchedule, scheduleWriteNotice, scheduleWriteTone } from '../work/schedule-write'
+import { lookupScheduleCreation, pendingScheduleCreation, unknownRegistration } from '../work/schedule-lookup'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
@@ -182,6 +183,9 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
   const [busy, setBusy] = useState(false)
 
   const mountedRef = useRef(true)
+  const sent = useRef<{ form: ActiveForm; body: Record<string, unknown> } | null>(null)
+  const checking = sent.current?.form === form && pendingScheduleCreation(sent.current.body.schedule_id)
+  const draftLocked = busy || checking
   const mutationInFlightRef = useRef(false)
   const mutationReqIdRef = useRef(0)
 
@@ -204,13 +208,13 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
 
   // Opening a different schedule must not discard an unfinished guided draft.
   const paletteUnread = palette && (read.kind !== 'value' || read.stale || projection?.state !== 'available')
-  const canOpen = canAdmin && !busy && !paletteUnread && (!guided || form === null)
+  const canOpen = canAdmin && !draftLocked && !paletteUnread && (!guided || form === null)
   const proposal = studySchedule && studyAction(studySchedule.plan)
   const canCreate = canOpen && canCompose && (!proposal || proposal.ok)
   const openCreate = () => {
     if (!canCreate) return
     setFormError(null)
-    // The ledger rejects a second create with this id, even after a lost reply.
+    // Keep this number for lookup. Pruning can make it reusable.
     const generatedId = randomUuid()
     setScheduleId(palette ? generatedId : '')
     // Keep a snapshot. Later edits to the instant round cannot alter this request.
@@ -254,6 +258,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
 
   const closeForm = () => {
     if (busy) return
+    sent.current = null
     setForm(null)
     setFormError(null)
   }
@@ -277,16 +282,20 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
     const prior = submitted.kind === 'create' ? null : submitted.row
     const creating = paletteSchedule && submitted.kind === 'create'
       ? { operator: paletteSchedule.operator, time: submitted.time } : null
+    if (submitted.kind === 'create' && !checking) sent.current = { form: submitted, body }
     mutationReqIdRef.current = reqId
     mutationInFlightRef.current = true
     setBusy(true)
     setFormError(null)
     try {
-      const written = await submitSchedule(submitted.kind, prior, body, path, paletteSchedule?.operator)
+      const written = checking
+        ? await lookupScheduleCreation(body, path, paletteSchedule?.operator)
+        : await submitSchedule(submitted.kind, prior, body, path, paletteSchedule?.operator)
       if (!current() || (!written.ok && written.error.kind === 'epoch_stale')) return
       if (written.ok) {
         const tone = scheduleWriteTone(written.value)
         const notice = tone === 'success' ? successToast : scheduleWriteNotice(submitted.kind, written.value)
+        sent.current = null
         setForm(null)
         setFormError(null)
         setCancelReason('')
@@ -297,23 +306,30 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
         return
       }
       if (!accessLost(written.error) && written.error.kind !== 'csrf_rejected') {
-        // Only a fresh, authorized page for this installation can resolve
-        // a missing palette receipt, including from an older server.
+        // The page can point us to a candidate. Check that exact instance
+        // and both actors in the ledger before declaring recovery.
         resourceCache.invalidateTopic('schedules')
         const fresh = await loadSchedulePage(url, 'manual')
         if (!current()) return
-        if (creating && fresh?.kind === 'value' && !fresh.stale && fresh.data.state === 'available'
-          && fresh.data.rows.some(row => matchesPaletteSchedule(row, creating.operator, body, creating.time))) {
-          setForm(null)
-          setFormError(null)
-          pushShellToast('예약 목록에서 같은 팔레트 예약을 확인했습니다.', 'info')
-          onChanged?.()
-          return
+        if (!checking && creating && pendingScheduleCreation(body.schedule_id)
+          && fresh?.kind === 'value' && !fresh.stale && fresh.data.state === 'available') {
+          const match = fresh.data.rows.find(row => matchesPaletteSchedule(row, creating.operator, body, creating.time))
+          if (match?.scheduleInstanceId) {
+            const found = await lookupScheduleCreation(body, path, creating.operator, match.scheduleInstanceId)
+            if (!current()) return
+            if (found.ok) {
+              sent.current = null
+              setForm(null)
+              setFormError(null)
+              pushShellToast(scheduleWriteNotice('create', found.value), 'info')
+              onChanged?.()
+              return
+            }
+          }
         }
       }
-      setFormError(submitted.kind === 'create'
-        && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(written.error.kind)
-        ? '예약 저장을 확인하지 못했습니다. 이 창에서 다시 시도하면 같은 예약 번호를 씁니다. · ' + body.schedule_id
+      setFormError(submitted.kind === 'create' && pendingScheduleCreation(body.schedule_id)
+        ? unknownRegistration(body.schedule_id, written.error.message)
         : submitted.kind === 'cancel' ? scheduleCancelFailure(written.error, submitted.row.scheduleId)
         : written.error.message)
     } finally {
@@ -342,12 +358,17 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
     && !availableRows.some(row => row.scheduleId === existing.scheduleId
       && row.scheduleInstanceId === existing.scheduleInstanceId && row.editedAt === existing.editedAt
       && (form?.kind === 'edit' ? canEditLaneSchedule(row) && !checkOwner(row) : row.status === 'scheduled' || row.status === 'due'))
-  const alreadySaved = palette && form?.kind === 'create' && pageRows.some(row => row.scheduleId === scheduleId)
+  const alreadySaved = paletteSchedule && form?.kind === 'create' && pageRows.some(row => row.scheduleId === scheduleId
+    && (!checking || !sent.current || !matchesPaletteSchedule(row, paletteSchedule.operator, sent.current.body, form.time)))
   const unavailable = paletteUnread || alreadySaved || (!canCompose && form?.kind !== 'cancel')
     || (existing !== null && (read.kind !== 'value' || read.stale || projection?.state !== 'available' || changed))
 
   const submitForm = () => {
     if (!canAdmin || busy || unavailable || form === null) return
+    if (checking && sent.current?.form === form) {
+      void runMutation(form, sent.current.body, '')
+      return
+    }
     if (form.kind === 'cancel') {
       const built = buildLaneScheduleCancelBody(form.row, cancelReason)
       if (!built.ok) {
@@ -423,7 +444,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
         aria-label="예약 id"
         placeholder="비우면 이 창의 예약 번호를 사용"
         value=${scheduleId}
-        disabled=${busy}
+        disabled=${draftLocked}
         onInput=${(e: SyntheticEvent<HTMLInputElement>) => {
           setFormError(null)
           setScheduleId(e.currentTarget.value)
@@ -508,12 +529,12 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                   새 예약을 등록해도 원래 예약은 남습니다. 실행할 예약만 남기고 나머지는 취소하세요.</p>
               `}
               ${plan && html`
-                <${StudyPlanFields} plan=${plan} disabled=${busy} scheduled
+                <${StudyPlanFields} plan=${plan} disabled=${draftLocked} scheduled
                   onChange=${(next: StudyPlan) => editDraft({ kind: 'study', plan: next })} />
                 <details className="study-advanced">
                   <summary>고급 설정${form.kind === 'create' && scheduleId.trim() && ` · ${scheduleId.trim()}`}</summary>
                   ${scheduleIdField}
-                  <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
+                  <button type="button" className="btn-ghost" disabled=${draftLocked} onClick=${() => {
                     const built = studyAction(plan)
                     if (!built.ok) { setFormError(built.error); return }
                     editDraft({ kind: 'json', text: JSON.stringify(built.value, null, 2) })
@@ -521,7 +542,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                 </details>
               `}
               ${draft?.kind === 'palette' && html`
-                <${PaletteBriefField} brief=${draft.brief} disabled=${busy || !canCompose}
+                <${PaletteBriefField} brief=${draft.brief} disabled=${draftLocked || !canCompose}
                   onChange=${(brief: string) => editDraft({ kind: 'palette', brief })} />
               `}
               ${draft?.kind === 'json' && scheduleIdField}
@@ -533,7 +554,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                   aria-label="예약 action JSON"
                   data-testid="addon-schedule-action-input"
                   value=${draft.text}
-                  disabled=${busy}
+                  disabled=${draftLocked}
                   onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => editDraft({ kind: 'json', text: e.currentTarget.value })}
                   style=${{ ...INPUT_STYLE, fontSize: 'var(--fs-11)', background: 'var(--bg-0)' }}
                 />
@@ -541,7 +562,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               ${form.time === null
                 ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>`
                 : html`
-                  <${ScheduleWhenEditor} edit=${form.time} disabled=${busy || !canCompose}
+                  <${ScheduleWhenEditor} edit=${form.time} disabled=${draftLocked || !canCompose}
                     onChange=${(time: WhenEdit) => {
                       setFormError(null)
                       setForm({ ...form, time })
@@ -560,7 +581,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                   data-testid="addon-schedule-submit-btn"
                   disabled=${busy || unavailable || (draft?.kind === 'palette' && !paletteAction(draft.brief).ok)}
                 >
-                  ${busy ? '저장 중…' : form.kind === 'create' ? '예약 등록' : '변경 저장'}
+                  ${checking ? (busy ? '조회 중…' : '등록 결과 확인') : busy ? '저장 중…' : form.kind === 'create' ? '예약 등록' : '변경 저장'}
                 </button>
               </div>
             </form>

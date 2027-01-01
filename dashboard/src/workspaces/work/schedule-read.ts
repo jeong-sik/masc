@@ -29,7 +29,9 @@ export function schedulePageKey(url: string): string {
   return 'work:schedules:' + url
 }
 
-const changes = ['schedule_edit', 'schedule_cancel', 'schedule_prune'] as const
+// A pending creation also needs a fresh page. Only the exact schedule
+// lookup can confirm creation. This page never releases it.
+const changes = ['schedule_edit', 'schedule_cancel', 'schedule_prune', 'schedule_create'] as const
 
 async function readLedger<T>(
   key: string, reason: FetchReason,

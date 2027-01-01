@@ -10,6 +10,7 @@ import { err, type Result } from '../../lib/result'
 import { scheduleTarget } from '../../lib/schedule-target'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
 import type { ScheduleRow } from './schedule-observation'
+import { creationRefused, lookupScheduleCreation, pendingScheduleCreation, scheduleAuthor, unknownRegistration } from './schedule-lookup'
 import { duplicateSchedule, scheduleReceipt, type ScheduleWriteKind, type ScheduleWritten } from './schedule-receipt'
 
 export type { ScheduleWriteKind, ScheduleWritten } from './schedule-receipt'
@@ -36,8 +37,8 @@ export async function writeSchedule(
   const result = await submitSchedule(kind, row, body, '/api/v1/tools/' + tool)
   if (result.ok) return result
   const error = result.error
-  if (kind === 'create' && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(error.kind)) {
-    return err('등록 결과를 확인하지 못했습니다. 이 창에서 재시도하면 같은 예약 번호를 씁니다. · ' + args.schedule_id)
+  if (kind === 'create' && pendingScheduleCreation(args.schedule_id)) {
+    return err(unknownRegistration(args.schedule_id, error.message))
   }
   return err(kind === 'cancel' && row ? scheduleCancelFailure(error, row.scheduleId) : error.message)
 }
@@ -46,6 +47,11 @@ export function submitSchedule(
   kind: ScheduleWriteKind, row: ScheduleRow | null, body: Record<string, unknown>, path: string, operator?: string,
 ) {
   const id = row?.scheduleId ?? String(body.schedule_id)
+  if (kind === 'create' && pendingScheduleCreation(id)) return lookupScheduleCreation(body, path, operator)
+  const author = kind === 'create' || operator !== undefined ? scheduleAuthor(operator) : undefined
+  if ((kind === 'create' || operator !== undefined) && !author) {
+    return Promise.resolve(err(decodeFailed('현재 사용자의 예약 권한을 확인하세요.')))
+  }
   return runOutboxMutation<ScheduleWritten>(
     {
       domain: 'schedule',
@@ -53,10 +59,13 @@ export function submitSchedule(
       targetId: scheduleTarget(id, row?.scheduleInstanceId ?? null),
       expectedRevision: row?.scheduleInstanceId ?? null,
       payload: { path, body, operator },
-      confirmRetry: kind === 'create',
-      // The schedule routes also use 400 for runtime and dependency errors.
-      classifyError: error => (error.kind === 'validation' && error.status === 400 && kind !== 'create')
-        || classifyOutboxApiError(error) === 'reconciling' ? 'reconciling' : 'rejected',
+      // A 400 can follow a write. Re-open a create only if the server
+      // certifies this tool and ID stopped before the store.
+      classifyError: error => {
+        if (kind === 'create' && creationRefused(error, path, id)) return 'rejected'
+        return error.status === 400 || (kind === 'create' && error.status === 409)
+          || classifyOutboxApiError(error) === 'reconciling' ? 'reconciling' : 'rejected'
+      },
     },
     async () => {
       const response = await apiMutate<unknown>('POST', path, body, {
@@ -67,11 +76,11 @@ export function submitSchedule(
       })
       if (!response.ok) {
         if (kind !== 'create' || (response.error.status !== 400 && response.error.status !== 409)) return response
-        const duplicate = duplicateSchedule(body, response.error.body, operator)
+        const duplicate = duplicateSchedule(body, response.error.body, author)
         if (!duplicate) return response
         return duplicate.ok ? duplicate : err({ ...response.error, message: duplicate.error })
       }
-      const saved = scheduleReceipt(kind, row, body, response.value, operator)
+      const saved = scheduleReceipt(kind, row, body, response.value, author)
       return saved.ok ? saved : err(decodeFailed(saved.error, 'invalid_schedule_receipt'))
     },
   )

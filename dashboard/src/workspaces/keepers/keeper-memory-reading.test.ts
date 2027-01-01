@@ -185,11 +185,19 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
     ] } },
     { memory_id: b, claim: '댓글에서 읽은 문장', basis: { kind: 'observed', board: { post_id: 'post/uid', comment_id: 'a&b' } } },
   ] }, source_bound: { present: false } })
+  const texts = [
+    { id: 'memory_os_recall', text: '기억 블록 본문', sha256: '1'.repeat(64) },
+    { id: 'dynamic_context', text: '다른 컨텍스트', sha256: '2'.repeat(64) },
+  ]
+  const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+  const blocks = texts.map(b => ({ ...b, bytes: bytes(b.text), destination: 'extra_context' }))
+  const assembled = texts.map(b => b.text).join('\n')
   const entries = Array.from({ length: 11 }, (_, i) => ({
     turn_ref: 'trace#' + (100 - i), trace_id: 'trace', absolute_turn: 100 - i, captured_at: 100 - i,
-    ordinary_memory_ids: [a, b], block_count: 1, total_block_bytes: 1, assembled_bytes: 1, has_assembled: true,
-    has_system_prompt: false, system_prompt_bytes: 0,
-    blocks: [{ id: 'memory_os_recall', bytes: 1, sha256: 'x', destination: 'extra_context' }],
+    capture_id: 'a'.repeat(64), ordinary_memory_ids: [a, b], block_count: blocks.length,
+    total_block_bytes: blocks.reduce((n, block) => n + block.bytes, 0),
+    assembled_bytes: bytes(assembled), has_assembled: true, has_system_prompt: false, system_prompt_bytes: 0,
+    blocks: blocks.map(({id, bytes, sha256, destination}) => ({id, bytes, sha256, destination})),
   }))
   const captures = decodePromptCaptureIndex({ schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 11, skipped_rows: 0, entries })
   const reads: string[] = []
@@ -212,12 +220,12 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
     const ref = url.searchParams.get('turn_ref')!
     if (url.pathname.endsWith('/prompt-capture')) {
       inputReads.push(ref)
-      return Response.json({ schema: 'masc.prompt-capture.v1', keeper: 'test', turn_ref: ref, captured_at: 100,
-        trace_id: 'trace', absolute_turn: Number(ref.split('#')[1]), assembled: 'combined context', assembled_bytes: 4,
-        system_prompt: null, system_prompt_partition: null, blocks: [
-          { id: 'memory_os_recall', bytes: 1, text: '기억 블록 본문', sha256: 'x', destination: 'extra_context' },
-          { id: 'dynamic_context', bytes: 3, text: '다른 컨텍스트', sha256: 'y', destination: 'extra_context' },
-        ] })
+      const turn = Number(ref.split('#')[1])
+      // On turn 99 everything, including the recall text and timestamp,
+      // agrees except for the identity of the preparation.
+      return Response.json({ schema: 'masc.prompt-capture.v1', keeper: 'test', turn_ref: ref, captured_at: turn,
+        capture_id: (turn === 99 ? 'b' : 'a').repeat(64), trace_id: 'trace', absolute_turn: turn,
+        assembled, assembled_bytes: bytes(assembled), system_prompt: null, system_prompt_partition: null, blocks })
     }
     return Response.json({})
   }))
@@ -337,7 +345,7 @@ it('filters by block decision, keeps per-turn identity and separates searches fr
     { memory_id: third, claim: '서쪽 바람', last_seen: 70,
       events: { retrieved_count: 1, search_turns: [{ turn_ref: 'run#6', count: 1, recorded_at: 6 }] } },
   ] }, search_history: { source: 'keeper_memory_search', scope: 'current_decision_log', status: 'partial' } })
-  const block = { id: 'memory_os_recall', bytes: 1, sha256: 'sample', destination: 'extra_context' }
+  const block = { id: 'memory_os_recall', bytes: 1, sha256: 'e'.repeat(64), destination: 'extra_context' }
   const measured = { state: 'measured', runtime_id: 'runtime', input_tokens: 270, cache_read_input_tokens: 220 }
   const codex = (action: string, id = block.id) => ({
     ...measured, scope: 'conversation_delta', position: 'resumed',
@@ -404,7 +412,7 @@ it('opens recorded actions of the selected turn without inferring use from its p
     turn_ref: 'trace#' + turn, trace_id: 'trace', absolute_turn: turn, captured_at: turn * 100,
     ordinary_memory_ids: [a], block_count: 1, total_block_bytes: 1, assembled_bytes: 1,
     has_assembled: true, has_system_prompt: false, system_prompt_bytes: 0,
-    blocks: [{ id: 'memory_os_recall', bytes: 1, sha256: 'x', destination: 'extra_context' }],
+    blocks: [{ id: 'memory_os_recall', bytes: 1, sha256: 'f'.repeat(64), destination: 'extra_context' }],
   }))
   const captures = decodePromptCaptureIndex({ schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 2, skipped_rows: 0, entries })
   const reads: string[] = []

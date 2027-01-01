@@ -1,7 +1,7 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { isCount } from '../../lib/type-guards'
-import type { CodexResume, PromptCacheReading, PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
+import { matchesCapture, type CodexResume, type PromptCacheReading, type PromptCapture, type PromptCaptureIndexEntry } from './prompt-capture-wire'
 import { cacheInputCounts, cacheReadPercent, computeTurnCacheHit } from './turn-cache-hit'
 
 type Settled = Extract<PromptCacheReading, { state: 'measured' }>
@@ -170,17 +170,17 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   }
 }
 
-/** A pending index entry may settle before the body arrives. A retry
- * can have both the same turn reference and the same clock reading. */
+// A pending reading may settle while the body is in flight. Combine
+// evidence only within one preparation, regardless of response order.
 export function captureReading(
   index: PromptCaptureIndexEntry | null | undefined,
   body?: PromptCapture | null,
 ): PromptCacheReading {
   const listed = index?.request_cache ?? index?.client_cache
-  if (!body || (index && (body.turn_ref !== index.turn_ref || body.captured_at < index.captured_at))) return listed
+  if (!body) return listed
   const hydrated = body.request_cache ?? body.client_cache
-  if (!index || body.captured_at > index.captured_at) return hydrated
-  if (index.capture_id !== body.capture_id) return { state: 'capture_unmatched' }
+  if (!index) return hydrated
+  if (!matchesCapture(index, body)) return { state: 'capture_unmatched' }
   if (hydrated?.state === 'capture_unmatched' || listed?.state === 'capture_unmatched') {
     return { state: 'capture_unmatched' }
   }

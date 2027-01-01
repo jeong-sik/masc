@@ -47,19 +47,22 @@ const makeIndex = (turns: readonly number[]) => ({
   keeper: 'albini',
   count: turns.length,
   skipped_rows: 0,
-  entries: turns.map((turn) => ({
-    turn_ref: `trace-cmp#${turn}`,
-    trace_id: 'trace-cmp',
-    absolute_turn: turn,
-    captured_at: 1_790_000_000 + turn * 60,
-    block_count: 1,
-    total_block_bytes: 10,
-    assembled_bytes: 10,
-    has_assembled: true,
-    system_prompt_bytes: 0,
-    has_system_prompt: false,
-    blocks: [{ id: 'dynamic_context', bytes: 10, sha256: turn % 2 === 1 ? SHA_B : SHA_A, destination: 'extra_context' }],
-  })),
+  entries: turns.map((turn) => {
+    const detail = makeCapture(turn, `turn-${turn}-ctx`)
+    return {
+      turn_ref: `trace-cmp#${turn}`,
+      trace_id: 'trace-cmp',
+      absolute_turn: turn,
+      captured_at: 1_790_000_000 + turn * 60,
+      block_count: 1,
+      total_block_bytes: detail.assembled_bytes,
+      assembled_bytes: detail.assembled_bytes,
+      has_assembled: true,
+      system_prompt_bytes: 0,
+      has_system_prompt: false,
+      blocks: detail.blocks.map(({ id, bytes, sha256, destination }) => ({ id, bytes, sha256, destination })),
+    }
+  }),
 })
 
 const makeProviderManifest = (turn: number) => ({
@@ -227,6 +230,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     const lookups: string[] = []
     let windowFailed = false
     let preparedAgain = false
+    let staleBody = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const captured = windowFailed ? 11 : 9
@@ -242,9 +246,11 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.pathname.endsWith('/prompt-captures')) {
         const page = makeIndex([captured])
         if (preparedAgain && !windowFailed) page.entries[0]!.captured_at = recent.record.ts + 1
-        return jsonResponse(page)
+        return jsonResponse({ ...page, entries: page.entries.map(entry => ({ ...entry, capture_id: SHA_A })) })
       }
-      if (url.pathname.endsWith('/prompt-capture')) return jsonResponse(makeCapture(captured, 'context'))
+      if (url.pathname.endsWith('/prompt-capture')) {
+        return jsonResponse({ ...makeCapture(captured, `turn-${captured}-ctx`), capture_id: staleBody ? SHA_B : SHA_A })
+      }
       if (url.pathname.endsWith('/turn-records')) {
         if (windowFailed) return jsonResponse({ error: { message: 'unavailable' } }, 503)
         return jsonResponse({
@@ -269,10 +275,21 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     })
     expect(lookups).toEqual(['trace-cmp#9'])
 
+    // Same clock, turn and blocks, but the detail comes from another attempt.
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    staleBody = true
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await view.findByText(/서로 다른 준비본/)
+    expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
+    expect(view.queryByTestId('companion-prompt-summary')).toBeNull()
+    expect(view.queryByTestId('companion-provider-summary')).toBeNull()
+    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9']))
+
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    staleBody = false
     preparedAgain = true
     fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
-    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9']))
+    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9']))
     await waitFor(() => expect(view.queryByTestId('keeper-cache-panel')).toBeNull())
 
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
@@ -281,7 +298,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11'))
     await waitFor(() => expect(lookups).toContain('trace-cmp#11'))
     expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
-    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
+    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
     view.unmount()
   })
 

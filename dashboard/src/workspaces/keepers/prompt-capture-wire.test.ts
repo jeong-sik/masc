@@ -5,6 +5,7 @@ import {
   decodePromptCapture,
   decodePromptCaptureIndex,
   decodePromptDiff,
+  matchesCapture,
   PROMPT_CAPTURE_INDEX_SCHEMA,
   PROMPT_CAPTURE_SCHEMA,
   PROMPT_DIFF_SCHEMA,
@@ -167,6 +168,37 @@ describe('prompt capture wire decoders', () => {
   it('refuses a system prompt without its partition, and a partition without its prompt', () => {
     expect(() => decodePromptCapture(capture({ system_prompt_partition: null }))).toThrow()
     expect(() => decodePromptCapture(capture({ system_prompt: null }))).toThrow()
+  })
+
+  it('validates the bytes of the delivered UTF-8 text and its partition', () => {
+    const block = { ...capture().blocks[2]!, text: '가🤍', bytes: 7 }
+    const valid = capture({ blocks: [block], assembled: block.text, assembled_bytes: 7 })
+    expect(decodePromptCapture(valid).blocks[0]?.bytes).toBe(7)
+    for (const altered of [
+      { blocks: [{ ...block, bytes: block.text.length }] },
+      { blocks: [{ ...block, sha256: 'broken' }] },
+      { assembled: null }, { assembled_bytes: -1 }, { assembled_bytes: block.text.length },
+      { system_prompt: '가' },
+      { system_prompt_partition: { carrier: 'system_prompt', partition: { bytes: 20, spans: [] } } },
+    ]) expect(() => decodePromptCapture({ ...valid, ...altered })).toThrow()
+  })
+
+  it('distinguishes an exact settlement, a legacy pair and a replacement', () => {
+    const entry = decodePromptCaptureIndex(indexPayload()).entries[1]!
+    const body = decodePromptCapture(capture())
+    const id = 'b'.repeat(64)
+    expect(matchesCapture(entry, body)).toBe(true)
+    expect(matchesCapture({ ...entry, capture_id: id }, body)).toBe(false)
+    expect(matchesCapture({ ...entry, capture_id: id }, { ...body, capture_id: id })).toBe(true)
+    expect(matchesCapture({ ...entry, system_prompt_bytes: 42 }, body)).toBe(false)
+    expect(matchesCapture(entry, { ...body, assembled: null })).toBe(false)
+    const client_cache = { state: 'measured', scope: 'client_turn', capture_link: 'exact', runtime_id: 'r',
+      input_tokens: 12, cache_read_input_tokens: 12 }
+    expect(decodePromptCapture(capture({ client_cache })).client_cache?.state).toBe('capture_unmatched')
+    expect(decodePromptCapture(capture({ client_cache, capture_id: id })).client_cache?.state).toBe('measured')
+    for (const altered of [{ has_system_prompt: false }, { has_assembled: false }, { system_prompt_bytes: -1 }]) {
+      expect(() => decodePromptCaptureIndex(indexPayload({ count: 1, entries: [{ ...entry, ...altered }] }))).toThrow()
+    }
   })
 
   it('reads every block id the server names', () => {

@@ -21,7 +21,7 @@ import { boardMemorySourceHref, labelForActivityKind, type KeeperGraphEvent } fr
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import type { KeeperMemoryFactsGraphData, KeeperMemoryJournalGraphData, RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
-import type { PromptCaptureIndexBlock, PromptCaptureIndexEntry, PromptCaptureIndexPage } from './prompt-capture-wire'
+import { matchesCapture, type PromptCaptureIndexBlock, type PromptCaptureIndexEntry, type PromptCaptureIndexPage } from './prompt-capture-wire'
 import { blockActionLabel } from './prompt-cache-reading'
 import { memoryReadingRows, orderMemoryRows, type MemoryDelivery, type MemoryReadingOrder } from './keeper-memory-reading-model'
 import { MemoryTurnTools } from './keeper-memory-turn-tools'
@@ -35,27 +35,28 @@ function isRecallBlock(block: PromptCaptureIndexBlock) {
   return block.id === 'memory_os_recall' || block.id === 'recalled_memory'
 }
 
-async function fetchMemoryBlocks(keeper: string, turnRef: string, signal: AbortSignal) {
-  const result = await fetchKeeperPromptCaptureApi(keeper, turnRef, signal)
+async function fetchMemoryBlocks(keeper: string, entry: PromptCaptureIndexEntry, signal: AbortSignal) {
+  const result = await fetchKeeperPromptCaptureApi(keeper, entry.turn_ref, signal)
   if (!result.ok) return result
-  const { captured_at, blocks } = result.value
-  return { ok: true as const, value: { captured_at, blocks: blocks.filter(isRecallBlock) } }
+  // Check the whole preparation before keeping only the recall text.
+  const blocks = matchesCapture(entry, result.value) ? result.value.blocks.filter(isRecallBlock) : null
+  return { ok: true as const, value: { entry, blocks } }
 }
 
 // The open Keeper and its capture-index observation own the reads. Moving
 // between facts sharing a turn can reuse a pending or successful read. A new
 // observation rereads even a previously empty transcript. Failures can retry.
 function sceneReads(keeper: string) {
-  function memo<T>(fetch: (keeper: string, ref: string, signal: AbortSignal) => Promise<Result<T, ApiError>>) {
-    const reads = new Map<string, Promise<Result<T, ApiError>>>()
-    let pending: { ref: string; controller: AbortController } | null = null
+  function memo<Key, T>(fetch: (keeper: string, ref: Key, signal: AbortSignal) => Promise<Result<T, ApiError>>) {
+    const reads = new Map<Key, Promise<Result<T, ApiError>>>()
+    let pending: { ref: Key; controller: AbortController } | null = null
     function cancel() {
       if (!pending) return
       reads.delete(pending.ref)
       pending.controller.abort()
       pending = null
     }
-    function read(ref: string) {
+    function read(ref: Key) {
       if (pending && pending.ref !== ref) cancel()
       const prior = reads.get(ref)
       if (prior) return prior
@@ -80,22 +81,13 @@ function sceneReads(keeper: string) {
 const SceneReads = createContext<ReturnType<typeof sceneReads> | null>(null)
 
 function CapturedMemoryText({ keeper, turn }: { keeper: string; turn: PromptCaptureIndexEntry }) {
-  const turnRef = turn.turn_ref
   const scope = useContext(SceneReads)
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
-    scope ? scope.blocks(turnRef) : fetchMemoryBlocks(keeper, turnRef, signal), [scope, keeper, turnRef]))
-  // A retry can replace a capture under the same turn reference. Never
-  // label the replacement with the facts or delivery from an older index.
-  const blocks = read.data?.blocks ?? []
-  const listed = turn.blocks.filter(isRecallBlock)
-  const same = read.data?.captured_at === turn.captured_at && blocks.length === listed.length
-    && blocks.every((b, i) => {
-      const index = listed[i]
-      return index && b.id === index.id && b.sha256 === index.sha256 && b.bytes === index.bytes && b.destination === index.destination
-    })
+    scope ? scope.blocks(turn) : fetchMemoryBlocks(keeper, turn, signal), [scope, keeper, turn]))
+  const blocks = read.data?.entry === turn ? read.data.blocks : null
   return html`<div>
     <${KeeperReadNotice} label="이 턴의 기억 조립본" read=${read} />
-    ${read.received && (!same ? html`<p role="status" aria-label="기억 조립본 불일치">목록과 같은 시점의 기억을 확인할 수 없습니다. 기억 목록을 새로고침하세요.</p>`
+    ${read.received && (blocks === null ? html`<p role="status" aria-label="기억 조립본 불일치">목록과 같은 프롬프트 준비본인지 확인할 수 없습니다. 기억 목록을 새로고침하세요.</p>`
       : !blocks.length ? html`<p>캡처에 기억 본문 블록이 없습니다.</p>`
         : blocks.map(block => html`<pre key=${block.id}>${block.text}</pre>`))}
   </div>`
@@ -317,13 +309,14 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
   </div>`
 }
 
-export function KeeperMemoryReading({ keeper, facts, journal, captures, query, canReadChat, dive, correct }: {
+export function KeeperMemoryReading({ keeper, facts, journal, captures: observedCaptures, query, canReadChat, dive, correct }: {
   keeper: string; facts: KeeperMemoryFactsGraphData | null; journal: KeeperMemoryJournalGraphData | null
   captures: PromptCaptureIndexPage | null; query: string; canReadChat: boolean; dive: (id: string) => void
   correct: (fact: RichOrdinaryMemoryFact) => void
 }) {
   const [range, setRange] = useState(10)
-  const scope = useMemo(() => sceneReads(captures?.keeper ?? keeper), [keeper, captures])
+  const captures = observedCaptures?.keeper === keeper ? observedCaptures : null
+  const scope = useMemo(() => sceneReads(keeper), [keeper, captures])
   useLayoutEffect(() => {
     if (!canReadChat) scope.cancel()
     return () => scope.cancel()

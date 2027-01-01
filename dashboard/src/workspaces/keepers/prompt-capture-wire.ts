@@ -47,15 +47,17 @@ const SystemPromptPartitionSchema = Schema.Struct({
   }),
 })
 
+const Sha256 = Schema.String.pipe(Schema.pattern(/^[a-f0-9]{64}$/))
+
 const PromptBlockSchema = Schema.Struct({
   id: PromptBlockIdSchema,
   bytes: Schema.Int,
   text: Schema.String,
-  sha256: Schema.String,
+  sha256: Sha256,
   destination: BlockDestinationSchema,
 })
 
-const CaptureId = Schema.String.pipe(Schema.pattern(/^[a-f0-9]{64}$/))
+const CaptureId = Sha256
 
 const cacheInput = {
   input_tokens: Schema.Int,
@@ -197,9 +199,14 @@ function decodedCache(client: unknown, requests: unknown): CacheFields {
   return { client_cache: { state: 'unreadable' } }
 }
 
-function readCache<T extends { client_cache?: unknown; request_cache?: unknown }>(row: T): WithCache<T> {
+function readCache<T extends { capture_id?: string; client_cache?: unknown; request_cache?: unknown }>(row: T): WithCache<T> {
   const { client_cache, request_cache, ...capture } = row
-  return { ...capture, ...decodedCache(client_cache, request_cache) }
+  const decoded = decodedCache(client_cache, request_cache)
+  const reading = decoded.request_cache ?? decoded.client_cache
+  if (reading?.state === 'measured' && reading.capture_link === 'exact' && row.capture_id === undefined) {
+    return { ...capture, client_cache: { state: 'capture_unmatched' } }
+  }
+  return { ...capture, ...decoded }
 }
 
 const PromptCaptureSchema = Schema.Struct({
@@ -220,7 +227,7 @@ const PromptCaptureSchema = Schema.Struct({
 const PromptCaptureIndexBlockSchema = Schema.Struct({
   id: PromptBlockIdSchema,
   bytes: Schema.Int,
-  sha256: Schema.String,
+  sha256: Sha256,
   destination: BlockDestinationSchema,
 })
 
@@ -391,7 +398,8 @@ const decodeIndexShape = Schema.decodeUnknownSync(PromptCaptureIndexPageSchema)
 const decodeDiffShape = Schema.decodeUnknownSync(PromptDiffSchema)
 
 function validateBlocks(entry: PromptCaptureIndexEntry | PromptCapture) {
-  if (!isCount(entry.absolute_turn) || entry.turn_ref !== `${entry.trace_id}#${entry.absolute_turn}`) {
+  if (!Number.isFinite(entry.captured_at) || entry.captured_at < 0
+    || !isCount(entry.assembled_bytes) || !isCount(entry.absolute_turn) || entry.turn_ref !== `${entry.trace_id}#${entry.absolute_turn}`) {
     throw new Error('prompt-capture: inconsistent turn reference')
   }
   const seen = new Set<PromptBlockId>()
@@ -411,7 +419,35 @@ export function decodePromptCapture(input: unknown): PromptCapture {
   if ((capture.system_prompt === null) !== (capture.system_prompt_partition === null)) {
     throw new Error('prompt-capture: system_prompt and system_prompt_partition must be present together')
   }
+  const encoder = new TextEncoder()
+  const partition = capture.system_prompt_partition?.partition
+  if (encoder.encode(capture.assembled ?? '').byteLength !== capture.assembled_bytes
+    || capture.blocks.some(block => encoder.encode(block.text).byteLength !== block.bytes)
+    || (partition && (partition.bytes !== encoder.encode(capture.system_prompt ?? '').byteLength
+      || partition.spans.some(span => !isCount(span.bytes))
+      || partition.bytes !== partition.spans.reduce((sum, span) => sum + span.bytes, 0)))) {
+    throw new Error('prompt-capture: inconsistent UTF-8 byte counts')
+  }
   return capture
+}
+
+// A retry can change just System, a block location, or the set of
+// included memory IDs. Historical rows may lack a preparation ID on
+// both sides. A verified detail can resolve an unstamped destination.
+export function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): boolean {
+  return entry.turn_ref === body.turn_ref && entry.captured_at === body.captured_at
+    && entry.capture_id === body.capture_id
+    && entry.has_assembled === (body.assembled !== null)
+    && entry.assembled_bytes === body.assembled_bytes
+    && entry.has_system_prompt === (body.system_prompt !== null)
+    && entry.system_prompt_bytes === (body.system_prompt_partition?.partition.bytes ?? 0)
+    && entry.blocks.length === body.blocks.length
+    && entry.blocks.every((block, position) => {
+      const actual = body.blocks[position]
+      return actual?.id === block.id && actual.bytes === block.bytes
+        && actual.sha256 === block.sha256
+        && (actual.destination === block.destination || block.destination === 'unverified')
+    })
 }
 
 export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage {
@@ -421,6 +457,9 @@ export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage
     const entry = readCache(raw)
     validateBlocks(entry)
     if (turns.has(entry.turn_ref) || entry.blocks.length !== entry.block_count
+      || !isCount(entry.total_block_bytes) || !isCount(entry.system_prompt_bytes)
+      || (!entry.has_system_prompt && entry.system_prompt_bytes !== 0)
+      || (!entry.has_assembled && entry.assembled_bytes !== 0)
       || entry.total_block_bytes !== entry.blocks.reduce((total, block) => total + block.bytes, 0)) {
       throw new Error('prompt-captures: inconsistent turn or block totals')
     }

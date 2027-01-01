@@ -74,6 +74,7 @@ import {
 } from './keeper-prompt-api'
 import {
   compareIndexEntries,
+  matchesCapture,
   movedBlock,
   type BlockChangeBadge,
   type BlockDestination,
@@ -274,19 +275,6 @@ function buildTimeline(
   }).reverse()
 }
 
-function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): boolean {
-  return entry.turn_ref === body.turn_ref && entry.captured_at === body.captured_at
-    && entry.capture_id === body.capture_id
-    && entry.blocks.length === body.blocks.length
-    && entry.blocks.every((block, position) => {
-      const actual = body.blocks[position]
-      return actual?.id === block.id && actual.bytes === block.bytes
-        && actual.sha256 === block.sha256
-        // Only the complete body can verify an unstamped historical layout.
-        && (actual.destination === block.destination || block.destination === 'unverified')
-    })
-}
-
 // The active body is observed by the tab. Reuse it even after switching
 // turns, without opening any body that the operator has not requested.
 function timelineUsage(keeper: string, turn: TimelineTurn) {
@@ -295,13 +283,6 @@ function timelineUsage(keeper: string, turn: TimelineTurn) {
   if (!turn.recordsAvailable || !index) return promptCacheReading(record, undefined)
   const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
   const body = result?.kind === 'value' ? result.data : null
-  if (body && !matchesCapture(index, body)) {
-    if (index.capture_id !== undefined || body.capture_id !== undefined) {
-      return promptCacheReading(null, { state: 'capture_unmatched' })
-    }
-    // A new preparation may already have superseded the record as well.
-    return promptCacheReading(record && record.ts < body.captured_at ? null : record, undefined)
-  }
   return promptCacheReading(record, captureReading(index, body))
 }
 

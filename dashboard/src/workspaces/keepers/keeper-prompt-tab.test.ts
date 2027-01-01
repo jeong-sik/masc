@@ -1146,6 +1146,8 @@ describe('Keeper → Prompt Time-Machine', () => {
   it.each([
     ['capture time', { captured_at: capture7().captured_at + 1 }],
     ['block order', { blocks: capture7().blocks.reverse() }],
+    ['missing System', { system_prompt: null, system_prompt_partition: null }],
+    ['missing extra context', { assembled: null, assembled_bytes: 0 }],
     ['known block location', { blocks: capture7().blocks.map(b => ({ ...b, destination: 'extra_context' })) }],
     ['block identity', { blocks: capture7().blocks.map(b => ({ ...b, sha256: 'e'.repeat(64) })) }],
   ] as const)('does not combine a superseded capture with a retry after a change in %s', async (_, change) => {
@@ -1156,7 +1158,9 @@ describe('Keeper → Prompt Time-Machine', () => {
     mount()
     await waitFor(() => {
       expect(container.querySelector('[role="alert"]')).not.toBeNull()
-      expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('186601')
+      expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+      expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="meter"]')).toBeNull()
+      expect(container.querySelector('[data-testid="keeper-prompt-context-strip"] [role="progressbar"]')).toBeNull()
     })
     expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
   })

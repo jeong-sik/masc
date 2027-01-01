@@ -17,6 +17,7 @@ function languageOf(lang: string): string {
 export const lettersFor = (pack: string, lang: string): string => `// The words of the design, set as a browser sets them. This file goes with every screen of it.
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import 'design_views.dart';
@@ -108,6 +109,7 @@ class Run {
     this.italic,
     this.ground,
     this.raised = 0,
+    this.onTap,
   });
 
   final String text;
@@ -125,6 +127,41 @@ class Run {
 
   /// How far they stand above the line of the others.
   final double raised;
+
+  /// What a press on them does. They are a link then.
+  final VoidCallback? onTap;
+}
+
+/// Hears a press on each link among some words. Flutter leaves it to whoever makes what hears one to let go of it again.
+class _Links extends StatefulWidget {
+  const _Links(this.runs, {required this.builder});
+
+  final List<Run> runs;
+  final Widget Function(BuildContext context, Map<int, GestureRecognizer> taps)
+  builder;
+
+  @override
+  State<_Links> createState() => _LinksState();
+}
+
+class _LinksState extends State<_Links> {
+  final _taps = <int, TapGestureRecognizer>{};
+
+  @override
+  void dispose() {
+    for (final tap in _taps.values) {
+      tap.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, {
+    for (final (i, run) in widget.runs.indexed)
+      if (run.onTap != null)
+        i: _taps[i] ??= TapGestureRecognizer()
+          ..onTap = () => widget.runs[i].onTap?.call(),
+  });
 }
 
 const _wholes =
@@ -220,6 +257,16 @@ class Words extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = this.text;
     final runs = text == null ? this.runs : [Run(text)];
+    return runs.any((run) => run.onTap != null)
+        ? _Links(runs, builder: (context, taps) => _shown(context, runs, taps))
+        : _shown(context, runs, const {});
+  }
+
+  Widget _shown(
+    BuildContext context,
+    List<Run> runs,
+    Map<int, GestureRecognizer> taps,
+  ) {
     final all = runs.map((run) => run.text).join();
     final joints = byWord && !straight
         ? {for (final found in _inside.allMatches(all)) found.start}
@@ -229,7 +276,7 @@ class Words extends StatelessWidget {
     var leads = runs.first.face ?? face;
     var from = 0;
     final spans = <InlineSpan>[];
-    for (final run in runs) {
+    for (final (i, run) in runs.indexed) {
       final style = _styleOf(run);
       if (style.fontSize! > tallest.fontSize!) {
         tallest = style;
@@ -248,22 +295,35 @@ class Words extends StatelessWidget {
         last = cut;
       }
       if (run.raised != 0) {
+        final words = Text(
+          run.text,
+          style: style,
+          textScaler: TextScaler.noScaling,
+        );
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
             child: Transform.translate(
               offset: Offset(0, -run.raised),
-              child: Text(
-                run.text,
-                style: style,
-                textScaler: TextScaler.noScaling,
-              ),
+              child: run.onTap == null
+                  ? words
+                  : Press(onTap: run.onTap, isLink: true, child: words),
             ),
           ),
         );
-      } else if (style.letterSpacing == 0) {
-        spans.add(TextSpan(text: pieces.join(_joiner), style: style));
+      } else if (style.letterSpacing == 0 || taps[i] != null) {
+        // A link stays in one piece, so that it is one for whoever hears it. What nobody sees has a part of its room there.
+        final joined = pieces.join(_joiner);
+        final share = run.text.length / math.max(1, joined.length);
+        spans.add(
+          TextSpan(
+            text: joined,
+            style: style.copyWith(letterSpacing: style.letterSpacing! * share),
+            semanticsLabel: run.text,
+            recognizer: taps[i],
+          ),
+        );
       } else {
         // What nobody sees gets no room between it and the next letter.
         spans.add(
@@ -274,6 +334,7 @@ class Words extends StatelessWidget {
                 if (i > 0)
                   const TextSpan(
                     text: _joiner,
+                    semanticsLabel: '',
                     style: TextStyle(letterSpacing: 0),
                   ),
                 TextSpan(text: piece),
@@ -301,7 +362,8 @@ class Words extends StatelessWidget {
       softWrap: !straight,
       overflow: rows == null ? TextOverflow.visible : TextOverflow.ellipsis,
       maxLines: rows,
-      semanticsLabel: joints.isEmpty ? null : all,
+      // Nobody could hear of a link in words that are read as a whole.
+      semanticsLabel: joints.isEmpty || taps.isNotEmpty ? null : all,
     );
     final how = (
       align: align,

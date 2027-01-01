@@ -5,7 +5,6 @@
 import { createHash } from 'node:crypto'
 import type { Hex } from '../../colour.ts'
 import type { Area } from '../../eyes/layout.ts'
-import { cleared } from '../grounds.ts'
 import type { Paint, Size, Stop } from '../screen.ts'
 
 type Room = Pick<Area, 'w' | 'h'>
@@ -88,7 +87,7 @@ function unrolled({ every, ...once }: Slope, { w, h }: Room): Slope {
 }
 /** From one end of the piece to the other. One that lies straight goes with its size on other phones. */
 function rampOf(paint: Tiles['of'], { w, h }: Room, id: string): string {
-  const stops = cleared(paint.stops).map(stopOf).join('')
+  const stops = paint.stops.map(stopOf).join('')
   if (paint.is === 'radial') {
     const { x, y, circle } = paint, across = Math.max(x, 1 - x) * w, down = Math.max(y, 1 - y) * h, far = Math.hypot(across, down), [rx, ry] = circle ? [far, far] : [across * Math.SQRT2, down * Math.SQRT2]
     return `<radialGradient id="g${id}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(${short(x * w)} ${short(y * h)}) scale(${short(rx)} ${short(ry)})">${stops}</radialGradient>`

@@ -6,10 +6,11 @@ import { sideOf, TICK } from '../fields.ts'
 import { ungridded } from '../plain.ts'
 import { BARE, type Component, type Drawing, type Field, type FieldKind, type Free, isBare, isStack, leadOf, type Means, type Node, type Run, type Screen, type Sides, type Slot, type Stack, type Type, type Use, type Words } from '../screen.ts'
 import { canBreak, spillOf } from '../rows.ts'
-import { isOpening, isPressed, liftOf } from '../seen.ts'
+import { chosenIn, isChoice, isOpening, isPressed, leastOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
+import { lettingThrough } from '../touches.ts'
 import { element, giving, nameFor, NAMES, quoted, Said, SHARED, type Style, type Value, valued } from './code.ts'
-import { callOf, changeOf, type Drawn, openOf, sayingBy } from './component.ts'
+import { callOf, changeOf, type Drawn, sayingBy } from './component.ts'
 import { COVERS, layering, ofRoom, PLACES, type Shown } from './layers.ts'
 import { type Sheet, sheeting, wearing } from './sheet.ts'
 import { type Ink, padded, type Place, roomOf, said, wornBy } from './style.ts'
@@ -111,15 +112,18 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   /** `isLevel` is for words that stand on one line with others. */
   const textOf = (node: Words, place: Place, room: Style, called: string, given: Given, isLevel: boolean): Code => {
     const { align, straight, balanced, mostRows, byWord } = node, runs = node.runs.map(inOne(node)), main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), isLined = runs.every(run => JSON.stringify(run.type.lined) === JSON.stringify(main.type.lined))
-    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
+    if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
+    /** A screen reader hears of no link inside where that is the whole text, so the text is the link. */
+    const isLink = runs.length === 1 && main.to !== undefined, isHeading = node.means.heading !== undefined
+    if (isLink && isHeading) missAt(node)('a heading that is a link', 'React Native has one role for a text, and this one is a link there.', 'approximated')
     // A line with some of the words is not taken back for the others.
     const around = letters(isLined ? main.type : { ...main.type, lined: undefined }, ink)
     const inside = (run: Run): Code => {
       const { type, to, ground, raised, text, made } = run, isSet = faceOf(type) === faceOf(main.type) && type.size === main.type.size, by = isSet ? { style: {} } : setBy(type), theirs = letters(type, ink)
       const style: Style = { ...by.style, ...apartFrom(theirs, around), ...(around['letterSpacing'] !== undefined && theirs['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}), ...(ground === undefined ? {} : { backgroundColor: ink(ground) }) }
       if (raised) missAt(node)('words above or below the line of the others', 'They stand on the same line.', 'approximated')
-      const its = wears(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set)
-      return its === undefined && to === undefined ? [says.shown(text, made)] : element('Text', [its, to !== undefined && 'role="link"'], [says.shown(text, made)])
+      const its = wears(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set), isOne = to !== undefined && !isLink
+      return its === undefined && !isOne ? [says.shown(text, made)] : element('Text', [its, isOne && 'role="link"'], [says.shown(text, made)])
     }
     // A line that stays alone can be as high as its letters. React Native leaves the room above words out when it looks for the line that they stand on.
     const lead = leadOf(runs), high = Math.max(...runs.map(run => tall(run.type))), over = high - lead, isLow = over > FAINT, isAlone = straight || (isLevel && node.rows === 1), by = isAlone ? over / 2 : Math.ceil(over)
@@ -128,8 +132,8 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     // More of them than one end where their author ends them.
     const rows = mostRows ?? (straight && !runs.some(run => run.text.includes('\n')) ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => run.made !== undefined || HANGUL.test(run.text))
     return element(use(isKorean ? 'Words' : 'Text'), [
-      wearsAt(place, called, all, ...sets), node.means.heading !== undefined && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
-    ], runs.length === 1 ? [says.shown(runs[0]!.text, runs[0]!.made)] : runs.flatMap(inside))
+      wearsAt(place, called, all, ...sets), isLink ? 'role="link"' : isHeading && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
+    ], runs.flatMap(inside))
   }
   const faceOf = (type: Type): string => face(type) ?? `${type.weight}`
 
@@ -142,7 +146,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   /** What keeps which one of a group is on. */
   const chosen = new Map<string, Kept>()
   const keeping = ({ called, text, on, among }: Start, of: FieldKind): Kept => {
-    if (among === undefined) return keptAs(nameFor(called ?? '') ?? 'field', of === 'check' || of === 'one of' ? String(on) : quoted(text))
+    if (among === undefined) return keptAs(nameFor(called ?? '') ?? (of === 'choice' ? 'chosen' : 'field'), of === 'check' || of === 'one of' ? String(on) : quoted(text))
     const { now, change } = chosen.get(among) ?? keptAs(nameFor(among) ?? 'choice', quoted(choices.first(among)))
     chosen.set(among, { now, change })
     return { now: `${now} === ${quoted(text)}`, change: `() => ${change}(${quoted(text)})` }
@@ -157,17 +161,17 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     }
     // The system puts the words of a field in the middle of its height, and has another height for a line of them. One for many lines has its least height, and grows.
     const isLine = at !== undefined && kind !== 'long text', { height, least, pad } = field
-    const box: Style = { ...room, ...wornBy(look, ink), ...(isLine && height.is === 'hug' ? { height: at.h } : isLine && height.is === 'fill' ? { minHeight: Math.max(least.height ?? 0, Math.min(at.h, type.lead + pad.top + pad.bottom)) } : {}) }
+    const box: Style = { ...room, ...(field.width.is !== 'hug' || !at ? {} : isChoice(field) ? { minWidth: leastOf(field).width ?? at.w } : { width: at.w }), ...wornBy(look, ink), ...(isLine && height.is === 'hug' ? { height: at.h } : isLine && height.is === 'fill' ? { minHeight: Math.max(least.height ?? 0, Math.min(at.h, type.lead + pad.top + pad.bottom)) } : {}) }
     if (kind === 'range') {
       miss('a slider', 'React Native has none of its own. Only its place is here.')
       return element(use('View'), [wearsAt(place, called, { ...box, ...padded(field) }), 'role="slider"', ...saying, isOff && 'aria-disabled', ...(ends ? [`aria-valuemin={${number(ends[0])}}`, `aria-valuemax={${number(ends[1])}}`] : []), `aria-valuenow={${keeps ?? number(Number(value) || 0)}}`], around([]))
     }
-    const { set, style } = setBy(type), words: Style = { ...style, ...letters(type, ink) }
-    if (kind === 'choice') {
-      miss('a list to choose from', 'React Native has none of its own. What is chosen stands here, and a press does nothing yet.', 'approximated')
-      const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), 'role="combobox"', ...saying, isOff && 'disabled', keeps !== undefined && `onPress={${openOf(keeps, takes)}}`]
-      return element(use('Pressable'), head, around(element(use('Text'), [wears('chosen', words, set)], [keeps === undefined ? says.shown(value || hint || ' ') : `{${keeps}}`])))
+    if (isChoice(field)) {
+      const { now, change } = kept(), offers = (field.offers ?? []).map(one => says.valued(one.text, one.made))
+      const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), ...saying, isOff && 'disabled', `chosen={${now}}`, `offers={[${offers.join(', ')}]}`, `onChange={${change}}`]
+      return element(use('Choice'), head, around(textOf(chosenIn(field, now), { in: 'column', across: 'stretch', hugs: true }, {}, 'chosen', [], false)))
     }
+    const { set, style } = setBy(type), words: Style = { ...style, ...letters(type, ink) }
     if (kind === 'other') miss('a field with a picker', 'It is a field to write in. React Native has no picker of its own.', 'approximated')
     // Android keeps room free in a field and around its letters by itself, and a browser does not make one narrower than it would have it.
     const inside: Style = { padding: 0, includeFontPadding: new Said('false'), ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
@@ -225,7 +229,8 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   function viewOf(node: Node, place: Place, at: Style = {}): Code {
     if (node.is === 'slot') { slots.set(node.takes, place); return [`{${says.named(node.takes)}}`] }
     if (node.use?.is !== undefined) return calledAt(node, node.use, componentAt(node.use.is), place, at)
-    return drawnOf(node.is === 'grid' ? ungridded(node, (what, say) => missAt(node)(what, say, 'approximated')) : node, place, at, node)
+    // The rows that a grid becomes are views as well.
+    return drawnOf(node.is === 'grid' ? lettingThrough(ungridded(node, (what, say) => missAt(node)(what, say, 'approximated'))) as Stack : node, place, at, node)
   }
   /** A component has its look from its own view. Only its room there, and what it is given, is said of it. */
   const calledAt = (node: Node, its: Use, { component, slots: inside }: Slotted, place: Place, at: Style): Code => apartly(node, () => callOf(component, {
@@ -235,15 +240,17 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   }))
   /** `whole` is what the tree has there. */
   function drawnOf(drawn: Exclude<Node, Slot | { is: 'grid' }>, place: Place, at: Style, whole: Node): Code {
-    const { node, upper, dashes } = parted(drawn), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place) }, isTapped = isPressed(node)
+    const { node, upper, dashes } = parted(drawn), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place), ...(node.through ? { pointerEvents: node.through === 'all' ? 'none' : 'box-none' } : {}) }, isTapped = isPressed(node)
     // A page takes a share for one of how large the box is. React Native takes it for one of the room that the box was offered, and that inside its `padding`. What covers the box is offered just what that is.
     const laid = (some: readonly Free[]): Code => { const code = some.flatMap(one => freeOf(one, node)); return some.some(hasShare) ? element(use('View'), [wears('cover', { ...COVERS, pointerEvents: 'box-none' })], code) : code }
     const freely = (some: readonly Free[], opened?: Kept): Code => { const opening = opened ? some.filter(one => one.opens) : []; return [...laid(some.filter(one => !opening.includes(one))), ...(opened && opening.length ? shownWhile(opened.now, [laid(opening)]) : [])] }
     const beside: Beside | undefined = upper.length || dashes.length || above.length || below.length ? { behind: () => [...layersOf(node, upper), ...dashes, ...freely(below)], above: opened => freely(above, opened) } : undefined
     const isLevel = place.in === 'row' && (node.self ?? place.across) === 'baseline'
     if (node.is === 'field') return fieldOf(node, place, room, beside)
-    if (node.is === 'words' && isBare(look) && !beside && !hasRoom(pad) && !isTapped && place.in !== 'free') return textOf(node, place, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node), isLevel)
-    if (node.is === 'picture' && node.picture !== undefined && !beside && !hasRoom(pad) && !isTapped) return shown(node.picture, node.fit, [wearsAt(place, calledOf(node, 'picture'), { ...ofRoom(room), ...wornBy(look, ink) }), ...toldBy(node)])
+    // Only a view lets a tap through.
+    const isPlain = !beside && !hasRoom(pad) && !isTapped && !node.through
+    if (node.is === 'words' && isBare(look) && isPlain && place.in !== 'free') return textOf(node, place, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node), isLevel)
+    if (node.is === 'picture' && node.picture !== undefined && isPlain) return shown(node.picture, node.fit, [wearsAt(place, calledOf(node, 'picture'), { ...ofRoom(room), ...wornBy(look, ink) }), ...toldBy(node)])
     // The first thing in what opens and closes is its title, so nothing else can stand there with it. Where something opens over what is around it, the page knows of that.
     const isMenu = isOpening(node), folds = isStack(node) && !isMenu ? node.folds : undefined, isOpen = folds === 'open' && 'open', isFolding = folds !== undefined && !beside && !isTapped, isInside = folds !== undefined && !isFolding
     return apartly(whole, () => {

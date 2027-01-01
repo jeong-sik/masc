@@ -68,6 +68,7 @@ import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -83,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -236,7 +238,7 @@ fun Words(
   )
 }
 
-/** Some words among others, with what is different about them. Raised ones say their face and their size as well. */
+/** Some words among others, with what is different about them. Raised ones say their face and their size as well. Those with an \`onClick\` are a link. */
 @Composable
 @ReadOnlyComposable
 fun AnnotatedString.Builder.append(
@@ -250,6 +252,7 @@ fun AnnotatedString.Builder.append(
   italic: Boolean? = null,
   ground: Color = Color.Unspecified,
   raised: TextUnit = TextUnit.Unspecified,
+  onClick: (() -> Unit)? = null,
 ) {
   val style = SpanStyle(
     color = ink,
@@ -263,7 +266,8 @@ fun AnnotatedString.Builder.append(
     background = ground,
     textDecoration = lined,
   )
-  withStyle(style) { append(text) }
+  if (onClick == null) withStyle(style) { append(text) }
+  else withLink(LinkAnnotation.Clickable(text) { onClick() }) { withStyle(style) { append(text) } }
 }
 
 // -- What people fill in --

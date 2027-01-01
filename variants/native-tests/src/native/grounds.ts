@@ -67,14 +67,6 @@ function within(stops: readonly Stop[]): readonly Stop[] {
   return [...(first === stops[0] ? [] : [{ at: 0, colour: colourAt(0) }]), ...inside, ...(last === stops.at(-1) ? [] : [{ at: 1, colour: colourAt(1) }])]
 }
 
-const CLEAR = /^#[\da-f]{6}00$/
-/** A browser mixes a clear colour as if it had none. Flutter and an iPhone with React Native go through its red, green and blue, which are black where a browser tells of it. So it has those of its neighbours there. */
-export const cleared = (stops: readonly Stop[]): readonly Stop[] => stops.flatMap((stop, i): readonly Stop[] => {
-  if (!CLEAR.test(stop.colour)) return [stop]
-  const beside = [stops[i - 1], stops[i + 1]].flatMap((one): readonly Hex[] => (one && !CLEAR.test(one.colour) ? [`#${one.colour.slice(1, 7)}00`] : []))
-  return beside.length ? [...new Set(beside)].map(colour => ({ ...stop, colour })) : [stop]
-})
-
 const SHARES: Readonly<Record<string, number>> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 }
 /** Where a radial gradient begins, and how far it goes from there: to the farthest corner, or a circle to so much of that. */
 function centreIn(first: string, { w, h }: Room): { readonly x: number; readonly y: number; readonly long: number; readonly circle: number | undefined } {

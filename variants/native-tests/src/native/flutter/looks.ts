@@ -1,11 +1,11 @@
 // What something wears, as the decorations of a Container. One BoxDecoration has
 // a colour or a gradient, a picture on that, and lines around it. What is more
 // than that, or what Flutter does not draw by itself, comes in Layers.
+import type { Hex } from '../../colour.ts'
 import type { Area } from '../../eyes/layout.ts'
 import { number, thousandth } from '../code.ts'
 import { lying } from '../drawings.ts'
-import { cleared } from '../grounds.ts'
-import type { Corners, Edge, Edges, Fit, Look, Paint, Shade, Sides, Size } from '../screen.ts'
+import type { Corners, Edge, Edges, Fit, Look, Paint, Shade, Sides, Size, Stop } from '../screen.ts'
 import { NOWHERE } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Dart, listed, made, px } from './code.ts'
@@ -33,6 +33,13 @@ function radiiOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined): Dart 
 const isCircle = (corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined, isFixed: boolean): boolean => isFixed && at !== undefined && Math.abs(at.w - at.h) < 0.5 && corners.every(r => r >= at.w / 2 - 0.5)
 
 // -- Colours --
+const CLEAR = /^#[\da-f]{6}00$/
+/** A browser mixes a clear colour as if it had none, and Flutter goes through its red, green and blue. So it has those of its neighbours. */
+const cleared = (stops: readonly Stop[]): readonly Stop[] => stops.flatMap((stop, i): readonly Stop[] => {
+  if (!CLEAR.test(stop.colour)) return [stop]
+  const beside = [stops[i - 1], stops[i + 1]].flatMap((one): readonly Hex[] => (one && !CLEAR.test(one.colour) ? [`#${one.colour.slice(1, 7)}00`] : []))
+  return beside.length ? [...new Set(beside)].map(colour => ({ ...stop, colour })) : [stop]
+})
 const TOWARDS: Readonly<Record<number, readonly [begin: string, end: string]>> = { 0: ['bottomCenter', 'topCenter'], 90: ['centerLeft', 'centerRight'], 180: ['topCenter', 'bottomCenter'], 270: ['centerRight', 'centerLeft'] }
 function gradientOf(paint: Extract<Paint, { is: 'linear' | 'radial' }>, ink: Ink): Dart {
   const all = cleared(paint.stops), [first, last, more] = all, given = { colors: listed(all.map(s => ink(s.colour))), stops: listed(all.map(s => thousandth(s.at))) }

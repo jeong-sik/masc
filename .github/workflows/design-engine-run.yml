@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: links-rn }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

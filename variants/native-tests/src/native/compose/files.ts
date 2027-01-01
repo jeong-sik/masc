@@ -5,12 +5,13 @@ import type { Loss } from '../../loss.ts'
 import { type Code, indented, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
-import { isHeldWritten, isWritten } from '../seen.ts'
+import { isChoice, isHeldWritten, isWritten, leads } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { importsOf, made, nameFor, packageFor, quoted, written } from './code.ts'
 import { functionOf } from './component.ts'
 import { lettersFor } from './letters.ts'
+import { listsFor } from './lists.ts'
 import { theming } from './theme.ts'
 import { DRAWING, DRAWING_USES, vectorOf } from './vector.ts'
 import { writeScreen } from './view.ts'
@@ -31,7 +32,7 @@ export function composeFiles({ name, screen, faces, named, svgs = new Map(), tel
     return `picture(${quoted(file)})`
   }
   const names = { screen: `${type}Screen`, content: `${type}Content`, preview: `${type}Preview` }, { page, parts, held, groups } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt, Object.values(names)), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
-  if (nodes.some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
+  if (nodes.some(leads)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodes.some(node => node.is === 'words' && node.byWord && !node.straight && node.runs.some(run => KOREAN.test(run.text)))) lost.set('words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do from Android 14 on. Before that a line can end inside of one.' })
   const isTyped = nodes.some(isWritten)
   /** What stays where it is while the page moves keeps off the bars of the phone. The keyboard comes over it as it does in a browser, unless somebody writes in it. */
@@ -55,6 +56,7 @@ export function composeFiles({ name, screen, faces, named, svgs = new Map(), tel
   ]
   const inFile = (held: Code, uses = held) => { const imports = importsOf(uses); return written([`package ${pack}`, '', ...imports, ...(imports.length ? [''] : []), ...held]) }
   const files = new Map([[file, inFile(code)], ...groups.map(({ part, drawn }) => [homeOf(part), inFile(drawn.flatMap((one, i) => [...(i ? [''] : []), ...functionOf(one, tells)]))] as const), ['Theme.kt', inFile(theme.code())], ['DesignWords.kt', written(lettersFor(pack, screen.lang).trimEnd().split('\n'))], ['DesignViews.kt', written(viewsFor(pack, name).trimEnd().split('\n'))]])
+  if (nodes.some(isChoice)) files.set('DesignLists.kt', written(listsFor(pack).trimEnd().split('\n')))
   const all = drawings.all().map(({ name, svg }) => {
     const { code, isLeftOut, lost: more } = vectorOf(name, svg), miss = (what: string, say: string) => lost.set(`${name} ${what}`, { in: 'Drawings.kt', what: `${name}: ${what}`, outcome: 'dropped', say })
     if (isLeftOut) miss('all of the drawing', 'It has more strokes than the code of an app can hold. Its place is there, and is empty.')

@@ -340,6 +340,9 @@ val build_prompt :
       keep the layer absent. [Error] is the typed store failure
       ({!Goal_store.unavailable}): a failed world or summary source renders
       its reason, file, mirror and reset step without blocking other context.
+    - [?work_event_retries]: the asker's earlier turns with an admitted
+      delegation result, and earlier turns with an admitted Patchbay event.
+      These observations do not acknowledge the event or repeat a tool.
     - [?recent_work]: recent attributed conversation and the latest autonomous
       conclusion, read from the selected Keeper trace. Historical context only;
       missing history and unavailable sources do not infer work completion.

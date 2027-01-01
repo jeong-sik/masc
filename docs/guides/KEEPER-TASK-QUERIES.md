@@ -48,6 +48,20 @@ review. If a Task changes hands, its previous rejection is historical
 context. Approval of a review report says that the report was accepted.
 Read its actual conclusion before acting on the work it evaluated.
 
+## When a delegation result returns
+
+A `keeper_delegate_completed` row can show `recent_turns` for the same
+operation and answering Keeper. These are the asking Keeper's own turns.
+The reader checks up to `own_turns_max` recent admissions on this trace
+and shows the last five matches in order. `older_matches` counts earlier
+matches within that window. `turn_history="incomplete"` flags missing
+evidence. An absent list cannot establish a first delivery.
+
+Check the destination before repeating work. A cancelled turn may have
+already sent a reply, scheduled a follow-up or changed a Task. To read
+the answer again, use `masc_keeper_delegate_status` with the target and
+the original operation ID.
+
 ## Selecting tasks
 
 `keeper_tasks_list` applies explicit filters before pagination and before building

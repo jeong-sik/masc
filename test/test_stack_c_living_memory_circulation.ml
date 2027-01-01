@@ -1161,10 +1161,10 @@ let test_words_rank_within_the_readers_world () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   with_temp_dir @@ fun base_path ->
   let module Search = Masc.World_memory_search in
-  let put keeper_id claim =
+  let put ?(facets = []) keeper_id claim =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
     ignore (world (Masc.World_memory_facts.put ~base_path ~now:206.0 ~actor:keeper_id
-      ~fact_id ~claim ~category:Types.Fact ~facets:[] ~scope:"workspace"
+      ~fact_id ~claim ~category:Types.Fact ~facets ~scope:"workspace"
       ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] }) ~lifecycle:Working))
   in
   let first query reads_keeper =
@@ -1217,7 +1217,25 @@ let test_words_rank_within_the_readers_world () =
   put "pilot" "RC violet and DB amber";
   let best, _, _, complete = first "DB violet" visible in
   check (pair string (option int)) "complete hits precede partial matches"
-    ("RC violet and DB amber", Some 1) (best, complete)
+    ("RC violet and DB amber", Some 1) (best, complete);
+  (* The title, body and facets have their own trigram boundaries.
+     Compare with SQLite for the same occurrences, once in each of
+     two fields. An unreadable row must not affect either score. *)
+  let bulletin = "계류장 개방" in
+  put ~facets:["계류장"] "pilot" bulletin;
+  put "pilot" "오늘은 계류장 일정을 비롯해 여러 항만의 준비 상황을 전합니다";
+  let compare () =
+    let best, score, total, complete = first "계류" visible in
+    let native, reference, _, _ = first "계류장" visible in
+    check string "short term finds the repeated visible source" bulletin best;
+    check string "the indexed phrase points to the same document" native best;
+    check (pair int (option int)) "each visible document counts once" (2, Some 2) (total, complete);
+    check (float Float.epsilon) "short term uses the indexed column lengths" reference score;
+    score
+  in
+  let before = compare () in
+  put "other" ("계류장 계류장 " ^ String.make 512 'x');
+  check (float 0.) "only readable documents contribute lengths" before (compare ())
 ;;
 
 (* task-3978: a ledger written by v0.78.0 or earlier keeps rows under the

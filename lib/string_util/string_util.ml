@@ -170,22 +170,46 @@ let query_term_boundaries term =
       ( query_token_is_whole_word (List.hd tokens)
       , query_token_is_whole_word (List.hd (List.rev tokens)) )
 
+let boundaries_at haystack ~at ~after ~left ~right =
+  (not left || at = 0 || not (is_ascii_word haystack.[at - 1]))
+  && (not right || after = String.length haystack || not (is_ascii_word haystack.[after]))
+
+let query_token_boundaries_at haystack ~token ~at =
+  let whole = query_token_is_whole_word token in
+  boundaries_at haystack ~at ~after:(at + String.length token) ~left:whole ~right:whole
+
+(* Both arguments have already been folded. Advancing by a byte after a
+   rejected start keeps a valid occurrence inside that candidate visible. *)
+let query_term_from haystack term (left, right) =
+  let rec find pos =
+    match find_substring ~pos haystack term with
+    | None -> None
+    | Some at ->
+        let after = at + String.length term in
+        if boundaries_at haystack ~at ~after ~left ~right then Some at
+        else find (at + 1)
+  in
+  find
+
 let find_query_term_ci haystack term =
   match query_term_boundaries term with
   | None -> None
-  | Some (left_boundary, right_boundary) ->
-      let haystack = String.lowercase_ascii haystack in
-      let term = String.lowercase_ascii term in
-      let rec find pos =
-        match find_substring ~pos haystack term with
-        | None -> None
-        | Some at ->
-            let after = at + String.length term in
-            if (not left_boundary || at = 0 || not (is_ascii_word haystack.[at - 1]))
-               && (not right_boundary || after = String.length haystack
-                   || not (is_ascii_word haystack.[after])) then Some at
-            else find (at + 1) in
-      find 0
+  | Some bounds ->
+    query_term_from (String.lowercase_ascii haystack) (String.lowercase_ascii term) bounds 0
+
+let query_term_frequency_ci haystack =
+  let text = String.lowercase_ascii haystack in
+  fun term ->
+    match query_term_boundaries term with
+    | None -> 0
+    | Some bounds ->
+      let find = query_term_from text (String.lowercase_ascii term) bounds in
+      let rec count hits pos =
+        match find pos with
+        | None -> hits
+        | Some at -> count (hits + 1) (at + 1)
+      in
+      count 0 0
 
 (* Without a boundary to look at this needs no lowered copy of the haystack. *)
 let contains_query_term_ci haystack term =

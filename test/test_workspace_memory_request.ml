@@ -390,6 +390,31 @@ let test_a_common_word_does_not_take_the_one_neighbor () =
   Alcotest.(check int) "a search hit cannot manufacture an existing group" 0
     (List.length (Request.claim_ids batch))
 
+(* At depth one a tie would send the first source to the model and hide
+   the other. Change input order while keeping the actual sources fixed. *)
+let test_short_term_neighbors () =
+  let inspect query expected other =
+    let subject = pending "writer" query in
+    let pending = [subject] in
+    let first peers =
+      let batch = get (Request.prepare ~search:(originals 1 pending) ~render
+          ~ledger:Ledger.empty ~current:(subject :: peers) ~pending
+          ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame
+          ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+      Alcotest.(check bool) "the intended source is the only neighbor shown" true
+        (List.map (fun (row : Request.row) -> row.neighbors) batch.rows = [[expected]]);
+      Alcotest.(check int) "one index lookup selects the evidence" 1 batch.index_stats.queries_executed
+    in
+    first [other; expected];
+    first [expected; other]
+  in
+  inspect "계류 허용"
+    (sourced "pilot" "berth.md" "야간 계류 허용")
+    (pending "reporter" "항구의 계류 시설을 점검한 다음 도심 통행 허용 시간을 별도로 검토합니다");
+  inspect "계류"
+    (pending "pilot" "계류장 점검, 계류장 보수")
+    (pending "reporter" "계류장 점검, 주차장 보수")
+
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in
   let id_of = local_id batch in
@@ -754,6 +779,8 @@ let () =
                          test_selected_do_not_consume_search_depth
                        ; Alcotest.test_case "one available neighbor carries the distinctive evidence" `Quick
                          test_a_common_word_does_not_take_the_one_neighbor
+                       ; Alcotest.test_case "short queries select evidence in either input order" `Quick
+                           test_short_term_neighbors
                        ; Alcotest.test_case "a mixed backlog restores peers after bisection" `Quick
                          test_mixed_backlog_recovers_peers_after_bisection
                        ; Alcotest.test_case "model answer uses request-local ids" `Quick

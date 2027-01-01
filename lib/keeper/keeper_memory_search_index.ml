@@ -87,11 +87,11 @@ module Short_gram = struct
     if code < 0x80 then Char.code (Char.lowercase_ascii (Char.chr code)) else code
   ;;
 
-  (* Every gram of [text], as often as it occurs. Bytes that are not UTF-8
-     belong to no gram and separate the code points around them. *)
+  (* Visit each occurrence at its original byte offset. Bytes that are
+     not UTF-8 separate the code points around them and form no gram. *)
   let iter f text =
     let length = String.length text in
-    let rec from at previous =
+    let rec from at previous previous_at =
       if at < length
       then (
         let decoded = String.get_utf_8_uchar text at in
@@ -99,12 +99,12 @@ module Short_gram = struct
         if Uchar.utf_decode_is_valid decoded
         then (
           let code = code decoded in
-          f (single code);
-          if previous <> no_code_point then f (pair previous code);
-          from next code)
-        else from next no_code_point)
+          f at (single code);
+          if previous <> no_code_point then f previous_at (pair previous code);
+          from next code at)
+        else from next no_code_point at)
     in
-    from 0 no_code_point
+    from 0 no_code_point 0
   ;;
 
   (* The gram a text must have to hold [term]. [None] when [term] is not
@@ -137,35 +137,54 @@ module Short_gram = struct
     end)
 end
 
-(* Which rows each short query term hits, kept for the life of one in-memory
+(* Matching rows and their term counts for the life of one in-memory
    index (RFC curator-ranks-each-short-term-once). A term shorter than three
    code points cannot match FTS5 trigrams, so it is compared with the claims
    here. The curator ranks many queries against one index and the same short
    terms recur across them, so each term is looked up once and every later
-   query that holds it reads the rows. The judgement is always
-   [String_util.contains_query_term_ci], which ignores ASCII case, so the table
+   query that holds it reads the postings. Both paths count the same starts
+   with the query token boundaries from String_util. The table
    is keyed by the lower-case term. The jobs that use one index run one after
    another on the domain pool, so the table is never written by two at once. *)
 type short_term_rows =
   { claims : string array
   ; owners : string array
   ; positions : int option array
-  ; rows_of_term : (string, int array) Hashtbl.t
+  ; mutable lengths : Fts5_query.lengths option
+  ; rows_of_term : (string, Fts5_query.posting array) Hashtbl.t
   }
 
 let short_term_rows ~subject_position texts =
   { claims = Array.of_list (List.map snd texts)
   ; owners = Array.of_list (List.map fst texts)
   ; positions = Array.init (List.length texts) subject_position
+  ; lengths = None
   ; rows_of_term = Hashtbl.create 1024
   }
 ;;
 
+(* The serialized rank jobs own this cache and the postings together.
+   Long-only queries leave all length calculations to SQLite. *)
+let lengths memo =
+  match memo.lengths with
+  | Some sizes -> sizes
+  | None ->
+    let sizes = Fts5_query.lengths memo.claims in
+    memo.lengths <- Some sizes;
+    sizes
+;;
+
 type sought_term =
   { term : string
-  ; mutable judged : int  (** the last ordinal compared with [term] *)
-  ; mutable rows_rev : int list
+  ; mutable current : int
+  ; mutable count : int
+  ; mutable rows_rev : Fts5_query.posting list
   }
+
+let save_row entry =
+  if entry.count > 0 then
+    entry.rows_rev <- { Fts5_query.ordinal = entry.current; frequency = entry.count } :: entry.rows_rev
+;;
 
 (* Find the rows of every term not looked up yet in one walk over the claims.
    A claim can hold a term only if it has the term's gram, so only those claims
@@ -181,7 +200,7 @@ let look_up_together memo terms =
        then
          Option.iter
            (fun gram ->
-              Short_gram.Table.replace sought gram { term; judged = -1; rows_rev = [] })
+              Short_gram.Table.replace sought gram { term; current = 0; count = 0; rows_rev = [] })
            (Short_gram.of_term term))
     terms;
   if Short_gram.Table.length sought > 0
@@ -189,22 +208,25 @@ let look_up_together memo terms =
     Array.iteri
       (fun ordinal claim ->
          Short_gram.iter
-           (fun gram ->
+           (fun at gram ->
               match Short_gram.Table.find_opt sought gram with
-              | Some entry when entry.judged < ordinal ->
-                entry.judged <- ordinal;
-                if String_util.contains_query_term_ci claim entry.term
-                then entry.rows_rev <- ordinal :: entry.rows_rev
+              | Some entry when String_util.query_token_boundaries_at claim ~token:entry.term ~at ->
+                if entry.current <> ordinal then (
+                  save_row entry;
+                  entry.current <- ordinal;
+                  entry.count <- 0);
+                entry.count <- entry.count + 1
               | Some _ | None -> ())
            claim)
       memo.claims;
     Short_gram.Table.iter
       (fun _ entry ->
+         save_row entry;
          Hashtbl.replace memo.rows_of_term entry.term (Array.of_list (List.rev entry.rows_rev)))
       sought)
 ;;
 
-(* The ordinals whose claim holds [term], ascending. *)
+(* The matching claims in ascending ordinal order. *)
 let rows_holding memo term =
   let term = String.lowercase_ascii term in
   match Hashtbl.find_opt memo.rows_of_term term with
@@ -212,8 +234,8 @@ let rows_holding memo term =
   | None ->
     let rows = ref [] in
     for ordinal = Array.length memo.claims - 1 downto 0 do
-      if String_util.contains_query_term_ci memo.claims.(ordinal) term
-      then rows := ordinal :: !rows
+      let frequency = String_util.query_term_frequency_ci memo.claims.(ordinal) term in
+      if frequency > 0 then rows := { Fts5_query.ordinal; frequency } :: !rows
     done;
     let rows = Array.of_list !rows in
     Hashtbl.replace memo.rows_of_term term rows;
@@ -263,7 +285,8 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
     in
     let scores = Array.make count None in
     List.iter (fun (ordinal, score) -> scores.(ordinal) <- Some score) matched;
-    Fts5_query.add_short_scores words ~postings:(rows_holding memo) scores;
+    Fts5_query.add_short_scores words ~lengths:(lengths memo)
+      ~postings:(rows_holding memo) scores;
     let kept ordinal =
       match filter with
       | All_rows -> true
@@ -658,7 +681,7 @@ let query_persistent_db db ~query ~limit =
           Fts5_query.full_text_score stmt 4
           |> Result.map_error (fun detail -> Index_unavailable detail)
         in
-        Fts5_query.observe scan ~full_text ~text:claim (fun () ->
+        Fts5_query.observe scan ~full_text ~columns:[claim] (fun () ->
           Sqlite3.column_int stmt 0, Sqlite3.column_text stmt 1, Sqlite3.column_text stmt 2, claim))
     in
     let hits =

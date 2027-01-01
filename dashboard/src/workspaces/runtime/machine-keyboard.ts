@@ -72,12 +72,26 @@ const keyboards = {
 
 export const newKeyboard = (machine: keyof typeof keyboards): MachineKeyboard => keyboards[machine]()
 
-/** How many of [sent] keys a press that succeeded put into the machine; null
-    when its answer does not say. A DOS call that runs long stops between two
-    keys and names the count. */
-export function keysTaken(move: KeyMove | TypedMove, answer: unknown): number | null {
-  // A call that succeeded took its first key, and the MSX takes all or none.
-  if ('hold_frames' in move || move.keys.length === 1) return move.keys.length
-  const count = isRecord(answer) && isRecord(answer.data) ? answer.data.keys_pressed : undefined
-  return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 && count <= move.keys.length ? count : null
+/** An input can have reached the guest even if its save failed. Never
+    replay the confirmed prefix. Null means the reply cannot establish it. */
+export type PressResult = {
+  taken: number
+  saveIssue: 'failed' | 'unconfirmed' | null
+}
+
+export function pressResult(move: KeyMove | TypedMove, answer: unknown): PressResult | null {
+  if (!isRecord(answer) || answer.ok !== true) return null
+  // MSX acknowledges the entire move. DOS reports even a single press.
+  if ('hold_frames' in move) return { taken: move.keys.length, saveIssue: null }
+  if (!isRecord(answer.data)) return null
+  const { keys_pressed: taken, unsaved, autosave } = answer.data
+  if (typeof taken !== 'number' || !Number.isSafeInteger(taken) || taken < 1 || taken > move.keys.length) return null
+  if ((Array.isArray(unsaved) && unsaved.length > 0) || (isRecord(autosave) && autosave.saved === false)) {
+    return { taken, saveIssue: 'failed' }
+  }
+  // No autosave is attempted once the program has exited.
+  if (!Array.isArray(unsaved) || (autosave !== undefined && !(isRecord(autosave) && autosave.saved === true))) {
+    return { taken, saveIssue: 'unconfirmed' }
+  }
+  return { taken, saveIssue: null }
 }

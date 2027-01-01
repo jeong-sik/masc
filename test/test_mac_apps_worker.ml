@@ -2292,25 +2292,27 @@ let a_password_that_is_cut_short_is_not_sent () =
 (* A range beyond the end of the mask is contradictory. Not reporting
    a range at all still allows an observed increase in the mask. *)
 let the_mask_and_the_caret_must_agree () =
-  let full = "••••••" in
+  (* Six UTF-16 units, five scalars and twelve UTF-8 bytes. The fake app
+     masks the backing value when it is read. *)
+  let full = "한🌾글ab" in
   let cases =
-    [ "•", Span (6, 0), false; full, Span (7, 0), false; full, Span (5, 2), false;
+    [ "한", Span (6, 0), false; full, Span (7, 0), false; full, Span (5, 2), false;
       full, Span (-1, 0), false; full, Span (1, max_int), false;
       full, Unread, true; full, Span (6, 0), true ] in
   List.iter (fun takes_text ->
-    List.iter (fun (mask, caret, accepted) ->
+    List.iter (fun (value, caret, accepted) ->
       let module S = Scene () in
       let secret = S.field ~takes_text "" (at 720. 250. 100. 20.) in
       set secret "AXSubrole" (Text "AXSecureTextField");
       let observed () =
-        set secret "AXValue" (Text mask);
+        set secret "AXValue" (Text value);
         set secret "AXSelectedTextRange" caret in
       secret.keeps <- Some (fun name _ -> if name = "AXSelectedText" then observed ());
       S.Mac.on_key := (fun ~code:_ ~text:_ _ -> observed ());
       add S.window secret;
       S.Mac.put_caret secret;
       let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
-      let ran = S.run [ write "s3cret"; send ] in
+      let ran = S.run [ write full; send ] in
       if accepted then went_well ran else stops_at 0 ran;
       check (list string) "only compatible observations allow a submission"
         (if accepted then ["New"] else []) !S.pressed) cases) [true; false]

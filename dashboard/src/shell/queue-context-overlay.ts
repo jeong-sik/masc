@@ -6,6 +6,7 @@
  */
 
 import '../styles/features/quick-peek-overlays.css'
+import { askTarget } from '../api/keeper-ask-target'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
@@ -374,9 +375,12 @@ export function QueueContextOverlayBody(): ReactElement {
                 : html`
                     <ul className="ap-qpeek-list">
                       ${asks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
-                        <li key=${ask.askId} className="ap-qpeek-card" title=${ask.askId}>
+                        <li key=${askTarget(ask)} className="ap-qpeek-card" title=${ask.askId}>
                           <div className="ap-qpeek-card-top">
-                            <strong>${ask.keeper}</strong>
+                            <button type="button" className="btn-ghost"
+                              onClick=${() => { closeActiveOverlay(); navigate(inboxItemPath('keeper_ask', ask.askId, ask.keeper)) }}>
+                              ${ask.keeper} · 질문 열기
+                            </button>
                           </div>
                           <${MarkdownContent} class="ap-qpeek-card-text" text=${ask.prompt} />
                         </li>

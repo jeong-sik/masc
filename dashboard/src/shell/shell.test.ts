@@ -487,6 +487,29 @@ describe('Proposal A+ Shell components', () => {
     expect(inboxBadge()).toBeUndefined()
   })
 
+  it('opens each same-numbered question from the queue drawer with its own Keeper', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const askId = 'shared / ?#'
+    const keepers = ['sangsu', 'studio']
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (isKeeperAsksOpenRead(url)) {
+        return hitlJson({ data: gqlKeeperAsksListData(keepers.map(keeperName => gqlKeeperAsk({ askId, keeperName }))) })
+      }
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
+        return hitlJson({ data: { dashboardShell: { counts: { keepers: 2, tasks: 0, agents: 0 } } } })
+      }
+      return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+    })
+    await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
+    for (const keeper of keepers) {
+      const button = await within(container).findByRole('button', { name: keeper + ' · 질문 열기' })
+      fireEvent.click(button)
+      expect(currentRoute.value.entityId).toBe(askId)
+      expect(currentRoute.value.query.keeper).toBe(keeper)
+    }
+  })
+
   it('on a phone, opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
     const ask = makePendingAsk({ askId: 'first' })
     const other = makePendingAsk({ askId: 'a/b #2' })

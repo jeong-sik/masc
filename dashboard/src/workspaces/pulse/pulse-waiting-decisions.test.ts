@@ -13,6 +13,7 @@ import {
   waitingElsewhereNote,
   type GoalToConfirm,
 } from './pulse-waiting-decisions'
+import { askTarget } from '../../api/keeper-ask-target'
 import { makePendingAsk } from '../../test-support/pending-ask'
 
 const T0_SEC = 1_795_000_000
@@ -229,7 +230,7 @@ describe('workspaces/pulse waiting decisions', () => {
     expect(ordered.map((row) => row.id)).toEqual([
       'gate:gate-1',
       'gate:gate-q',
-      'ask:ask-1',
+      askTarget(ask),
       'verification:vr-1',
       'goal-confirmation:goal-1',
     ])

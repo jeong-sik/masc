@@ -84,7 +84,8 @@ import {
   isProviderUsageHistoryGqlUrl,
 } from '../../test-support/runtime-accounts-graphql'
 import { PulseWorkspace } from './index'
-import { ROUTE } from '../../routes/paths'
+import { askTarget } from '../../api/keeper-ask-target'
+import { ROUTE, inboxItemPath } from '../../routes/paths'
 import { REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import type { PulseKeeperRow } from './types'
 
@@ -372,6 +373,17 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(queue.find((q) => q.keeper === 'broken-keeper')?.route).toBe('/keepers/broken-keeper/chat')
   })
 
+  it('targets the exact Keeper from each Pulse row even when two questions share an ID', () => {
+    const askId = ' shared/1?x=# '
+    const asks = ['studio', 'sangsu'].map(keeper => openAsk({ askId, keeper }))
+    const rows = buildAttentionQueue({ approvals: [], asks, keepers: [] })
+    expect(new Set(rows.map(row => row.id)).size).toBe(2)
+    for (const ask of asks) {
+      const match = rows.find(row => row.keeper === ask.keeper)
+      expect(match?.route).toBe(inboxItemPath('keeper_ask', askId, ask.keeper))
+    }
+  })
+
   it('lists, within a severity, the row that began earliest first and a row with no time last', () => {
     const now = 1_700_000_000
     const ask = (askId: string, askedAt: number | null) => openAsk({ askId, askedAt })
@@ -382,10 +394,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     })
     expect(queue.map((item) => item.id)).toEqual([
       'approval:newer-than-all',
-      'ask:oldest',
-      'ask:middle',
-      'ask:recent',
-      'ask:untimed',
+      ...['oldest', 'middle', 'recent', 'untimed'].map(askId => askTarget(openAsk({ askId }))),
     ])
     expect(queue.map((item) => item.sinceSec)).toEqual([now - 1, now - 900, now - 60, now - 5, null])
   })
@@ -1566,7 +1575,7 @@ describe('PulseWorkspace DOM Integration', () => {
     }
     for (const row of rows().slice(1)) go(row)
     expect(onNavigate.mock.calls.map(([route]) => route))
-      .toEqual(['/work/inbox', '/work/inbox', '/work/inbox', '/work/tasks'])
+      .toEqual(['/work/inbox', inboxItemPath('keeper_ask', 'ask-1', 'sample-keeper'), '/work/inbox', '/work/tasks'])
   })
 
   it('opens a cause group that left the queue and came back closed, like any new group', async () => {

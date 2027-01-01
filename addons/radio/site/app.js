@@ -1040,8 +1040,15 @@
   }
 
   function scheduleHandover(data, handoffDrift) {
-    const remSec = (data.state === "live" && data.playing && Number.isFinite(data.playing.remaining))
-      ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
+    // A disconnected receiver chooses its next spot in the request itself.
+    // Use its own timestamps: remaining is rounded to hundredths and can
+    // already be zero just before a clip expires.
+    const relaySpot = data.continuity === true && data.playing?.kind === "spot"
+      && Number.isFinite(data.now) && Number.isFinite(data.playing.ends_at)
+      && data.playing.ends_at > data.now;
+    const remaining = relaySpot ? data.playing.ends_at - data.now : data.playing?.remaining;
+    const remSec = (data.state === "live" && Number.isFinite(remaining))
+      ? Math.max(0, remaining - (handoffDrift || 0))
       : null;
     const tunedWaiting = data.state === "waiting"
       && window.RadioPlayer
@@ -1056,7 +1063,7 @@
       || tunedWaiting;
     if (!waitingForHandover) return cancelHandover();
     const waitMs = (remSec !== null && remSec > 0)
-      ? Math.min(0x7fffffff, Math.ceil(remSec * 1000) + 180)
+      ? Math.min(0x7fffffff, Math.ceil(remSec * 1000) + (relaySpot ? 0 : 180))
       : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
     const plan = {
       channelSeq, channel: data.channel?.id, id: data.playing?.id, end: data.playing?.ends_at,
@@ -1077,7 +1084,9 @@
       while (handoverTimer === plan && plan.read) await plan.read;
       if (handoverTimer !== plan) return;
       handoverTimer = null;
-      if (!pageSuspended && plan.channelSeq === channelSeq) refreshOnAir({ scheduled: true, cue: true });
+      if (!pageSuspended && plan.channelSeq === channelSeq) {
+        refreshOnAir({ scheduled: true, cue: true, segmentCue: relaySpot });
+      }
     }, waitMs);
   }
 

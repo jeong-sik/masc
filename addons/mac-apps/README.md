@@ -104,8 +104,16 @@ fails, says what lies there, and nothing is pressed.
 A page knows exactly what is at a place. Other apps also tell of what they only draw over
 something else: Chrome has a group without a name over its tabs, and Safari shows an
 address as a text over the field for it. So outside of a page a text, a picture and a group
-without a name count only when they offer to be pressed. About a page, Chrome answers by
-what it knew and finds out for the next time, so it is asked twice.
+without a name count only when they offer to be pressed.
+
+About a page, Chrome answers by what it knew and finds out for the next time. So it is
+asked twice, and for longer when the Keeper knows of something else at that place. A page
+that nothing shows of rests, and on a busy Mac it can go on for more than half a minute
+with what it knew. Before the mouse presses an element there, the worker goes by the places
+that the elements have, as in another space below. In a page with more of them than it can
+read, it asks Chrome, too. That answer can be an old one, so what was not read and has come over
+the element since then can get the press. Chrome tells only of the uppermost of its windows, so
+nothing is pressed in such a page under another window of Chrome.
 
 An app that is not in front leaves undone much of what a click does there. The first
 press only takes the window to the keyboard, and a tool bar or a menu finds no window
@@ -129,7 +137,8 @@ and the space that shows stays. Less can be known of it:
   and names both, and `front` does it. A press on an element fails, too, when not all of the
   window could be read. A place takes what comes to it, unless a sheet or a popover hangs
   there of which nothing was read. What is typed next goes in when the caret went with the
-  press or stands at that place, and nowhere else.
+  press or stands at that place, and not when it stands at another one. Of an app that does
+  not say where its caret is, the answer says so.
 - An app can have a button off there that is on where its window shows. The tool bar of
   Safari comes on when the app takes itself for the one in front, so the worker tells it that
   before it takes a button for disabled. A panel for saving keeps its button off as long as
@@ -142,7 +151,7 @@ Somebody can work in another window of the same app. An app has the keyboard in 
 a time, so what they type while the run goes on comes into the window of the run. When a sheet
 opens or closes, the window that it hangs from comes up over theirs, or macOS goes to its
 space. After such a step their window is on top again, in the space that they were in. When
-the run is over, the last window that they went to has the keyboard again.
+the run is over, or is called off, the last window that they went to has the keyboard again.
 
 With `front` macOS goes to the space of the window. When the run is over, each display shows
 again what it did, and the window that somebody was in has the keyboard. Somebody who has
@@ -179,6 +188,10 @@ the worker types, and a line break is Shift and Enter, because Enter alone sends
 message. While an input method is on, such as the Korean one, Safari hands a line break
 to its page after the letters that follow it, so there the worker waits until each line
 and each break shows.
+
+An app that has just opened something can be busy with it, as a chat with a long history
+is, and answers nobody in that time. A look, and the last one of a run, wait some seconds
+for it before they take the picture. When no answer has come by then, they say so.
 
 Chrome and an app built with Electron, such as Slack or VS Code, tell of a page only
 to a screen reader that has made itself known. The worker does so once for every app

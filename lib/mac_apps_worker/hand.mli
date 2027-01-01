@@ -9,8 +9,10 @@ val longest_for_the_caret : float
 module Make (Mac : S) : sig
   type run := Aim.Make(Mac).t
 
+  val is_pressed_by_its_app : front:bool -> Mac.element -> Steps.press -> bool
+  (** It offers to do that, and then it does not matter where the element is. *)
+
   val click : run -> Steps.place -> Steps.press -> (Aim.done_, string) result
-  (** One press of an element is asked of its app. All others need a pointer. *)
 
   val drag : run -> Steps.place -> Steps.place -> modifier list -> (Aim.done_, string) result
   val hover : run -> Steps.place -> (Aim.done_, string) result

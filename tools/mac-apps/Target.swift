@@ -216,6 +216,7 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         button("Above", NSRect(x: 250, y: 494, width: 40, height: 38), #selector(pressed))
         button("Link", NSRect(x: 20, y: 538, width: 80, height: 30), #selector(openAnotherApp))
         button("Alert…", NSRect(x: 115, y: 538, width: 80, height: 30), #selector(ask))
+        button("Busy…", NSRect(x: 210, y: 538, width: 80, height: 30), #selector(openAndWork))
         spinner.style = .spinning
         status.frame = NSRect(x: 20, y: 378, width: 290, height: 24)
         let rows = NSScrollView(frame: NSRect(x: 330, y: 20, width: 240, height: 560))
@@ -297,6 +298,12 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         Diary.note("bar", ["name": window.title, "x": Double(right), "y": Double(top)])
     }
 
+    /// As a chat does that has much to lay out: its window is there, and the app answers nobody for some seconds.
+    @objc func openAndWork(_ sender: NSButton) {
+        openSecond(sender)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { Thread.sleep(forTimeInterval: 5) }
+    }
+
     @objc func openTab(_ sender: NSButton) {
         let content = Board(frame: board.frame)
         field("Other", NSRect(x: 20, y: 20, width: 320, height: 24), on: content)
@@ -337,12 +344,13 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         Diary.note("answered", ["name": alert.runModal() == .alertFirstButtonReturn ? "Throw away" : "Keep"])
     }
 
-    /// Nobody sees the spinner turn while another window is over it, and then it does not. A text goes on.
+    /// Nobody sees the spinner turn while another window is over it, and then it does not. A text goes on. All of its
+    /// digits change, because so little as one of them is taken for a caret.
     @objc func spin(_ sender: NSButton) {
         spinner.startAnimation(nil)
         Timer.scheduledTimer(timeInterval: 0.1, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
     }
-    @objc func tick() { status.stringValue = "\(Int(ProcessInfo.processInfo.systemUptime * 10))" }
+    @objc func tick() { status.stringValue = "\(Int(ProcessInfo.processInfo.systemUptime * 10) * 1_111)" }
 
     private func id(of source: TISInputSource) -> String {
         Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty(source, kTISPropertyInputSourceID)!)

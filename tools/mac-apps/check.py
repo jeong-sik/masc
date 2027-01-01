@@ -27,9 +27,9 @@ from typing import NamedTuple
 
 from stage import (
     ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps,
-    choose, click, click_by_hand, hide, in_the_dock, middle_of, on_the_screen, place, pointer, press, put_pointer,
-    put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand, type_by_hand,
-    wait_for, write,
+    choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, place, pointer, press,
+    put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand,
+    ticket_of, type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -448,11 +448,35 @@ def a_question_that_stops_the_app_is_answered(s: Stage) -> None:
 
 
 @behind
+def an_app_that_is_busy_is_waited_for(s: Stage) -> None:
+    ran = s.run(click(s.look().number('button "Busy…"')), step("waitForWindow"))
+    s.went_well(ran)
+    s.expect(ran.tells('text field "Detail"'), "the run ends with what is in the new window", ran.words)
+    s.fact("it takes so many seconds", round(ran.seconds, 2))
+
+
+@behind
 def what_never_rests_is_named(s: Stage) -> None:
     ran = s.run(click(s.look().number('button "Spin"')), step("waitForQuiet"))
     s.went_well(ran)
     s.expect(len(ran.doubts) == 1, "it says what still moves", ran.words)
     s.fact("what moves", ran.doubts)
+
+
+def what_never_rests_holds_a_run_up_once(s: Stage) -> None:
+    look = s.look()
+    save = click(look.number('button "Save"'))
+
+    def four_more() -> float:
+        one, five = s.run(save), s.run(*[save] * 5)
+        for ran in (one, five):
+            s.went_well(ran)
+        return five.seconds - one.seconds
+
+    at_rest = four_more()
+    s.went_well(s.run(click(look.number('button "Spin"'))))
+    beside_it = four_more()
+    s.expect(beside_it < at_rest + 2, "and not with every step", [at_rest, beside_it])
 
 
 def a_window_in_the_dock(s: Stage) -> None:
@@ -1021,6 +1045,50 @@ def a_run_that_is_called_off_lets_go(s: Stage) -> None:
     s.worker = Worker(s.worker.program, s.worker.out)
 
 
+def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None:
+    """They are in another window of it, and the run has the keyboard in its own one."""
+    look = s.look()
+    second = s.run(click(look.number('button "Second…"')), step("waitForWindow"))
+    s.went_well(s.worker.run(second.window, click(second.number('text field "Detail"'))))
+    type_by_hand(ARROW_RIGHT)
+    subprocess.run(["open", s.app], check=True)
+    s.expect(wait_for(lambda: not s.cover.is_in_front(), 5), "they go to the app", s.cover.rows())
+    time.sleep(1)
+    steps = [click(look.number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
+    s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    s.expect(wait_for(lambda: "Save" in s.target.names("pressed")), "a run works there", s.target.names("pressed"))
+    time.sleep(1)
+    began = time.monotonic()
+    s.worker.process.send_signal(signal.SIGTERM)
+    s.worker.process.wait(timeout=10)
+    seconds = time.monotonic() - began
+    s.expect(seconds < PATIENCE_OF_MASC, "the worker ends before masc would make it", seconds)
+    type_by_hand(KEY_X)
+    s.expect(wait_for(lambda: s.texts().get("Detail") == "x", 2), "their key goes to their window", s.texts())
+    s.worker = Worker(s.worker.program, s.worker.out)
+    put_up_cover(s.cover)
+
+
+@behind
+def a_worker_does_not_outlive_masc(s: Stage) -> None:
+    """masc dies while it waits for a run. There is no one to answer any more, nor to tell of that."""
+    s.worker.end()
+    worker = Worker(s.worker.program, s.worker.out, errors=subprocess.PIPE)
+    steps = [click(worker.look(s.window).number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
+    call = worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    s.expect(wait_for(lambda: "Save" in s.target.names("pressed")), "a run goes on", s.target.names("pressed"))
+    waits = {"name": "lane_wait", "arguments": {"ticket": ticket_of(call.result)}}
+    worker.tell({"id": 0, "method": "tools/call", "params": waits})
+    for pipe in (worker.process.stdout, worker.process.stderr, worker.process.stdin):
+        assert pipe
+        pipe.close()
+    ended = wait_for(lambda: worker.process.poll() is not None, PATIENCE_OF_MASC)
+    s.expect(ended, "the worker ends, too", worker.process.poll())
+    if not ended:
+        worker.process.kill()
+    s.worker = Worker(s.worker.program, s.worker.out)
+
+
 # -- Several Keepers.
 
 
@@ -1061,14 +1129,23 @@ def text_edit_saves_a_file(s: Stage) -> None:
 
 
 def save_with_a_panel(s: Stage, name: str, *, front: bool) -> None:
-    """A program of macOS draws what is in the panel, and TextEdit has it as a sheet."""
+    """A program of macOS draws what is in the panel, and TextEdit has it as a sheet. When all of it opens under another
+    window, that program leaves Save off now and then, for as long as the panel does not show."""
     file, saved = s.worker.out / f"{name}.txt", Path.home() / "Documents" / f"{name}, saved.pdf"
     file.write_text("Rye\n")
-    ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)), choose("File", "Export as PDF…"),
-                       step("waitForWindow"), front=front)
-    s.went_well(ran)
-    s.went_well(s.worker.run(ran.window, step("fill", element=ran.number('text field "Save As:"'), text=saved.stem),
-                             click(ran.number('button "Save"')), front=front))
+    left = 4
+    while True:
+        ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)), choose("File", "Export as PDF…"),
+                           step("waitForWindow"), front=front)
+        s.went_well(ran)
+        ended = s.worker.run(ran.window, step("fill", element=ran.number('text field "Save As:"'), text=saved.stem),
+                             click(ran.number('button "Save"')), front=front)
+        left -= 1
+        if left == 0 or ended.failure is None or "set front to true" not in ended.failure:
+            break
+        s.fact("Save is off in a panel that does not show", ended.failure)
+        s.went_well(s.worker.run(ran.window, click(ran.number('button "Cancel"')), front=front))
+    s.went_well(ended)
     s.expect(wait_for(saved.exists, 5), "the panel saves the file", os.listdir(saved.parent))
 
 
@@ -1119,6 +1196,19 @@ def apps_of_macos_are_seen(s: Stage) -> None:
         if ran.failure is None:
             look = s.worker.look(ran.window)
             s.fact(f"{app}, a look", [round(look.seconds, 2), look.words.count("\n"), len(look.pictures)])
+
+
+@behind
+def a_folder_has_all_of_its_files_for_the_next_step(s: Stage) -> None:
+    """A run opens it and chooses them all at once. Without a wait for the new window Finder chose none now and then."""
+    folder = s.worker.out / "seeds"
+    folder.mkdir()
+    names = {f"{number:03d}.txt" for number in range(400)}
+    for name in names:
+        (folder / name).touch()
+    s.went_well(s.worker.run(None, step("open", app="Finder", file=str(folder)), press("Meta+a"), press("Meta+c")))
+    copied = set(subprocess.run(["pbpaste"], capture_output=True, text=True, check=True).stdout.split())
+    s.expect(copied == names, "all of them are chosen", [len(copied), sorted(copied)[:3]])
 
 
 @behind
@@ -1262,6 +1352,31 @@ def an_electron_app_is_used(s: Stage) -> None:
         s.expect(at_rest[-1], "the page rests under another app", at_rest)
 
 
+@contextlib.contextmanager
+def busy() -> Generator[None]:
+    """Other programs take all that the Mac has."""
+    others = [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL) for _ in range(2 * (os.cpu_count() or 1))]
+    try:
+        yield
+    finally:
+        for other in others:
+            other.kill()
+
+
+def nothing_else_is_pressed_on_a_busy_mac(s: Stage) -> None:
+    """There a page at rest goes on saying what it knew, and that was of another place."""
+    with electron(s):
+        window = shown_over_the_app_in_front(s).window
+        s.expect(rests(s, "Electron", window), "the page rests")
+        look = s.worker.look(window)
+        steps = [click(look.place("Message")), click(look.number('button "Below"'), count=2)]
+        for front in (False, True):
+            with busy():
+                tries = [s.worker.run(window, *steps, front=front) for _ in range(5)]
+            s.expect(all(ran.failure is not None and 'button "Below"' in ran.failure for ran in tries),
+                     f"Bar is not pressed for Below, with front {front}", [[ran.failure, ran.words[-200:]] for ran in tries])
+
+
 def a_window_of_the_same_app_lies_over_the_page(s: Stage) -> None:
     with electron(s):
         look = shown_over_the_app_in_front(s)
@@ -1324,13 +1439,17 @@ def browsers_are_used(s: Stage) -> None:
 
 
 def the_tool_bar_of_safari_comes_on(s: Stage, window: int) -> None:
-    """In another space it is off until Safari takes itself for the app in front."""
+    """macOS has it in a window of its own. In another space it is off until Safari takes itself for the app in front."""
     look = s.worker.look(window)
     s.fact("its tool bar", [line for line in look.words.split("\n") if 'button "' in line and "disabled" in line])
     opened = s.worker.run(window, click(look.number('button "show sidebar"')), step("waitForText", text="hide sidebar"))
     s.went_well(opened)
     s.went_well(s.worker.run(window, click(opened.number('button "hide sidebar"')),
                              step("waitForText", text="show sidebar")))
+    button = look.place("show sidebar")
+    part = {"x": round(button.x) - 20, "y": round(button.y) - 20, "width": 40, "height": 40}
+    close = s.worker.look(window, region=part)
+    s.expect(not is_plain(close.pictures[0]), "a picture has the tool bar", close.pictures)
 
 
 def use_a_page_from_another_space(s: Stage, name: str, window: int, *, of_chromium: bool) -> None:
@@ -1366,7 +1485,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
     another_app_that_a_step_brings_up_goes_back, an_alert_goes_back_while_somebody_types,
-    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named,
+    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered,
+    an_app_that_is_busy_is_waited_for, what_never_rests_is_named, what_never_rests_holds_a_run_up_once,
     a_window_in_the_dock, an_app_that_fills_the_screen_is_used_from_another_one,
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
     somebody_is_in_the_other_window_of_the_app, whoever_comes_to_an_app_types_where_they_look,
@@ -1376,8 +1496,11 @@ SCENARIOS: tuple[Scenario, ...] = (
     whoever_takes_the_screen_back_keeps_it, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
-    a_run_that_is_called_off_lets_go, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
-    a_calculator_calculates, apps_of_macos_are_seen, a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    a_run_that_is_called_off_lets_go, whoever_is_in_the_app_of_a_run_that_is_called_off_types_on,
+    a_worker_does_not_outlive_masc, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
+    a_calculator_calculates, apps_of_macos_are_seen, a_folder_has_all_of_its_files_for_the_next_step,
+    a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    nothing_else_is_pressed_on_a_busy_mac,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
     browsers_are_used, pages_are_used_from_another_space,
 )

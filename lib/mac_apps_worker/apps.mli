@@ -2,6 +2,9 @@
 
 open Mac_apps.Mac_port
 
+val between_glances : float
+(** So often somebody has to see whether an app that opens has come up over theirs. *)
+
 module Make (Mac : S) : sig
   val is_called : string -> window -> bool
   (** The app of this window has this name, bundle id or path. *)

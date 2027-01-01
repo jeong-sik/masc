@@ -28,6 +28,11 @@ let place_said = function
   | Steps.Element number -> Printf.sprintf "[%d]" number
   | At at -> Words.at at
 
+(* What an app does for a person with a screen reader. It goes by no place. *)
+let is_for_the_app ~front = function
+  | { Steps.button = Left; count = 1; held = [] } -> not front
+  | { button = Left | Right | Middle; count = _; held = _ } -> false
+
 let not_in_the_back = "this macOS takes no pointer for a window in the back: set front to true"
 let no_rest_in_the_back = "an app minds a pointer that only rests on something when it is in front: set front to true"
 
@@ -36,19 +41,23 @@ let longest_for_a_point = 0.8
 
 let one_point distance = if distance > 0 then 1 else if distance < 0 then -1 else 0
 
-let nothing_scrolls =
-  Printf.sprintf "the wheel moves nothing there. %s: set front to true, or name an element, and the step that uses it \
-                  brings it into view" (String.capitalize_ascii Pages.at_rest)
-
 module Make (Mac : S) = struct
   module Aim_of = Aim.Make (Mac)
   module Tree_of = Tree.Make (Mac)
   module Menus_of = Menus.Make (Mac)
   module Pages_of = Pages.Make (Mac)
   module Eye_of = Eye.Make (Mac)
+  module Windows_of = Windows.Make (Mac)
 
   let on_what { Aim_of.under; _ } =
     Option.fold under ~none:"" ~some:(fun (item : Mac.element Tree.item) -> ", on " ^ Words.called item.told)
+
+  let nothing_scrolls () =
+    let way = match Windows_of.state_of_the_screen () with
+      | Some state -> ", and " ^ state ^ ": name"
+      | None -> ": set front to true, or name" in
+    Printf.sprintf "the wheel moves nothing there. %s%s an element, and the step that uses it brings it into view"
+      (String.capitalize_ascii Pages.at_rest) way
 
   (* -- The mouse. -- *)
 
@@ -78,7 +87,7 @@ module Make (Mac : S) = struct
 
   (* Says what is to doubt about it. *)
   let press (run : Aim_of.t) spot { Steps.button; count; held } =
-    let* () = Aim_of.known spot in
+    let* () = Aim_of.known run spot in
     let doubt = attend run spot in
     let* () = come_to run spot held in
     let rec from click =
@@ -116,7 +125,10 @@ module Make (Mac : S) = struct
       { done_ with Aim.said = done_.said ^ ", and the caret is not there" }
     | Some { goal = In_field _ | At_place _; before = _ }, (Some _ | None) | None, (Some _ | None) -> done_
 
-  (* What an app does for a person with a screen reader, or the mouse where it offers no such thing. *)
+  let is_pressed_by_its_app ~front element press =
+    is_for_the_app press ~front && Result.fold (Mac.actions element) ~ok:(List.mem "AXPress") ~error:(Fun.const false)
+
+  (* The mouse does it where the app offers no such thing. *)
   let click_item (run : Aim_of.t) number how =
     let* item = Aim_of.usable run number in
     let called = Words.called ~number item.told in
@@ -140,9 +152,7 @@ module Make (Mac : S) = struct
       | Error Not_offered -> by_mouse ()
       | Error (Code code) ->
         Error (Printf.sprintf "%s: the app answered with error %d, and may have done it all the same" called code) in
-    let+ done_ = match how with
-      | { button = Left; count = 1; held = [] } when not run.front -> by_its_app ()
-      | { button = Left | Right | Middle; count = _; held = _ } -> by_mouse () in
+    let+ done_ = if is_for_the_app how ~front:run.front then by_its_app () else by_mouse () in
     with_the_caret run caret done_
 
   let click run on how = match on with
@@ -150,7 +160,7 @@ module Make (Mac : S) = struct
     | At at ->
       let* spot = Aim_of.at_coordinates run at in
       let goal = match Option.bind spot.there in_field with
-        | None when Option.is_some spot.unread -> Some (Aim_of.At_place spot.on_screen)
+        | None when spot.may_be_a_field -> Some (Aim_of.At_place spot.on_screen)
         | (Some _ | None) as goal -> goal in
       let caret = caret_for run how goal in
       let+ doubt = press run spot how in
@@ -159,8 +169,8 @@ module Make (Mac : S) = struct
 
   let drag (run : Aim_of.t) from to_ held =
     let* start, finish = Aim_of.both run from to_ in
-    let* () = Aim_of.known start in
-    let* () = Aim_of.known finish in
+    let* () = Aim_of.known run start in
+    let* () = Aim_of.known run finish in
     let doubt = attend run start in
     let* () = Aim_of.reachable run finish in
     let* () = come_to run start held in
@@ -208,7 +218,7 @@ module Make (Mac : S) = struct
       let* window = Aim_of.current run in
       let* spot = Aim_of.spot run over in
       (* A wheel does no harm to what can lie over an element. *)
-      let* () = match over with Steps.At _ -> Aim_of.known spot | Element _ -> Ok () in
+      let* () = match over with Steps.At _ -> Aim_of.known run spot | Element _ -> Ok () in
       let* () = come_to run spot [] in
       let { View.scale; frame = _ } = View.of_window run.limits window.frame in
       let points distance = Float.to_int (Float.round (Float.of_int distance /. scale)) in
@@ -228,7 +238,7 @@ module Make (Mac : S) = struct
           else
             (* It can have been at its end, or its app was still telling where the last wheel had brought it. *)
             let* goes_back = moves (turn ~right:(-first_right) ~down:(-first_down)) in
-            if goes_back then turn ~right ~down () else Error nothing_scrolls in
+            if goes_back then turn ~right ~down () else Error (nothing_scrolls ()) in
       Aim_of.done_at run spot (Printf.sprintf "scrolled %s%s" (place_said over) (on_what spot))
 
   (* -- Menus. -- *)

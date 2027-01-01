@@ -43,6 +43,10 @@ module Make (Mac : S) : sig
   val page_to_come : shared -> window -> Mac.element Tree.seen -> string option
   (** What a Keeper hears of a page that has told of nothing yet. *)
 
+  val was_busy : shared -> window -> bool
+  (** Its app took some time to answer. An app that has just opened something can be
+      busy with it, and it is waited for, though not for ever. *)
+
   (** {1 Pictures} *)
 
   val whole_picture : shared -> Eye.Make(Mac).t -> ?step:int -> window -> (Part.picture, string) result

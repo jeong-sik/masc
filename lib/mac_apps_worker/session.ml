@@ -152,7 +152,7 @@ module Make (Mac : S) = struct
   (* The window that somebody sees over the others gets the keyboard, which a run has left in its own one. The app does
      that only when it hears that it is in front, and it takes itself for that already. False as long as that cannot be
      told: the app is busy, macOS is on its way to the space of its windows, or somebody is at the desktop. *)
-  let settle (shared : Looks.shared) pid =
+  let settle (shared : Looks.shared) ~give pid =
     let the_top_one () =
       let around (_, itself) = Tree_of.window_around itself in
       match Option.bind (Active_of.window_in_use pid) around with
@@ -169,7 +169,7 @@ module Make (Mac : S) = struct
       | Lacks_it _ when Active_of.shows_a_menu pid -> false
       | Lacks_it top ->
         let is_sure = before = Some top.number in
-        if is_sure then Active_of.give_keyboard shared.ending top;
+        if is_sure then give top;
         shared.clock.sleep Aim.moment;
         look (left - 1) (if is_sure then None else Some top.number) in
     bring_one_up shared.clock pid;
@@ -180,7 +180,7 @@ module Make (Mac : S) = struct
       let has_come = Mac.app_in_front () = Some pid and is_unused = Active.is_unused shared.active shared.clock pid in
       (* On macOS 26 the window that gets it can come up over the app that they are in. *)
       let may_settle = has_come || (is_unused && not (Mac.brings_up_what_is_pressed ())) in
-      let is_settled = may_settle && settle shared pid in
+      let is_settled = may_settle && settle shared ~give:(Active_of.give_keyboard shared.ending) pid in
       if is_settled || is_unused then ignore (Active_of.leave shared.active pid : bool) in
     List.iter (fun pid ->
         let lock = turn_of turns pid in
@@ -198,11 +198,27 @@ module Make (Mac : S) = struct
 
   (* Whoever has gone on to another window in the meantime keeps it there, and so does whoever has gone to that of the
      run in another space. *)
-  let give_keyboard_back run ~pid (number, _) =
+  let give_keyboard_back run ~pid ~give (number, _) =
     let is_the_runs (now, itself) =
       now <> number && is_of_its_windows run itself && not (Tree_of.belongs itself ~window:number) in
     if Option.fold (Active_of.window_in_use pid) ~none:false ~some:is_the_runs then
-      try Option.iter (Active_of.give_keyboard run.shared.ending) (Windows_of.find number) with Ending.Over -> ()
+      try Option.iter give (Windows_of.find number) with Ending.Over -> ()
+
+  (* At the desktop, which is Finder's, they are in an app and in none of its windows. None comes up there. *)
+  let are_at_the_desktop run pid = run.before.in_front = Some pid && not (List.is_empty (over pid))
+
+  (* Whoever is in the app of the run has the keyboard again in the window that they see. *)
+  let hand_back run ~give ({ pid; theirs; lock = _; under = _ } : turn) =
+    if Mac.app_in_front () = Some pid then
+      match List.find_opt (fun (number, _) -> is_in_view number) theirs with
+      | Some theirs -> give_keyboard_back run ~pid ~give theirs
+      (* They have closed theirs or put it into the Dock, or have come just now, and see another one. *)
+      | None -> if not (are_at_the_desktop run pid) then ignore (settle run.shared ~give pid : bool)
+
+  let keyboards_to_give_back turns =
+    let of_run run = Option.map (fun turn () -> hand_back run ~give:Active_of.press_nowhere turn) run.turn in
+    let each = List.filter_map of_run (Mutex.protect turns.lock (fun () -> turns.runs)) in
+    fun () -> List.iter (fun hand_back -> hand_back ()) each
 
   let are_in ((number, _) as theirs) (turn : turn) =
     { turn with theirs = theirs :: List.remove_assoc number turn.theirs; under = numbers (over_window number) }
@@ -211,18 +227,13 @@ module Make (Mac : S) = struct
     List.find_opt (fun (number, _) -> Option.is_some (Windows_of.find number)) turn.theirs
 
   let end_turn run =
-    Option.iter (fun { pid; lock; theirs; under = _ } ->
-        run.turn <- None;
-        Fun.protect ~finally:(fun () -> Mutex.unlock lock) (fun () ->
-            let { Looks.active; clock; limits = _; ending = _; pages = _ } = run.shared in
-            (* At the desktop, which is Finder's, they are in an app and in none of its windows. None comes up there. *)
-            let are_at_the_desktop = run.before.in_front = Some pid && not (List.is_empty (over pid)) in
-            if are_at_the_desktop then ignore (Active_of.leave active pid : bool) else Active_of.rest active clock pid;
-            if Mac.app_in_front () = Some pid then
-              match List.find_opt (fun (number, _) -> is_in_view number) theirs with
-              | Some theirs -> give_keyboard_back run ~pid theirs
-              (* They have closed theirs or put it into the Dock, and see the next one. *)
-              | None -> if not are_at_the_desktop then ignore (settle run.shared pid : bool))) run.turn
+    Option.iter (fun ({ pid; lock; theirs = _; under = _ } as turn : turn) ->
+        (* When the worker ends before that, it is for the end of it to hand back. *)
+        Fun.protect ~finally:(fun () -> run.turn <- None; Mutex.unlock lock) (fun () ->
+            let { Looks.active; clock; ending; limits = _; pages = _ } = run.shared in
+            if are_at_the_desktop run pid then ignore (Active_of.leave active pid : bool)
+            else Active_of.rest active clock pid;
+            hand_back run ~give:(Active_of.give_keyboard ending) turn)) run.turn
 
   let has_turn run pid = Option.fold run.turn ~none:false ~some:(fun (turn : turn) -> turn.pid = pid)
 

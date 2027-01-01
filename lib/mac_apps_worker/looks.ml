@@ -9,6 +9,9 @@ type shared = { limits : View.limits; clock : Clock.t; pages : Pages.t; ending :
 (* So long between two readings of a window that waits for its page. *)
 let between_readings = 0.2
 
+(* An app that has just opened something can be busy with it. *)
+let longest_silence = 6.
+
 module Make (Mac : S) = struct
   module Tree_of = Tree.Make (Mac)
   module Menus_of = Menus.Make (Mac)
@@ -82,15 +85,10 @@ module Make (Mac : S) = struct
     @ (if beyond = 0 then [] else [ Printf.sprintf "%d more are scrolled out of view." beyond ])
     @ Option.to_list (Option.map (fun why -> String.capitalize_ascii (Tree.why_cut_short why) ^ ".") cut)
 
-  let state_of_the_screen () = match Mac.screen () with
-    | Locked -> Some "the screen is locked"
-    | Asleep -> Some "the screen is asleep"
-    | Awake -> None
-
   let page_to_come shared window (seen : _ Tree.seen) =
     if seen.has_a_page || not (Pages_of.may_rest shared.pages window) then None
     else
-      let further = match state_of_the_screen () with
+      let further = match Windows_of.state_of_the_screen () with
         | Some state -> ", and " ^ state
         | None -> ": do one run with front, and later ones can do without" in
       Some ("Its page is not in this list yet. It tells of itself only after some of the window has shown" ^ further)
@@ -136,6 +134,22 @@ module Make (Mac : S) = struct
     Desk_of.tell_places desk ~window:window.number (List.filter_map placed (Tree.from_the_back seen.items));
     seen
 
+  let was_busy shared (window : window) =
+    let { Clock.now; sleep = _ } = shared.clock in
+    let began = now () in
+    let answers () = match Mac.read (Mac.app window.pid) [ "AXFrontmost" ] with
+      | Error No_answer -> false
+      | Ok _ | Error (Gone | Not_offered | Code _) -> true in
+    let (_ : bool) = Clock.until shared.clock ~every:between_readings ~most:longest_silence answers in
+    now () -. began >= between_readings
+
+  (* It draws after that what it was busy with, and the window can have another size by then. *)
+  let once_it_answers shared (window : window) =
+    if was_busy shared window then begin
+      shared.clock.sleep between_readings;
+      Option.value (Windows_of.find window.number) ~default:window
+    end else window
+
   (* -- Pictures. -- *)
 
   let whole_picture shared eye ?step (window : window) =
@@ -170,7 +184,8 @@ module Make (Mac : S) = struct
       [ Part.Lines (("Picture: " ^ Part.caption picture ^ ".") :: doubt); Picture picture ]
     | Error why ->
       let screen =
-        Option.fold (state_of_the_screen ()) ~none:"" ~some:(fun state -> ". " ^ String.capitalize_ascii state) in
+        Option.fold (Windows_of.state_of_the_screen ()) ~none:"" ~some:(fun state ->
+            ". " ^ String.capitalize_ascii state) in
       [ Part.Lines [ Printf.sprintf "No picture: %s%s." why screen ]; Untaken { window; screen = Mac.screen (); why } ]
 
   (* -- What a Keeper asks to see. -- *)
@@ -179,6 +194,7 @@ module Make (Mac : S) = struct
     Printf.sprintf "%s of %s, %s." (String.capitalize_ascii (Words.titled window)) window.app (size limits window)
 
   let window shared eye desk (window : window) =
+    let window = once_it_answers shared window in
     let picture = whole_picture shared eye window in
     let seen = read shared desk window in
     if Result.is_ok picture || Result.is_ok seen then tell_size shared desk window;
@@ -194,6 +210,7 @@ module Make (Mac : S) = struct
     (Part.Lines [ titled shared.limits window ] :: shown shared window picture) @ [ Part.Lines list ]
 
   let region shared eye desk (window : window) region =
+    let window = once_it_answers shared window in
     let* picture = close_up shared eye window region in
     tell_size shared desk window;
     let view = View.of_window shared.limits window.frame in
@@ -218,6 +235,7 @@ module Make (Mac : S) = struct
     @ if next < length then [ Printf.sprintf "%d more bytes: %s" (length - next) (read_on next) ] else []
 
   let element shared eye desk (window : window) number ~from ~read_on =
+    let window = once_it_answers shared window in
     let pid = window.pid in
     let* element, _ =
       Option.to_result (Desk_of.find desk ~pid number)
@@ -267,7 +285,8 @@ module Make (Mac : S) = struct
         (app ^ bundle ^ if front = Some pid then ", in front" else "")
         :: List.map (window_line shared.limits) windows in
     let screen =
-      Option.to_list (Option.map (fun state -> String.capitalize_ascii state ^ ".") (state_of_the_screen ())) in
+      let line state = String.capitalize_ascii state ^ "." in
+      Option.to_list (Option.map line (Windows_of.state_of_the_screen ())) in
     let lines = match List.concat_map of_one (List.filter is_meant (Windows_of.apps all)), app with
       | [], Some app ->
         [ Printf.sprintf "No window of an app called %s is open. An open step of mac_run starts it." (Words.name app) ]

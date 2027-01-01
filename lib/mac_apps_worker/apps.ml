@@ -4,7 +4,7 @@ open Result.Syntax
 let longest_opening = 15.
 let between_readings = 0.3
 
-(* An app that comes up while it opens can take somebody to another space with it. *)
+(* An app that comes up as it opens can take somebody to another space with it. *)
 let between_glances = 0.03
 
 (* An app that was started has its windows on the screen by then, or has said which file is in them. *)
@@ -12,11 +12,15 @@ let patience = 3.
 
 let bare name = if Filename.check_suffix name ".app" then Filename.chop_suffix name ".app" else name
 
-(* "notes.txt", "notes", "notes.txt — Edited" or "garden – notes.txt", and not "old notes.txt.bak". *)
-let names (title : string) file =
+(* "notes.txt" or "notes". *)
+let is_the_name (title : string) file =
   let title = Words.composed title and file = Words.composed (Filename.basename file) in
   Words.same_name title file || Words.same_name title (Filename.remove_extension file)
-  || String.starts_with ~prefix:(file ^ " ") title || String.ends_with ~suffix:(" " ^ file) title
+
+(* Also "notes.txt — Edited" or "garden – notes.txt", and not "old notes.txt.bak". *)
+let has_the_name (title : string) file =
+  let title = Words.composed title and name = Words.composed (Filename.basename file) in
+  is_the_name title file || String.starts_with ~prefix:(name ^ " ") title || String.ends_with ~suffix:(" " ^ name) title
 
 type document = This | Another | Unsaid
 
@@ -79,21 +83,24 @@ module Make (Mac : S) = struct
     | Some url when url <> "" -> if is_the_file file url then This else Another
     | Some _ | None -> Unsaid
 
-  (* An app says of a document which file it is. Of one that does not, the names of its windows have to tell. *)
-  let that_shows file ~pid ~before ~late windows =
+  (* An app says of a document which file it is. Of one that does not, the names of its windows have to tell. A new one
+     with just the name of the file is enough when they stay as they are. "Opening rye.psd" has more in it. *)
+  let that_shows file ~pid ~before ~stay ~late windows =
     let elements = Result.value (Windows_of.elements ~pid) ~default:[] in
     let documents = List.map (fun window -> document_in ~elements file window, window) windows in
     match List.assoc_opt This documents with
     | Some window -> Some (window, None)
-    | None when not late -> None
     | None ->
       let unsaid = List.filter_map (fun (document, window) -> if document = Unsaid then Some window else None) documents in
       let has_come (window : window) = not (List.mem (window.number, window.title) before) in
-      let is_named (window : window) = names window.title file in
-      List.find_map (fun (is_it, doubt) -> Option.map (fun window -> window, doubt) (List.find_opt is_it unsaid)) [
-        (fun window -> has_come window && is_named window), None;
-        is_named, Some Doubt.Open_before;
-        has_come, Some Doubt.File_unsaid ]
+      let is_named (window : window) = has_the_name window.title file in
+      let it is_enough is_it doubt =
+        if is_enough then Option.map (fun window -> window, doubt) (List.find_opt is_it unsaid) else None in
+      List.find_map Fun.id [
+        it stay (fun window -> has_come window && is_the_name window.title file) None;
+        it late (fun window -> has_come window && is_named window) None;
+        it late is_named (Some Doubt.Open_before);
+        it late has_come (Some Doubt.File_unsaid) ]
 
   let launch (clock : Clock.t) ~path ~called ~file ~started ~meanwhile =
     let titled = List.map (fun (window : window) -> window.number, window.title) in
@@ -109,7 +116,7 @@ module Make (Mac : S) = struct
       last := titled own;
       let shown = List.filter (fun (window : window) -> window.on_screen) own in
       match file, shown with
-      | Some file, _ -> that_shows file ~pid ~before ~late own
+      | Some file, _ -> that_shows file ~pid ~before ~stay ~late own
       | None, window :: _ -> Some (window, None)
       (* It has some in another space. *)
       | None, [] -> if stay || late then Option.map (fun window -> window, None) (List.nth_opt own 0) else None in

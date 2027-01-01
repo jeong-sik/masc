@@ -27,7 +27,9 @@ val not_told : int -> string
 module Make (Mac : S) : sig
   type goal =
     | In_field of Mac.element
-    | At_place of point  (** Where the app has not told of everything, so a field can be there, too. *)
+    | At_place of point
+        (** A field can be there of which the app has not told, or something lies over the one
+            that is, and can have the press. *)
 
   type caret = { goal : goal; before : Mac.element option }
   (** What somebody has pressed, and what had the keyboard before that. *)
@@ -122,22 +124,27 @@ module Make (Mac : S) : sig
     there : Mac.element option;  (** What of the window is at this place. *)
     under : Mac.element Tree.item option;  (** The same, or what gives it its name. *)
     unread : unread option;
+    may_be_a_field : bool;
+        (** A field is at this place, or can be, and nobody says whether it gets the press. *)
   }
 
   val at_item : t -> Mac.element Tree.item -> (spot, string) result
-  (** Its middle. It scrolls into view if it has to. An error when something else of
-      its window stays over it there. *)
+  (** Its middle, for a press. It scrolls into view if it has to. An error when something
+      else of its window stays over it there. *)
 
   val at_coordinates : t -> point -> (spot, string) result
+
   val spot : t -> Steps.place -> (spot, string) result
+  (** For a wheel, or a pointer that presses nothing. What a page at rest says of the place
+      is enough for them. *)
 
   val both : t -> Steps.place -> Steps.place -> (spot * spot, string) result
-  (** In view at the same time. *)
+  (** For a press that ends at the other one. Both are in view at the same time. *)
 
   val reachable : t -> spot -> (unit, string) result
   (** In front nothing else lies over it. In the back an event names its window. *)
 
-  val known : spot -> (unit, string) result
+  val known : t -> spot -> (unit, string) result
   (** An error when something [unread] can take it. *)
 
   val towards : t -> window -> towards

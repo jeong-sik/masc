@@ -8,11 +8,60 @@ from unittest.mock import patch
 
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
-from models import (RequestStatus, SegmentKind, SegmentStatus, TrackSource)
+from models import (FillSource, RequestStatus, SegmentKind, SegmentStatus, TrackSource)
 from search import TrackSearcher, Videos
 
 
 class SongChoice(ScriptDeskCase):
+    async def test_reviewer_can_place_an_earlier_singer_across_a_station_song_and_a_revision(self):
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        first = self.store.current_segment()
+        self.now = first["ends_at"] - 5.957339
+        sent = self.now
+        draft = await self.draft(track_id=self._second_cinema_song(), text="같은 목소리로 한 곡 더 들을게요.")
+        grant = self.event(draft)
+        self.now = first["ends_at"] - 2.414146
+        read = await self.call(EDITOR, "radio_scripts", grant=grant)
+        moment = read["music_at_review"]
+        self.assertTrue(moment["untrusted_content"])
+        self.assertEqual((moment["submitted_at"], moment["as_of"]), (sent, self.now))
+        self.assertEqual(moment["latest"], {
+            "aired_title": first["title"], "started_at": first["started_at"],
+            "started_after_submission": False, "remaining_seconds": 2,
+        })
+        self.assertNotIn("previous", moment)
+        self.assertNotIn("music_at_review", str(read["history"]))
+        for actor in ("host-a", None):
+            self.assertNotIn("music_at_review", await self.call(actor, "radio_scripts", script_id=draft["script_id"]))
+        self.assertNotIn("music_at_review", str(self.air.public_on_air("main")))
+        self.store.finish_segment(first["id"], now=first["ends_at"])
+        self.now = first["ends_at"] + 8.3
+        reserve = self.store.upsert_track(track_id="AAAAAABBBBB", source=TrackSource.YOUTUBE,
+                                          artist="역", title="저녁", seconds=258)
+        other = self.store.enqueue_segment(channel="main", speaker="station", kind=SegmentKind.TRACK,
+                                           duration=258, title="역 - 저녁", track_id=reserve["id"], now=self.now)
+        self.store.start_segment(other["id"], self.now, fill=FillSource.STANDBY)
+        self.store.upsert_track(track_id=reserve["id"], source=TrackSource.YOUTUBE,
+                                artist="수정된 이름", title="바뀐 제목", seconds=258)
+        self.now = first["ends_at"] + 14.430312
+        changed = (await self.call(EDITOR, "radio_scripts", grant=grant))["music_at_review"]
+        self.assertTrue(changed["latest"]["started_after_submission"])
+        self.assertEqual(changed["latest"]["aired_title"], "역 - 저녁")
+        self.assertEqual(changed["latest"]["remaining_seconds"], 251)
+        self.assertEqual(changed["previous"]["aired_title"], first["title"])
+        self.assertNotIn("remaining_seconds", changed["previous"])
+        self.assertFalse(self.store.queued_segments())
+        await self.review(EDITOR, **draft, decision="revise", feedback="그 사이 노래가 바뀌었어요. 가수 이름을 밝혀 주세요.")
+        self.now += 3
+        await self.call("host-a", "radio_script_revise", **draft, consent=True, text="아까 먼 바다를 부른 하늘 씨예요.")
+        next_grant = self.event({**draft, "revision": 2})
+        new = await self.call(EDITOR, "radio_scripts", grant=next_grant)
+        self.assertEqual(new["music_at_review"]["submitted_at"], self.now)
+        self.assertFalse(new["music_at_review"]["latest"]["started_after_submission"])
+        older = await self.call(EDITOR, "radio_scripts", grant=next_grant, before_revision=2)
+        self.assertNotIn("music_at_review", older)
+        self.assertFalse(self.store.queued_segments())
+
     async def test_month_of_airplay_in_search_and_independent_review(self):
         self.daily_rotation()
         first = self.now
@@ -143,6 +192,13 @@ class SongChoice(ScriptDeskCase):
             host = await self.call("host-a", "radio_status", channel="main", discussion=True)
             editor = await self.call(EDITOR, "radio_scripts", grant=grant)
             report = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+            if expected:
+                latest = editor["music_at_review"]["latest"]
+                self.assertEqual(latest["started_at"], self.now)
+                self.assertTrue(latest["started_after_submission"])
+                self.assertEqual(latest["aired_title"], playing["title"])
+            else:
+                self.assertNotIn("music_at_review", editor)
             self.assertEqual(sum(song["starts"] for song in report["songs"]), expected)
             self.assertEqual(host["channel"]["slot_progress"]["tracks_started"], expected)
             self.assertEqual(editor["slot_progress"], host["channel"]["slot_progress"])

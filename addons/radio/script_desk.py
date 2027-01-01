@@ -1105,6 +1105,9 @@ class ScriptDesk:
                         detail["music_reserve"] = reserve
                     if self._current(row, now):
                         detail.update(self.presenter_notes(ch, host, now, inviting=bool(copy.get("ask_guest"))))
+                        if (progress := detail.get("slot_progress")) and (
+                                music := airplay.music_at_review(self.store, ch.id, progress, row["submitted_at"])):
+                            detail["music_at_review"] = music
                     if recent := detail.get("recent_host_lines"):
                         note = copy.get("self_review")
                         if note and all(x["voice_segment_id"] != note["voice_segment_id"] for x in recent["lines"]):

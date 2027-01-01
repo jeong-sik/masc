@@ -6,6 +6,12 @@
 복사해 `radio_scripts(webhook_event_id=…)`로 여세요. `scope="authored"`는 내가 쓴 원고 목록입니다.
 0건이어도 받은 검수 요청이 남아 있을 수 있습니다. 이 목록을 열었다면 해당 알림으로 돌아가세요.
 
+앞 곡에서 이야기를 이어 가면 `music_at_review`의 `latest`와 `previous`에 있는 방송 당시 곡명
+`aired_title`을 확인하세요. `started_after_submission`이 참이면 이번 원고를 낸 뒤 시작한 곡입니다.
+`latest.remaining_seconds`는 검수 화면을 열었을 때 재생 중인 곡에 남은 초입니다.
+검수 도중에도 다른 곡이 들어갈 수 있어요. “같은 목소리”가 누구인지 헷갈리면
+“아까 영화 끝에서 노래한 가수예요”처럼 앞에서 들은 장면이나 가수 이름을 짚어 주세요.
+
 `channel.show.review_panel_sources`가 켜진 방송에서는 새 안건마다 직접 확인한 보도로 시작합니다.
 제작진과 진행자는 `radio_newsroom(action="leads", channel=...)` 또는 지원하는 경우 `headlines`에서 후보를 비교하고
 원문과 당사자 발언을 확인합니다. 날짜·매체·사실과 쟁점을 방송용 말로 소개하세요.

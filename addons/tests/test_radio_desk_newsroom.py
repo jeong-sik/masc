@@ -141,6 +141,7 @@ class Newsroom(ScriptDeskCase):
         detail = await self.call(EDITOR, "radio_scripts", grant=grant)
         self.assertEqual(detail["today"], today)
         self.assertNotIn("slot_progress", detail)  # A panel reply is the guest's draft.
+        self.assertNotIn("music_at_review", detail)
         self.assertNotIn("다른 방송국 소식", str(detail))
         self.assertNotIn("다른 프로그램 안내", str(today))
         self.assertNotIn("오늘 이곳에 눈이 옵니다.", str(detail["history"]))
@@ -180,6 +181,10 @@ class Newsroom(ScriptDeskCase):
                         "tracks_started": count}
             self.assertEqual(host["channel"]["slot_progress"], expected)
             self.assertEqual(editor["slot_progress"], expected)
+            music = editor["music_at_review"]
+            self.assertEqual(music["latest"]["started_at"], start + (29 if count == 1 else 348))
+            self.assertEqual(music["latest"]["started_after_submission"], count == 2)
+            self.assertEqual("previous" in music, count == 2)
             self.assertNotIn("recent_host_lines", editor)
             self.assertNotIn("slot_progress", str(editor["history"]))
 
@@ -191,6 +196,8 @@ class Newsroom(ScriptDeskCase):
         await observed(2)
         self.store.finish_segment(second["id"], SegmentStatus.SKIPPED, now=self.now)
         await observed(2)
+        closed = (await self.call(EDITOR, "radio_scripts", grant=grant))["music_at_review"]
+        self.assertNotIn("remaining_seconds", closed["latest"])
         self.now = start + 330
         await observed(1)
         guest = await self.call("guest-c", "radio_status", channel="main")

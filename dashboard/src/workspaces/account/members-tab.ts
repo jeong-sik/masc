@@ -38,6 +38,7 @@ import {
 } from './account-keyboard'
 import { credentialsEndedBefore, endMemberCredentials, listStandingCredentials, type EndedCredentials } from './credentials-wire'
 import { MemberAccessPanel } from './member-access'
+import { beginMemberChange, checksBeforeRead, memberChanges, subscribeMemberReads, type Recheck } from './member-changes'
 import { MemberLeavingLists } from './member-leaving'
 import {
   CAUSE_WORDS,
@@ -77,7 +78,6 @@ const STATUS_WORDS: Readonly<Record<MemberStatus, string>> = Object.freeze({
 
 // The row actions that wait for a second click. One confirmation is open at a
 // time, so opening one closes whichever was open.
-type Recheck = 'member' | 'permissions' | 'credentials'
 type ConfirmAction = 'disable' | 'end-credentials' | 'grant-admin' | 'revoke-admin' | 'detach-permission-set' | 'delete'
 
 interface Confirming {
@@ -117,11 +117,7 @@ export function MembersTab(): ReactElement {
   const [accessRefreshSeq, setAccessRefreshSeq] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [busyUserIds, setBusyUserIds] = useState<ReadonlySet<string>>(() => new Set())
-  const activeWrites = useRef(new Map<string, symbol>())
-  // The lock outlives the HTTP write if its follow-up read also failed.
-  const unresolved = useRef(new Map<string, Recheck>())
-  const [blocked, setBlocked] = useState<ReadonlySet<string>>(() => new Set())
+  const changes = memberChanges()
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [revokeCause, setRevokeCause] = useState<RevokeAdminCause | ''>('')
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -139,17 +135,17 @@ export function MembersTab(): ReactElement {
     const startEpoch = currentSessionEpoch()
     setLoading(true)
     setError(null)
-    const checking = new Map(unresolved.current)
+    const checking = checksBeforeRead()
     const [membersRes, setsRes, credentials] = await Promise.all([
       listMembers(undefined, ctrl.signal),
       listPermissionSets(undefined, ctrl.signal),
-      [...checking.values()].includes('credentials') ? listStandingCredentials(ctrl.signal) : null,
+      checking.some(item => item.need === 'credentials') ? listStandingCredentials(ctrl.signal) : null,
     ])
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (membersRes.ok) {
       setList(membersRes.value)
       setLoadedOnce(true)
-      for (const [userId, need] of checking) {
+      for (const { userId, need, finish } of checking) {
         const member = membersRes.value.members.find(row => row.userId === userId)
         if (member) {
           if (need === 'permissions' && !setsRes.ok) continue
@@ -162,9 +158,8 @@ export function MembersTab(): ReactElement {
             } else if (member.status === 'active' && member.held.length === 0) continue
           }
         }
-        unresolved.current.delete(userId)
+        finish()
       }
-      if (checking.size) setBlocked(new Set(unresolved.current.keys()))
     } else if (membersRes.error.kind !== 'epoch_stale' && membersRes.error.kind !== 'aborted') {
       setError(membersRes.error.message)
     }
@@ -199,15 +194,12 @@ export function MembersTab(): ReactElement {
     setAccessRefreshSeq(0)
     setLoadedOnce(false)
     setError(null)
-    activeWrites.current.clear()
-    unresolved.current.clear()
-    setBlocked(new Set())
-    setBusyUserIds(new Set())
     setConfirming(null)
     setRevokeCause('')
     setAccessOpenFor(null)
-    void reload()
+    const unsubscribe = subscribeMemberReads(reload)
     return () => {
+      unsubscribe()
       mountedRef.current = false
       loadAbortRef.current?.abort()
     }
@@ -220,34 +212,29 @@ export function MembersTab(): ReactElement {
   const actOn = async <T>(
     userId: string,
     send: () => Promise<Result<T, ApiError>>,
+    need: Recheck,
     tell: (res: Result<T, ApiError>, shown: boolean) => Promise<void>,
   ) => {
-    if (!mountedRef.current || !isEpochCurrent(epoch) || activeWrites.current.has(userId) || unresolved.current.has(userId)) return
+    if (!mountedRef.current || !isEpochCurrent(epoch)) return
+    const finish = beginMemberChange(userId)
+    if (!finish) return
     const startEpoch = currentSessionEpoch()
-    const token = Symbol()
-    activeWrites.current.set(userId, token)
-    setBusyUserIds((prev) => {
-      const next = new Set(prev)
-      next.add(userId)
-      return next
-    })
     setError(null)
+    let recheck: Recheck | undefined
     try {
       const res = await send()
       if (!isEpochCurrent(startEpoch)) return
       if (userId === myUserId) await bootstrapAuthSession()
-      else if (!mountedRef.current) return
-      await tell(res, mountedRef.current && isEpochCurrent(startEpoch))
-    } finally {
-      if (mountedRef.current && activeWrites.current.get(userId) === token) {
-        activeWrites.current.delete(userId)
-        setBusyUserIds((prev) => {
-          if (!prev.has(userId)) return prev
-          const next = new Set(prev)
-          next.delete(userId)
-          return next
-        })
+      const shown = mountedRef.current && isEpochCurrent(startEpoch)
+      if (!res.ok && classifyOutboxApiError(res.error) === 'reconciling'
+        && (need !== 'credentials' || !credentialsEndedBefore(res.error))) recheck = need
+      if (!shown && userId !== myUserId) {
+        if (res.ok) recheck = need
+        return
       }
+      await tell(res, shown)
+    } finally {
+      finish(recheck)
     }
   }
 
@@ -262,36 +249,32 @@ export function MembersTab(): ReactElement {
       return next
     })
     setAccessRefreshSeq((prev) => prev + 1)
-    // A response can disappear after the change has committed. Reread
-    // both lists and let the operator decide whether to act again.
-    await reload()
+    // The session-level subscription requests a read for unconfirmed writes,
+    // including when the original view was replaced during the request.
+    if (confirmed) await reload()
   }
 
-  const unknownAction = (userId: string, label: string, error: ApiError, shown: boolean, need: Recheck) => {
-    if (shown) {
-      unresolved.current.set(userId, need)
-      setBlocked(new Set(unresolved.current.keys()))
-    }
+  const unknownAction = (userId: string, label: string, error: ApiError, shown: boolean) => {
     const detail = error.kind === 'server' ? ' ' + error.message : ''
     return finishAction(userId, `${userId} · ${label} 결과를 확인하지 못했습니다. 다시 시도하기 전에 현재 상태를 확인하세요.${detail}`, shown, false)
   }
 
   const runAction = (userId: string, label: string, send: () => Promise<Result<unknown, ApiError>>, need: Recheck = 'member') =>
-    actOn(userId, send, async (res, shown) => {
+    actOn(userId, send, need, async (res, shown) => {
       if (res.ok) await finishAction(userId, `${label}: ${userId}`, shown, true)
-      else if (classifyOutboxApiError(res.error) === 'reconciling') await unknownAction(userId, label, res.error, shown, need)
+      else if (classifyOutboxApiError(res.error) === 'reconciling') await unknownAction(userId, label, res.error, shown)
       else if (shown) setError(res.error.message)
       else pushShellToast(`${label} 실패: ${res.error.message}`, 'error')
     })
 
-  const endCredentials = (userId: string) => actOn(userId, () => endMemberCredentials(userId), async (res, shown) => {
+  const endCredentials = (userId: string) => actOn(userId, () => endMemberCredentials(userId), 'credentials', async (res, shown) => {
     if (res.ok) {
       await finishAction(userId, `로그인과 토큰을 모두 끝냈습니다 (${endedWords(res.value)}): ${userId}`, shown, true)
       return
     }
     const ended = credentialsEndedBefore(res.error)
     if (!ended && classifyOutboxApiError(res.error) === 'reconciling') {
-      await unknownAction(userId, '로그인과 토큰 종료', res.error, shown, 'credentials')
+      await unknownAction(userId, '로그인과 토큰 종료', res.error, shown)
       return
     }
     const said = ended ? endCredentialsFailedWords(res.error, ended) : res.error.message
@@ -381,8 +364,8 @@ export function MembersTab(): ReactElement {
             : html`
               <ul className="ap-acct-list">
                 ${filteredMembers.map((member) => {
-                  const waiting = blocked.has(member.userId)
-                  const busy = waiting || busyUserIds.has(member.userId)
+                  const waiting = changes.get(member.userId)?.stage === 'checking'
+                  const busy = changes.has(member.userId)
                   const confirmingHere = confirming !== null && confirming.userId === member.userId ? confirming.action : null
                   const attachedSet = member.role === 'player' ? undefined : holderToSet.get(member.userId)
                   const rawSelected = selectedSetByUser[member.userId]

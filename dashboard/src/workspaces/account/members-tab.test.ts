@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -47,6 +47,7 @@ describe('Account → 구성원', () => {
 
   afterEach(() => {
     render(null, { container })
+    bumpSessionEpoch()
     container.remove()
     vi.restoreAllMocks()
   })
@@ -145,6 +146,48 @@ describe('Account → 구성원', () => {
     expect(shellToasts.value.at(-1)).toMatchObject({ tone: 'info', message: expect.stringContaining('로그인 1개') })
     expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
     expect(writes(sent)).toEqual([END_ALL(MEMBER)])
+  })
+
+  it.each(['before', 'after'] as const)('preserves the per-member lock on leaving %s an uncertain answer', async when => {
+    let arrive!: (reply: Response) => void
+    const reply = new Promise<Response>(resolve => { arrive = resolve })
+    let reads = 0
+    const sent = await openWith({
+      'GET /api/v1/auth/pats': () => answer({ recorded_since_ms: RECORDED_SINCE_MS, pats: [] }),
+      'GET /api/v1/auth/credentials': () => { reads++; return answer({ error: 'not ready' }, 503) },
+      [END_ALL(MEMBER)]: () => reply,
+    })
+    const visit = async (subroute: 'members' | 'pats') => {
+      await act(async () => {
+        render(routed(AccountWorkspace, { subroute, onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      })
+      if (subroute === 'pats') expect(container.querySelector('[data-testid="account-members-tab"]')).toBeNull()
+      else await waitFor(() => expect(action(MEMBER, 'open-end-credentials')).not.toBeNull())
+    }
+    const fail = () => act(async () => { arrive(answer(null, 202)) })
+    await press(MEMBER, 'open-end-credentials')
+    await press(MEMBER, 'confirm-end-credentials')
+    if (when === 'after') {
+      await fail()
+      await waitFor(() => expect(reads).toBe(1))
+    }
+    await visit('pats')
+    await visit('members')
+    expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true)
+    if (when === 'before') await fail()
+    await waitFor(() => expect(reads).toBe(when === 'before' ? 1 : 2))
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true))
+    expect(action(ME, 'open-disable')?.disabled).toBe(false)
+    await press(MEMBER, 'open-end-credentials')
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+    expect(writes(sent)).toEqual([END_ALL(MEMBER)])
+    // Even the same account in another session starts fresh.
+    await visit('pats')
+    await act(async () => { bumpSessionEpoch() })
+    const prior = reads
+    await visit('members')
+    expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(false)
+    expect(reads).toBe(prior)
   })
 
   it('does not report a grant on a member role or a deletion on 200', async () => {

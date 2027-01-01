@@ -472,9 +472,27 @@ class ApprovedRecording(ScriptDeskCase):
         await self.review("editor-c", **ref, decision="approve", feedback="숨소리를 남긴 게 좋아요.")
         answer.set()
         await asyncio.gather(*self.air.scripts.recordings.values())
+        # The first voice belongs to the superseded decision. It must
+        # finish before the clock starts the new one, without a retry delay.
+        waiting = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((waiting["state"], waiting["awaiting_recording"]), ("in_review", True))
+        self.assertEqual(len(self.voice.calls), 1)
+        self.assertFalse(self.store.queued_segments())
+        await self.air.tick()
+        await asyncio.gather(*self.air.scripts.recordings.values())
         done = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
-        self.assertEqual((done["state"], len(self.voice.calls)), ("queued", 1))
+        self.assertEqual((done["state"], len(self.voice.calls)), ("queued", 2))
         self.assertEqual([done["history"][0][k] for k in ("reviewer", "feedback")], ["editor-c", "숨소리를 남긴 게 좋아요."])
+        # The idle channel starts the introduction immediately. Only
+        # the associated song is still waiting by the time we observe it.
+        def check_pair():
+            self.assertEqual(self.store.current_segment()["id"], done["voice_segment_id"])
+            self.assertEqual([item["id"] for item in self.store.queued_segments()], [done["track_segment_id"]])
+
+        check_pair()
+        self.air.scripts.record_approved("main", self.now)
+        self.assertFalse(self.air.scripts.recordings)
+        check_pair()
 
     async def test_an_attempt_that_fails_to_set_its_next_time_does_not_block_that_attempt(self):
         ref = await self.draft()

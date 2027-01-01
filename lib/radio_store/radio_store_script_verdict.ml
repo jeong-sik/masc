@@ -152,6 +152,51 @@ let accounts_for copy sources =
 let name (kept : Script.kept) ~round = Printf.sprintf "%s-%d-%d" kept.script.sc_id kept.script.sc_revision round
 let widest_request kept text = request ~request_id:(name kept ~round:max_int) text
 
+type recording_consent = Invitation of string | Patch of string
+
+let same_consent one other = match one, other with
+  | Invitation a, Invitation b | Patch a, Patch b -> String.equal a b
+  | Invitation _, Patch _ | Patch _, Invitation _ -> false
+
+type recording_status =
+  | Authorized of recording_consent
+  | Pending of { round : int; asked_at : float option }
+  | Invalid
+  | Not_approved
+
+let status row =
+  let* kind = Db.text_at row 0 in
+  match kind with
+  | "invitation" ->
+    let+ event = Db.text_at row 1 in
+    Authorized (Invitation event)
+  | "patch" ->
+    let+ id = Db.text_at row 2 in
+    Authorized (Patch id)
+  | "pending" ->
+    let* round = Db.number_at row 3 in
+    let+ asked_at = Column.real_or_null_at row 4 in
+    Pending { round; asked_at }
+  | "invalid" -> Ok Invalid
+  | "not_approved" -> Ok Not_approved
+  | _ -> Error "Unknown radio recording approval status"
+
+let recording_status db (kept : Script.kept) =
+  if not (Laws.to_record kept.script) then Ok Not_approved
+  else
+    let* rows = Database.rows db Radio_store_ddl.recording_approval
+        [ Db.text kept.script.sc_id; Db.number kept.script.sc_revision ] status in
+    match rows with
+    | [] -> Ok Not_approved
+    | [ one ] -> Ok one
+    | _ :: _ :: _ -> Error "Conflicting radio recording approvals"
+
+let recording_consent db kept =
+  let+ status = recording_status db kept in
+  match status with
+  | Authorized consent -> Some consent
+  | Pending _ | Invalid | Not_approved -> None
+
 let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let script = kept.script.sc_id and revision = kept.script.sc_revision in
   let request_id = name kept ~round in

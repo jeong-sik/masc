@@ -18,9 +18,10 @@ type recording = { speaker : string; words : string; file : string; seconds : fl
 type clearance = Withheld | Ready of Radio_store_copy.song option
 
 val material :
-  Radio_store_script_review.desk -> Radio_store_script.kept -> (clearance, string) result
-(** Check the current script and independent review with any new
-    curators. [Ready] carries the selection with its current deadline. *)
+  Radio_store_database.t -> Radio_store_script_review.desk -> Radio_store_script.kept -> (clearance, string) result
+(** In the same snapshot as the script, check the recording consent and
+    independent review with any new curators. [Ready] carries the selection
+    with its current deadline. *)
 
 type publication = {
   headline : string;

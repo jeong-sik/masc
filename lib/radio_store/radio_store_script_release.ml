@@ -10,6 +10,7 @@ module Review = Radio_store_script_review
 module Script = Radio_store_script
 module Story = Radio_store_story
 module Turns = Radio_store_review_turns
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -21,13 +22,15 @@ let with_approval attempt ~now work =
 type recording = { speaker : string; words : string; file : string; seconds : float }
 type clearance = Withheld | Ready of Copy.song option
 
-let material (desk : Review.desk) (kept : Script.kept) =
+let material db (desk : Review.desk) (kept : Script.kept) =
   let copy = kept.version.copy in
   match kept.version.review with
   | None -> Ok Withheld
   | Some review ->
+    let* consent = Verdict.recording_consent db kept in
+    let authorized = Option.is_some consent in
     let* current = desk.inputs.usable kept in
-    if not current then Ok Withheld
+    if not (authorized && current) then Ok Withheld
     else
       let editor = review.by in
       let* passage = match Copy.excerpt copy with
@@ -41,9 +44,7 @@ let material (desk : Review.desk) (kept : Script.kept) =
           let+ offer = desk.origin kept song in
           Some { song with offer }, Review.independent ~editor offer in
       let writer = Option.map (fun (s : Copy.story) -> s.author) (Copy.story copy) in
-      (* A patch judges a presenter's script without an invitation. *)
-      let invited = Script.is_presenters kept || Option.is_some kept.version.event in
-      let readable = Laws.read_copy invited current kept.script editor writer passage in
+      let readable = Laws.read_copy authorized current kept.script editor writer passage in
       let required = Review.needs_note ~prepared:desk.prepared copy in
       let note = Laws.explained required false (Option.is_some review.feedback) in
       if Laws.release kept.script review.decision readable note independent then Ok (Ready song)
@@ -158,7 +159,7 @@ let enqueue (approval : approval) (ctx : Clock.context) ~feeds ~desk audio =
           ctx.place.channel.air.ch_enabled && Bool.equal desk.Review.prepared ctx.station.review_prepared_replies)
   then Error "The recording needs the current channel and settings"
   else
-    let* allowed = material desk kept in
+    let* allowed = material (Database.reading writer) desk kept in
     match allowed with
     | Withheld -> Ok None
     | Ready selection ->

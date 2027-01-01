@@ -942,6 +942,25 @@ let () =
         station "a question holds all that belongs to the script" Radio_question_cases.whole;
         station "a source goes along whole or not at all" Radio_question_cases.room;
         station "an approved script is recorded and queued" Radio_release_cases.from_a_patch;
+        station "an invited editor can share a name with the patch output" Radio_release_cases.from_an_invitation;
+        station "a review alone cannot start a recording" Radio_release_cases.no_evidence;
+        station "another request cannot release a script" Radio_release_cases.wrong_request;
+        station "another revision cannot authorize this one" Radio_release_cases.wrong_revision;
+        station "a request to revise cannot release a recording" Radio_release_cases.different_decision;
+        station "an approval needs its settlement" Radio_release_cases.unsettled;
+        station "a later verdict cannot stand in for this review" Radio_release_cases.different_review;
+        station "a later handoff keeps its turn while gathering sources and awaiting the answer"
+          Radio_release_cases.waiting_for_sources;
+        station "a patch handoff excludes an invitation" Radio_release_cases.conflicting_reviews;
+        station "only the live channel releases the next script after an invalid approval"
+          Radio_release_cases.next_after_invalid;
+        station "an approval lost during synthesis is withdrawn in the writer"
+          Radio_release_cases.invalid_during_recording;
+        case "a repair after the snapshot prevents withdrawal" (fun ~state ~file:_ ->
+          using state (fun db -> using state (Radio_release_cases.repaired_before_withdrawal db)));
+        station "withdrawals of successive invalid approvals roll back together"
+          Radio_release_cases.withdrawal_rollback;
+        station "a new approval cannot reuse the previous recording" Radio_release_cases.new_round_during_recording;
         case "a worker that starts again asks in the same words" (fun ~state ~file:_ ->
           let asked = using state Radio_verdict_cases.before_the_restart in
           using state (Radio_verdict_cases.after_the_restart asked)) ];

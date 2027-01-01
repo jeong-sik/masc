@@ -9,6 +9,10 @@ type outcome = Settled | Retry of string
 val create : Radio_store_database.t -> t
 val refusal : t -> Radio_store_script.kept -> string option
 
+val invalid_recording_approval : string
+(** Cancellation reason when the approval no longer has a valid invitation
+    or settled patch decision. *)
+
 val decide :
   t -> (Radio_store_database.t -> ('a * Radio_store_script.kept, 'e) result) -> ('a, 'e) result
 (** Run the editor's transaction on this connection. On success,
@@ -18,8 +22,11 @@ val decide :
 
 val candidates :
   t -> channels:string list -> now:(unit -> float) -> (Radio_store_script.kept list, string) result
-(** In submission order, on channels whose clock has committed.
-    This list reserves nothing. A slow reader never holds the clock. *)
+(** In submission order, on channels whose clock has committed. Call
+    outside any transaction. Normally a snapshot suffices. If a live
+    programme's first approval is invalid, recheck in a writer and withdraw
+    it before returning the next eligible recording. Pending rounds keep
+    their place. This list reserves nothing. *)
 
 val run :
   t -> now:(unit -> float) -> retry_seconds:(unit -> int) -> Radio_store_script.kept ->
@@ -48,4 +55,5 @@ val commit :
   ('a option, string) result
 (** Check the exact approval and current turn inside the writer before
     the final checks of the material and the queue change. [None] when
-    that recording no longer belongs to this decision. *)
+    that recording no longer belongs to this decision. Only an invalid
+    approval of this same live turn is withdrawn. *)

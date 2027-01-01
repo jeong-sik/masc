@@ -1,6 +1,6 @@
 module Copy = Radio_store_copy
-module Laws = Radio_scripts_laws
 module Piece = Radio_store_piece
+module Retakes = Radio_store_retakes
 module Script = Radio_store_script
 module Signal = Radio_store_signal
 module Story = Radio_store_story
@@ -63,12 +63,20 @@ let summary db ~refusal (kept : Script.kept) =
   let s = kept.script in
   let* message = Script.last_message db s.sc_id in
   let* next = Script.for_the_editor db kept in
-  let* judgment = judgment db kept in
+  let* status = Verdict.recording_status db kept in
+  let* judgment = match status with
+    | Pending { round; asked_at = None } ->
+      (* The new handoff already superseded the previous answer. *)
+      Ok [ "judgment", `Assoc [ "status", text "waiting"; "round", `Int round;
+                               "asked_at", `Null; "sources_not_fetched", `List [] ] ]
+    | Invalid -> Ok []
+    | Not_approved when kept.reason = Some Retakes.invalid_recording_approval -> Ok []
+    | Pending { asked_at = Some _; _ } | Authorized _ | Not_approved -> judgment db kept in
   let+ more = about db kept in
-  let recording =
-    if Laws.to_record s then
+  let recording = match status with
+    | Authorized _ ->
       ("awaiting_recording", `Bool true) :: field "last_refusal" (Option.map text (refusal kept))
-    else [] in
+    | Invalid | Pending _ | Not_approved -> [] in
   let track (song : Copy.song) = text (Track.to_string song.recording.track) in
   [ "script_id", text s.sc_id; "author", text s.sc_author; "channel", text kept.channel;
     "revision", `Int s.sc_revision; "state", text (Script.state_to_string s.sc_state);

@@ -9,6 +9,7 @@ yet, so the Python desk is told that they agree, and SQL plays the queue.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections.abc import Callable, Iterator
 import json
 from pathlib import Path
@@ -34,7 +35,7 @@ from inputs import SpeechUnavailable  # noqa: E402
 from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, TrackSource, binding_id, identity  # noqa: E402
 from patchbay_signal import event_id  # noqa: E402
 from radio_mcp import frame_bytes, response  # noqa: E402
-from radio_script_desk_case import ScriptDeskCase  # noqa: E402
+from radio_script_desk_case import EDITOR, ScriptDeskCase  # noqa: E402
 from script_desk import Approval, DeliveryState, ScriptDesk, State, Verdict  # noqa: E402
 from worker import HostQuestions  # noqa: E402
 
@@ -237,7 +238,9 @@ class Station(news.Station, panel.Station):
         piece = store.get_segment(song) if song else None
         track = {"id": song, "track": store.get_track(piece["track_id"]), "text": piece["text"]} if piece else None
         desk.offered = KEEP if offered is False else offered
-        approval = Approval(name, revision, row["reviewer"], row["review_event_id"], None)
+        approval = Approval.saved(desk._recording_approval(row))
+        if approval is None or approval.revision != revision:
+            raise ValueError("The recorded revision must still be approved")
         try:
             with store.transaction():
                 desk.commit(approval, store.get_segment(voice) or {}, track, at)
@@ -372,6 +375,40 @@ class ScriptsInOcaml(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
+
+    def test_another_invited_editor_can_decide_but_cannot_reuse_the_old_attempt(self) -> None:
+        station = Station(self.folder / "editors")
+        self.addCleanup(station.store.close)
+        name = identity("script", 1)
+        event = Work.event(name, 1)
+        copy = {"text": "한 번 더", "track_id": None, "listen_for": None, "ask_guest": None,
+                "question": None, "thread_id": None, "request_id": None, "recording": None}
+        at = float(panel.DAWN)
+        requests = [
+            ["script", name, "main", "host", "evening", {}, copy, at],
+            ["to the editor", name, INSTALLATION, None, at + 1],
+            ["verdict", name, 1, ["accepts", "첫 검토", False], "ed", event, at + 2],
+            ["verdict", name, 1, ["accepts", None, False], "eve", event, at + 3],
+            ["verdict", name, 1, ["accepts", "다시 확인", False], "eve", event, at + 4],
+        ]
+        desk = station.desk
+        first = None
+        for index, (request, native) in enumerate(zip(
+                requests, records.ask(self.folder / "native-editors", requests), strict=True)):
+            result = station.answer(request)
+            self.assertIn("ok", result, (request, result))
+            self.assertEqual(comparable(request, native), comparable(request, result))
+            if index == 2:
+                first = Approval.saved(desk._recording_approval(desk._get(name)))
+                self.assertIsNotNone(first)
+            if index == 3:
+                self.assertEqual(desk.check_approval(first, at + 3)["reviewer"], "ed")
+        with self.assertRaises(ValueError):
+            desk.check_approval(first, at + 5)
+        latest = Approval.saved(desk._recording_approval(desk._get(name)))
+        self.assertIsNotNone(latest)
+        self.assertEqual(desk.check_approval(latest, at + 5)["feedback"], "다시 확인")
+        self.assertEqual(rows(self.folder / "native-editors/radio.sqlite3"), rows(self.folder / "editors/radio.sqlite3"))
 
     def test_the_same_work_leaves_the_same_scripts(self) -> None:
         rng = random.Random(63_200)
@@ -973,6 +1010,61 @@ class Work(panel.Work):
         return rng.choices([requests for _, requests in kinds], [weight for weight, _ in kinds])[0]()
 
 
+class RecordingVersion(ScriptDeskCase):
+    async def test_same_editor_changes_the_decision_during_synthesis(self):
+        desk = self.air.scripts
+        ref = await self.draft(track_id=None, text="비가 오고 있습니다.")
+        name = ref["script_id"]
+        with patch.object(self.voice, "synthesize", return_value=(None, 0.0)):
+            await self.review(EDITOR, **ref, decision="approve", feedback="첫 확인")
+        self.now += self.cfg_live.station.speech_retry_seconds
+        # Keep the editor, event, script id, revision and timestamp the
+        # same during the first change. The opinion alone distinguishes it.
+        await self.review(EDITOR, **ref, decision="approve", feedback="두 번째 확인")
+        started, finish = asyncio.Event(), asyncio.Event()
+        engine = self.voice.synthesize
+
+        async def wait_for_editor(*args, **kwargs):
+            started.set()
+            await finish.wait()
+            return await engine(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", side_effect=wait_for_editor):
+            desk.record_approved("main", self.now)
+            attempt, = desk.recordings.values()
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                await self.review(EDITOR, **ref, decision="approve", feedback="세 번째 확인")
+            finally:
+                finish.set()
+                await attempt
+        current = desk._get(name)
+        self.assertEqual((current["state"], current["feedback"]), ("in_review", "세 번째 확인"))
+        self.assertIsNone(current["voice_segment_id"])
+        # Change only the time. The stale attempt must also fail at the
+        # final admission check, inside the same write as queueing.
+        old = Approval.saved(desk._recording_approval(current))
+        self.assertIsNotNone(old)
+        self.now += 1
+        await self.review(EDITOR, **ref, decision="approve", feedback="세 번째 확인")
+        commit = desk.commit
+
+        def admit(approval, voice, track, at):
+            self.assertTrue(self.store.db.in_transaction)
+            self.assertEqual(old.feedback, approval.feedback)
+            self.assertNotEqual(old.version.reviewed_at, approval.version.reviewed_at)
+            with self.assertRaises(ValueError):
+                commit(old, voice, track, at)
+            self.assertIsNone(desk._get(name)["voice_segment_id"])
+            return commit(approval, voice, track, at)
+
+        with patch.object(desk, "commit", side_effect=admit) as admission:
+            desk.record_approved("main", self.now)
+            await asyncio.gather(*desk.recordings.values())
+            admission.assert_called_once()
+        self.assertEqual(desk._get(name)["state"], "queued")
+
+
 class PresenterPatch(ScriptDeskCase):
     """The running desk hands off to the real binary. Only the voice is a fixture."""
 
@@ -1103,13 +1195,75 @@ default_host = "host-a"
         with self.store.transaction():
             desk._wake_next(desk._get(script)["programme"], self.now)
         self.assertIsNone(self.event({"script_id": script, "revision": 2}))
+        latest = Approval.saved(desk._recording_approval(desk._get(script)))
+        self.assertIsNotNone(latest)
+        self.assertEqual(desk.check_approval(latest, self.now)["state"], "in_review")
         with self.assertRaises(ValueError):
-            desk.check_approval(Approval(script, 2, "script_verdict", None, None, patch_request=asked), self.now)
+            desk.check_approval(replace(latest, patch_request=asked), self.now)
         desk.record_approved("main", self.now)
         await asyncio.gather(*desk.recordings.values())
         self.assertEqual(desk._get(script)["state"], "queued")
         desk.record_approved("main", self.now)
         self.assertEqual(self.voice.calls, [("host-a", revised)])
+
+    async def test_a_pending_round_waits_and_a_broken_approval_frees_the_next_recording(self):
+        desk = self.air.scripts
+        first = (await self.file("서가 사이를 지나며 첫 번째 책을 펼쳤습니다."))["script_id"]
+        question, = await self.waiting()
+        self.assertTrue(await self.bring(question["request_id"]))
+        words = "두 번째 책의 첫 장에는 동그란 창문이 그려져 있습니다."
+        second = (await self.file(words))["script_id"]
+        next_question, = await self.waiting()
+        self.assertTrue(await self.bring(next_question["request_id"]))
+
+        def compare(expected):
+            # Ask both processes about exactly the same committed rows.
+            received = records.ask(self.root / "state", [["recording status", first], ["recording status", second]])
+            self.assertEqual(received, [{"ok": expected}, {"ok": "authorized"}])
+            status = desk._recording_approval(desk._get(first))["status"]
+            self.assertEqual(status, "patch" if expected == "authorized" else expected)
+
+        compare("authorized")
+        with self.store.transaction():
+            self.store.db.execute(
+                "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) VALUES (?,1,2,?)",
+                (first, self.now))
+        compare("pending")
+        desk.record_approved("main", self.now)
+        self.assertFalse(desk.recordings)
+        self.assertEqual(desk._get(first)["state"], "in_review")
+        self.assertNotIn("awaiting_recording", desk._summary(desk._get(first)))
+        with self.store.transaction():
+            self.store.db.execute("DELETE FROM radio_script_patch_requests WHERE script_id=? AND round=2", (first,))
+            self.store.db.execute("UPDATE radio_script_verdicts SET request_id='wrong-1-1' WHERE script_id=?", (first,))
+        compare("invalid")
+        with self.store.transaction():
+            self.store.db.execute("UPDATE radio_script_verdicts SET request_id=?, settled_at=settled_at + 1 "
+                                  "WHERE script_id=?", (question["request_id"], first))
+        compare("invalid")
+        desk.record_approved("main", self.now)
+        await asyncio.gather(*desk.recordings.values())
+        self.assertEqual(desk._get(first)["cancellation_reason"], "invalid_recording_approval")
+        self.assertEqual(desk._get(second)["state"], "queued")
+        self.assertEqual(self.voice.calls, [("host-a", words)])
+
+    async def test_approval_replaced_before_synthesis_cannot_use_the_newer_round(self):
+        desk = self.air.scripts
+        draft = await self.file("오늘의 마지막 소식은 도서관에서 전합니다.")
+        script = draft["script_id"]
+        question, = await self.waiting()
+        self.assertTrue(await self.bring(question["request_id"]))
+        desk.record_approved("main", self.now)
+        self.assertIn((script, 1), desk.recordings)
+        with self.store.transaction():
+            self.store.db.execute(
+                """INSERT INTO radio_script_verdicts
+                   SELECT ?, script_id, revision, round+1, request_json, sources_json,
+                          asked_at, outcome, result_json, settled_at
+                   FROM radio_script_verdicts WHERE script_id=?""", (f"{script}-1-2", script))
+        await asyncio.gather(*desk.recordings.values())
+        self.assertEqual(self.voice.calls, [])
+        self.assertEqual(desk._get(script)["state"], "in_review")
 
     async def test_withdrawn_excerpt_is_withheld_then_frees_the_next_recording(self):
         # Use a full day away from its end. The native desk reads the real

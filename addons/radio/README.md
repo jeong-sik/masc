@@ -4735,8 +4735,12 @@ authorize a review. No editor name or group membership belongs in station data.
    recording that turns out too long for the time left withdraws it with
    `cancellation_reason="no_airtime"`. Approving it again skips the pause and
    needs the same confirmations as the first time. New feedback replaces the
-   decision on record, with its reviewer and time. `radio_script_redispatch`
-   refuses it because the review is over.
+   decision on record, with its reviewer and time. If the decision changes
+   while the voice is being recorded, the station discards that take. Once
+   the old attempt finishes, the next clock tick can record the new decision
+   without waiting for the old retry delay. Only the matching recording can
+   enter the queue. `radio_script_redispatch` refuses another invitation
+   because the review is over.
 
 ### Cite a real report when opening a discussion
 

@@ -60,6 +60,29 @@ val on_its_way : Radio_store_database.t -> Radio_store_script.kept -> (bool, str
 (** The question about its last revision has no answer yet, or approved the
     words. Nobody has to be reached for it. *)
 
+type recording_consent
+val same_consent : recording_consent -> recording_consent -> bool
+
+type recording_status =
+  | Authorized of recording_consent
+  | Pending of { round : int; asked_at : float option }
+  | Invalid
+  | Not_approved
+
+val recording_status :
+  Radio_store_database.t -> Radio_store_script.kept -> (recording_status, string) result
+(** Read the latest handoff in the same snapshot as the script. An
+    approved copy awaiting another judgment keeps its place. [asked_at]
+    is absent during source preparation. [Invalid] means the stored approval
+    is contradicted by, or has lost, the records that would authorize it. *)
+
+val recording_consent :
+  Radio_store_database.t -> Radio_store_script.kept -> (recording_consent option, string) result
+(** Read in the same snapshot as the current revision. An invitation and
+    a patch are exclusive. Only a settled approval of the latest round
+    can authorize a recording through a patch. [None] withholds the
+    recording. Keep the consent for comparison when the recording returns. *)
+
 val widest_request : Radio_store_script.kept -> string -> Yojson.Safe.t
 (** The request with this text as the host would read it, with the longest id
     that a round of this revision can get. For measuring it before it is asked. *)

@@ -242,6 +242,14 @@ describe('Operator broadcast in Fleet Pulse', () => {
       expect(screen.getByText(message)).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+      expect(screen.getByRole('alert')).toHaveTextContent('중복 방송')
+      expect(screen.getByText(message)).toBeInTheDocument()
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(screen.queryByRole('button', { name: '미리보기' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '기록 확인 후 새 방송 작성' }))
+      expect(screen.getByRole('textbox')).toHaveValue('')
+      expect(screen.getByRole('button', { name: '미리보기' })).toBeDisabled()
       expect(fetch).toHaveBeenCalledTimes(2)
     },
   )
@@ -265,7 +273,7 @@ describe('Operator broadcast in Fleet Pulse', () => {
       .mockResolvedValueOnce(previewResponse('check delivery'))
       .mockRejectedValueOnce(new TypeError('connection lost'))
     vi.stubGlobal('fetch', fetch)
-    render(html`<${OperatorBroadcast} />`)
+    const pulse = render(html`<${OperatorBroadcast} />`)
     openBroadcast('check delivery')
     fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
     fireEvent.click(await screen.findByRole('button', { name: '방송 보내기' }))
@@ -273,6 +281,32 @@ describe('Operator broadcast in Fleet Pulse', () => {
     expect(screen.getByRole('alert')).toHaveFocus()
     expect(screen.getByText('check delivery')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('alert')).toHaveFocus()
+    expect(screen.getByText('check delivery')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '미리보기' })).toBeNull()
+    pulse.unmount()
+
+    act(() => {
+      authSession.value = { ...admin, workspaceId: 'workspace-2' }
+      sessionEpoch.value += 1
+    })
+    render(html`<${OperatorBroadcast} />`)
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    act(() => {
+      authSession.value = admin
+      sessionEpoch.value += 1
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('전송 결과를 확인하지 못했습니다')
+    expect(screen.queryByText('check delivery')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '기록 확인 후 새 방송 작성' }))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByRole('textbox')).toHaveFocus()
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 

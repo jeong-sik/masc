@@ -3901,12 +3901,27 @@ field follows the value written in `station.toml`, so a key you add to the
 file appears on the next read. Saving sends only the changed values with the
 revision that was read. The worker rewrites only those lines and keeps
 comments. It refuses the save if the file changed since the read, or if the
-station would not load the result. Lists, channels and schedules are still
-edited in the file. So is a change of kind, such as `station_music` from
+station would not load the result. Lists and channels are still edited in
+the file. So is a change of kind, such as `station_music` from
 `"on_failure"` to `true`. `device_name` is read only when the worker starts.
 The same controls are the operator-only `radio_settings` tool. `status` lists
 the values, and `save` takes the revision with a list such as
 `[{ "key": "prefer_auto_sources", "boolean": false }]`.
+
+Choose **편성** to edit what each programme is about and who is on it: its
+title, `concept`, `aim`, `topic`, `audience`, `sound`, `lens`, `direction`,
+`credit`, host and panel. `station.toml` is the only place that holds these,
+and the screen shows each text as the file has it. Saving rewrites the lines
+of that one programme and keeps the rest, with the same refusals as above.
+The programme must stand below its own `[[channels.shows]]` or `[[shows]]`
+header. Hosts and panelists are chosen among those the file already names,
+because a new one also needs its webhook published. Hours, `format` and the
+list of programmes are edited in the file. A brief prepared for the programme
+is asked for again after any of these values changes. In the tool,
+`programmes` lists them, and `save_programme` takes the revision, the
+channel, the `start_hour` and a list such as
+`[{ "key": "concept", "text": "..." }, { "key": "panelists", "names": ["..."] }]`.
+A timetable set on the air with `radio_configure` covers the one in the file.
 
 See [Local Radio voices](VOICE-MODELS.md) for model setup, supported drivers and preset examples.
 Each local model requires a running companion on the same machine and

@@ -332,6 +332,17 @@ val upsert_table_array_entry
     between, and applying to each keeps the call meaning what it says rather
     than picking one silently and leaving the other to be found later. *)
 
+val edit_entry_at
+  :  string
+  -> path:(string * int) list
+  -> (string * value option) list
+  -> (string option, refusal) result
+(** Set or remove fields of the entry that [path] counts its way to, from zero:
+    [["channels", 0; "shows", 4]] is the fifth [\[\[channels.shows\]\]] below the
+    first [\[\[channels\]\]]. Its other lines stay, as for
+    {!upsert_table_array_entry}. [None] when no header opens that entry, such as
+    for an array written as a value. *)
+
 val remove_table_array_entry
   :  string
   -> path:string

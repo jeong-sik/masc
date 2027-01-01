@@ -170,6 +170,23 @@
 .rset-desk .rset-switch[data-changed="true"],
 .rset-desk .rset-field[data-changed="true"] input { border-color: var(--brass-1); }
 .rset-desk .rset-field input[aria-invalid="true"] { border-color: var(--err-fg); }
+.rset-desk .rset-field[data-changed="true"] :is(textarea, select) { border-color: var(--brass-1); }
+.rset-desk .rset-field textarea[aria-invalid="true"] { border-color: var(--err-fg); }
+.rprog-channel, .rprog-channel ol, .rprog-people { display: grid; gap: var(--sp-2); min-width: 0; }
+.rprog-channel h4 { font-size: var(--fs-13); color: var(--fg-1); }
+.rprog-channel ol { gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.radio-voices .rprog-channel button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  width: 100%;
+  gap: var(--sp-1) var(--sp-3);
+  text-align: start;
+}
+.radio-voices .rprog-channel button[aria-pressed="true"] { background: var(--brass-soft); border-color: var(--brass-1); }
+.rprog-channel span { color: var(--fg-2); font-size: var(--fs-12); }
+.rprog-channel .rprog-hours { font-variant-numeric: tabular-nums; }
+.rprog-channel .rprog-edited { margin-inline-start: auto; color: var(--brass-fg); }
 .rv-health .rv-head { align-items: center; }
 .rv-health .rv-head .rv-hint { flex: 1 1 200px; }
 .rv-health-summary, .rv-health li {

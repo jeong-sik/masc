@@ -1787,6 +1787,59 @@ let path_conflict lines ~path =
   else None
 ;;
 
+(* Nested tables belong to an entry for removal and insertion, but their keys
+   do not belong to the entry's direct fields. Inserting a missing endpoint
+   model after its agent_voices header changes the agent map; removing model
+   there deletes a keeper named model. *)
+let set_entry_fields ~segments body fields =
+  let direct, nested =
+    match find_structural_index is_table_header body with
+    | None -> body, []
+    | Some first_header -> split_at first_header body
+  in
+  let* updated =
+    List.fold_left
+      (fun body (key, value) ->
+        let* body = body in
+        match value with
+        | Some value -> replace_or_append_value body ~table:segments ~headers:nested ~key ~value
+        | None -> remove_key body ~table:segments ~headers:nested ~key)
+      (Ok direct)
+      fields
+  in
+  Ok (updated @ nested)
+;;
+
+let edit_entry_at content ~path fields =
+  let* lines, trailing_newline = readable_lines content in
+  let opens segments line =
+    match header_of_line line with
+    | Some (Table_array found) -> List.equal String.equal found segments
+    | Some (Table _) | None -> false
+  in
+  (* [lines] are those of the entry that holds the next array of [path]. *)
+  let rec within segments lines = function
+    | [] -> Result.map Option.some (set_entry_fields ~segments lines fields)
+    | (key, position) :: path ->
+      let segments = segments @ [ key ] in
+      let rec seek before position lines =
+        match find_structural_index (opens segments) lines with
+        | None -> Ok None
+        | Some header ->
+          let passed, rest = split_at (header + 1) lines in
+          let body, after = split_entry_body ~segments rest in
+          if position = 0
+          then
+            Result.map
+              (Option.map (fun body -> before @ passed @ body @ after))
+              (within segments body path)
+          else seek (before @ passed @ body) (position - 1) after
+      in
+      seek [] position lines
+  in
+  Result.map (Option.map (join_lines ~trailing_newline)) (within [] lines path)
+;;
+
 let upsert_table_array_entry content ~path ~id_key ~id ~fields =
   let refused result = Result.map_error (fun refusal -> Entry_refused refusal) result in
   let* lines, _trailing = refused (readable_lines content) in
@@ -1797,35 +1850,13 @@ let upsert_table_array_entry content ~path ~id_key ~id ~fields =
     (* [id] is the entry's identity; a second spelling of it in [fields] could
        disagree with the entry this call just addressed. *)
     let fields = List.filter (fun (key, _) -> not (String.equal key id_key)) fields in
-    let set_fields body =
-      (* Nested tables belong to this entry for removal and insertion, but
-         their keys do not belong to the entry's direct fields. Inserting a
-         missing endpoint model after its agent_voices header changes the
-         agent map; removing model there deletes a keeper named model. *)
-      let direct, nested =
-        match find_structural_index is_table_header body with
-        | None -> body, []
-        | Some first_header -> split_at first_header body
-      in
-      let* updated = List.fold_left
-        (fun body (key, value) ->
-          let* body = body in
-          match value with
-          | Some value ->
-            replace_or_append_value body ~table:segments ~headers:nested ~key ~value
-          | None -> remove_key body ~table:segments ~headers:nested ~key)
-        (Ok direct)
-        fields
-      in
-      Ok (updated @ nested)
-    in
     let rec edit acc found state = function
       | [] -> Ok (List.rev acc, found)
       | line :: rest when is_structural state && is_table_array ~path line ->
         let body, after = split_entry_body ~segments rest in
         let* body, found =
           if entry_has_id ~id_key ~id body
-          then Result.map (fun body -> body, true) (set_fields body)
+          then Result.map (fun body -> body, true) (set_entry_fields ~segments body fields)
           else Ok (body, found)
         in
         edit (List.rev_append body (line :: acc)) found outside after

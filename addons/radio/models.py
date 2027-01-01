@@ -676,6 +676,14 @@ def programme_window(midnight: datetime, start_hour: int, end_hour: int) -> tupl
             _hour_boundary(midnight + timedelta(hours=end_hour)))
 
 
+# The longest text of each key of a programme: in station.toml, in a timetable
+# that radio_configure sets, and on the operator's page.
+SHOW_TEXT_LIMITS = {
+    "title": 120, "credit": 40, "concept": 160, "topic": 240, "audience": 160, "aim": 240, "direction": 400,
+    "sound": 120, "lens": 160,
+}
+
+
 class SlotFormat(StrEnum):
     """Who fills a programme: a Keeper host, or the station reading a book (RFC #59600)."""
 
@@ -1311,8 +1319,7 @@ class StationConfig:
         if not isinstance(shows_raw, list):
             raise ValueError("shows must be an array of tables")
         allowed_show_keys = {
-            "index", "start_hour", "end_hour", "title", "host", "credit",
-            "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists", "review_music_breaks",
+            *SHOW_TEXT_LIMITS, "index", "start_hour", "end_hour", "host", "panelists", "review_music_breaks",
             "format", "music_editor", "review_panel_sources",
         }
         shows: list[ShowSlot] = []
@@ -1348,7 +1355,9 @@ class StationConfig:
                 host = None
             else:
                 host = handle(entry["host"]) if entry.get("host") else default_host
-            credit = plain(entry["credit"], 40) if entry.get("credit") else None
+            # A programme needs its title. An empty text counts as one left out.
+            texts = {key: plain(entry[key], most) for key, most in SHOW_TEXT_LIMITS.items()
+                     if key == "title" or entry.get(key)}
             raw_panels = entry.get("panelists", [])
             if not isinstance(raw_panels, list):
                 raise ValueError(f"Show {idx}: panelists must be a list")
@@ -1365,16 +1374,8 @@ class StationConfig:
                 index=slot_idx,
                 start_hour=sh,
                 end_hour=eh,
-                title=plain(entry["title"], 120),
                 host=host,
-                credit=credit,
-                concept=plain(entry["concept"], 160) if entry.get("concept") else "",
-                topic=plain(entry["topic"], 240) if entry.get("topic") else "",
-                audience=plain(entry["audience"], 160) if entry.get("audience") else "",
-                aim=plain(entry["aim"], 240) if entry.get("aim") else "",
-                direction=plain(entry["direction"], 400) if entry.get("direction") else "",
-                sound=plain(entry["sound"], 120) if entry.get("sound") else "",
-                lens=plain(entry["lens"], 160) if entry.get("lens") else "",
+                **texts,
                 panelists=show_panels,
                 review_music_breaks=review_breaks,
                 review_panel_sources=review_sources,

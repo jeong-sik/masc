@@ -1,7 +1,8 @@
-import { Activity, AudioLines, Check, ChevronDown, RotateCw, Save, Settings2, X } from 'lucide-react'
+import { Activity, AudioLines, CalendarClock, Check, ChevronDown, RotateCw, Save, Settings2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { ProgrammeDesk } from './addon-radio-programmes'
 import { StationSettingsDesk } from './addon-radio-station-settings'
 import { VoiceHealthDesk } from './radio-voice-health'
 import { RadioVoicePlan } from './radio-voice-plan'
@@ -54,7 +55,7 @@ function Player({ audio }: { audio: Blob }) {
   return html`<audio controls preload="metadata" aria-label="미리듣기 재생" ref=${ref} />`
 }
 
-type Room = 'voices' | 'settings' | 'health'
+type Room = 'voices' | 'programmes' | 'settings' | 'health'
 
 function Desk({ session, shown, suspended }: { session: RadioVoiceSession; shown: boolean; suspended: boolean }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
@@ -281,6 +282,9 @@ function RadioConnection({ instance, epoch, unavailable, room, opened }:
     ${opened.has('voices') && html`<div hidden=${room !== 'voices'}>
       <${Desk} session=${connection} shown=${room === 'voices'} suspended=${!!unavailable} />
     </div>`}
+    ${opened.has('programmes') && html`<div hidden=${room !== 'programmes'}>
+      <${ProgrammeDesk} session=${connection} />
+    </div>`}
     ${opened.has('settings') && html`<div hidden=${room !== 'settings'}>
       <${StationSettingsDesk} session=${connection} />
     </div>`}
@@ -299,6 +303,11 @@ export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
   if (!radioVoiceCandidate(instance) || !canManageWorkspaceContent(authSession.value) || sessionEpoch.value !== epoch) return null
   return html`
     <section className="radio-voices" aria-label="Radio 목소리">
+      <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'programmes'} disabled=${unavailable}
+        onClick=${() => toggle('programmes')}>
+        <${CalendarClock} size=${19} /><strong>편성</strong><span>프로그램 제목 · 소개 · 진행자 · 패널</span>
+        <${ChevronDown} size=${17} />
+      </button>
       <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'voices'} disabled=${unavailable}
         onClick=${() => toggle('voices')}>
         <${AudioLines} size=${19} /><strong>목소리 설정</strong><span>화자별 모델 · 맞장구 · 미리듣기</span>

@@ -107,13 +107,8 @@ let once names =
   List.rev (List.fold_left (fun seen name -> if List.mem name seen then seen else name :: seen) [] names)
 
 let groups (station : Config.t) =
-  let of_channels names = List.concat_map (fun (channel : Config.channel) -> names channel.air) station.channels in
-  let hosts (air : _ Radio_schedule_laws.channel) =
-    Option.to_list air.ch_default @ List.filter_map (fun show -> show.Radio_schedule_laws.sh_host) air.ch_shows in
-  let panel (air : _ Radio_schedule_laws.channel) =
-    List.concat_map (fun show -> show.Radio_schedule_laws.sh_panel) air.ch_shows in
-  [ "host", station.hosts @ Option.to_list station.default_host @ of_channels hosts;
-    "panel", station.panelists @ of_channels panel;
+  [ "host", Config.all_hosts station;
+    "panel", Config.all_panelists station;
     "standby", station.standby_hosts;
     "newsroom", station.newsroom ]
 

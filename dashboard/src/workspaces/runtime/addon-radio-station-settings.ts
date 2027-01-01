@@ -79,7 +79,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
     <div className="rv-desk rset-desk">
       <div className="rv-head">
         <p className="rv-hint">station.toml의 [station] 표에서 한 줄짜리 값만 보입니다.
-          목록, 채널, 편성표는 파일에서 고치세요.</p>
+          프로그램은 「편성」에서, 목록과 채널은 파일에서 고치세요.</p>
         <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
           <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 불러오기' : '다시 불러오기'}
         </button>

@@ -58,6 +58,14 @@ type programme = {
 (** What a programme is about. Its hours, presenter and panel are in the
     {!Radio_schedule_laws.show} that holds it. *)
 
+(** The texts of a programme. *)
+type about = Title | Credit | Concept | Topic | Audience | Aim | Direction | Sound | Lens
+
+val abouts : about list
+val about_key : about -> string
+val about_most : about -> int
+(** The most characters that the station takes for it. *)
+
 type channel = {
   id : string;
   name : string;
@@ -209,3 +217,12 @@ val load : string -> (t, string) result
 (** {!of_toml} of a file. Refused: a file or a folder on its path that
     belongs to another user or that others can write, a symbolic link, and
     more than 512 KiB. *)
+
+(** {1 Who can be on it} *)
+
+val all_hosts : t -> string list
+(** The hosts of the station, then those of its channels and programmes. A
+    name can be there more than once. *)
+
+val all_panelists : t -> string list
+(** The panel of the station, then that of each programme, likewise. *)

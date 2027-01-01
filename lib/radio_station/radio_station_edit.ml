@@ -81,6 +81,73 @@ let speaker text name speech =
     let* text = Result.map_error Lines.nested_edit_error_message (Lines.edit_fields_in_table text ~table edits) in
     checked text
 
+type said = About of Config.about * string | Host of string | Panel of string list
+
+let key = function About (about, _) -> Config.about_key about | Host _ -> "host" | Panel _ -> "panelists"
+let unsaid = List.map (fun about -> About (about, "")) Config.abouts @ [ Host ""; Panel [] ]
+
+(* An empty text or list stands for a key that the file leaves out. *)
+let now entry said =
+  let text make = Result.map make (Table.given_or "" Result.ok entry (key said)) in
+  match said with
+  | About (about, _) -> text (fun text -> About (about, text))
+  | Host _ -> text (fun text -> Host text)
+  | Panel _ -> Result.map (fun names -> Panel names) (Table.texts Result.ok entry (key said))
+
+(* Each channel, with the path of its table and its programmes as the file has them. *)
+let channels text =
+  let* station = Config.of_toml text in
+  let* document = Otoml_strings.parse text in
+  let* document = Table.table Table.whole_file document in
+  let entry place position item = Table.table (Printf.sprintf "%s.shows[%d]" place position) item in
+  let programmes (table : Table.table) =
+    let* shows = Table.items table "shows" in
+    Masc_result_list.mapi (entry table.place) shows in
+  let* tables = match Table.find document "channels" with
+    | None -> Ok [ [], document ]
+    | Some _ ->
+      let* items = Table.items document "channels" in
+      Masc_result_list.mapi (fun position item ->
+        let+ table = Table.table (Printf.sprintf "channels[%d]" position) item in
+        [ "channels", position ], table) items in
+  if List.compare_lengths tables station.channels <> 0 then Table.error "station.toml has other channels than it says"
+  else
+    let+ channels = Masc_result_list.map (fun ((channel : Config.channel), (path, table)) ->
+      let+ programmes = programmes table in
+      channel, path, programmes) (List.combine station.channels tables) in
+    station, channels
+
+let starts_at hour (entry : Table.table) = Option.bind (Table.find entry "start_hour") Table.whole_of = Some hour
+
+let programme text ~channel:id ~start_hour values =
+  let* (_ : Config.t), channels = channels text in
+  let found = List.find_map (fun ((channel : Config.channel), path, programmes) ->
+    if not (String.equal channel.id id) then None
+    else
+      Option.map (fun (position, entry) -> path @ [ "shows", position ], entry)
+        (List.find_opt (fun (_, entry) -> starts_at start_hour entry)
+           (List.mapi (fun position entry -> position, entry) programmes))) channels in
+  match found, Json.repeated (List.map key values) with
+  | None, _ -> Table.error "no programme of %s starts at %d" id start_hour
+  | Some _, Some key -> Table.error "%s is there twice" key
+  | Some (path, entry), None ->
+    let edit said =
+      let+ now = now entry said in
+      if now = said then None
+      else
+        let written = match said with
+          | About (_, text) | Host text -> Lines.String text
+          | Panel names -> Lines.String_list names in
+        Some (key said, Some written) in
+    let* edits = Masc_result_list.map edit values in
+    (match List.filter_map Fun.id edits with
+     | [] -> Ok text
+     | edits ->
+       let* edited = Result.map_error Lines.refusal_message (Lines.edit_entry_at text ~path edits) in
+       (match edited with
+        | Some text -> checked text
+        | None -> Error "write each programme below its own [[channels.shows]] header to edit it here"))
+
 let save writes path ~was text =
   let current () =
     let* now = Radio_station_file.read path ~most:Config.most_bytes in

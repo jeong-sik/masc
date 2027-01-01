@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from media_vault import ASSET_KINDS, ORIGINS
-from models import PRIVATE_NOTE_MAX, Delivery, NewsroomStatus, SlotFormat
+from models import PRIVATE_NOTE_MAX, SHOW_TEXT_LIMITS, Delivery, NewsroomStatus, SlotFormat
 from music_research import MUSIC_CHECK, MUSIC_SOURCES
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from radio_mcp import closed, tool_description
@@ -671,14 +671,19 @@ TOOL_SPECS = {
         }, ("action",)),
     ),
     "radio_settings": (
-        "Operator-only one-line [station] values from station.toml. status lists each value with the kind "
-        "its current value has; save takes the status revision and the changed values, each as key plus one "
-        "field named after that kind, keeps every other line, and refuses a result the station would not load.",
+        "Operator-only edits of station.toml. status lists the one-line [station] values with the kind each "
+        "has now; save takes the status revision and the changed values, each as key plus one field named "
+        "after that kind. programmes lists every channel's programmes, who can be on them and the longest "
+        "text of each key; save_programme takes that revision, the channel, the programme's start_hour and "
+        "the changed values, each as key plus text, or panelists plus names. Both keep every other line and "
+        "refuse a result the station would not load.",
         closed({
-            "action": {"type": "string", "enum": ["status", "save"]},
-            "revision": STR,
+            "action": {"type": "string", "enum": ["status", "save", "programmes", "save_programme"]},
+            "revision": STR, "channel": STR,
+            "start_hour": {"type": "integer", "minimum": 0, "maximum": 23},
             "values": {"type": "array", "minItems": 1, "items": closed({
                 "key": STR, "boolean": BOOL, "integer": {"type": "integer"}, "text": {"type": "string"},
+                "names": {"type": "array", "items": STR},
             }, ("key",))},
         }, ("action",)),
     ),
@@ -714,12 +719,9 @@ TOOL_SPECS = {
                     "index": {"type": "integer", "minimum": 0, "maximum": 999},
                     "start_hour": {"type": "integer", "minimum": 0, "maximum": 23},
                     "end_hour": {"type": "integer", "minimum": 1, "maximum": 24},
-                    "title": {**STR, "maxLength": 120},
                     "host": {**STR, "maxLength": 63},
-                    "credit": {**STR, "maxLength": 40},
-                    "concept": {**STR, "maxLength": 160},
-                    "topic": {**STR, "maxLength": 240},
-                    "sound": {**STR, "maxLength": 120},
+                    **{key: {**STR, "maxLength": SHOW_TEXT_LIMITS[key]}
+                       for key in ("title", "credit", "concept", "topic", "sound")},
                     "panelists": {"type": "array", "items": STR, "maxItems": 16},
                     "review_music_breaks": BOOL,
                     "music_editor": {**STR, "description": "Ask this newsroom member to research the upcoming show."},

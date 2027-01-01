@@ -68,7 +68,7 @@ from song_search import asset_reply, search_songs
 from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
 from station_files import reading_loop, reload_readings, reload_station_breaks, station_break_loop
-from station_settings import StationSettings
+from station_settings import READS as SETTINGS_READS, StationSettings
 from stdio_decider import ExchangeFailure, StdioLineProcess
 from station_status import listeners_payload, status_payload
 from store import MAX_SEED_BYTES, RadioStore
@@ -828,7 +828,7 @@ class RadioWorker:
 
             case "radio_settings":
                 result = await StationSettings(self.config).invoke(args, mark_effect)
-                if args["action"] == "save":
+                if args["action"] not in SETTINGS_READS:
                     self.air.notify_change(None, "channel_config", category="config")
                 return result
 
@@ -881,7 +881,7 @@ class RadioWorker:
                 result = {"status": "confirmed", "result": result}
                 if (args["tool"] in READ_TOOLS
                         or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "health", "preview_result"))
-                        or (args["tool"] == "radio_settings" and args["arguments"]["action"] == "status")):
+                        or (args["tool"] == "radio_settings" and args["arguments"]["action"] in SETTINGS_READS)):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
                 if args["tool"] == "radio_voices":
                     return tool_result(result, summary="Radio voice settings")

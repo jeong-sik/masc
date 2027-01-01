@@ -6,4 +6,4 @@
  (modules test_dos_lane_autosave)
  (libraries alcotest unix masc.dos_lane masc.machine_action_feed masc.machine_checkpoint
   masc.machine_configuration
-  masc.fs_compat))
+  masc.fs_compat yojson))

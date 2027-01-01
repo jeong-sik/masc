@@ -5,6 +5,20 @@ module type HOST = sig
   val parse_controller : string -> (string, string) result
 end
 
+(* The last screen encoded. [Dos_lane] hands out one string of pixels until the
+   machine moves, so an input's answer and the observation that follows it ask
+   for the same PNG. *)
+let last_png : (string * string) option Atomic.t = Atomic.make None
+
+let png_of ({ width; height; rgb; watches_keys = _ } : Dos_lane.frame) =
+  match Atomic.get last_png with
+  | Some (pixels, png) when pixels == rgb -> Ok png
+  | Some _ | None ->
+    let encoded = Rgb_png.encode ~width ~height ~rgb in
+    Result.iter (fun png -> Atomic.set last_png (Some (rgb, png))) encoded;
+    encoded
+;;
+
 module Make (Host : HOST) = struct
 (** DOS lane tools — the workspace DOS machine, reachable from a keeper.
 
@@ -1166,10 +1180,8 @@ type png_capture_error =
 let capture_png () =
   match off_domain Dos_lane.capture with
   | Error e -> Error (Lane e)
-  | Ok (observation, { Dos_lane.width; height; rgb }) ->
-    (match
-       Eio_guard.run_in_systhread ~label:"dos-png" (fun () -> Rgb_png.encode ~width ~height ~rgb)
-     with
+  | Ok (observation, ({ Dos_lane.width; height; rgb = _; watches_keys = _ } as frame)) ->
+    (match Eio_guard.run_in_systhread ~label:"dos-png" (fun () -> png_of frame) with
      | Ok png -> Ok { observation; width; height; png }
      | Error message -> Error (Encode message))
 ;;

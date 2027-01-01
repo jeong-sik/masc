@@ -33,7 +33,7 @@ let machine_bytes = String.concat "" (List.init 4096 (fun i -> string_of_int (i 
 let meta = `Assoc [ ("steps", `Int 42) ]
 
 let write_ok dir s h =
-  match C.write ~dir (slot s) h ~meta ~machine_bytes with
+  match C.write ~dir (slot s) h ~meta:(C.Meta.of_json meta) ~machine_bytes with
   | Ok () -> ()
   | Error message -> fail message
 ;;
@@ -70,6 +70,38 @@ let test_round_trip () =
       check bool "stored compressed" true
         (String.length (read_file (file dir "one")) < String.length machine_bytes)
     | Error e -> fail (C.error_to_string e))
+;;
+
+(* A lane adds to the text of a history instead of writing it again. What is
+   read back is the value those pieces spell, whatever characters they hold,
+   and a checkpoint keeps the history it was written with. *)
+let test_meta_made_in_pieces () =
+  with_dir (fun dir ->
+    let items = C.Meta.no_items () in
+    let save s =
+      let meta = C.Meta.(obj [ ("by \"who\"", of_json (`String "a\\b\n")); ("history", array items) ]) in
+      match C.write ~dir (slot s) (header ()) ~meta ~machine_bytes with
+      | Ok () -> ()
+      | Error message -> fail message
+    in
+    let reads s history =
+      match read dir s with
+      | Ok { C.meta; _ } ->
+        check string s
+          (Yojson.Safe.to_string
+             (`Assoc [ ("by \"who\"", `String "a\\b\n"); ("history", `List history) ]))
+          (Yojson.Safe.to_string meta)
+      | Error e -> fail (C.error_to_string e)
+    in
+    let first = `Assoc [ ("key", `String "\"") ] and second = `List [ `Null; `Int 7 ] in
+    save "none";
+    C.Meta.add items first;
+    save "one";
+    C.Meta.add items second;
+    save "two";
+    reads "none" [];
+    reads "one" [ first ];
+    reads "two" [ first; second ])
 ;;
 
 let test_refusals () =
@@ -118,7 +150,8 @@ let test_replace_is_atomic () =
     Sys.mkdir blocked 0o755;
     Sys.mkdir (file blocked "slot") 0o755;
     check bool "the write reports it" true
-      (Result.is_error (C.write ~dir:blocked (slot "slot") (header ()) ~meta ~machine_bytes));
+      (Result.is_error (C.write ~dir:blocked (slot "slot") (header ())
+           ~meta:(C.Meta.of_json meta) ~machine_bytes));
     check (list string) "and leaves no temporary file" [ "slot.ckpt" ]
       (Array.to_list (Sys.readdir blocked)))
 ;;
@@ -471,6 +504,7 @@ let () =
       , [ test_case "slot names" `Quick test_slot_names
         ; test_case "slot of arguments" `Quick test_slot_of_arguments
         ; test_case "round trip" `Quick test_round_trip
+        ; test_case "a meta made in pieces" `Quick test_meta_made_in_pieces
         ; test_case "refusals" `Quick test_refusals
         ; test_case "atomic replace" `Quick test_replace_is_atomic
         ; test_case "copy" `Quick test_copy

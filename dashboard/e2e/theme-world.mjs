@@ -39,6 +39,20 @@ async function aim(control) {
   }
 }
 
+// WebKit keeps a reader's place by following one element in the pane. If
+// the outline of that element keeps moving, so does the whole page.
+async function checkStill(control) {
+  const places = await control.evaluate(async el => {
+    const seen = new Set(), start = performance.now()
+    while (performance.now() - start < 1500) {
+      seen.add(el.getBoundingClientRect().top)
+      await new Promise(requestAnimationFrame)
+    }
+    return [...seen]
+  })
+  assert.equal(places.length, 1, 'The page moved while nobody scrolled it: ' + places.join(', '))
+}
+
 export async function checkWorld({ page, origin, size, capture, choose, notify, streamPost, pauseObserver }) {
   const nextRead = operation => page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
     && parseGraphqlRequest(req.url(), { body: req.postData() })?.op === operation)
@@ -521,7 +535,9 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await hit('물어보기')
   const progress = world.getByRole('status', { name: '해설 진행 상황' })
   await progress.and(page.locator('[data-stage="narrate"][data-activity="waiting"]')).waitFor()
-  const stop = await aim(world.getByRole('button', { name: '중단', exact: true }))
+  const cancel = world.getByRole('button', { name: '중단', exact: true })
+  const stop = await aim(cancel)
+  await checkStill(cancel)
   assert.equal(await world.locator('.wl-report').count(), 0)
   await capture(page, size + '-world-wait')
   firstObservation.review()

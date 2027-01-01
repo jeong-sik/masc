@@ -136,8 +136,35 @@ let compression_of_byte = function
   | _ -> None
 ;;
 
+module Meta = struct
+  type t = string
+
+  let of_json json = Yojson.Safe.to_string json
+
+  let obj fields =
+    let field (name, value) = of_json (`String name) ^ ":" ^ value in
+    "{" ^ String.concat "," (List.map field fields) ^ "}"
+  ;;
+
+  (* The array without its closing bracket. *)
+  type items = Buffer.t
+
+  let no_items () =
+    let items = Buffer.create 4096 in
+    Buffer.add_char items '[';
+    items
+  ;;
+
+  let add items json =
+    if Buffer.length items > 1 then Buffer.add_char items ',';
+    Buffer.add_string items (of_json json)
+  ;;
+
+  let array items = Buffer.contents items ^ "]"
+end
+
 let encode (h : header) ~meta ~machine_bytes =
-  let body = sized (Yojson.Safe.to_string meta) ^ machine_bytes in
+  let body = sized meta ^ machine_bytes in
   let compression, stored =
     match Compression_codec.compress body with
     | Compression_codec.Compressed payload -> (Zstd, payload)

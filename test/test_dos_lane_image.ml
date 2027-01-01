@@ -118,6 +118,45 @@ let test_a_refused_image_leaves_the_running_machine () =
     | _ -> fail "the running machine disappeared")
 ;;
 
+(* Prints each key it is given.
+   org 0x100: wait: mov ah,0 / int 16h / mov ah,0Eh / int 10h / jmp wait *)
+let echo = "\xb4\x00\xcd\x16\xb4\x0e\xcd\x10\xeb\xf6"
+
+(* What was drawn for one answer is handed to the next, until the machine
+   moves: the same string, not one like it, or the screen was drawn again. A
+   screen read after a key shows that key, in every form it has. *)
+let test_every_form_of_the_screen_follows_the_keys () =
+  with_lane (fun directory ->
+    let ok = function Ok value -> value | Error error -> fail (Dos_lane.error_to_string error) in
+    ignore (ok (load directory echo));
+    let read () =
+      let observation, frame = ok (Dos_lane.capture ()) in
+      let live =
+        match Dos_lane.live ~since:None with
+        | Dos_lane.Changed (_, frame) -> frame.Dos_lane.rgb
+        | Dos_lane.Unchanged _ | Dos_lane.Nothing_loaded -> fail "the machine has no frame"
+      in
+      check bool "a watcher gets the pixels drawn for the caller" true
+        (live == frame.Dos_lane.rgb);
+      check int "pixels for the whole frame"
+        (observation.Dos_lane.width * observation.Dos_lane.height * 3)
+        (String.length frame.Dos_lane.rgb);
+      observation, frame.Dos_lane.rgb
+    in
+    let seen =
+      List.fold_left
+        (fun (before, pixels) key ->
+          ignore (ok (Dos_lane.press ~who ~keys:[ key ] ~steps:200_000 ~until_ready:true));
+          let after, now = read () in
+          check bool (key ^ " changes the pixels") false (String.equal pixels now);
+          check bool (key ^ " changes the summary") false
+            (String.equal before.Dos_lane.frame_ascii after.Dos_lane.frame_ascii);
+          after, now)
+        (read ()) [ "W"; "M"; "8" ]
+    in
+    check bool "a read draws nothing" true (snd seen == snd (read ())))
+;;
+
 let test_the_boundary_images_load () =
   with_lane (fun directory ->
     List.iter
@@ -302,6 +341,8 @@ let () =
         ; test_case "the bounds are accepted" `Quick test_the_bounds_are_accepted
         ; test_case "a refused image leaves the running machine" `Quick
             test_a_refused_image_leaves_the_running_machine
+        ; test_case "every form of the screen follows the keys" `Quick
+            test_every_form_of_the_screen_follows_the_keys
         ; test_case "the boundary images load" `Quick test_the_boundary_images_load
         ; test_case "a file cut to 8.3 is not saved as a change" `Quick
             test_a_file_cut_to_8_3_is_not_saved_as_a_change

@@ -593,7 +593,8 @@ let cut_the_autosave_payload ~checkpoints =
     let payload_at = digest_at + 16 in
     let payload = String.sub machine_bytes payload_at (String.length machine_bytes - payload_at) in
     let cut = String.sub payload 0 (String.length payload / 2) in
-    (match Machine_checkpoint.write ~dir:checkpoints slot header ~meta
+    (match Machine_checkpoint.write ~dir:checkpoints slot header
+             ~meta:(Machine_checkpoint.Meta.of_json meta)
              ~machine_bytes:(String.sub machine_bytes 0 digest_at ^ Digest.string cut ^ cut) with
      | Ok () -> ()
      | Error message -> fail message)

@@ -377,8 +377,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     let open Result.Syntax in
     let encode_screen (frame : Dos_lane.frame) =
       Machine.off_domain (fun () ->
-        Result.bind (Rgb_png.encode ~width:frame.width ~height:frame.height ~rgb:frame.rgb)
-          Machine_observation_packet.Screen.of_png)
+        Result.bind (Dos_machine_tools.png_of frame) Machine_observation_packet.Screen.of_png)
       |> Result.map_error (fun message -> "DOS screen PNG encoding failed: " ^ message)
     in
     let+ fields, screen, sound =

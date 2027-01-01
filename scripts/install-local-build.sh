@@ -157,10 +157,10 @@
 #   --no-document-image leave the image that exports documents as it is. Every
 #                   masc on this computer uses the same one, so a trial install
 #                   beside a running server names this
-#   --verbose       print everything the build and each step print. On a
-#                   terminal the install otherwise shows one line for each step
-#                   and keeps the rest in a log it names. Without a terminal it
-#                   always prints everything
+#   --verbose       print everything the build and each step print. A terminal
+#                   with the Perl core modules otherwise shows the steps and
+#                   keeps the full output in a log. A minimal system or a
+#                   non-terminal gets the full output directly
 #   --print-build-targets print the exact Dune inputs for this install and exit
 #                   without locking, building, checking or changing a workspace
 #
@@ -519,21 +519,28 @@ if [ -n "$from_ref" ]; then
   lock_repo=$deploy
 fi
 
-# Somebody at a terminal sees the steps as a list (scripts/lib/install_progress.py),
-# which runs this script again and draws the events it writes. Every other run
-# prints as it goes. A commit from before the list writes no events, so all it
-# prints stays on the terminal. The commit is named to the second run, so a
-# branch that moves meanwhile cannot bring in an installer of the other kind.
+# The selected revision may have the same event protocol with its earlier
+# display, or predate both the protocol and --no-document-image.
+installer_reports_steps() {
+  git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.pl" 2>/dev/null ||
+    git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null
+}
+
+# Only the terminal display needs these Perl modules. A minimal Linux
+# installation can still run the installer in full with plain output.
+# Re-execute with the pinned commit even if the selected branch moves.
 if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
    [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
-  if [ -z "$from_ref" ]; then
-    exec python3 -I "$repo/scripts/lib/install_progress.py" \
-      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
-  elif git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
-    exec python3 -I "$repo/scripts/lib/install_progress.py" \
-      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"} --from "$commit"
-  else
+  progress="$repo/scripts/lib/install_progress.pl"
+  progress_perl=(env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL_UNICODE perl)
+  if [ -n "$from_ref" ] && ! installer_reports_steps; then
     export MASC_INSTALL_VIEW=plain
+  elif ! "${progress_perl[@]}" -c "$progress" >/dev/null 2>&1; then
+    echo "install-local-build: terminal progress needs Perl and its core modules. Using --verbose output." >&2
+    export MASC_INSTALL_VIEW=plain
+  else
+    if [ -n "$from_ref" ]; then install_args+=(--from "$commit"); fi
+    exec "${progress_perl[@]}" "$progress" bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
   fi
 fi
 
@@ -619,7 +626,7 @@ if [ -n "$from_ref" ]; then
       --verbose) shift ;;
       --no-document-image)
         # A commit from before the list builds no such image and refuses the option.
-        if [ -f "$deploy/scripts/lib/install_progress.py" ]; then
+        if installer_reports_steps; then
           forward+=("$1")
         fi
         shift ;;

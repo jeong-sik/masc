@@ -4746,7 +4746,7 @@
   test_install_local_build.py
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
-  ../scripts/lib/install_progress.py
+  ../scripts/lib/install_progress.pl
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
   (run python3 %{dep:test_install_progress.py})))
@@ -4872,7 +4872,7 @@
   ../scripts/release-companions.json
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/lib/install-dashboard-beside-binary.sh
-  ../scripts/lib/install_progress.py)
+  ../scripts/lib/install_progress.pl)
  (action
   (run python3 %{dep:test_runtime_install_artifact.py})))
 

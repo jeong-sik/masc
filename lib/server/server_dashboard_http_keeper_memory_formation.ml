@@ -179,19 +179,10 @@ let assistant_index_for_result index (manifest : Snapshot.manifest) =
   walk None manifest.mf_parts
 ;;
 
-let rec unique_json_fields (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields ->
-    List.length (List.sort_uniq String.compare (List.map fst fields)) = List.length fields
-    && List.for_all (fun (_, value) -> unique_json_fields value) fields
-  | `List values -> List.for_all unique_json_fields values
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> true
-;;
-
 let decode_captured_message text =
   match
     let json = Yojson.Safe.from_string text in
-    if not (unique_json_fields json) then Error Unavailable
+    if not (Server_json_object_body.unique_json_fields json) then Error Unavailable
     else Ok (Keeper_context_core_message_json.message_of_json json)
   with
   | outcome -> outcome
@@ -237,7 +228,7 @@ let result_payload (message : Message.message) =
       when String.trim tool_use_id <> "" && message.tool_call_id = Some tool_use_id
            && Option.is_none content_blocks && not (Message.tool_result_outcome_is_error outcome) ->
       (match Yojson.Safe.from_string content with
-       | payload when unique_json_fields payload
+       | payload when Server_json_object_body.unique_json_fields payload
                       && Option.fold ~none:true ~some:(Yojson.Safe.equal payload) json ->
          Some (tool_use_id, payload)
        | _ | exception Yojson.Json_error _ -> None)

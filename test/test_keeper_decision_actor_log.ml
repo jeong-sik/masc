@@ -350,15 +350,41 @@ let test_ask_answer_records_the_token_owner ~sw ~clock ~base_path ~state ~header
   let body =
     {|{"name":"decision-canary","ask_id":"ask-actor-1","actor_id":"spoofed-name","answers":[{"question_id":"q1","response":{"kind":"chose","choice_ids":["a"]}}]}|}
   in
-  let response =
+  let post body =
     dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/ask-answer" ~body
   in
+  let config = Mcp_server.workspace_config state in
+  let root = Unix.realpath (Workspace.masc_dir config) in
+  let workspace base =
+    `Assoc ["base_path", `String base; "masc_root", `String root]
+  in
+  let base = Unix.realpath config.base_path in
+  let scoped base =
+    Yojson.Safe.to_string (`Assoc (("expected_workspace", workspace base)
+      :: U.to_assoc (Yojson.Safe.from_string body)))
+  in
+  List.iter (fun ambiguous ->
+    check int "ambiguous decision refused" 400 (status_of_response (post ambiguous));
+    check bool "no answer was recorded" true
+      (match Keeper_ask_store.settled ~base_path ~keeper_name:keeper ~ask_id:"ask-actor-1" with
+       | Some Keeper_ask.Open -> true
+       | Some (Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _) | None -> false))
+    [ scoped (base ^ "-other")
+    ; {|{"name":"decision-canary","ask_id":"ask-actor-1","ask_id":"another","answers":[{"question_id":"q1","response":{"kind":"chose","choice_ids":["a"]}}]}|}
+    ; {|{"name":"decision-canary","ask_id":"ask-actor-1","answers":[{"question_id":"q1","response":{"kind":"chose","kind":"skipped","choice_ids":["a"]}}]}|} ];
+  let response = post (scoped base) in
   check int "ask-answer POST succeeds" 200 (status_of_response response);
   let json =
     Yojson.Safe.from_string (body_of_response response)
   in
   check string "the response echoes the authenticated actor" actor
     (U.member "actor" json |> U.to_string);
+  check string "the actual Keeper" keeper (U.member "keeper" json |> U.to_string);
+  check string "the Ask" "ask-actor-1" (U.member "ask_id" json |> U.to_string);
+  check int "one answer committed" 1 (U.member "answer_count" json |> U.to_int);
+  check (list string) "the stored questions" ["q1"]
+    (U.member "answered_question_ids" json |> U.to_list |> List.map U.to_string);
+  check bool "matched workspace" true (Yojson.Safe.equal (workspace base) (U.member "workspace" json));
   (* The durable row, folded fresh off disk, names the authenticated actor. *)
   (match Keeper_ask_store.settled ~base_path ~keeper_name:keeper ~ask_id:"ask-actor-1" with
    | Some (Keeper_ask.Answered_by { responder; _ }) ->
@@ -491,12 +517,21 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
     in
     dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/tool-approval" ~body
   in
+  let receipt ~call ~approval json =
+    check string "Keeper in decision" "decision-canary" (U.member "keeper" json |> U.to_string);
+    check string "tool call in decision" call (U.member "tool_call_id" json |> U.to_string);
+    check string "approval in decision" approval (U.member "approval_id" json |> U.to_string);
+    check string "submitted decision" "approve" (U.member "decision" json |> U.to_string);
+    check bool "matched workspace" true
+      (Yojson.Safe.equal (expected base root) (U.member "workspace" json))
+  in
   let no_wait_id = Random_id.uuid_v7 () in
   let dispatch fields = dispatch_with_id ~tool_call_id:"call-actor-1"
     ~approval_id:no_wait_id fields in
   (* 1. Matching expected_workspace -> 200 OK *)
   let res_matching = dispatch [ ("expected_workspace", expected base root) ] in
   check int "matching workspace succeeds" 200 (status_of_response res_matching);
+  receipt ~call:"call-actor-1" ~approval:no_wait_id (Yojson.Safe.from_string (body_of_response res_matching));
 
   (* 2. Foreign base_path -> 400 Bad Request ("workspace precondition failed") *)
   let res_foreign_base = dispatch [ ("expected_workspace", expected (base ^ "-foreign") root) ] in
@@ -569,6 +604,15 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
        let pending = Keeper_tool_approval_registry.pending registry
          |> List.find (fun (p : Keeper_tool_approval_registry.pending) ->
               p.keeper_name = "decision-canary" && p.tool_call_id = held_call_id) in
+       List.iter (fun field ->
+         let ambiguous = dispatch_with_id ~tool_call_id:held_call_id
+           ~approval_id:pending.approval_id [field] in
+         check int "ambiguous answer refused" 400 (status_of_response ambiguous);
+         check bool "the original wait remains" true
+           (List.exists (fun (w : Keeper_tool_approval_registry.pending) ->
+             String.equal w.approval_id pending.approval_id) (Keeper_tool_approval_registry.pending registry)))
+         ["decision", `String "deny"; "tool_call_id", `String "replacement";
+          "name", `String "different"; "approval_id", `String "replacement"];
        (* Foreign workspace dispatch rejects and preserves the pending wait *)
        let res_held_foreign =
          dispatch_with_id ~tool_call_id:held_call_id
@@ -588,6 +632,7 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
        in
        check int "matching workspace on held wait succeeds" 200 (status_of_response res_held_matching);
        let held_json = Yojson.Safe.from_string (body_of_response res_held_matching) in
+       receipt ~call:held_call_id ~approval:pending.approval_id held_json;
        check bool "response settled is true" true (U.member "settled" held_json |> U.to_bool);
        check bool "response remembered is false" false (U.member "remembered" held_json |> U.to_bool));
   check bool "fiber observed approval" true !held_settled;
@@ -615,6 +660,7 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
   in
   check int "matching workspace on late ask succeeds" 200 (status_of_response res_late_matching);
   let late_json = Yojson.Safe.from_string (body_of_response res_late_matching) in
+  receipt ~call:late_call_id ~approval:late_approval_id late_json;
   check bool "late answer settled is false" false (U.member "settled" late_json |> U.to_bool);
   check bool "late answer remembered is true" true (U.member "remembered" late_json |> U.to_bool);
   (* A subsequent dispatch cannot reuse the consumed late answer *)

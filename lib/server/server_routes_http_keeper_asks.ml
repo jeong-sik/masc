@@ -20,6 +20,9 @@ let ask_answer_failure_status = function
   | Keeper_ask_store.Store_failed _ | Keeper_ask_store.Admission_failed (Queue_unavailable _)
   | Keeper_ask_store.Answer_recorded_unconfirmed _ -> `Internal_server_error
 
+let question_ids answers =
+  `List (List.map (fun (answer : Keeper_ask.answer) -> `String answer.question_id) answers)
+
 let ask_already_answered_response ~ask_id ~answers ~answered_at =
   (`Conflict,
    `Assoc
@@ -28,8 +31,7 @@ let ask_already_answered_response ~ask_id ~answers ~answered_at =
      ; "ask_id", `String ask_id
      ; "recorded", `Bool true
      ; "answered_at", `Float answered_at
-     ; "answered_question_ids", `List (List.map
-         (fun (answer : Keeper_ask.answer) -> `String answer.question_id) answers) ])
+     ; "answered_question_ids", question_ids answers ])
 
 let ask_answer_not_recorded_json ~ask_id detail =
   `Assoc [ "error", `String detail
@@ -80,23 +82,30 @@ let ask_answer_refusal_response ~ask_id = function
    carries the ask_id only; the answer stays in [Keeper_ask_store] and the
    turn reads it there, with the continuation the Keeper recorded when it
    asked. *)
-let ask_answer_response ~ask_id ~actor ~answer_count ~open_remaining =
-  (`OK,
-   `Assoc
-     [ ("recorded", `Bool true);
-       ("ask_id", `String ask_id);
-       ("actor", `String actor);
-       ("answer_count", `Int answer_count);
-       ("open_remaining", `Int open_remaining) ])
+let ask_answer_response ~keeper_name ~ask_id ~actor ~workspace ~answers ~open_remaining =
+  let fields =
+    [ "recorded", `Bool true
+    ; "keeper", `String keeper_name
+    ; "ask_id", `String ask_id
+    ; "actor", `String actor
+    ; "answer_count", `Int (List.length answers)
+    ; "answered_question_ids", question_ids answers
+    ; "open_remaining", `Int open_remaining ]
+  in
+  let fields = match workspace with
+    | Some value -> ("workspace", value) :: fields
+    | None -> fields in
+  `OK, `Assoc fields
 
 let handle_keeper_ask_answer ~actor state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
-      let base_path = (Mcp_server.workspace_config state).base_path in
+      let config = Mcp_server.workspace_config state in
+      let base_path = config.base_path in
       let parsed =
-        Result.bind (Server_json_object_body.fields body_str) (fun fields ->
+        Result.bind (Server_json_object_body.workspace_fields ~config body_str) (fun (fields, workspace) ->
               let string_field name =
                 match List.assoc_opt name fields with
-                | Some (`String value) -> Ok (String.trim value)
+                | Some (`String value) when String.trim value <> "" -> Ok (String.trim value)
                 | Some _ | None -> Error (Printf.sprintf "%s (string) is required" name)
               in
               let open Result.Syntax in
@@ -112,13 +121,13 @@ let handle_keeper_ask_answer ~actor state request reqd =
                 | Some (`String value) -> Some (String.trim value)
                 | Some _ | None -> None
               in
-              Ok (keeper_name, ask_id, submissions, session_id))
+              Ok (keeper_name, ask_id, submissions, session_id, workspace))
       in
       match parsed with
       | Error message ->
           respond_json_value_with_cors ~status:`Bad_request request reqd
             (Server_keeper_chat_request.keeper_chat_stream_error_json message)
-      | Ok (keeper_name, ask_id, submissions, session_id) ->
+      | Ok (keeper_name, ask_id, submissions, session_id, workspace) ->
             Server_auth_gate_wrappers.with_keeper_access
               reqd
               ~scope:Server_auth_context.Private_mutate
@@ -145,7 +154,7 @@ let handle_keeper_ask_answer ~actor state request reqd =
                 Log.Keeper.info "keeper_ask_answer: keeper=%s ask_id=%s actor=%s answers=%d"
                   keeper_name ask_id actor (List.length answers);
                 let status, body =
-                  ask_answer_response ~ask_id ~actor ~answer_count:(List.length answers)
+                  ask_answer_response ~keeper_name ~ask_id ~actor ~workspace ~answers
                     ~open_remaining:
                       (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
                 in

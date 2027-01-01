@@ -8,7 +8,11 @@
     whole numbers of seconds, never negative. A request that breaks either
     rule gets an error line, and the next line is read as usual. A reason
     quotes the line's keys and values with OCaml escapes, so every answer is
-    printable ASCII. *)
+    printable ASCII.
+
+    A line whose only key is ["song"] asks about a presenter's song instead
+    (RFC §3.6). Its instants and lengths share one unit, which the worker
+    picks. *)
 
 type request = { served : int; world : Radio_clock_laws.world }
 
@@ -48,9 +52,28 @@ val assess :
 (** Replay the model on the stored request before comparing the recorded
     choice to what aired. Only a reproducible difference invokes §6.1. *)
 
+type song = {
+  now : int;
+  served : int;  (** The booked minute that aired last, 0 for none. *)
+  intro : int;  (** The introduction that airs before the song, 0 for none. *)
+  length : int;
+  least : int;  (** A booked minute that leaves the song less does not end it. *)
+  day : int;
+  closing : int option;
+  booked : int list;  (** Booked minutes with a clip to air, in any order. *)
+}
+
+type plan = {
+  ends_at : int;  (** The end of the song if no clip airs before it. *)
+  clip : int option;  (** The booked minute whose clip airs before the pair. *)
+}
+
+val plan : song -> plan
+
 val answer : string -> string
-(** [answer line] is the reply to one request line: [{"action": name}],
-    or [{"error": reason}] when the line is not a request. *)
+(** [answer line] is the reply to one line: [{"action": name}] to a request,
+    [{"plan": {"ends_at": n, "clip": n or null}}] to a song, or
+    [{"error": reason}] when the line is neither. *)
 
 module Input : sig
   (** Strictly decode objects shared by the live request and shadow log.

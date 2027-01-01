@@ -8,7 +8,8 @@ types, so it equals the decider's first line only while both sides agree.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, fields
 from enum import StrEnum
 
 
@@ -163,6 +164,34 @@ class Request:
 
 
 @dataclass(frozen=True, slots=True)
+class SongQuestion:
+    """Where a presenter's song ends (RFC #60381 §3.6), in milliseconds."""
+
+    now: int
+    # The booked minute that aired last, 0 for none.
+    served: int
+    # The introduction that airs before the song, 0 for none.
+    intro: int
+    length: int
+    # A booked minute that leaves the song less does not end it.
+    least: int
+    day: int
+    closing: int | None
+    # Booked minutes on the song's way that have a clip to air.
+    booked: tuple[int, ...]
+
+    def line(self) -> str:
+        return json.dumps({"song": asdict(self)}, separators=(",", ":"), allow_nan=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SongEnding:
+    ends_at: int
+    # The booked minute whose clip airs before the introduction and its song.
+    clip: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class Refusal:
     """The decider read the line and refused it, or answered something this side cannot read."""
 
@@ -236,6 +265,8 @@ def names() -> dict[str, list[str]]:
         "panel": [m.value for m in Panel],
         "air": [m.value for m in Air],
         "action": [m.value for m in Action],
+        "song": [f.name for f in fields(SongQuestion)],
+        "plan": [f.name for f in fields(SongEnding)],
     }
 
 
@@ -274,17 +305,36 @@ def same_names(line: str) -> bool:
 _ACTIONS = {action.value: action for action in Action}
 
 
-def answer(line: str) -> Action | Refusal:
+def _answer[T](line: str, read: Callable[[str, object], T | None], expected: str) -> T | Refusal:
     try:
         reply: object = decode(line)
     except (ValueError, RecursionError):
         return Refusal("the answer is not JSON")
     if isinstance(reply, dict) and len(reply) == 1:
-        match next(iter(reply.items())):
-            case ("action", str(name)) if name in _ACTIONS:
-                return _ACTIONS[name]
-            case ("error", str(reason)):
-                return Refusal(reason)
-            case _:
-                pass
-    return Refusal("the answer is neither an action nor an error")
+        key, value = next(iter(reply.items()))
+        if key == "error" and isinstance(value, str):
+            return Refusal(value)
+        if (found := read(key, value)) is not None:
+            return found
+    return Refusal(f"the answer is neither {expected} nor an error")
+
+
+def _action(key: str, value: object) -> Action | None:
+    return _ACTIONS.get(value) if key == "action" and isinstance(value, str) else None
+
+
+def answer(line: str) -> Action | Refusal:
+    return _answer(line, _action, "an action")
+
+
+def _ending(key: str, value: object) -> SongEnding | None:
+    match key, value:
+        # bool is an int to Python, and no instant is true or false.
+        case "plan", {"ends_at": int(ends_at), "clip": int() | None as clip, **rest} if not rest:
+            return None if isinstance(ends_at, bool) or isinstance(clip, bool) else SongEnding(ends_at, clip)
+        case _:
+            return None
+
+
+def song_ending(line: str) -> SongEnding | Refusal:
+    return _answer(line, _ending, "a plan")

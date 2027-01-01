@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import assert_never
 
 import panel_fill
+from clock_model import SongEnding, SongQuestion
 from chapter_break import (
     BreakPart,
     BreakStep,
@@ -24,6 +25,7 @@ from chapter_break import (
     signal_seconds,
 )
 from models import (
+    SONG_LEAST_SECONDS,
     AskState,
     ChannelConfig,
     FillSource,
@@ -53,6 +55,7 @@ from reading_clock import (
 from readings import Book
 from song_rotation import expand, original_history
 from station_breaks import (
+    Booking,
     PreparedBreak,
     StationBreaks,
     StationClip,
@@ -672,6 +675,72 @@ class AirBreaksMixin(StationTiming):
                     break
         return None
 
+    def _booked_minutes(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
+                        after: float, until: float, slot_end: int) -> list[int]:
+        """Minutes after `after` and before `until` at which a campaign or an ad has a clip to air."""
+        found: list[int] = []
+        at: float = after
+        while (minute := reel.next_timed_at(ch.id, at, st.tz(), st.timed_window_seconds)) is not None and minute < until:
+            room = slot_end - minute if ch.shows else None
+            if any(StationService(self.store, ch.id, st, minute).playable(reel, room, observe=True)):
+                found.append(minute)
+            at = minute
+        return found
+
+    def song_ending(self, ch: ChannelConfig, st: StationConfig, seg: dict, now: float, slot_end: int) -> SongEnding | None:
+        """Where the presenter's song that `seg` starts or introduces ends (RFC #60381 §3.6).
+
+        None keeps its usual end: no booked clip falls due on its way, or
+        masc-radio-decide gave no answer, which it has logged. The clip then
+        waits for the song. Holding the song for an answer would be silence.
+        """
+        if self.decider is None or self.breaks is None or seg["speaker"] == "station" or seg["is_panel"]:
+            return None
+        asked = self._song_endings.get(ch.id)
+        if asked and asked[:2] == (seg["id"], now):
+            return asked[2]
+        intro, song = 0.0, seg
+        if seg["kind"] == SegmentKind.VOICE:
+            follows = self.store.queued_song_after(ch.id, seg["id"])
+            if follows is None or (song := self.store.get_segment(follows)) is None:
+                return None
+            intro = seg["duration"]
+        elif seg["kind"] != SegmentKind.TRACK:
+            return None
+        booked = self._booked_minutes(self.breaks, ch, st, now, now + intro + song["duration"], slot_end)
+        ending = None
+        if booked:
+            served = StationService(self.store, ch.id, st, now).served
+            answer = self.decider.ask_song(SongQuestion(
+                now=math.floor(now * 1000), served=math.floor((served or 0) * 1000),
+                # A song that fits keeps its last millisecond.
+                intro=math.ceil(intro * 1000), length=math.ceil(song["duration"] * 1000),
+                least=SONG_LEAST_SECONDS * 1000, day=st.broadcast_day(now)[1] * 1000,
+                closing=slot_end * 1000 if ch.shows else None, booked=tuple(minute * 1000 for minute in booked),
+            ), st.decide_timeout_seconds)
+            if isinstance(answer, SongEnding):
+                ending = answer
+            else:
+                LOG.warning("No answer for the end of a song on %s (%s). It plays whole.", ch.id, answer)
+        self._song_endings[ch.id] = seg["id"], now, ending
+        return ending
+
+    def clip_before_song(self, ch: ChannelConfig, st: StationConfig, seg: dict, key: str, now: float,
+                         slot_end: int) -> Booking | None:
+        """The clip that airs ahead of its minute because that minute would cut this song too short."""
+        ending = self.song_ending(ch, st, seg, now, slot_end)
+        if ending is None or ending.clip is None or self.breaks is None:
+            return None
+        # Nothing airs between a song and its introduction, nor before a line about the song that just ended.
+        if (self.store.introduced(seg["id"]) if seg["kind"] == SegmentKind.TRACK
+                else self.scripts.needs_previous_song(seg["id"])):
+            return None
+        minute = ending.clip // 1000
+        clip = self._select_station_break(self.breaks, ch, st, minute, slot_end, seg, programme=key, timed_only=True,
+                                          pending_request=self.listener_has_priority(ch, now, for_fill=True))
+        # A campaign that opens at this minute has not begun yet.
+        return Booking(minute, clip) if clip and clip.rotation.eligible(ch.id, now, st.tz(), clip.duration) else None
+
     def _take_reserve(self, ch: ChannelConfig, key: str, now: float, clip: StationClip,
                       segment_id: str | None = None) -> dict | None:
         try:
@@ -684,10 +753,14 @@ class AirBreaksMixin(StationTiming):
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
                              ended: dict | None = None, panel_lead: float = 0,
-                             reading: bool = False, missed_answer: bool = False) -> dict | None:
+                             reading: bool = False, missed_answer: bool = False,
+                             booked: Booking | None = None) -> dict | None:
+        """Start a station clip. `booked` is one that airs ahead of its minute (`clip_before_song`)."""
         reel = self.breaks
         if reel is None:
             return None
+        # The instant whose booking this start serves.
+        due = now if booked is None else booked.slot
         plan = reel.upcoming.pop(ch.id, None)
         if not (plan and plan.reading == reading and ended and plan.after == ended["id"]
                 and plan.boundary == ended["ends_at"] and plan.programme == key):
@@ -703,9 +776,11 @@ class AirBreaksMixin(StationTiming):
                 LOG.warning("Could not refresh interrupted rotation on %s", ch.id)
         tz = st.tz()
         queued = self.store.next_queued(ch.id)
-        if timed_only and (not queued or queued["kind"] != SegmentKind.VOICE or queued["is_panel"]
-                           or self.scripts.needs_previous_song(queued["id"])
-                           or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
+        # `clip_before_song` has already looked at the line a booked clip goes ahead of.
+        if timed_only and booked is None and (
+                not queued or queued["kind"] != SegmentKind.VOICE or queued["is_panel"]
+                or self.scripts.needs_previous_song(queued["id"])
+                or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
         if panel_lead:
@@ -718,9 +793,10 @@ class AirBreaksMixin(StationTiming):
             else:
                 clip = None
         else:
-            clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
+            preferred = booked.clip if booked else plan.clip if plan else None
+            clip = self._select_station_break(reel, ch, st, due, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now, for_fill=True),
-                                              preferred=plan.clip if plan else None, reading=reading,
+                                              preferred=preferred, reading=reading,
                                               missed_answer=missed_answer, for_start=True)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
@@ -763,7 +839,7 @@ class AirBreaksMixin(StationTiming):
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None
-            self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(now, tz, st.timed_window_seconds),
+            self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(due, tz, st.timed_window_seconds),
                                            clip.rotation.end, original_sha256=clip.original_sha256)
             self.store.set_meta("station_reel_required", "yes")
             if clip.music_after is not None:

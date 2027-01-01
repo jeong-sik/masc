@@ -94,6 +94,8 @@ let world_keys =
     "opening"; "song"; "news"; "report"; "part"; "ambience"; "listener" ]
 
 let occurrence_keys = [ "slot"; "paid" ]
+let song_keys = [ "now"; "served"; "intro"; "length"; "least"; "day"; "closing"; "booked" ]
+let plan_keys = [ "ends_at"; "clip" ]
 
 let names_line =
   let strings xs = `List (List.map (fun x -> `String x) xs) in
@@ -109,7 +111,9 @@ let names_line =
               ("head", strings (List.map head_name all_of_head));
               ("panel", strings (List.map panel_name all_of_panel));
               ("air", strings (List.map playing_name all_of_playing));
-              ("action", strings (List.map action_name all_of_action)) ] ) ])
+              ("action", strings (List.map action_name all_of_action));
+              ("song", strings song_keys);
+              ("plan", strings plan_keys) ] ) ])
 
 (* A reason quotes what the line said with %S, which escapes every byte
    outside printable ASCII, so an answer is valid UTF-8 whatever came in. *)
@@ -186,6 +190,49 @@ let world label json =
     { w_regime; w_occurrence; w_slot; w_head; w_turn; w_panel; w_air; w_left;
       w_opening; w_song; w_news; w_report; w_part; w_ambience; w_listener }
 
+type song = {
+  now : int;
+  served : int;
+  intro : int;
+  length : int;
+  least : int;
+  day : int;
+  closing : int option;
+  booked : int list;
+}
+
+type plan = { ends_at : int; clip : int option }
+
+let minutes label = function
+  | `List items ->
+      List.fold_right
+        (fun item rest ->
+          let* rest = rest in
+          let* minute = natural label item in
+          Ok (minute :: rest))
+        items (Ok [])
+  | _ -> Error (label ^ " is not a list")
+
+let song label json =
+  let* s = fields label song_keys json in
+  let* now = read label "now" natural s in
+  let* served = read label "served" natural s in
+  let* intro = read label "intro" natural s in
+  let* song_length = read label "length" natural s in
+  let* least = read label "least" natural s in
+  let* day = read label "day" natural s in
+  let* closing = read label "closing" length s in
+  let* booked = read label "booked" minutes s in
+  Ok { now; served; intro; length = song_length; least; day; closing; booked }
+
+let plan { now; served; intro; length; least; day; closing; booked } =
+  let after = booked_after now served in
+  let next = List.find_opt (fun minute -> minute > after) (List.sort Int.compare booked) in
+  let hard = deadline day closing None None in
+  let cut = deadline day closing next None in
+  { ends_at = song_end (now + intro) length least hard cut;
+    clip = (if clip_goes_first now intro length least cut then Some cut.lim_at else None) }
+
 module Input = struct
   type fields = (string * Yojson.Safe.t) list
   type 'a decoder = string -> Yojson.Safe.t -> ('a, string) result
@@ -204,11 +251,13 @@ module Input = struct
     Ok { served; world }
 end
 
-let request_of_line line =
+let json_of_line line =
   (* Yojson's reason quotes the line and may cut a character in two. *)
   match Yojson.Safe.from_string line with
   | exception Yojson.Json_error _ -> Error "the line is not JSON"
-  | json -> Input.request "request" json
+  | json -> Ok json
+
+let request_of_line line = Result.bind (json_of_line line) (Input.request "request")
 
 type material_difference = {
   expected_material : Radio_clock_laws.material;
@@ -235,8 +284,22 @@ let assess_with_material ({ served; world } as request) ~recorded ~observed ~evi
 let assess request ~recorded ~observed ~evidence =
   fst (assess_with_material request ~recorded ~observed ~evidence)
 
+let plan_json { ends_at; clip } =
+  let clip = match clip with Some minute -> `Int minute | None -> `Null in
+  `Assoc [ ("ends_at", `Int ends_at); ("clip", clip) ]
+
+let reply line =
+  let* json = json_of_line line in
+  match json with
+  | `Assoc [ ("song", asked) ] ->
+      let* asked = song "song" asked in
+      Ok ("plan", plan_json (plan asked))
+  | json ->
+      let* request = Input.request "request" json in
+      Ok ("action", `String (action_name (choice request)))
+
 let answer line =
   Yojson.Safe.to_string
-    (match request_of_line line with
-     | Ok request -> `Assoc [ ("action", `String (action_name (choice request))) ]
+    (match reply line with
+     | Ok field -> `Assoc [ field ]
      | Error reason -> `Assoc [ ("error", `String reason) ])

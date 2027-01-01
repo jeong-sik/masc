@@ -216,6 +216,11 @@ class ReadingsStoreMixin(StoreSession):
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
+    def introduced(self, track_segment_id: str) -> bool:
+        """The song was queued with its own introduction."""
+        return self.db.execute("SELECT 1 FROM track_intros WHERE track_segment_id=?",
+                               (track_segment_id,)).fetchone() is not None
+
     def station_measurements(self) -> dict[str, float]:
         try:
             data = json.loads(self.get_meta("station_durations_v1") or "{}")

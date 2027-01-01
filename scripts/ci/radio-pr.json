@@ -22,7 +22,9 @@
     "addons/tests/test_radio_source_paths.py",
     "addons/tests/test_radio_recording_decider.py",
     "addons/tests/test_radio_canonical_recordings.py",
-    "addons/tests/test_radio_broadcast_station.py"
+    "addons/tests/test_radio_broadcast_station.py",
+    "addons/tests/test_radio_song_endings.py",
+    "addons/tests/test_radio_clock_decider.py"
   ],
   "web_inputs": [
     "scripts/lib/radio_channel_levels.py",
@@ -63,6 +65,7 @@
     "scripts/ci/run_tests_without_skips.py"
   ],
   "executables": {
+    "masc-radio-decide": "bin/masc_radio_decide.exe",
     "masc-radio-recording": "bin/masc_radio_recording.exe",
     "masc-addon-worker": "bin/masc_addon_worker.exe",
     "radio-store-driver": "lib/radio_store/test/radio_store_driver.exe"

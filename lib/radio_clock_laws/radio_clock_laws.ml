@@ -987,6 +987,33 @@ let length_in scale left = function
    else whole)
 | None -> None
 
+(** val song_limit : int -> int -> limit -> limit -> limit **)
+
+let song_limit start least hard cut =
+  match cut.lim_reason with
+  | Timed_minute ->
+    if (<) cut.lim_at ((+) start least) then hard else cut
+  | _ -> hard
+
+(** val song_end : int -> int -> int -> limit -> limit -> int **)
+
+let song_end start length least hard cut =
+  Stdlib.Int.min ((+) start length) (song_limit start least hard cut).lim_at
+
+(** val clip_goes_first : int -> int -> int -> int -> limit -> bool **)
+
+let clip_goes_first now intro length least cut =
+  match cut.lim_reason with
+  | Timed_minute ->
+    (&&) ((<) cut.lim_at ((+) ((+) now intro) length))
+      ((<) cut.lim_at ((+) ((+) now intro) least))
+  | _ -> false
+
+(** val booked_after : int -> int -> int **)
+
+let booked_after now served =
+  Stdlib.Int.max now served
+
 type line = { ln_private : bool; ln_panel : bool; ln_linked : bool;
               ln_own_voice : bool }
 

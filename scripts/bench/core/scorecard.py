@@ -233,9 +233,17 @@ def load_episodes(jsonl_path: Path) -> list[EpisodeRecord]:
                 continue
             try:
                 raw = json.loads(stripped)
+                if not isinstance(raw, dict):
+                    raise ValueError("expected an episode object")
+                # Older adapters wrote the empty string for an unversioned
+                # episode. Only the persisted format accepts that spelling.
+                if raw.get("dataset_revision") == "":
+                    raw["dataset_revision"] = None
+                episodes.append(EpisodeRecord.from_dict(raw))
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{jsonl_path}:{line_no}: invalid JSON: {exc}") from exc
-            episodes.append(EpisodeRecord.from_dict(raw))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{jsonl_path}:{line_no}: {exc}") from exc
     return episodes
 
 

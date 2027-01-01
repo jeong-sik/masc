@@ -80,7 +80,7 @@ function sized(node: Node, way: Way, across: Across): string[] {
 }
 
 /** Told from the edge of what it stands on, which a browser counts from the inside of. */
-const inset = (at: Inset, edge: Edge | undefined) => ('px' in at ? px(at.px - (edge?.width ?? 0)) : `${at.part * 100}%`)
+const inset = (at: Inset, edge: Edge | undefined) => ('px' in at ? px(at.px - (edge?.width ?? 0)) : share({ is: 'part', of: at.part, ...(at.and ? { and: at.and } : {}) }))
 /** `turns` is left out where only the places are read: a page tells of what is turned by the box around it. */
 export function laidAgain(screen: Screen, turns: boolean): string {
   const free = ({ from, node, held }: Free, z: number, edges: Edges = {}): string => {

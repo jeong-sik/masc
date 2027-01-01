@@ -10,10 +10,12 @@ import { build } from 'esbuild'
 import { componentsOf } from '../src/carry/components/part.ts'
 import { nativeOf } from '../src/carry/native.ts'
 import { compose } from '../src/compose.ts'
+import type { Part } from '../src/expand.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import type { LayoutBox } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
+import { piecesOf } from '../src/native/compose/pieces.ts'
 import { displayOf, isWords } from '../src/native/words.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
@@ -25,15 +27,18 @@ interface Made { readonly type: string | ((props: Props) => unknown); readonly p
 async function running(file: string, screen: string): Promise<() => readonly Props[]> {
   const { outputFiles: [code] } = await build({ entryPoints: [file], bundle: true, write: false, packages: 'external', format: 'cjs', jsx: 'automatic', logLevel: 'silent' })
   const kept = new Map<string, unknown>(), make = (type: Made['type'], props: Props): Made => ({ type, props })
+  const drawn = new Set<string>()
   let at = '', nth = 0
   const useState = (first: unknown) => {
     const name = `${at} ${nth++}`
+    drawn.add(name)
     if (!kept.has(name)) kept.set(name, first)
     return [kept.get(name), (next: unknown) => { kept.set(name, next) }]
   }
   // Each view of React Native is its name here.
   const views = new Proxy({ StyleSheet: { create: (styles: unknown) => styles } }, { get: (own, name) => Reflect.get(own, name) ?? name })
-  const packages: Readonly<Record<string, unknown>> = { react: { useState }, 'react/jsx-runtime': { jsx: make, jsxs: make, Fragment: 'Fragment' }, 'react-native': views, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) } }
+  const Children = { toArray: (kids: unknown) => [kids].flat(Infinity).filter(one => one !== null && typeof one === 'object') }
+  const packages: Readonly<Record<string, unknown>> = { react: { useState, Children }, 'react/jsx-runtime': { jsx: make, jsxs: make, Fragment: 'Fragment' }, 'react-native': views, 'react-native-svg': views, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) } }
   const module: { exports: Readonly<Record<string, Made['type']>> } = { exports: {} }
   new Function('require', 'module', code!.text)((name: string) => packages[name], module)
   const shown = (one: unknown, place: string): readonly Props[] => {
@@ -44,7 +49,12 @@ async function running(file: string, screen: string): Promise<() => readonly Pro
     ;[at, nth] = [place, 0]
     return shown(type(props), `${place}>`)
   }
-  return () => shown(make(module.exports[screen]!, {}), '')
+  return () => {
+    drawn.clear()
+    const all = shown(make(module.exports[screen]!, {}), '')
+    for (const name of kept.keys()) if (!drawn.has(name)) kept.delete(name)
+    return all
+  }
 }
 
 /** All that is on a page, and the page with one of it turned on. */
@@ -52,6 +62,14 @@ const boxesIn = (box: LayoutBox): readonly LayoutBox[] => [box, ...box.kids.flat
 function turnedOn(box: LayoutBox, one: LayoutBox): LayoutBox {
   const { disabled, ...others } = box.attributes
   return { ...box, attributes: box === one ? others : box.attributes, kids: box.kids.map(kid => (isWords(kid) ? kid : turnedOn(kid, one))) }
+}
+
+/** The code for apps of a page with these parts. */
+const codeOf = (html: string, parts: readonly Part[], layout: LayoutBox) => nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, source: { sheet: html, lang: 'ko', parts, components: componentsOf(parts, html).components }, values: undefined, pictures: new Map(), svgs: new Map() })
+/** The screen of that code in React Native, as it runs. */
+async function runningFrom(folder: string, files: Awaited<ReturnType<typeof codeOf>>['files']): Promise<() => readonly Props[]> {
+  for (const [file, data] of files) if (file.startsWith('react-native/')) { await mkdir(dirname(join(folder, file)), { recursive: true }); await writeFile(join(folder, file), data) }
+  return running(join(folder, 'react-native/SlowBreadScreen.tsx'), 'SlowBreadScreen')
 }
 
 /** Which of all that one can tick are on, after somebody has touched this one of them. */
@@ -74,11 +92,9 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
     <fieldset disabled><legend><button>접기</button></legend><time-chip>12시</time-chip>${radio('어제', 'name="was" value="one" checked')}${radio('그제', 'name="was" value="two"')}<label><input type="checkbox">포장</label><input aria-label="지난 메모"></fieldset>
     <nav>${radio('카드', 'name="pay" value="card" checked')}${radio('현금', 'name="pay" value="cash"')}</nav>`
   const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame)
-  const codeOf = (layout: LayoutBox) => nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, source: { sheet: html, lang: 'ko', parts, components: componentsOf(parts, html).components }, values: undefined, pictures: new Map(), svgs: new Map() })
-  const { files, lost } = await codeOf(layout)
+  const { files, lost } = await codeOf(html, parts, layout)
   assert.deepEqual(lost.filter(({ what }) => what.includes('one of several')), [])
-  for (const [file, data] of files) if (file.startsWith('react-native/')) { await mkdir(dirname(join(folder, file)), { recursive: true }); await writeFile(join(folder, file), data) }
-  const page = await draw(eyes, compose({ ...job, css: '' }).leaving('')), screen = await running(join(folder, 'react-native/SlowBreadScreen.tsx'), 'SlowBreadScreen'), ticks = () => screen().filter(({ role }) => role === 'radio' || role === 'checkbox')
+  const page = await draw(eyes, compose({ ...job, css: '' }).leaving('')), screen = await runningFrom(folder, files), ticks = () => screen().filter(({ role }) => role === 'radio' || role === 'checkbox')
   await page.wants(frame)
   const isOff = ({ disabled, editable }: Props) => disabled === true || editable === false
   const inApp = (touched: number) => { const one = ticks()[touched]; if (one && !isOff(one)) (one['onPress'] as () => void)(); return ticks().map(one => one['aria-checked']) }
@@ -93,7 +109,7 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
   const off = boxesIn(layout).filter(box => box.attributes['disabled'] !== undefined && /^(?:a|button|input)$/.test(box.tag) && displayOf(box) !== 'inline'), ofKit = (all: typeof files, kit: string) => [...all].filter(([file]) => file.startsWith(kit))
   assert.equal(off.length, screen().filter(isOff).length)
   for (const one of off) {
-    const { files: others } = await codeOf(turnedOn(layout, one))
+    const { files: others } = await codeOf(html, parts, turnedOn(layout, one))
     for (const kit of ['swift/', 'compose/', 'react-native/', 'lib/']) assert.notDeepEqual(ofKit(others, kit), ofKit(files, kit), `${kit}: ${one.tag} ${one.mark}`)
   }
   // A piece of the page that is a function of its own in Kotlin has which of a group is on, wherever it asks for that.
@@ -103,4 +119,59 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
   const fields = () => screen().filter(props => 'onChangeText' in props && !isOff(props))
   for (const i of fields().keys()) (fields()[i]!['onChangeText'] as (words: string) => void)('rye-44')
   assert.deepEqual(fields().map(({ value, secureTextEntry }) => [value, secureTextEntry === true]), [['rye-44', false], ['rye-44', true]])
+})
+
+/** The lines that a line of code stands in, from the nearest. What a call ends with leads on to where that begins. */
+function around(lines: readonly string[], at: number): readonly number[] {
+  const deep = (line: string) => line.search(/\S/), all: number[] = []
+  let depth = deep(lines[at]!)
+  for (let i = at - 1; i >= 0; i--) {
+    const line = lines[i]!
+    if (!line.trim() || deep(line) >= depth) continue
+    all.push(i)
+    depth = deep(line) + (line.trim().startsWith(')') ? 1 : 0)
+  }
+  return all
+}
+
+test('what somebody does in something that closes is still there when that opens again', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), folder = await mkdtemp(join(tmpdir(), 'design-closed-'))
+  t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
+  const tick = (label: string) => `<label><input type="checkbox">${label}</label>`, long = '<p>빵</p>'.repeat(60), parts = [{ name: 'fold-box', html: '<details><summary>{title}</summary><slot></slot></details>' }]
+  // One opens over the page, and has words below its title as well. One has so much in it that it would be a function of its own elsewhere, and another one that closes. One is a component.
+  const html = `<style>* { margin: 0 } .over { position: relative } nav { position: absolute; top: 100%; left: 0; background: #fff }</style>
+    <details class="over"><summary>메뉴</summary><p>오늘은 쉽니다.</p>${tick('알림')}<nav>${tick('조용히')}<input aria-label="메모"><p>지도</p></nav></details>
+    <details><summary>이야기</summary><section>${tick('더 듣기')}${long}</section><details><summary>더 보기</summary>${tick('자주')}</details></details>
+    <fold-box title="주문"><section>${tick('봉투')}${long}</section></fold-box>`
+  const { files } = await codeOf(html, parts, await openHand(eyes, noFonts).layout({ html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, frameOf('390'))), screen = await runningFrom(folder, files)
+  const press = (one: Props) => (one['onPress'] as () => void)(), turn = (isOpen: boolean) => { for (let n = 0; n < 9; n++) { const one = screen().find(props => props['aria-expanded'] === !isOpen); if (one) press(one) } }
+  const values = () => screen().flatMap(props => (props['role'] === 'checkbox' ? [props['aria-checked']] : 'onChangeText' in props ? [props['value']] : []))
+  turn(true)
+  for (const one of screen()) { if (one['role'] === 'checkbox') press(one); if ('onChangeText' in one) (one['onChangeText'] as (words: string) => void)('rye-44') }
+  const done = values()
+  assert.deepEqual(done.toSorted(), ['rye-44', true, true, true, true, true])
+  turn(false)
+  assert.deepEqual(values(), [])
+  turn(true)
+  assert.deepEqual(values(), done)
+  // Compose and Flutter drop what closes as well, and all that it keeps, by itself or in a function or a widget of its own.
+  const linesOf = (file: string) => (files.get(file) as string).split('\n'), standsIn = (lines: readonly string[], what: RegExp) => lines.flatMap((line, i) => (what.test(line) ? [around(lines, i).map(at => lines[at]!.trim())] : []))
+  const kotlin = linesOf('compose/SlowBreadScreen.kt'), dart = linesOf('lib/src/slow_bread_screen.dart')
+  const keeping = kotlin.join('\n').split(/^(?=@Composable)/m).filter(piece => /^ +va[lr] .*\bremember/m.test(piece)).flatMap(piece => /\bfun (\w+)/.exec(piece)?.slice(1) ?? []), stateful = dart.flatMap(line => /^class (_\w+) extends StatefulWidget/.exec(line)?.slice(1) ?? [])
+  const remembered = standsIn(kotlin, new RegExp(`^ +(?:va[lr] .*\\bremember|(?:${keeping.join('|')})\\()`)), kept = standsIn(dart, new RegExp(`\\b(?:${['_', ...stateful].join('|')})\\(\\)`))
+  assert.ok(remembered.length >= done.length, kotlin.join('\n'))
+  assert.deepEqual(remembered.flat().filter(head => /^(?:if \(is\w*Open\)|Folds\(|FoldBox\()/.test(head)), [], kotlin.join('\n'))
+  assert.deepEqual(kept.flat().filter(head => /^(?:if \(_\w+\.isShowing\)|over: |Folds\(|SlowBreadFoldBox\()/.test(head)), [], dart.join('\n'))
+  // A list in Flutter has a space on both sides of everything in it, so what is closed is not in it.
+  const [list] = around(dart, dart.findLastIndex(line => /^ +Opens\($/.test(line))), beside = dart.filter((line, i) => /^ +[^\s)\]]/.test(line) && around(dart, i)[0] === list)
+  assert.deepEqual(beside.map(line => line.trim().split('(')[0]), ['Opens', 'if '], dart.join('\n'))
+})
+
+test('what is long in Kotlin is in several functions, and what has to stay where it is in none of them', () => {
+  const kid = (name: string, lines: number) => Array.from({ length: lines }, (_, i) => `${name} ${i}`), kids = [kid('rye', 90), kid('tick', 2), kid('oat', 30), kid('spelt', 90), kid('plain', 90), kid('note', 3), kid('last', 8)]
+  const pieces = piecesOf(kids, i => i === 1 || i === 5), begin = (all: typeof pieces) => all.filter(one => !one.stays).map(one => one.code[0])
+  assert.deepEqual(pieces.flatMap(one => one.code), kids.flat())
+  // Two of them are one function where that is short enough, and a few lines beside what stays are none.
+  assert.deepEqual(begin(pieces), ['rye 0', 'oat 0', 'plain 0'])
+  assert.deepEqual(begin(piecesOf(kids.slice(0, 2), () => false)), [])
 })

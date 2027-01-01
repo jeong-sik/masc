@@ -23,7 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf, groundOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isStack, type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isCovered, isOpening, liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -177,6 +178,56 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
 })
 
+/** The code for apps of a page with no pictures, and no fonts of its own. */
+const codeOf = async (layout: LayoutBox, frame: ReturnType<typeof frameOf>) => (await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })).files
+
+test('what opens over a page is told from what stands on it, and lies where it does once it is open', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const page = (open: string) => jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif } summary { list-style: none } header { display: flex; justify-content: space-between } details, .card { position: relative } header summary { width: 44px; height: 44px }
+    nav { position: absolute; width: 140px; background: #fff } .said nav { top: 48px; right: 0 } .below nav { top: 100%; left: 0; margin-top: 4px } .reckoned nav { top: calc(100% + 6px); right: 0 } .above nav { bottom: 100%; left: 0; margin-bottom: 8px }
+    .line { text-align: center } .line summary { display: inline-flex; padding: 0 8px } .card details { position: static } .card b { position: absolute; top: 0; right: 0 }
+  </style><header>${['said', 'below', 'reckoned', 'above'].map(how => `<details class="${how}"${open}><summary>메뉴</summary><nav><p>빵 목록</p><p>오는 길</p></nav></details>`).join('')}</header>
+  <section class="card"><details${open}><summary>남은 빵</summary><p>저녁에 반값입니다.</p><b>열두 개</b></details></section><section class="line"><details class="below"${open}><summary>오늘의 빵</summary><nav><p>밤빵</p></nav></details></section>`)
+  const end = { px: 0 }, beyond = (and: number) => ({ part: 1, and }), menus = [{ top: { px: 48 }, right: end }, { top: beyond(4), left: end }, { top: beyond(6), right: end }, { bottom: beyond(8), left: end }].map(from => ({ opens: true, from })), ofLine = { opens: true, from: { top: beyond(4), left: end } }
+  // What only its own part shows, and lies on something around that, is opened by nobody.
+  for (const [open, others, outcome] of [['', [], 'dropped'], [' open', [{ opens: undefined, from: { top: { px: 0 }, right: { px: 0 } } }], 'approximated']] as const) {
+    const layout = await hand.layout(page(open), frame), { screen, lost } = screenOf(layout, { frame, pictureAt: () => undefined })
+    assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others, ofLine])
+    assert.deepEqual(lost.map(one => one.outcome), [outcome])
+    // Nobody opens it beside a title that stands in a line.
+    const inLine = nodesOf(screen).filter(isStack).findLast(isOpening)!
+    assert.deepEqual([inLine.across, inLine.kids.map(({ width }) => width.is)], ['center', ['hug']])
+    // Any of those beside each other lies over all that come after it, and they open as well. So does the header, and what is lifted in the last of them stays below that.
+    const holding = (many: number) => nodesOf(screen).filter(isStack).find(one => one.kids.length === many)!, liftsOf = (many: number) => { const { kids } = holding(many); return kids.map((_, i) => liftOf(kids, i)) }
+    assert.deepEqual([liftsOf(4), liftsOf(3)], [[3, 2, 1, 0], [1, undefined, 0]])
+    // A menu hangs over the edges of what holds its title, unless all is cut off there.
+    const header = holding(4)
+    assert.deepEqual([header, { ...header, look: { ...header.look, cuts: true } }, { ...header, kids: [] }].map(isCovered), [true, false, false])
+    // React Native takes a share for one of the room that a box was offered, so what is placed by one lies in what is just as large as its box.
+    const native = (await codeOf(layout, frame)).get('react-native/SlowBreadScreen.tsx') as string, shares = [...native.matchAll(/^ {2}(\w+): \{[^}]*'[\d.]+%'/gm)].map(([, name]) => name!)
+    assert.ok(shares.length > 0 && shares.every(name => new RegExp(`styles\\.cover}>\\s+<\\w+ style=\\{styles\\.${name}}`).test(native)), native)
+  }
+})
+
+test('React Native has room for all the words of what hangs on something narrower', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } body { font: 15.3px/1.5 sans-serif } p { position: relative; width: 40px } b { position: absolute; top: 100%; right: 0 } .whole b { white-space: nowrap }</style>
+    <p class="whole">bun<b>two small loaves</b></p><p>bun<b>gingerbread loaves</b></p>`), frame)
+  const needs = nodesOf(screenOf(layout, { frame, pictureAt: () => undefined }).screen).flatMap(({ over }) => over.map(({ node }) => node.at!.w)), native = (await codeOf(layout, frame)).get('react-native/SlowBreadScreen.tsx') as string
+  const lines = native.split('\n'), depth = (line: string) => line.search(/\S/), widthOf = (name: string) => Number(new RegExp(`^ {2}${name}: \\{[^}]*?\\b(?:minW|w)idth: ([\\d.]+)`, 'm').exec(native)?.[1])
+  /** How wide the nearest thing around some words is, of those that say it. */
+  const roomFor = (words: string): number | undefined => {
+    const own = lines.findIndex(line => line.includes(`>${words}<`)), around = lines.slice(0, own).reduceRight((taken, line) => (depth(line) < depth(taken.at(-1)!) ? [...taken, line] : taken), [lines[own]!])
+    return around.map(line => widthOf(/styles\.(\w+)/.exec(line)?.[1] ?? '')).find(width => width > 0)
+  }
+  // Android asks for whole pixels, and leaves out the last of some words that have less than that.
+  const rooms = ['two small loaves', 'gingerbread loaves'].map(roomFor)
+  assert.deepEqual(rooms.map((room, i) => room !== undefined && Number.isInteger(room) && room > needs[i]!), [true, true], `${rooms.join(', ')} for ${needs.join(', ')}\n${native}`)
+})
+
 test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390')
   t.after(() => eyes.close())
@@ -320,14 +371,15 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   t.after(() => eyes.close())
   const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } input::placeholder { color: #b06c34; opacity: .4; transition: color 1s }</style>
     <label for="many">빵 개수</label><input id="many" type="range" min="5" max="40" step="5" value="20"><label><input type="checkbox" checked>포장</label>
-    <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button>
+    <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button><details><summary aria-label="빵 메뉴" style="list-style: none">···</summary><p>호밀빵</p></details>
     <section><h2 class="unseen">화덕</h2><p>오늘은 쉽니다</p></section><video width="320" height="180"></video><progress></progress><input type="password" title="비밀번호">`), frame)
   const walk = (box: LayoutBox): void => { marks.set(box.tag, box.mark!); if (box.attributes['type'] === 'range') marks.set('range', box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read)
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen)
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined], ['password', '비밀번호', '', false, undefined]])
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' && node.hint ? [[node.hint, node.hintInk]] : [])), [['010-0000-0000', '#b06c3466']])
-  assert.deepEqual(nodes.flatMap(({ means }) => (means.button ? [means.label] : [])), ['장바구니에서 빼기'])
+  // What opens something is pressed as a button is, and nothing in it is read beside its name either.
+  assert.deepEqual(nodes.flatMap(({ means }) => (means.button || means.whole ? [means.label] : [])), ['장바구니에서 빼기', '빵 메뉴'])
   // The steps of the slider, a title that no other says, a film, and a bar that goes to and fro.
   assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress'].map(tag => marks.get(tag)!).toSorted())
 })
@@ -364,8 +416,7 @@ test('what gives way in a row of Flutter stands where somebody says how wide tha
   // All three have room on this phone. On the narrowest one the first gives way to the others, and in it the words do, which stand in a row of their own.
   const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } main { padding: 20px; font: 16px monospace } div, label { display: flex; gap: 10px }</style>
     <main><div>${['rye loaf', 'oat loaf', 'bun tray'].map(one => `<label><input type="checkbox">${one}</label>`).join('')}</div></main>`), frame)
-  const { files } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })
-  const code = files.get('lib/src/slow_bread_screen.dart') as string
+  const code = (await codeOf(layout, frame)).get('lib/src/slow_bread_screen.dart') as string
   assert.deepEqual([code.split('Tick(').length - 1, code.split('Flexible(').length - 1, endless(code)], [3, 2, 0], code)
 })
 

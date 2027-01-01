@@ -684,14 +684,21 @@ let with_owned_keeper f =
 ;;
 
 let spend_rows config =
-  Dated_jsonl.read_recent
-    (Cost_ledger.store_of_masc_root
-       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path))
-    10
-  |> List.map (fun json ->
-    match Cost_ledger.of_json json with
-    | Ok row -> row
-    | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error))
+  (* Include the first settlement even when a series of raw reports and
+     retries has pushed it out of the most recent rows. *)
+  let store = Cost_ledger.store_of_masc_root
+      (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path) in
+  let rows = ref [] in
+  let add = function
+    | Dated_jsonl.Malformed_json _ -> fail "malformed fixture ledger row"
+    | Dated_jsonl.Parsed json ->
+      (match Cost_ledger.of_json json with
+       | Ok row -> rows := row :: !rows
+       | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error))
+  in
+  match Dated_jsonl.iter_all_entries_result store add with
+  | Ok () -> List.rev !rows
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
 ;;
 
 let row_turn (row : Cost_ledger.t) =

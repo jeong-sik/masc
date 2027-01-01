@@ -1972,11 +1972,11 @@ let test_failed_task_writes_keep_their_failure_class () =
   in
   claim ~class_:Tool_result.Workflow_rejection ~phase:Tool_result.Proven_pre_effect
     (specific "task-999");
-  let release =
-    `Assoc [ "task_id", `String "task-001"; "summary", `String "handoff" ]
+  let release id =
+    `Assoc [ "task_id", `String id; "summary", `String "handoff" ]
   in
   failed_keeper ~class_:Tool_result.Workflow_rejection ~phase:Tool_result.Proven_pre_effect
-    "keeper_task_release" release;
+    "keeper_task_release" (release "task-999");
   check string "refusals did not change the task" saved (Fs_compat.load_file primary);
   Fs_compat.save_file primary "{";
   (match Workspace_backlog.read_backlog_observation_with_source_r config with
@@ -1987,7 +1987,7 @@ let test_failed_task_writes_keep_their_failure_class () =
   let class_ = Tool_result.Runtime_failure and phase = Tool_result.Effect_outcome_unknown in
   List.iter (claim ~class_ ~phase) [ `Assoc []; specific "task-001" ];
   failed_tool ~class_ ~phase "masc_transition" (transition "claim");
-  failed_keeper ~class_ ~phase "keeper_task_release" release;
+  failed_keeper ~class_ ~phase "keeper_task_release" (release "task-001");
   check string "no mutation from recovery" "{" (Fs_compat.load_file primary);
   Fs_compat.save_file primary saved;
   check bool "the same task can be claimed after repairing the primary" true

@@ -1774,6 +1774,55 @@ async function run(tuned, scenario = null) {
 
   // No push or periodic snapshot arrives during the entire short introduction.
   const heard = [];
+  if (scenario === "receiver") {
+    // The receiver serves its next ID on demand, without a playout tick.
+    // The display rounds a 1.203125 s tail down to 1.20, and a clipped
+    // signoff's last four milliseconds down to 0.
+    const ends = [101.203125, 101.20703125];
+    let now = 100;
+    let first, release, pending;
+    ctx.performance = { now: () => (now - 100) * 1000 };
+    ctx.RadioPlayer.sync = data => { heard.push(data.playing?.id); };
+    const fetch = ctx.fetch;
+    ctx.fetch = (path, options) => {
+      if (!path.startsWith("/on-air")) return fetch(path, options);
+      const which = ends.findIndex(end => end > now);
+      const playing = which < 0 ? null : {
+        id: "break-" + which, kind: "spot", title: "ID", ends_at: ends[which],
+        remaining: Math.round((ends[which] - now) * 100) / 100,
+      };
+      const body = { ...onAirResponses[0], continuity: true, now, state: playing ? "live" : "off_schedule", playing };
+      const reply = { ok: true, status: 200, json: async () => body };
+      if (which === 0) first = reply;
+      if (which === 1) {
+        if (release) return Promise.resolve(first);
+        pending = options.signal;
+        return new Promise(resolve => { release = () => resolve(reply); });
+      }
+      return Promise.resolve(reply);
+    };
+    await onTrackEnded();
+    for (const end of ends) {
+      const next = takeTimer("the relay must check the end even without a player callback");
+      const boundary = Math.ceil((end - now) * 1000);
+      if (next.ms <= boundary) {
+        now += next.ms / 1000;
+        next.fn();
+        if (end === ends[0]) {
+          // A late audio callback gets the stale ID while the cut's read
+          // is bringing back its successor. Neither replay nor lose a clip.
+          assert.ok(release);
+          await onTrackEnded({ finishedVoiceId: "break-0" });
+          assert.ok(!pending.aborted);
+          release();
+        }
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    }
+    assert.deepStrictEqual(heard, ["break-0", "break-1", undefined]);
+    assert.strictEqual(scheduledTimeouts.size, 0);
+    return;
+  }
   const extend = scenario === "extended";
   if (scenario) {
     let elapsed = 0;
@@ -1884,6 +1933,7 @@ async function run(tuned, scenario = null) {
 }
 
 run(true).then(() => run(false)).then(() => run(true, "missed"))
+  .then(() => run(true, "receiver"))
   .then(() => run(true, "extended")).then(() => run(true, "push"))
   .then(() => run(true, "push-queue"))
   .then(() => run(true, "push-late")).then(() => run(true, "push-failure")).then(() => run(true, "push-again"))

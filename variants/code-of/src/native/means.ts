@@ -33,7 +33,8 @@ export function meansOf(box: LayoutBox): { readonly means: Means; readonly heard
   const own = nameOf(box), unseen = unseenIn(kids), isLine = kids.every(kid => isWords(kid) || isInline(kid) || isUnseen(kid)) && kids.some(kid => (isWords(kid) ? kid.text.trim() !== '' : !isUnseen(kid)))
   // What has a line of words for all to see and more for some is read as one.
   const label = own ?? (unseen.length && (isOne || isLine) ? aloud(kids) : undefined), share = Number(attributes['value']) / (Number(attributes['max'] ?? 1) || 1), isBar = tag === 'progress'
-  const isWhole = label !== undefined && !isButton && link === undefined && (own === undefined || role === 'img' || isBar)
+  // A press opens something by its title, so that is read by its name alone, as a button is.
+  const isWhole = label !== undefined && !isButton && link === undefined && (own === undefined || role === 'img' || isBar || tag === 'summary')
   return {
     means: {
       ...(level ? { heading: level } : {}), ...(isButton ? { button: true } : {}), ...(link === undefined ? {} : { link }), ...(label ? { label } : {}), ...(isWhole ? { whole: true } : {}),

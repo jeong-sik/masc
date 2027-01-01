@@ -23,7 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isStack, type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isOpening, liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -93,7 +94,7 @@ const PAGE = `<style>
   .reel p { flex: 0 0 100% }
   :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
   .group { border: 1px solid #b06c34; background: #fff }
-  .group ul { margin: 0 0 -4px; padding: 0 12px; list-style: none }
+  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
   .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
   .sums { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px }
   .sums b { text-align: right }
@@ -175,6 +176,30 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined })
   turned(screen, see)
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
+})
+
+test('what opens over a page is told from what stands on it, and lies where it does once it is open', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const page = (open: string) => jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif } summary { list-style: none } header { display: flex; justify-content: space-between } details, .card { position: relative } header summary { width: 44px; height: 44px }
+    nav { position: absolute; width: 140px; background: #fff } .said nav { top: 48px; right: 0 } .below nav { top: 100%; left: 0; margin-top: 4px } .reckoned nav { top: calc(100% + 6px); right: 0 } .above nav { bottom: 100%; left: 0; margin-bottom: 8px }
+    .line { text-align: center } .line summary { display: inline-flex; padding: 0 8px } .card details { position: static } .card b { position: absolute; top: 0; right: 0 }
+  </style><header>${['said', 'below', 'reckoned', 'above'].map(how => `<details class="${how}"${open}><summary>메뉴</summary><nav><p>빵 목록</p><p>오는 길</p></nav></details>`).join('')}</header>
+  <section class="card"><details${open}><summary>남은 빵</summary><p>저녁에 반값입니다.</p><b>열두 개</b></details></section><section class="line"><details class="below"${open}><summary>오늘의 빵</summary><nav><p>밤빵</p></nav></details></section>`)
+  const end = { px: 0 }, beyond = (and: number) => ({ part: 1, and }), menus = [{ top: { px: 48 }, right: end }, { top: beyond(4), left: end }, { top: beyond(6), right: end }, { bottom: beyond(8), left: end }].map(from => ({ opens: true, from })), ofLine = { opens: true, from: { top: beyond(4), left: end } }
+  // What only its own part shows, and lies on something around that, is opened by nobody.
+  for (const [open, others, outcome] of [['', [], 'dropped'], [' open', [{ opens: undefined, from: { top: { px: 0 }, right: { px: 0 } } }], 'approximated']] as const) {
+    const { screen, lost } = screenOf(await hand.layout(page(open), frame), { frame, pictureAt: () => undefined })
+    assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others, ofLine])
+    assert.deepEqual(lost.map(one => one.outcome), [outcome])
+    // Nobody opens it beside a title that stands in a line.
+    const inLine = nodesOf(screen).filter(isStack).findLast(isOpening)!
+    assert.deepEqual([inLine.across, inLine.kids.map(({ width }) => width.is)], ['center', ['hug']])
+    // Any of those beside each other lies over all that come after it, and they open as well. So does the header, and what is lifted in the last of them stays below that.
+    const liftsOf = (many: number) => { const { kids } = nodesOf(screen).filter(isStack).find(one => one.kids.length === many)!; return kids.map((_, i) => liftOf(kids, i)) }
+    assert.deepEqual([liftsOf(4), liftsOf(3)], [[3, 2, 1, 0], [1, undefined, 0]])
+  }
 })
 
 test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {
@@ -320,14 +345,15 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   t.after(() => eyes.close())
   const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } input::placeholder { color: #b06c34; opacity: .4; transition: color 1s }</style>
     <label for="many">빵 개수</label><input id="many" type="range" min="5" max="40" step="5" value="20"><label><input type="checkbox" checked>포장</label>
-    <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button>
+    <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button><details><summary aria-label="빵 메뉴">···</summary><p>호밀빵</p></details>
     <section><h2 class="unseen">화덕</h2><p>오늘은 쉽니다</p></section><video width="320" height="180"></video><progress></progress><input type="password" title="비밀번호">`), frame)
   const walk = (box: LayoutBox): void => { marks.set(box.tag, box.mark!); if (box.attributes['type'] === 'range') marks.set('range', box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read)
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen)
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined], ['password', '비밀번호', '', false, undefined]])
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' && node.hint ? [[node.hint, node.hintInk]] : [])), [['010-0000-0000', '#b06c3466']])
-  assert.deepEqual(nodes.flatMap(({ means }) => (means.button ? [means.label] : [])), ['장바구니에서 빼기'])
+  // What opens something is pressed as a button is, and nothing in it is read beside its name either.
+  assert.deepEqual(nodes.flatMap(({ means }) => (means.button || means.whole ? [means.label] : [])), ['장바구니에서 빼기', '빵 메뉴'])
   // The steps of the slider, a title that no other says, a film, and a bar that goes to and fro.
   assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress'].map(tag => marks.get(tag)!).toSorted())
 })

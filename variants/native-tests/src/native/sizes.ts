@@ -99,7 +99,8 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
   for (const side of ['top', 'right', 'bottom', 'left'] as const) {
     const said = asked[side], margin = px(asked[`margin-${side}`])
     if (said === undefined) continue
-    if (said.endsWith('%') && !margin) { from[side] = { part: px(said) / 100 }; continue }
+    const part = partIn(said), and = (part?.and ?? 0) + margin
+    if (part) { from[side] = { part: part.of, ...(and ? { and } : {}) }; continue }
     if (!isPx(said)) miss('a place that is reckoned', 'It stays as far from there as it came out on this frame.', 'approximated')
     from[side] = { px: (isPx(said) ? px(said) + margin : came?.[side] ?? px(said)) + edges[side] }
   }
@@ -119,7 +120,7 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
   for (const size of BOTH) {
     if (sizeOf(box, size, FREE, () => {}).is !== 'fill' || asked[`max-${size}`] !== undefined) continue
     const [a, b] = ENDS[size], [has, other] = from[a] ? [a, b] as const : [b, a] as const, far = from[has]!
-    from[other] ??= 'part' in far ? { part: -far.part } : { px: edges[a] + edges[b] - far.px }
+    from[other] ??= 'part' in far ? { part: -far.part, ...(far.and ? { and: -far.and } : {}) } : { px: edges[a] + edges[b] - far.px }
   }
   return from
 }

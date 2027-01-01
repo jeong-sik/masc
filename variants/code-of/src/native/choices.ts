@@ -31,13 +31,16 @@ export interface Choices {
   readonly first: (among: string) => string
   /** Whether it has some of a group, and others stand elsewhere. */
   readonly isTorn: (node: Node) => boolean
+  /** Whether it is in what opens over the page. Any of its buttons can close that, as long as it stands where that is kept. */
+  readonly isOpened: (node: Node) => boolean
   /** The groups that these nodes have together, and none of them alone. */
   readonly across: (nodes: readonly Node[]) => readonly string[]
   /** Those that this node has as a whole, and nothing that it holds. A component holds what it is given at this place. All else in it is one thing. */
   readonly begunIn: (node: Node) => readonly string[]
 }
 export function choicesOf(screen: Screen): Choices {
-  const all = groupsIn([screen.body, ...screen.under.map(one => one.node), ...screen.over.map(one => one.node)]), within = (nodes: readonly Node[]) => (all.size ? [...groupsIn(nodes)] : [])
+  const nodes = [screen.body, ...screen.under.map(one => one.node), ...screen.over.map(one => one.node)], all = groupsIn(nodes), opened = new Set(nodes.flatMap(nodesIn).flatMap(({ over }) => over.flatMap(one => (one.opens ? nodesIn(one.node).map(({ mark }) => mark) : []))))
+  const within = (nodes: readonly Node[]) => (all.size ? [...groupsIn(nodes)] : [])
   const wholeIn = (nodes: readonly Node[]) => within(nodes).flatMap(([among, some]) => (some.length === all.get(among)?.length ? [among] : []))
   /** Those that these have as a whole, and none of `held` by itself. */
   const begun = (nodes: readonly Node[], held: readonly Node[]) => { const alone = new Set(held.flatMap(node => wholeIn([node]))); return wholeIn(nodes).filter(among => !alone.has(among)) }
@@ -47,5 +50,6 @@ export function choicesOf(screen: Screen): Choices {
     first: among => all.get(among)?.find(one => one.on)?.value ?? '',
     begunIn: node => begun([node], node.use?.is === undefined ? heldBy(node) : givenTo(node.use)),
     isTorn: node => within([node]).some(([among, some]) => some.length !== all.get(among)?.length),
+    isOpened: ({ mark }) => mark !== undefined && opened.has(mark),
   }
 }

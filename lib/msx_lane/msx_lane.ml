@@ -657,7 +657,7 @@ let fresh_ledger ledger_dir =
 
 (* The YM2413 makes one sample per [Msx_audio.opll_cycles] T-states of the
    Z80's clock, 49716 a second to the nearest hertz. The output takes that
-   rate, so one output sample spans one or two chip samples (Msx_audio). *)
+   rate. *)
 let sound_rate =
   (Msx_audio.clock_hz + (Msx_audio.opll_cycles / 2)) / Msx_audio.opll_cycles
 
@@ -666,8 +666,9 @@ let sound_rate =
    a disk change, which goes on as a restored copy. The core's grid counts
    from T-state 0 but the core publishes no T-state, so a recording names
    where it began by the frames the machine had completed; its sample 0 is
-   the first on that grid to start at or after that moment. Taking samples
-   never changes the machine's path. *)
+   the first on that grid that nothing before that moment reaches through the
+   core's filter, about half a millisecond later. Taking samples never changes
+   the machine's path. *)
 let start_sound m =
   Msx.start_audio m ~rate:sound_rate;
   let origin = Msx.frame_number m in
@@ -1430,7 +1431,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "35eb1bcc52e440150690c4e4a7525181"
+let pinned_core_source_digest = "e18b8cd859430587707671170d1075cf"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1438,7 +1439,7 @@ let pinned_core_source_digest = "35eb1bcc52e440150690c4e4a7525181"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "63e9d791fe4efbeec4e895fd5724c91ebdf8e885"
+let pinned_core_commit = "c56c8bb93746ccbc883ca55da88225d738f27bd8"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

@@ -264,7 +264,17 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # copy cut short no longer passes the ROMs after the cut for unlisted ones. Save
 # states do not change. The top-level lib source digest moves
 # abb8d006433cf8e2d558ce05cfe72e09 -> 35eb1bcc52e440150690c4e4a7525181.
-readonly OCAML_MSX_SHA="63e9d791fe4efbeec4e895fd5724c91ebdf8e885"
+# c56c8bb = ocaml-msx main, #190-#193 squash-merged on 63e9d79 (#189). The sound
+# goes through a low-pass filter instead of an average: take_audio ends half a
+# millisecond before the machine, and a recording that starts late begins that
+# much later. VDP ports 0x99, 0x9A and 0x9B share one latch, and Vdp.advance
+# answers nothing (lib/msx_lane does not call it). BIT n,(HL) takes two flags
+# from the Z80's MEMPTR, which a new save-state section holds: a checkpoint
+# written on 63e9d79 restores, one written on this pin is refused by a build on
+# 63e9d79. Msx.cart_sram and set_cart_sram are new; lib/msx_lane uses neither.
+# The top-level lib source digest moves
+# 35eb1bcc52e440150690c4e4a7525181 -> e18b8cd859430587707671170d1075cf.
+readonly OCAML_MSX_SHA="c56c8bb93746ccbc883ca55da88225d738f27bd8"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

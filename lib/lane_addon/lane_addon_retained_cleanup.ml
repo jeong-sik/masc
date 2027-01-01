@@ -59,7 +59,7 @@ let run_recovery ~sw ~wait m ~id ~on_failure work =
     try
       match work () with
       | Ok state -> Ok (Finished state)
-      | Error detail -> Error ("cleanup result was not saved; the declaration was kept: " ^ detail)
+      | Error detail -> Error ("Could not confirm saving the cleanup result. Inspect the current declaration before retrying. " ^ detail)
     with exn ->
       (* An exception after release must not turn a pending write back into a
          request to stop the same resource again. *)

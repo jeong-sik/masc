@@ -211,14 +211,15 @@ let declaration_outcome_json outcome =
     | Not_declared -> ["outcome", `String "not_declared"]
     | Declaration_removed path -> ["outcome", `String "removed"; "path", `String path]
     | Declaration_absent -> ["outcome", `String "absent"]
-    | Declaration_kept Instance_already_detached ->
-        ["outcome", `String "kept"; "reason", `String "instance_already_detached"]
-    | Declaration_kept Applied_by_another_instance ->
-        ["outcome", `String "kept"; "reason", `String "applied_by_another_instance"]
-    | Declaration_kept Changed_during_cleanup ->
-        ["outcome", `String "kept"; "reason", `String "changed_during_cleanup"]
-    | Declaration_kept Recheck_failed ->
-        ["outcome", `String "kept"; "reason", `String "recheck_failed"])
+    | Declaration_kept why ->
+        let reason = match why with
+          | Instance_already_detached -> "instance_already_detached"
+          | Applied_by_another_instance -> "applied_by_another_instance"
+          | Changed_during_cleanup -> "changed_during_cleanup"
+          | Recheck_failed -> "recheck_failed" in
+        ["outcome", `String "kept"; "reason", `String reason;
+         "next_action", `String "inspect_declaration";
+         "detail", `String "Inspect the current declaration and workers. An enabled declaration may start a new worker. To prevent future starts, disable or remove the declaration at its current source revision."])
 
 let remove_configuration_file ~packages ~access ~workspace ~directory {owner; file} =
     let kept = Ok (Declaration_kept Changed_during_cleanup) in

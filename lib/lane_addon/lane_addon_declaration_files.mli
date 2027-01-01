@@ -45,6 +45,8 @@ type declaration_outcome =
 type declaration_plan = Remove_declaration of Lane_addon_retained_binding.configuration_owner | Leave_declaration of declaration_outcome
 
 val declaration_outcome_json : declaration_outcome -> Yojson.Safe.t
+(** A kept declaration includes the reason and a next action. An enabled
+    installation may start again even though this instance has ended. *)
 
 val remove_configuration_file :
   packages:string -> access:Lane_addon_sources.access -> workspace:string ->

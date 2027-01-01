@@ -1182,6 +1182,19 @@ fi"""):
                 self.assertFalse(self.declaration.exists())
                 self.assertFalse(self.patch.exists())
 
+    def test_a_valid_probe_cannot_add_untracked_package_inputs(self):
+        for phase in ("--protocol", "--plan"):
+            with self.subTest(phase=phase):
+                with self.companion_probe(f"""if [ "$2" = {phase} ]; then
+    mkdir -p extras
+    printf 'untracked\\n' > extras/untracked.txt
+fi"""):
+                    for flags in (["--dry-run"], []):
+                        self.assertIn("extras/untracked.txt", self.refusal(*flags))
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
+                self.assertFalse((self.workspace / "packages").exists())
+
     def test_route_queries_cannot_change_the_previewed_or_promoted_package(self):
         station = self.multi_channel_station(SCRIPTED_STATION_TOML)
         self.write_review_patch()
@@ -1222,6 +1235,22 @@ fi"""):
                 self.assertIn("masc-addon-worker", self.upgrade(refused=True))
                 self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes(), worker.read_bytes()), before)
         worker.chmod(0o700)
+        self.assertIn("already", self.upgrade())
+
+    def test_reusing_a_package_requires_owned_files_and_directories(self):
+        folder = Path(self.install()["manifest_path"]).parent
+        self.git("fetch", "-q", "origin")
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        for path in (folder / "worker.py", folder / "skills", folder / "skills/radio/SKILL.md"):
+            with self.subTest(path=path):
+                previous = path.stat().st_mode & 0o777
+                try:
+                    path.chmod(previous | 0o022)
+                    self.assertIn(str(path), self.refusal())
+                    self.assertIn(str(path), self.upgrade(refused=True))
+                    self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+                finally:
+                    path.chmod(previous)
         self.assertIn("already", self.upgrade())
 
     def test_a_package_runs_the_programs_it_was_published_with(self):

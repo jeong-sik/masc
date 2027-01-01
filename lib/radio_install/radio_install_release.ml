@@ -76,9 +76,10 @@ let stage ~staging ~options ~root ~previous ~declaration ~patch ~replacing =
   let* programs = Programs.stage ~source:(Source.source source) ~staging ~options in
   let* plan = Programs.with_checked programs (fun () ->
     Plan.make ~options ~staging ~source:(Source.manifest source) ~previous ~declaration ~patch ~replacing) in
-  let* () = Masc_result_list.iter (write staging) [ "lane.toml", plan.manifest; "radio-ports.toml", plan.ports ] in
-  let* () = Source.stamp source in
-  let+ digest = Source.digest staging in
+  let documents = [ "lane.toml", plan.manifest; "radio-ports.toml", plan.ports ] in
+  let* () = Masc_result_list.iter (write staging) documents in
+  let generated = Programs.names programs @ List.map fst documents in
+  let+ digest = Source.stamp source ~generated in
   source, plan, programs, digest
 
 let check ~options ~package ~digest =

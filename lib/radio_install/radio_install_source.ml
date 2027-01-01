@@ -145,35 +145,55 @@ let mismatches t =
   compare_files t.checkout changed
     ((Git.protocol, t.staging, "protocol.py") :: List.map staged (files t))
 
-let stamp t =
-  protect (fun () ->
-    let* () = Git.unchanged t.checkout in
-    let* changed = mismatches t in
-    if Names.is_empty changed then create t.staging record_name t.record else Ok ())
-
 (* Visit components in lexical order, including each directory's children
    before its next sibling. Each record contains the relative path, NUL,
    the lowercase SHA-256 of the file and one newline. *)
-let digest package =
+let inventory package =
   protect (fun () ->
     let package = absolute package in
-    let rec visit hash name =
+    let owner_uid = Unix.geteuid () in
+    let rec visit ((hash, members) as acc) name =
       let path = if String.equal name "" then package else package / name in
-      match (Unix.lstat path).st_kind with
-      | Unix.S_DIR -> children hash name (Fs_compat.read_dir path)
+      let info = Unix.lstat path in
+      match info.st_kind with
+      | Unix.S_DIR ->
+        let* entries = Fs_compat.read_owned_directory ~owner_uid ~ownership_root:package path
+          |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
+        if List.is_empty entries then Error ("Unexpected empty directory in package: " ^ path)
+        else children acc name entries
+      | S_REG when info.st_uid <> owner_uid || info.st_perm land 0o022 <> 0 ->
+        Error ("Unsafe permissions on radio package file: " ^ path)
       | S_REG ->
-        let+ file = read_using Fs_compat.sha256_owned_regular_file package name in
-        Sha.feed_string hash (name ^ "\000" ^ file ^ "\n")
+        let* file = read_using Fs_compat.sha256_owned_regular_file package name in
+        if Radio_install_paths.same_version info (Unix.lstat path)
+        then Ok (Sha.feed_string hash (name ^ "\000" ^ file ^ "\n"), Names.add name members)
+        else Error ("Radio package file changed while hashing: " ^ path)
       | S_LNK -> Error ("Unexpected symlink in package: " ^ path)
       | S_BLK | S_CHR | S_FIFO | S_SOCK -> Error ("Unexpected non-regular radio package entry: " ^ path)
-    and children hash parent = function
-      | [] -> Ok hash
+    and children acc parent = function
+      | [] -> Ok acc
       | child :: rest ->
         let name = if String.equal parent "" then child else parent / child in
-        let* hash = visit hash name in
-        children hash parent rest in
-    let+ hash = visit Sha.empty "" in
-    Sha.to_hex (Sha.get hash))
+        let* acc = visit acc name in
+        children acc parent rest in
+    let+ hash, members = visit (Sha.empty, Names.empty) "" in
+    Sha.to_hex (Sha.get hash), members)
+
+let digest package = Result.map fst (inventory package)
+
+let stamp t ~generated =
+  protect (fun () ->
+    let* () = Git.unchanged t.checkout in
+    let* changed = mismatches t in
+    let* generated = if Names.is_empty changed then
+        let+ () = create t.staging record_name t.record in record_name :: generated
+      else Ok generated in
+    let expected = Names.of_list ("protocol.py" :: files t @ generated) in
+    let* digest, observed = inventory t.staging in
+    if Names.equal expected observed then Ok digest
+    else
+      let delta = Names.union (Names.diff expected observed) (Names.diff observed expected) in
+      Error ("Unexpected radio package membership: " ^ String.concat ", " (Names.elements delta)))
 
 let release t ~upgrade =
   protect (fun () ->

@@ -20,13 +20,14 @@ val manifest : t -> string
 val files : t -> string list
 (** Paths relative to [addons/radio], in package order. *)
 
-val stamp : t -> (unit, string) result
-(** Write [source.json] only when the staged package inputs match the
-    pinned commit. A development preview can carry unstamped changes. *)
+val stamp : t -> generated:string list -> (string, string) result
+(** Write [source.json] only for inputs matching the pinned commit.
+    Return a digest only for the exact staged inputs plus the named
+    generated files. A development preview can carry unstamped changes. *)
 
 val digest : string -> (string, string) result
-(** Compute the package digest from all its relative filenames and file
-    contents, including rendered documents and executable copies. *)
+(** Require an owned package tree with no group or other write access,
+    then compute the digest of its relative filenames and contents. *)
 
 val release : t -> upgrade:bool -> (string, string) result
 (** Under the publication lock, recheck HEAD, the staged bytes, both

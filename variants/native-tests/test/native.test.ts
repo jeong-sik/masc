@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
-import ts from 'typescript'
 import { nativeOf } from '../src/carry/native.ts'
 import type { Kit, Start } from '../src/carry/starts.ts'
 import { compose } from '../src/compose.ts'
@@ -25,7 +24,7 @@ import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
 import { isStack, type Node, nodesIn, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
-import { isChoice, isOpening, liftOf } from '../src/native/seen.ts'
+import { isChoice, isCovered, isOpening, liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -95,7 +94,7 @@ const PAGE = `<style>
   .reel p { flex: 0 0 100% }
   :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
   .group { border: 1px solid #b06c34; background: #fff }
-  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
+  .group ul { margin: 0 0 -4px; padding: 0 12px; list-style: none }
   .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
   .sums { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px }
   .sums b { text-align: right }
@@ -181,6 +180,9 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
 })
 
+/** The code for apps of a page with no pictures, and no fonts of its own. */
+const codeOf = async (layout: LayoutBox, frame: ReturnType<typeof frameOf>) => (await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })).files
+
 test('what opens over a page is told from what stands on it, and lies where it does once it is open', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())
@@ -193,16 +195,39 @@ test('what opens over a page is told from what stands on it, and lies where it d
   const end = { px: 0 }, beyond = (and: number) => ({ part: 1, and }), menus = [{ top: { px: 48 }, right: end }, { top: beyond(4), left: end }, { top: beyond(6), right: end }, { bottom: beyond(8), left: end }].map(from => ({ opens: true, from })), ofLine = { opens: true, from: { top: beyond(4), left: end } }
   // What only its own part shows, and lies on something around that, is opened by nobody.
   for (const [open, others, outcome] of [['', [], 'dropped'], [' open', [{ opens: undefined, from: { top: { px: 0 }, right: { px: 0 } } }], 'approximated']] as const) {
-    const { screen, lost } = screenOf(await hand.layout(page(open), frame), { frame, pictureAt: () => undefined })
+    const layout = await hand.layout(page(open), frame), { screen, lost } = screenOf(layout, { frame, pictureAt: () => undefined })
     assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others, ofLine])
     assert.deepEqual(lost.map(one => one.outcome), [outcome])
     // Nobody opens it beside a title that stands in a line.
     const inLine = nodesOf(screen).filter(isStack).findLast(isOpening)!
     assert.deepEqual([inLine.across, inLine.kids.map(({ width }) => width.is)], ['center', ['hug']])
     // Any of those beside each other lies over all that come after it, and they open as well. So does the header, and what is lifted in the last of them stays below that.
-    const liftsOf = (many: number) => { const { kids } = nodesOf(screen).filter(isStack).find(one => one.kids.length === many)!; return kids.map((_, i) => liftOf(kids, i)) }
+    const holding = (many: number) => nodesOf(screen).filter(isStack).find(one => one.kids.length === many)!, liftsOf = (many: number) => { const { kids } = holding(many); return kids.map((_, i) => liftOf(kids, i)) }
     assert.deepEqual([liftsOf(4), liftsOf(3)], [[3, 2, 1, 0], [1, undefined, 0]])
+    // A menu hangs over the edges of what holds its title, unless all is cut off there.
+    const header = holding(4)
+    assert.deepEqual([header, { ...header, look: { ...header.look, cuts: true } }, { ...header, kids: [] }].map(isCovered), [true, false, false])
+    // React Native takes a share for one of the room that a box was offered, so what is placed by one lies in what is just as large as its box.
+    const native = (await codeOf(layout, frame)).get('react-native/SlowBreadScreen.tsx') as string, shares = [...native.matchAll(/^ {2}(\w+): \{[^}]*'[\d.]+%'/gm)].map(([, name]) => name!)
+    assert.ok(shares.length > 0 && shares.every(name => new RegExp(`styles\\.cover}>\\s+<\\w+ style=\\{styles\\.${name}}`).test(native)), native)
   }
+})
+
+test('React Native has room for all the words of what hangs on something narrower', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } body { font: 15.3px/1.5 sans-serif } p { position: relative; width: 40px } b { position: absolute; top: 100%; right: 0 } .whole b { white-space: nowrap }</style>
+    <p class="whole">bun<b>two small loaves</b></p><p>bun<b>gingerbread loaves</b></p>`), frame)
+  const needs = nodesOf(screenOf(layout, { frame, pictureAt: () => undefined }).screen).flatMap(({ over }) => over.map(({ node }) => node.at!.w)), native = (await codeOf(layout, frame)).get('react-native/SlowBreadScreen.tsx') as string
+  const lines = native.split('\n'), depth = (line: string) => line.search(/\S/), widthOf = (name: string) => Number(new RegExp(`^ {2}${name}: \\{[^}]*?\\b(?:minW|w)idth: ([\\d.]+)`, 'm').exec(native)?.[1])
+  /** How wide the nearest thing around some words is, of those that say it. */
+  const roomFor = (words: string): number | undefined => {
+    const own = lines.findIndex(line => line.includes(`>${words}<`)), around = lines.slice(0, own).reduceRight((taken, line) => (depth(line) < depth(taken.at(-1)!) ? [...taken, line] : taken), [lines[own]!])
+    return around.map(line => widthOf(/styles\.(\w+)/.exec(line)?.[1] ?? '')).find(width => width > 0)
+  }
+  // Android asks for whole pixels, and leaves out the last of some words that have less than that.
+  const rooms = ['two small loaves', 'gingerbread loaves'].map(roomFor)
+  assert.deepEqual(rooms.map((room, i) => room !== undefined && Number.isInteger(room) && room > needs[i]!), [true, true], `${rooms.join(', ')} for ${needs.join(', ')}\n${native}`)
 })
 
 test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {
@@ -414,8 +439,7 @@ test('what gives way in a row of Flutter stands where somebody says how wide tha
   // All three have room on this phone. On the narrowest one the first gives way to the others, and in it the words do, which stand in a row of their own.
   const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } main { padding: 20px; font: 16px monospace } div, label { display: flex; gap: 10px }</style>
     <main><div>${['rye loaf', 'oat loaf', 'bun tray'].map(one => `<label><input type="checkbox">${one}</label>`).join('')}</div></main>`), frame)
-  const { files } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })
-  const code = files.get('lib/src/slow_bread_screen.dart') as string
+  const code = (await codeOf(layout, frame)).get('lib/src/slow_bread_screen.dart') as string
   assert.deepEqual([code.split('Tick(').length - 1, code.split('Flexible(').length - 1, endless(code)], [3, 2, 0], code)
 })
 
@@ -652,13 +676,8 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
   assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), missedBy('flutter', [...given.values(), ...pictured])], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\(\s*'([^']+)'/g).toSorted(), []])
   const app = startOf('react-native').writes.at(-1)!.code
-  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter', 'other'].map(kit => [kit, true, []]))
+  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter'].map(kit => [kit, true, []]))
   assert.deepEqual(missedIn(await read('DESIGN.md'), begin, [...files]), [])
-  // Whoever reads screen.json by what screen.d.ts says finds all of that there, and nothing that it does not tell of.
-  const reader = join(folder, 'reader.ts')
-  await writeFile(reader, `import type { Screen } from './slow-bread/screen'\nexport const it: Screen = ${await read('screen.json')}`)
-  const wrong = ts.getPreEmitDiagnostics(ts.createProgram([reader], { strict: true, exactOptionalPropertyTypes: true, noEmit: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [] }))
-  assert.deepEqual(wrong.map(one => ts.flattenDiagnosticMessageText(one.messageText, '\n')), [])
   // TypeScript reads whatever lies in a site or an app. Whoever takes one kind of code alone has files that find each other, and that ask for no package of another kind.
   const besides = async (kit: Kit) => {
     const own = startOf(kit).takes, at = join(folder, kit)

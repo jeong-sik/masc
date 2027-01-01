@@ -6,7 +6,7 @@ import { block, call, type Code, fine, naming, number, openedAs } from '../code.
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, heldBy, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
-import { type Choice, chosenIn, isChoice, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
+import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
@@ -208,12 +208,12 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const unseenIn = (node: Node, place: Place): readonly string[] => [...(isLoose(node, place) ? ['wide = false'] : []), ...(isFill(node.height) && !isHighSeen(node) ? ['high = false'] : [])]
   /** How large something is, how it looks, and what it is for. */
   const wearsOf = (node: Node, place: Place): { readonly room: Links; readonly shown: Links; readonly said: Links } => {
-    const { look, over: above, mark } = node, isTapped = isPressed(node), isTouched = isTapped || isChoice(node), isCovered = above.length > 0 || kidsOf(node).some(({ apart }) => Object.values(apart).some(n => n < 0))
+    const { look, mark } = node, isTapped = isPressed(node), isTouched = isTapped || isChoice(node)
     // A picture stays inside its own box by itself.
     const seen = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
     return {
       room: [...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : [])],
-      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTouched, covered: isCovered }, missAt(node)),
+      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTouched, covered: isCovered(node) }, missAt(node)),
       said: [...(isTapped ? [node.means.does === undefined ? `.clickable(${node.means.disabled ? 'enabled = false, ' : ''}role = Role.Button) {}` : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
     }
   }

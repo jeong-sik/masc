@@ -7,7 +7,6 @@ import { typeFor } from '../native/code.ts'
 import { packageFor } from '../native/compose/code.ts'
 import { packageFor as pubFor, snaked } from '../native/flutter/code.ts'
 import { moduleFor } from '../native/swift/package.ts'
-import { SCREEN_TYPES } from '../native/tree.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { isNewIn } from './components/attributes.ts'
 import { attributesOf, type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
@@ -35,8 +34,7 @@ export interface Lines {
 
 interface Version { readonly name: string; readonly from: string }
 
-/** `other` is for any toolkit that has no code of its own here. */
-export type Kit = 'web' | 'react' | 'swiftui' | 'compose' | 'react-native' | 'flutter' | 'other'
+export type Kit = 'web' | 'react' | 'swiftui' | 'compose' | 'react-native' | 'flutter'
 export interface Start {
   readonly kit: Kit
   /** What has to be there, each from that version on. Either of the two is enough where there is an `or`. */
@@ -153,7 +151,6 @@ function stepsOf(given: Begins): readonly Steps[] {
         ...lines('shell', 'sh', [`flutter pub add "${pubFor(name)}@{path: ${name}}"`]),
         ...lines('page', 'dart', [`import 'package:${pubFor(name)}/${pubFor(name)}.dart';`, '', `const ${screen}()`]),
       ] },
-      { kit: 'other', needs: [], opens: SCREEN_TYPES, writes: [] },
     ] satisfies readonly Steps[] : []),
   ]
 }

@@ -109,6 +109,28 @@ let test_open_both_sides () =
     Json.(read base_path (detail hidden) |> member "found" |> to_bool)
 ;;
 
+let test_recover_a_world_id () =
+  with_workspace @@ fun base_path ->
+  let original = publish base_path keeper_name 1. "The ferry leaves at noon" in
+  let missing = World.fact_id_of_claim ~scope:(World.Shared "workspace") ~claim:"An unwritten fact" in
+  let check_incomplete id =
+    let short = String.sub id 0 15 in
+    let answer = Reader.handle ~keeper_name ~base_path ~args:(detail short) in
+    check bool "an incomplete ID is refused before lookup, even for a unique prefix" true
+      (answer.disposition = Tool_result.Failed Tool_result.Policy_rejection
+       && answer.failure_effect_disposition = Tool_result.Proven_pre_effect)
+  in
+  check_incomplete original;
+  check_incomplete missing;
+  check bool "a complete absent ID still gives a negative lookup" false
+    Json.(read base_path (detail missing) |> member "found" |> to_bool);
+  let page = read base_path (`Assoc [ "query", `String "ferry" ]) in
+  let hit = match items "matches" page with [hit] -> hit | _ -> fail "expected one ferry fact" in
+  let opened = read base_path (detail (field "target_id" hit)) in
+  check string "the ID from the search opens the same fact" original
+    (field "fact_id" (Json.member "fact" opened))
+;;
+
 let test_recorded_search_words () =
   with_workspace @@ fun base_path ->
   let phrase = "야간\u{3000}부두" in
@@ -749,6 +771,7 @@ let () =
       ; test_case "a changed index reaches both bounded memory readers" `Quick
           test_briefing_and_librarian_bounds
       ; test_case "open both facts from the index" `Quick test_open_both_sides
+      ; test_case "recover a full World ID from a search" `Quick test_recover_a_world_id
       ; test_case "retired endpoints leave active reads" `Quick test_retired_peers
       ; test_case "Curator groups and unreadable World edges" `Quick test_curator_and_corrupt_world
       ] ]

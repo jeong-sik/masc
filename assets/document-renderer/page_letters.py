@@ -62,41 +62,39 @@ COLOR_LETTERS = """((numbers, color) => {
     }
     return known.get(paint)
   }
-  const paintsOf = (box, background) => {
+  // The marks of a text, each with the box that gets it. Texts share boxes, so no
+  // mark takes the place of another.
+  const marksOf = ({ box, background }) => {
     const style = getComputedStyle(box), drawing = box instanceof SVGGraphicsElement
     const [fill, outline, width] = drawing ? [style.fill, style.stroke, style.strokeWidth]
       : [style.webkitTextFillColor, style.webkitTextStrokeColor, style.webkitTextStrokeWidth]
-    if ([fill, outline].some(paint => paint !== 'none' && !CSS.supports('color', paint))) return 'pattern'
+    // A filter takes all of an SVG text, and not a part of it.
+    if ([fill, outline].some(paint => paint !== 'none' && !CSS.supports('color', paint))) return [['data-masc-pattern', box.closest('text')]]
     return [
-      background !== null || !isNothing(fill) ? 'fill' : '',
-      parseFloat(width) > 0 && !isNothing(outline) ? 'outline' : '',
-    ].join(' ').trim()
+      ['data-masc-shown-through', background],
+      ['data-masc-fill', background !== null || !isNothing(fill) ? box : null],
+      ['data-masc-outline', parseFloat(width) > 0 && !isNothing(outline) ? box : null],
+    ]
   }
   const wanted = numbers && new Set(numbers)
   // Every style is read before the first one changes.
-  const marks = globalThis.textsOfThePage.flatMap(({ box, background }, number) =>
-    wanted && !wanted.has(number) ? [] : [{ box, background, paints: paintsOf(box, background) }])
-  for (const { box, background, paints } of marks) {
-    // A filter takes all of an SVG text, and not a part of it.
-    const colored = paints === 'pattern' ? box.closest('text') : box
-    if (paints) colored?.setAttribute('data-masc-letters', paints)
-    background?.setAttribute('data-masc-shown-through', '')
-  }
+  const marks = globalThis.textsOfThePage.flatMap((text, number) => wanted && !wanted.has(number) ? [] : marksOf(text))
+  for (const [mark, box] of marks) box?.setAttribute(mark, '')
   const filter = { transparent: 'opacity(0)', black: 'brightness(0)', white: 'brightness(0) invert(1)' }[color]
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`*, *::before, *::after { transition: none !important }
-    [data-masc-letters~=fill] { -webkit-text-fill-color: ${color} !important }
-    [data-masc-letters~=outline] { -webkit-text-stroke-color: ${color} !important }
-    svg [data-masc-letters~=fill] { fill: ${color} !important }
-    svg [data-masc-letters~=outline] { stroke: ${color} !important }
-    svg [data-masc-letters~=pattern] { filter: ${filter} !important }
+    [data-masc-fill] { -webkit-text-fill-color: ${color} !important }
+    [data-masc-outline] { -webkit-text-stroke-color: ${color} !important }
+    svg [data-masc-fill] { fill: ${color} !important }
+    svg [data-masc-outline] { stroke: ${color} !important }
+    svg [data-masc-pattern] { filter: ${filter} !important }
     [data-masc-shown-through] { background: none !important }`)
   globalThis.otherLetters = sheet
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
 })(%s, %s)"""
 RESTORE_LETTERS = """(() => {
   document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== globalThis.otherLetters)
-  for (const name of ['data-masc-letters', 'data-masc-shown-through'])
+  for (const name of ['data-masc-fill', 'data-masc-outline', 'data-masc-pattern', 'data-masc-shown-through'])
     for (const box of document.querySelectorAll(`[${name}]`)) box.removeAttribute(name)
 })()"""
 

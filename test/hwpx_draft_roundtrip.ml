@@ -384,6 +384,8 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <rect width="200" height="50" fill="#333333"/><g fill="url(#same)"><text x="10" y="30" font-size="16">무늬로 칠한 글</text></g></svg>
 <svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/>
 <text x="10" y="30" font-size="16" fill="none" stroke="#333333" stroke-width="2">테두리만 그린 글</text></svg>
+<svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/>
+<text x="10" y="30" font-size="16" fill="#ffffff">앞 <tspan fill="url(#same)">무늬 조각</tspan> 뒤</text></svg>
 <svg viewBox="0 0 300 50" width="300" height="50"><linearGradient id="clear"><stop stop-color="#333333" stop-opacity="0"/></linearGradient>
 <text x="10" y="30" font-size="16" fill="url(#clear)">투명한 무늬</text><text x="150" y="30" font-size="16" fill="url(#missing) none">없는 무늬</text></svg>
 <svg viewBox="0 0 200 50" width="200" height="50" fill="none" stroke="#767676"><rect width="200" height="50" fill="#ffffff" stroke="none"/>

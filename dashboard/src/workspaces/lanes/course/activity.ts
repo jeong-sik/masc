@@ -1,38 +1,36 @@
-import { moduleAddrKey, outJack } from '../../../lib/patchbay-address'
+import { moduleAddrKey } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import { recipes, type Recipe, type Signal } from '../recipes/catalog'
 import type { Selections } from '../recipes/composer'
-import { exampleInventory } from '../recipes/example-inventory'
-import type { Availability } from '../recipes/example-paths'
+import { exampleGoal, exampleInventory } from '../recipes/example-inventory'
 import { indexPorts } from '../recipes/ports'
 import { canScopeRoute, canSplit, compose, newRoute } from '../recipes/wiring'
 import { lessons } from './syllabus'
 import { courseEvents, traceEvent } from './trace'
 
-// Each role gets its own fictional desk. Case 01 uses two
-// named departments to illustrate the difference between false and unknown.
+// An exercise may name a recipient on the wire. Other roles get separate fictional desks.
 const desks = Array.from({ length: Math.max(...recipes.map(recipe => recipe.wires.length)) }, (_, i) => `desk-${i + 1}`)
 export const ports = indexPorts({
   ...exampleInventory,
   configuredKeeperNames: [...(exampleInventory.configuredKeeperNames ?? []), ...desks],
 })
-const contract = ['group:legal', 'group:finance', 'keeper:coordinator']
 
 export function activity(recipe: Recipe) {
   const lesson = lessons.find(item => item.id === recipe.id)
-  const routes = recipe.wires.map(([signal, role], index) => {
-    const target = recipe.id === '01' ? contract[index] : moduleAddrKey({ kind: 'keeper', name: desks[index]! })
-    const gated = target === 'group:legal'
+  const routes = recipe.wires.map(([signal, role, recipient], index) => {
+    const target = moduleAddrKey(recipient ?? { kind: 'keeper', name: desks[index]! })
+    const alternate = recipient?.kind === 'group' && recipient.whenBusy
     const row = newRoute(index, role, signal, ports)
-    // The exercise starts with the given workspace event. Live recipes have no preselected source when several exist.
-    const source = signal === 'submit' ? outJack('domain:tasks', 'task_submitted') : row.source
+    // Only exercises can resolve an ambiguous signal to its unique workspace output.
+    const workspace = ports.from.get(signal)?.filter(output => output.family === 'workspace')
+    const source = workspace?.length === 1 ? workspace[0]!.value : row.source
     return {
-      ...row, source, target: target ?? '',
-      idleOnly: gated, otherwise: gated ? 'keeper:auditor' : null,
+      ...row, source, target,
+      idleOnly: !!alternate, otherwise: alternate ? moduleAddrKey(alternate) : null,
     }
   })
   const split = canSplit(routes, ports)
-  const scope = routes.some(row => canScopeRoute(row, ports, split)) ? 'rollout' : ''
+  const scope = routes.some(row => canScopeRoute(row, ports, split)) ? exampleGoal : ''
   const selections: Selections = {
     id: 'practice-' + recipe.id, append: false, scope, routes, panel: null, split,
   }
@@ -40,8 +38,8 @@ export function activity(recipe: Recipe) {
   if (!built.ok) return built
   const start = lesson ? routes.find(row => row.signal === lesson.signal) : routes[0]
   if (!start?.source) return { ok: false as const, reason: '이 예제의 시작 신호를 찾을 수 없습니다.' }
-  const goal = recipe.id === '82' ? '' : scope
-  const availability: Availability = recipe.id === '01' ? 'busy' : 'current'
+  const goal = recipe.practice?.eventGoal === 'unlinked' ? '' : scope
+  const availability = recipe.practice?.roster ?? 'current'
   const idleGroups = new Set(built.added.flatMap(cable => gateLeaves(cable.gate)
     .flatMap(gate => gate.kind === 'group_has_idle' ? [gate.groupId] : [])))
   return {

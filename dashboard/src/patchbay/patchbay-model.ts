@@ -1243,7 +1243,13 @@ export function panelWirings(
       const contributing = reachableFrom(output.id, reverse)
       for (const id of reachableFrom(input.id, edges)) if (contributing.has(id)) onPath.add(id)
     }
-    return { preset, seats, inside, input, output, onPath }
+    // The last declared call need not be the one feeding the output. A
+    // disconnected or ambiguous draft has no single result to advertise.
+    const upstream = output && reverse.get(output.id)
+    const source = upstream?.length === 1 ? seats.find(step => step.id === upstream[0]) : undefined
+    const terminal = source && onPath.has(source.id) && (isModelUtility(source) || source.kind === 'COLLECT')
+      ? source : null
+    return { preset, seats, inside, input, output, onPath, terminal }
   })
 }
 

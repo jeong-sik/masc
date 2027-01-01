@@ -1,3 +1,6 @@
+import type { ParsedModuleAddr } from '../../../lib/patchbay-address'
+import type { Availability } from './example-paths'
+
 /** Authoring guides. Only the routes a reader binds to live jacks become part of a patch. */
 export const panelPart = '패널 심의'
 export const modules = {
@@ -94,6 +97,19 @@ export type Part = keyof typeof modules
 export type Decision = keyof typeof steps
 export const referenceKinds = { company: '기업 공개 자료', research: '관련 연구', product: '제품 예제' } as const
 
+type Receiver = Extract<ParsedModuleAddr, { kind: 'keeper' | 'group' }>
+type PracticeReceiver =
+  | Extract<Receiver, { kind: 'keeper' }>
+  | (Extract<Receiver, { kind: 'group' }> & { readonly whenBusy?: Receiver })
+
+export type JudgePick = 'first' | 'second' | 'tie' | 'failed'
+export interface JudgeExample {
+  readonly label: string
+  /** The positions selected when reading A then B and B then A. */
+  readonly ab: JudgePick
+  readonly ba: JudgePick
+}
+
 export interface Recipe {
   readonly id: string
   readonly area: string
@@ -106,13 +122,16 @@ export interface Recipe {
     readonly url: string
     readonly observed: string
     readonly experiment: string
+    readonly judgeOrder?: JudgeExample
   }
   readonly when: string
   readonly parts: readonly Part[]
   readonly steps: readonly (readonly [Decision, string])[]
   readonly stop: string
   readonly proof: string
-  readonly wires: readonly (readonly [Signal, string])[]
+  /** Only the offline lesson binds the fictional recipients and initial facts. */
+  readonly practice?: { readonly roster?: Availability; readonly eventGoal?: 'same' | 'unlinked' }
+  readonly wires: readonly (readonly [signal: Signal, role: string, practice?: PracticeReceiver])[]
 }
 
 // The author names the business capabilities. Every suggested notification
@@ -150,7 +169,12 @@ const cases: readonly Recipe[] = [
     ],
     stop: '한 부서가 6판을 봤다면 7판에 필요한 검토만 다시 요청',
     proof: '서명본 판본과 계약 시스템의 접수 번호',
-    wires: [['submit', '법무 검토'], ['submit', '재무 검토'], ['reviews', '계약 책임']],
+    practice: { roster: 'busy' },
+    wires: [
+      ['submit', '법무 검토', { kind: 'group', id: 'legal', whenBusy: { kind: 'keeper', name: 'auditor' } }],
+      ['submit', '재무 검토', { kind: 'group', id: 'finance' }],
+      ['reviews', '계약 책임', { kind: 'keeper', name: 'coordinator' }],
+    ],
   },
   {
     id: '02', area: '경영·전략', title: '분기 목표 충돌 조정',
@@ -1086,6 +1110,7 @@ const cases: readonly Recipe[] = [
     reference: {
       kind: 'research', source: 'Zheng 외 · MT-Bench와 LLM 심판',
       url: 'https://arxiv.org/pdf/2306.05685v4#page=18',
+      judgeOrder: { label: '논문 그림 11', ab: 'first', ba: 'first' },
       observed: '그림 11에서 GPT-4는 일본 비즈니스 예절 질문에 A를 먼저 제시하면 A를, B를 먼저 제시하면 B를 선택했습니다.',
       experiment: '강좌에서 두 평가의 순서를 바꿔 선택한 답을 대조합니다. 배선 문제에서는 검증 제출과 결함이 줄지 않은 반려가 서로 다른 담당자에게 가는지 확인합니다.',
     },
@@ -1335,6 +1360,7 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '82', area: '데이터·기억', title: '인수인계용 결정 기억',
+    practice: { eventGoal: 'unlinked' },
     when: '장기 과제의 담당자가 바뀜',
     parts: ['작업 기억', '출처 추적', 'Task'],
     steps: [

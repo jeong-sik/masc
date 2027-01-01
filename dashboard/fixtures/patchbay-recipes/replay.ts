@@ -108,7 +108,7 @@ const course = recipes.map(recipe => {
   const sources = [...task.events.keys()]
   assert.ok(sources.includes(task.from), 'Missing original exercise event: ' + recipe.id)
   const input = { id: task.built.patch.id, toml: task.built.patch.toml, sources,
-    course: { idle: task.availability !== 'busy' } }
+    course: { idle: task.availability === 'unknown' ? null : task.availability === 'current' } }
   return { task, input }
 })
 const inputs = [...cases, ...groups, ...course].map(c => c.input)
@@ -136,7 +136,7 @@ const panelCases = recipes.filter(recipe => recipe.parts.includes(panelPart)).fl
     assert.ok(request, id + ' · missing request')
     const input = { id, source: exampleOutput[signal], toml: draft.patch.toml }
     return { recipe: recipe.id, role, signal, templateId: panel.templateId, preset: panel.preset,
-      request: request.id, collections: panel.collections, input }
+      request: request.id, collections: panel.collections, result: panel.result, input }
   })))
 assert.ok(panelCases.length, 'No panel design was exercised')
 const executable = fileURLToPath(new URL('../../../_build/default/test/patchbay_recipes/patchbay_recipe_replay.exe', import.meta.url))
@@ -165,7 +165,8 @@ const routed = cases.map(({ recipe, signals, split, input }, index) => {
   const trials = answers[index]!.trials.map((observed, i) => verify(recipe, signals[i]!, observed, split))
   return {
     id: recipe.id, area: recipe.area, title: recipe.title, reference: recipe.reference ?? null,
-    parts: recipe.parts, when: recipe.when, steps: recipe.steps, stop: recipe.stop, proof: recipe.proof, wires: recipe.wires,
+    parts: recipe.parts, when: recipe.when, steps: recipe.steps, stop: recipe.stop, proof: recipe.proof,
+    wires: recipe.wires.map(([signal, role]) => [signal, role]),
     split, toml: input.toml, trials,
   }
 })

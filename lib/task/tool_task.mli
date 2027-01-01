@@ -23,6 +23,10 @@ val handle_batch_add_tasks :
   Tool_result.result
 val handle_claim : tool_name:string -> start_time:Tool_timing.started -> context -> Yojson.Safe.t -> Tool_result.result
 val handle_claim_next : tool_name:string -> start_time:Tool_timing.started -> context -> Yojson.Safe.t -> Tool_result.result
+
+(** On success with [expected_workspace], metadata includes [task_transition]
+    with the checked workspace, task ID, action and the store's [noop] flag.
+    Message text and submission evidence keep their original format. *)
 val handle_transition :
   tool_name:string -> start_time:Tool_timing.started -> context -> Yojson.Safe.t -> Tool_result.result
 

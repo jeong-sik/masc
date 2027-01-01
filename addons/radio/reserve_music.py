@@ -216,6 +216,10 @@ class Pick:
     # Do not keep requesting the same failed replacement at a fixed cut.
     tried: tuple[float, float] | None = field(default=None, compare=False)
 
+    @property
+    def duration(self) -> float:
+        return self.clip.duration + self.recording.seconds
+
     def fits(self, start: float, *, until: float = math.inf) -> bool:
         finish = start + self.clip.duration + self.recording.seconds + AIR_TICK_SECONDS
         return finish <= self.window.deadline and finish <= until
@@ -465,7 +469,7 @@ class MusicReserve:
         return air.music.next_handoff(current, now)
 
     def _choose(self, air, channel, now, start, opening: Window, prefer_end: float,
-                ready: Pick | None) -> tuple[Recording, float | None] | None:
+                ready: Pick | None, *, closing: bool = False) -> tuple[Recording, float | None] | None:
         day, deadline = opening.day, opening.deadline
         plan = self.plan
         # Read ownership, requests and rotation at the real clock, not in the future.
@@ -483,6 +487,14 @@ class MusicReserve:
         for track_id in opening.wanted:
             if track_id in songs:
                 return songs[track_id], None
+        if closing and ready:
+            # Estimate with the introduction we can already play. Only a second
+            # measurement can replace it, and only if the whole pair fits.
+            longer = (song for key, song in songs.items() if key not in measured
+                      and song.seconds > ready.recording.seconds
+                      and start + ready.clip.duration + song.seconds + AIR_TICK_SECONDS <= deadline)
+            candidate = max(longer, key=lambda song: song.seconds, default=None)
+            return (candidate, None) if candidate else None
         # A draft cannot silence the station or change the order on the editor's list.
         # Try a shorter fresh song before accepting a cut at the programme boundary.
         if prefer_end < deadline:
@@ -557,6 +569,21 @@ class MusicReserve:
             return again
         return None
 
+    def _last_song(self, air, ch, opening: Window, now: float, start: float) -> bool:
+        """Before a fixed handoff, can the programme hold at most one more reserve?"""
+        st = air.config.station
+        if (not ch.shows or not st.timed_minutes or opening.question or opening.wanted
+                or start <= now or start + 2 * (self.plan.min_seconds + AIR_TICK_SECONDS) < opening.deadline):
+            return False
+        host, _, _, end = air.effective_host(ch, now, st.tz())
+        turn = air._host_turns.get(ch.id)
+        current = air.current_air(ch, now, observe=True)
+        return bool(host and end == opening.deadline and current and current["ends_at"] == start
+                    and not (turn and turn.lock.locked())
+                    and not air.store.panel_pickup_pending(ch.id, opening.programme)
+                    and not air.scripts.pending_host_script(ch.id, host, now)
+                    and not air.scripts.next_song_reserved(ch.id))
+
     async def refresh(self, air, home):
         self.home = home
         self._configure()
@@ -598,15 +625,28 @@ class MusicReserve:
                 now = air.clock()
                 start = self._cut(air, ch, now)
                 prefer_end = self._prefer_end(air, ch, opening, now)
-            if (ready.fits(start, until=prefer_end) or ready.recording.track_id in opening.wanted
-                    or start + plan.min_seconds + AIR_TICK_SECONDS >= prefer_end
+            if (ready.recording.track_id in opening.wanted or start + plan.min_seconds + AIR_TICK_SECONDS >= prefer_end
                     or ready.tried == (start, prefer_end)):
+                continue
+            closing = ready.fits(start, until=prefer_end)
+            if closing and (not math.isinf(prefer_end) or ready.last_heard is not None
+                            or not self._last_song(air, ch, opening, now, start)):
                 continue
             # Keep a playable pair throughout. Never run an unbounded synthesis loop.
             ready = replace(ready, tried=(start, prefer_end))
             self.prepared[ch.id] = ready
-            alternative = await self._record(air, ch, opening, prefer_end, ready)
+            alternative = await self._record(air, ch, opening, prefer_end, ready, closing_at=start if closing else None)
             if not alternative:
+                continue
+            if closing:
+                # One longer take per cut, even if the measured introduction
+                # leaves more space than expected. Never delay an available start.
+                # A campaign can finish resting inside the current window.
+                # Check the projected start before giving up the shorter pair.
+                if (alternative.duration > ready.duration
+                        and self._can_start(air, ch, opening.programme, alternative, air.clock(), start)):
+                    self.prepared[ch.id] = replace(alternative, tried=ready.tried)
+                    air.report_ready(ch.id, "reserve")
                 continue
             if alternative.fits(self._cut(air, ch, air.clock()), until=prefer_end):
                 self.prepared[ch.id] = alternative
@@ -623,14 +663,15 @@ class MusicReserve:
             return air.scripts.preferred_pick_start(ch.id, now)
         return math.inf
 
-    async def _record(self, air, ch, opening: Window, prefer_end: float, ready: Pick | None) -> Pick | None:
+    async def _record(self, air, ch, opening: Window, prefer_end: float, ready: Pick | None, *,
+                      closing_at: float | None = None) -> Pick | None:
         plan = self.plan
         st = air.config.station
         day, deadline = opening.day, opening.deadline
         now = air.clock()
         start = self._cut(air, ch, now)
         self.retry[ch.id] = now + min(plan.after_seconds, 60)
-        choice = self._choose(air, ch.id, now, start, opening, prefer_end, ready)
+        choice = self._choose(air, ch.id, now, start, opening, prefer_end, ready, closing=closing_at is not None)
         if not choice:
             return None
         song, last_heard = choice
@@ -653,6 +694,8 @@ class MusicReserve:
             at = air.clock()
             return (plan == self.plan and st.revision == air.config.station.revision
                     and opening == self._opening(air, ch, at)
+                    and (closing_at is None or (self._cut(air, ch, at) == closing_at
+                                                and self._last_song(air, ch, opening, at, closing_at)))
                     and (not ready or (self.prepared.get(ch.id) is ready
                                        and prefer_end == self._prefer_end(air, ch, opening, at)))
                     and self._cut(air, ch, at) + song.seconds + AIR_TICK_SECONDS < deadline)
@@ -670,7 +713,7 @@ class MusicReserve:
         if not self._fits_or_remember(ch.id, prepared, cut):
             # A measured overrun rules out this recording, not the next one.
             # Keep the normal backoff for failed synthesis and an empty pool.
-            if ready:
+            if ready and closing_at is None:
                 self.prepared[ch.id] = replace(ready, tried=None)
             self.retry.pop(ch.id, None)
             return None
@@ -773,13 +816,12 @@ class MusicReserve:
                    probe: PanelProbe | None = None) -> bool:
         # Check the live queue now. Budget the whole pair from the actual beat.
         song, clip = pick.recording, pick.clip
-        duration = clip.duration + song.seconds
         window = pick.window
         return (window.programme == key and pick.station_revision == air.config.station.revision
                 and pick.fits(start)
                 and voice_stamp(air.store.audio_dir, clip.filename) == pick.stamp
                 and self._opening(air, ch, now, probe=probe) == window
-                and self._fits(air, ch, start, duration, window.deadline)
+                and self._fits(air, ch, start, pick.duration, window.deadline)
                 and song.track_id in self._playable(air, [song.track_id])
                 and self._rotation_allows(air, ch.id, pick, now)
                 and next(_approved(air.store, ch.id, window.day, song.script), None) == song)

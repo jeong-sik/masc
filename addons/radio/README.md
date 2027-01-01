@@ -3063,6 +3063,16 @@ A late review, a long recording or a lack of alternatives can still
 leave part of the host's song unheard.
 Listener requests, guest conversations and booked spots keep their priority.
 
+Near the end of a scheduled show with timed notices, there may be room
+for just one more reserve song. While the current item is still playing,
+the station can record one alternative if even two minimum-length songs
+would not fit. It estimates the room using the introduction already on hand,
+then compares both complete recordings. The longer pair must fit with the
+playout tick to spare and still leave room for any campaign that becomes
+eligible during the song. A failed or late introduction leaves the first
+choice available. A presenter's pending script, the editor's list, a guest's turn
+or an earlier notice deadline rules out this extra take.
+
 For a configured channel, the presenter, newsroom and operator can read
 `radio_status.channel.music_reserve`. The assigned reviewer sees the same
 counts on the current song script. Each past approved and completed catalog

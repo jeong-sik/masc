@@ -16,7 +16,7 @@ import {
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
 import type { Hand, KeyMove } from './machine-held-keys'
-import { newKeyboard, pressResult, type TypedMove } from './machine-keyboard'
+import { pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
 
 export const machineStreamSources = [
@@ -184,8 +184,13 @@ function keyAtPosition(event: KeyDown): string | null {
 // (AZERTY's 「é」 on the 2 key, a dead key) and has no US key to stand for.
 const hangulJamo = /^[\u3131-\u318e]$/
 
-export function machineKey(event: KeyDown): string | null {
-  if (event.ctrlKey || event.metaKey || event.altKey) return null
+export function machineKey(event: KeyDown, modifiers: readonly Modifier[] = []): string | null {
+  if (event.metaKey) return null
+  const modifier = modifiers.find(({ name }) => name === event.key)
+  if (modifier !== undefined) return modifier.key
+  // Ctrl and Alt are shortcuts of the browser, or keys of the program's own.
+  // Together with one of them a key can arrive as another character.
+  if (event.ctrlKey || event.altKey) return modifiers.length === 0 ? null : keyAtPosition(event)
   const named = namedKeys[event.key]
   if (named !== undefined) return named
   if (/^[!-~]$/.test(event.key)) return event.key
@@ -230,6 +235,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // meanwhile would take the controller right back.
   const passing = useRef(false)
   const [keyboard] = useState(() => newKeyboard(source.id))
+  const [modifiers, setModifiers] = useState(keyboard.modifiers)
   const nextPiece = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [waitingCount, setWaitingCount] = useState(0)
   // If the focused button disappears, the next digit would otherwise
@@ -711,7 +717,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           } else {
             if (incarnation !== null && incarnation !== frame.mark.incarnation) clearFrame()
             incarnation = frame.mark.incarnation
-            if (frame.watchesKeys !== null) keyboard.follow(frame.watchesKeys, performance.now())
+            if (frame.watchesKeys !== null) {
+              keyboard.follow(frame.watchesKeys, performance.now())
+              setModifiers(keyboard.modifiers)
+            }
             const turn = ++publication
             const newest = () => current() && turn === publication
             void readPicture(source, signal).then((bitmap) => {
@@ -803,7 +812,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             if (!live()) return
             // macOS reports no key that goes up while Command is down.
             if (event.metaKey) letGo('keyboard')
-            const key = machineKey(event)
+            const key = machineKey(event, keyboard.modifiers)
             if (key === null) return
             event.preventDefault()
             if (!event.repeat) keyDown('keyboard', event.code || event.key, key)
@@ -822,6 +831,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => keyButton(label, key))}
+          ${modifiers.map(({ label, key }) => keyButton(label, key))}
           ${source.id === 'dos' && html`<button type="button" className="btn-ghost"
             onClick=${releaseController}>컨트롤러 놓기</button>`}
         </div>

@@ -551,7 +551,8 @@ val press_timed :
 (** Runs exactly the time it says, whatever the program does with it, unless
     the program exits: {!ran.settled} is always false and {!ran.keys_pressed}
     the number of keys. The whole call is at most {!max_frames_per_call}
-    frames, and one ledger line.
+    frames, and one ledger line. Beside the key names of {!press}, [shift],
+    [ctrl] and [alt] are keys here, by themselves.
 
     The machine runs only inside a call, so a key that is down at the end of
     this one and named again first in the next never went up for the program.

@@ -8,6 +8,7 @@ import { setObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { KeyMove } from './machine-held-keys'
+import { newKeyboard } from './machine-keyboard'
 import { MachineSpectator, machineKey, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
 const observerFrames = vi.hoisted(() => new Set<(frame: { data: unknown }) => void>())
@@ -507,9 +508,25 @@ it('holds a key for a DOS program that watches the keys, and types for one that 
   expect(held()).toBeGreaterThanOrEqual(27)
   expect(held()).toBeLessThanOrEqual(33)
 
+  // Shift is a key of its own there, alone and with another one.
+  const grabbing = moves.length
+  fireEvent.keyDown(canvas, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })
+  await pass(300)
+  fireEvent.keyDown(canvas, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })
+  await pass(300)
+  fireEvent.keyUp(canvas, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })
+  fireEvent.keyUp(canvas, { key: 'Shift', code: 'ShiftLeft' })
+  await pass(50)
+  expect([...new Set(moves.slice(grabbing).map(move => move.keys.join('+')))]).toEqual(['shift', 'shift+up'])
+  expect(isUp()).toBe(true)
+  expect(view.getByRole('button', { name: 'Shift' })).toBeTruthy()
+
   stream.push('machine_frame', { ...frame(dos, green, 2), watches_keys: false })
   await pass(50)
   const sent = moves.length
+  expect(view.queryByRole('button', { name: 'Shift' })).toBeNull()
+  fireEvent.keyDown(canvas, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })
+  fireEvent.keyUp(canvas, { key: 'Shift', code: 'ShiftLeft' })
   fireEvent.keyDown(canvas, { key: 'y', code: 'KeyY' })
   await pass(500)
   fireEvent.keyUp(canvas, { key: 'y', code: 'KeyY' })
@@ -947,6 +964,11 @@ it('leaves browser shortcuts and unknown keys alone', () => {
   expect(machineKey({ ...plain, key: ' ' })).toBe('space')
   expect(machineKey({ ...plain, key: 'Tab' })).toBeNull()
   expect(machineKey({ ...plain, key: 'r', metaKey: true })).toBeNull()
+  expect(machineKey({ ...plain, key: 'Alt', altKey: true })).toBeNull()
+  const { modifiers } = newKeyboard('msx')
+  expect(machineKey({ ...plain, key: 'Alt', altKey: true }, modifiers)).toBe('graph')
+  expect(machineKey({ ...plain, key: 'å', code: 'KeyA', altKey: true }, modifiers)).toBe('a')
+  expect(machineKey({ ...plain, key: 'ArrowLeft', code: 'ArrowLeft', ctrlKey: true }, modifiers)).toBe('left')
 })
 
 it('names a key an input method composed by where it sits on a US keyboard', () => {

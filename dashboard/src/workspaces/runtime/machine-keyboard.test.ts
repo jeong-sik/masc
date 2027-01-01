@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { pressResult, MachineKeyboard, TypedKeys } from './machine-keyboard'
+import { pressResult, newKeyboard, TypedKeys } from './machine-keyboard'
 
 const typed = (keys: readonly string[]) => {
   const keyboard = new TypedKeys()
@@ -30,9 +30,11 @@ it('goes on in another call after the most keys one call takes', () => {
 })
 
 it('sends the keys typed for one program before those held for the next, and the other way round', () => {
-  const keyboard = new MachineKeyboard(false)
+  const keyboard = newKeyboard('dos')
+  expect(keyboard.modifiers).toEqual([])
   keyboard.down('keyboard', 'Digit1', '1', 0)
   keyboard.follow(true, 10)
+  expect(keyboard.modifiers.map(modifier => modifier.key)).toEqual(['shift', 'ctrl', 'alt'])
   keyboard.down('keyboard', 'ArrowRight', 'right', 20)
   expect(keyboard.waiting()).toEqual(['1', 'right'])
   expect(keyboard.next(100)).toEqual({ kind: 'move', move: { keys: ['1'] } })

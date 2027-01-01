@@ -108,7 +108,7 @@ let spinner_com = "\xeb\xfe"
 
 (* Has its own INT 9 and shows every byte the keyboard sends, so its screen is
    the history of keys going down and up. In code page 437 the space bar is "9"
-   going down and "╣" going up, and x is "-" and "¡".
+   going down and "╣" going up, x is "-" and "¡", and shift is "*" and "¬".
 
    org 0x100: mov ax,2509h / mov dx,handler / int 21h / self: jmp self
               handler: push ax / push es / push di / mov ax,0B800h / mov es,ax

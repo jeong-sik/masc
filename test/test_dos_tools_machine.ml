@@ -335,6 +335,9 @@ let test_keys_go_down_together_or_in_turn () =
     check int "both keys went in" 2 (int_field "keys_pressed" chord);
     let taps = press_timed ~base_path ~sequence:true [ "x"; "space" ] ~hold:5 ~frames:10 in
     check string "in turn" "-9¡╣-¡9╣" (keys_seen taps);
+    let grab = press_timed ~base_path [ "shift"; "x" ] ~hold:5 ~frames:10 in
+    check bool "shift goes down before x and up after it" true
+      (String.ends_with ~suffix:"*-\u{a1}\u{ac}" (keys_seen grab));
     let time result = int_field "elapsed_cycles" result in
     check bool "ten frames for each key, as against ten for all" true
       (abs (time taps - (2 * time chord)) * 100 < time taps))
@@ -347,6 +350,8 @@ let test_a_timed_press_that_cannot_be_is_refused () =
     refused "a hold of no time" (press_timed ~base_path [ "x" ] ~hold:0 ~frames:30);
     refused "taps longer than a call runs"
       (press_timed ~base_path ~sequence:true (List.init 11 (fun _ -> "x")) ~hold:5 ~frames:30);
+    refused "shift with no time, which types nothing"
+      (dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "shift" ]) ]);
     refused "a time without a hold"
       (dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "x" ]); ("frames", `Int 30) ]);
     check int "and nothing was pressed" 0 (List.length (Dos_lane.ledger ())))

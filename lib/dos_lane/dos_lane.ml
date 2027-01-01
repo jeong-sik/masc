@@ -1741,8 +1741,21 @@ let timed_entry names { hold_frames; frames; sequence } =
   Printf.sprintf "%s(%s,%d/%d)" (if sequence then "tap" else "hold") names hold_frames frames
 ;;
 
+(* A key held for a while may be shift, ctrl or alt alone, which the BIOS ring
+   has no word for. *)
+let resolve_fingers names =
+  List.fold_right
+    (fun name resolved ->
+      let* finger =
+        Dos_machine.finger_of_string name
+        |> Result.map_error (fun message -> Invalid_request message)
+      in
+      Result.map (List.cons (name, finger)) resolved)
+    names (Ok [])
+;;
+
 let press_timed_on st ~who ~keys timed =
-  let* resolved = resolve_keys keys in
+  let* resolved = resolve_fingers keys in
   let whole = if timed.sequence then timed.frames * List.length keys else timed.frames in
   match
     Play.press max_frames_per_call timed.sequence timed.hold_frames timed.frames
@@ -1755,7 +1768,7 @@ let press_timed_on st ~who ~keys timed =
          (Printf.sprintf "%d keys of %d frames are %d frames, and a call runs at most %d"
             (List.length keys) timed.frames whole max_frames_per_call))
   | Play.Do_all deeds ->
-    let names = String.concat (if timed.sequence then " " else "+") (List.map fst resolved) in
+    let names = String.concat (if timed.sequence then " " else "+") keys in
     let* () =
       append_entry st { at_step = st.steps; who; key_name = timed_entry names timed }
       |> Result.map_error (fun message -> Unreadable (message ^ ", so nothing was pressed"))
@@ -1765,8 +1778,8 @@ let press_timed_on st ~who ~keys timed =
       List.fold_left
         (fun (down, ran) deed ->
           match deed with
-          | Play.Press (_, word) -> down @ [ word ], ran
-          | Play.Release (_, word) -> List.filter (fun other -> other <> word) down, ran
+          | Play.Press (_, finger) -> down @ [ finger ], ran
+          | Play.Release (_, finger) -> List.filter (fun other -> other <> finger) down, ran
           | Play.Run frames ->
             let more = run_frames st ~down ~frames in
             ( down

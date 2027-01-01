@@ -114,6 +114,9 @@ program reads keys going down and up itself, so it is such a game.
   second and stops
 - together: `{"keys":["right","up"],"hold_frames":15,"frames":30}`, a jump to the
   right. Every key in `keys` goes down and up at the same time
+- with a modifier: `{"keys":["shift","up"],"hold_frames":30,"frames":40}`. `shift`,
+  `ctrl` and `alt` can be held, alone or with other keys; many games fire, climb or
+  grab with one
 - longer than one call: make `hold_frames` equal to `frames` and send the same keys
   again. No time passes between calls, so the game sees one long press. In such a
   chain you can add a key: `["right"]` 30 of 30, then `["right","up"]` 15 of 15, is a

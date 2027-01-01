@@ -4,7 +4,7 @@
 // back to the machine's press route. A program either watches the keys and is
 // told how long each was down, or waits for characters and is given them in
 // order. Which of the two is decided here and nowhere else: another machine is
-// another entry in [watchesKeys].
+// another entry in [machines].
 
 import { HeldKeys, type Hand, type KeyMove, type KeyTurn } from './machine-held-keys'
 import { isRecord } from '../../lib/type-guards'
@@ -69,11 +69,40 @@ export class TypedKeys implements Keys {
   }
 }
 
+/** A key that is down with others: the browser's name for it, and the machine's. */
+export type Modifier = { readonly name: string; readonly label: string; readonly key: string }
+
+type Machine = {
+  /** Whether its programs watch the keys, until a frame says so itself. */
+  readonly watchesKeys: boolean
+  readonly modifiers: readonly Modifier[]
+}
+
+const shift: Modifier = { name: 'Shift', label: 'Shift', key: 'shift' }
+const ctrl: Modifier = { name: 'Control', label: 'Ctrl', key: 'ctrl' }
+
+const machines = {
+  // A DOS program says with each frame how it takes keys.
+  dos: { watchesKeys: false, modifiers: [shift, ctrl, { name: 'Alt', label: 'Alt', key: 'alt' }] },
+  // An MSX program reads the key matrix.
+  msx: { watchesKeys: true, modifiers: [shift, ctrl, { name: 'Alt', label: 'GRAPH', key: 'graph' }] },
+} satisfies Record<string, Machine>
+
+const noModifiers: readonly Modifier[] = []
+
 export class MachineKeyboard implements Keys {
   private readonly typed = new TypedKeys()
   private readonly held = new HeldKeys()
+  private watches: boolean
 
-  constructor(private watches: boolean) {}
+  constructor(private readonly machine: Machine) {
+    this.watches = machine.watchesKeys
+  }
+
+  /** The modifiers that are keys of their own: none of them types a character. */
+  get modifiers(): readonly Modifier[] {
+    return this.watches ? this.machine.modifiers : noModifiers
+  }
 
   /** Another program can take keys the other way. What was made for the one
       before it still goes out first, and no key stays down for it. */
@@ -119,11 +148,7 @@ export class MachineKeyboard implements Keys {
   }
 }
 
-// An MSX program reads the key matrix. A DOS program says which it does with
-// each frame, and waits for characters until it has.
-const watchesKeys = { dos: false, msx: true } satisfies Record<string, boolean>
-
-export const newKeyboard = (machine: keyof typeof watchesKeys) => new MachineKeyboard(watchesKeys[machine])
+export const newKeyboard = (machine: keyof typeof machines) => new MachineKeyboard(machines[machine])
 
 /** An input can have reached the guest even if its save failed. Never
     replay the confirmed prefix. Null means the reply cannot establish it. */

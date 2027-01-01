@@ -84,6 +84,12 @@ let test_short_term_bm25 () =
      "기타"; "다른 안내 사항"; "문의"; "연락처"; "긴 공지에만 나오는 안내"];
   same ~short:"안내문 계류" ~indexed:"안내문 계류장" ~matches:3
     ["계류장 안내문"; "계류장 계류장"; "안내문 제목"; "항구"; "승선"; "출항"];
+  (* A case variant can follow a multi-byte character. Reuse the
+     counter for misses, two matches and a final single match. *)
+  same ~short:"가A" ~indexed:"가AB" ~matches:2
+    ["가"; "가ab. 가AB."; "아무것도"; "가Ab"; "다른 항목"];
+  same ~short:"12" ~indexed:"12항" ~matches:2
+    ["A12 120"; "12항. 12항"; "112호"; "12항"; "부록"];
   (* Three overlapping bigrams in the first row and one in the second. *)
   same ~short:"가가" ~indexed:"나나나" ~matches:2
     ["가가가가. 나나나나나"; "가가 나나나"; "대기"; "바다"; "북극성"];
@@ -336,7 +342,7 @@ let test_short_terms_looked_up_together_rank_the_same () =
   let texts =
     [ "writer", "DB cache, 50% of a가 나"
     ; "reviewer", "가나다 PR12 ci"
-    ; "auditor", "CI가 끝났다. É é a"
+    ; "auditor", "CI가 끝났다. É é a 가a 가A"
     ; "writer", "broken \xEA\xB0 가\xFF나 bytes"
     ; "reviewer", "db\xFFci DB DB가 SRC 가나가나"
     ; "auditor", ""
@@ -344,7 +350,7 @@ let test_short_terms_looked_up_together_rank_the_same () =
   in
   let queries =
     [ "nobody", "db DB ci"
-    ; "nobody", "가 나 가나 a가"
+    ; "nobody", "가 나 가나 a가 가A"
     ; "writer", "% 0% . é É"
     ; "nobody", "\xFF \xEA\xB0 가\xFF"
     ; "reviewer", "a cache 다 끝"

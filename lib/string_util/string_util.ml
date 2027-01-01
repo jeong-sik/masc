@@ -74,25 +74,24 @@ let rfind_substring haystack needle =
     in
     loop (hay_len - needle_len)
 
-(* ASCII case-insensitive substring containment without lowercasing
-   either string.  Lowering happens byte-by-byte during compare. *)
+(* The caller has established that the whole needle fits at [i]. *)
+let rec matches_at_ci haystack needle i j =
+  if j = String.length needle then true
+  else
+    let h = Char.lowercase_ascii (String.unsafe_get haystack (i + j)) in
+    let n = Char.lowercase_ascii (String.unsafe_get needle j) in
+    h = n && matches_at_ci haystack needle i (j + 1)
+
 let contains_substring_ci haystack needle =
   let hay_len = String.length haystack in
   let needle_len = String.length needle in
   if needle_len = 0 then false
   else if needle_len > hay_len then false
   else
-    let rec match_at i j =
-      if j = needle_len then true
-      else
-        let h = Char.lowercase_ascii (String.unsafe_get haystack (i + j)) in
-        let n = Char.lowercase_ascii (String.unsafe_get needle j) in
-        if h <> n then false else match_at i (j + 1)
-    in
     let last = hay_len - needle_len in
     let rec loop i =
       if i > last then false
-      else if match_at i 0 then true
+      else if matches_at_ci haystack needle i 0 then true
       else loop (i + 1)
     in
     loop 0
@@ -178,45 +177,51 @@ let query_token_boundaries_at haystack ~token ~at =
   let whole = query_token_is_whole_word token in
   boundaries_at haystack ~at ~after:(at + String.length token) ~left:whole ~right:whole
 
-(* Both arguments have already been folded. Advancing by a byte after a
-   rejected start keeps a valid occurrence inside that candidate visible. *)
-let query_term_from haystack term (left, right) =
-  let rec find pos =
-    match find_substring ~pos haystack term with
+(* Only ASCII letters have case variants under the search contract.
+   Prepare the search once. A case-invariant term can use the byte search
+   on the original text. Other terms fold just the bytes being compared. *)
+let query_term_from term (left, right) =
+  let width = String.length term in
+  let literal = String.for_all (fun c -> Char.lowercase_ascii c = Char.uppercase_ascii c) term in
+  let rec folded text last pos =
+    if pos > last then None
+    else if matches_at_ci text term pos 0 then Some pos
+    else folded text last (pos + 1)
+  in
+  let rec find haystack pos =
+    let next =
+      if literal then find_substring ~pos haystack term
+      else folded haystack (String.length haystack - width) pos
+    in
+    match next with
     | None -> None
-    | Some at ->
-        let after = at + String.length term in
-        if boundaries_at haystack ~at ~after ~left ~right then Some at
-        else find (at + 1)
+    | Some at when boundaries_at haystack ~at ~after:(at + width) ~left ~right -> next
+    | Some at -> find haystack (at + 1)
   in
   find
 
 let find_query_term_ci haystack term =
   match query_term_boundaries term with
   | None -> None
+  | Some bounds -> query_term_from term bounds haystack 0
+
+let query_term_frequency_ci ~term =
+  match query_term_boundaries term with
+  | None -> Fun.const 0
   | Some bounds ->
-    query_term_from (String.lowercase_ascii haystack) (String.lowercase_ascii term) bounds 0
+    let find = query_term_from term bounds in
+    let rec count text hits pos =
+      match find text pos with
+      | None -> hits
+      | Some at -> count text (hits + 1) (at + 1)
+    in
+    fun text -> count text 0 0
 
-let query_term_frequency_ci haystack =
-  let text = String.lowercase_ascii haystack in
-  fun term ->
-    match query_term_boundaries term with
-    | None -> 0
-    | Some bounds ->
-      let find = query_term_from text (String.lowercase_ascii term) bounds in
-      let rec count hits pos =
-        match find pos with
-        | None -> hits
-        | Some at -> count (hits + 1) (at + 1)
-      in
-      count 0 0
-
-(* Without a boundary to look at this needs no lowered copy of the haystack. *)
 let contains_query_term_ci haystack term =
   match query_term_boundaries term with
   | None -> false
   | Some (false, false) -> contains_substring_ci haystack term
-  | Some ((true, _) | (_, true)) -> Option.is_some (find_query_term_ci haystack term)
+  | Some bounds -> Option.is_some (query_term_from term bounds haystack 0)
 
 let contains_all_query_terms_ci haystack query =
   match query_tokens query with

@@ -133,17 +133,30 @@ type 'a hit =
   ; occurrences : (int * int) list
   }
 
+type counted_term =
+  { count : string -> int
+  ; copies : int
+  ; mutable holding : int
+  }
+
 type 'a scan =
-  { terms : (string * int) array
-  ; holding : int array
+  { terms : counted_term array
   ; mutable documents : int
   ; mutable total : int
   ; mutable hits : 'a hit list
   }
 
 let scan words =
-  let terms = Array.of_list (short_terms words) in
-  { terms; holding = Array.make (Array.length terms) 0; documents = 0; total = 0; hits = [] }
+  let counter (term, copies) =
+    { count = String_util.query_term_frequency_ci ~term; copies; holding = 0 }
+  in
+  let terms = Array.of_list (List.map counter (short_terms words)) in
+  { terms; documents = 0; total = 0; hits = [] }
+;;
+
+let rec count_columns count total = function
+  | [] -> total
+  | field :: rest -> count_columns count (total + count field) rest
 ;;
 
 let observe scan ~full_text ~columns row =
@@ -157,13 +170,12 @@ let observe scan ~full_text ~columns row =
     let size = List.fold_left (fun n field -> n + tokens field) 0 columns in
     scan.documents <- scan.documents + 1;
     scan.total <- scan.total + size;
-    let count = List.map String_util.query_term_frequency_ci columns in
     let held = ref [] in
     for i = Array.length scan.terms - 1 downto 0 do
-      let term, _ = scan.terms.(i) in
-      let frequency = List.fold_left (fun n occurrences -> n + occurrences term) 0 count in
+      let term = scan.terms.(i) in
+      let frequency = count_columns term.count 0 columns in
       if frequency > 0 then (
-        scan.holding.(i) <- scan.holding.(i) + 1;
+        term.holding <- term.holding + 1;
         held := (i, frequency) :: !held)
     done;
     save size !held)
@@ -171,8 +183,8 @@ let observe scan ~full_text ~columns row =
 
 let scored scan ~make =
   let weights =
-    Array.mapi (fun i (_, copies) ->
-      short_weight ~documents:scan.documents ~holding:scan.holding.(i) ~copies) scan.terms
+    Array.map (fun term ->
+      short_weight ~documents:scan.documents ~holding:term.holding ~copies:term.copies) scan.terms
   in
   let average = average ~documents:scan.documents ~total:scan.total in
   List.rev_map

@@ -2418,6 +2418,15 @@ It considers a repeat limit that expires inside the window and still shows
 the original minute. It makes no reservation. A pending script, queue, live question
 or listener hold can suppress the preview. Playout checks again at the cut.
 
+If a single standalone presenter line is ready to follow the current song,
+the presenter can see `channel.next_break.after_solo` in full or discussion
+status. The same field is in the presenter's `my_active_shift.next_break`
+on that channel. `notice_at` is the scheduled minute and
+`seconds_before_notice` counts whole seconds after the recording and one
+clock tick. Zero leaves no full second. Another item, a missing recording,
+a listener hold, an invitation or a pending script can remove the estimate.
+It neither reserves that space nor selects another song.
+
 With a song on air, a recorded panel answer and the presenter's spoken
 response can already be waiting. The presenter can read
 `radio_status(discussion=true).channel.next_break.after_discussion` on the

@@ -551,7 +551,7 @@ id = "cinema"''')
 
 
 class DiscussionTiming(desk.ScriptDeskCase):
-    async def conversation_before_notice(self, room):
+    async def song_before_notice(self, room):
         at = reserve._kst_ts(16, 30)
         self.now = at - room - self.track["seconds"] - 6
         clip = StationClip("Campaign", "Interview", "spot-1630.mp3", 15, None,
@@ -571,6 +571,10 @@ class DiscussionTiming(desk.ScriptDeskCase):
         await self.air.tick()
         song = await self.next_daily_item()
         self.assertEqual((song["track_id"], song["ends_at"]), (self.track["id"], at - room))
+        return at
+
+    async def conversation_before_notice(self, room):
+        at = await self.song_before_notice(room)
         start = await self.draft(track_id=None, text="저는 저녁만 되면 북소리가 들려요.", ask_guest="guest-c")
         await self.review(desk.EDITOR, **start, decision="approve", feedback="패널에게 차례가 갑니다.")
         invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
@@ -586,6 +590,49 @@ class DiscussionTiming(desk.ScriptDeskCase):
     async def next_discussion(self, actor="host-a", **page):
         view = await self.call(actor, "radio_status", channel="main", discussion=True, **page)
         return view["channel"]["next_break"]
+
+    async def solo_before_notice(self, room):
+        at = await self.song_before_notice(room)
+        start = await self.draft(track_id=None, text="손님은 맞은편 찻잔부터 데웠습니다.")
+        first = await self.review(desk.EDITOR, **start, decision="approve", feedback="객잔의 장면입니다.")
+        return at, first["voice_segment_id"]
+
+    async def test_a_presenter_can_place_a_second_thought_before_the_booking(self):
+        at, first = await self.solo_before_notice(61.69)
+        full = await self.call("host-a", "radio_status", channel="main")
+        timing = {"notice_at": at, "seconds_before_notice": 55}
+        self.assertEqual(full["my_active_shift"]["next_break"]["after_solo"], timing)
+        self.assertEqual((await self.next_discussion())["after_solo"], timing)
+        self.assertNotIn("timed_notice", full["channel"]["next_break"])
+        self.assertNotIn("programme_end", full["channel"]["next_break"])
+        self.assertNotIn("after_solo", await self.next_discussion(queue_offset=1))
+        for other in (None, "host-b", "guest-c"):
+            self.assertNotIn("after_solo", await self.next_discussion(other))
+        more = await self.draft(track_id=None, text="맞은편에 선 사람은 여전히 앉지 못합니다.")
+        self.assertNotIn("after_solo", await self.next_discussion())
+        second = await self.review(desk.EDITOR, **more, decision="approve", feedback="남은 장면입니다.")
+        self.assertNotIn("after_solo", await self.next_discussion())
+        self.assertEqual((await self.next_daily_item())["id"], first)
+        last = await self.next_daily_item()
+        self.assertEqual(last["id"], second["voice_segment_id"])
+        self.assertLess(last["ends_at"], at)
+        self.now = at
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "Campaign")
+
+    async def test_solo_timing_cannot_extend_the_window_or_displace_a_listener(self):
+        at, first = await self.solo_before_notice(6.1)
+        self.assertEqual((await self.next_discussion())["after_solo"],
+                         {"notice_at": at, "seconds_before_notice": 0})
+        audio = self.store.audio_dir / self.store.get_segment(first)["audio_file"]
+        sound = audio.read_bytes()
+        audio.unlink()
+        self.assertNotIn("after_solo", await self.next_discussion())
+        audio.write_bytes(sound)
+        self.assertIn("after_solo", await self.next_discussion())
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="신청", now=self.now)
+        self.assertNotIn("after_solo", await self.next_discussion())
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
 
     async def test_presenter_can_budget_an_extra_line_after_the_recorded_conversation(self):
         at, _, reply, comment = await self.conversation_before_notice(124.5)

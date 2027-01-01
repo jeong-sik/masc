@@ -59,6 +59,12 @@ Use the current channel, local slot, host and guest assignments from `radio_stat
 그 안에 들어갈지 가늠하세요. 빠듯하면 멘트만 준비해도 됩니다. 0이면 1초도 남지 않습니다.
 안내가 없어도 시간이 비었다고 단정하지 마세요. 방송 중인 곡을 끊거나 사연과 대화를 재촉하지 마세요.
 
+곡이 나가는 동안 멘트 하나가 검수를 마치면 `radio_status`에서
+`channel.next_break.after_solo.seconds_before_notice`를 확인할 수 있어요.
+지금 곡과 대기 중인 멘트가 모두 끝난 뒤 광고나 캠페인 시각까지 남는 초입니다.
+그 장면에 보탤 이야기가 있고 시간도 충분하면 새 신청과 대담 순서를 확인하고 미리 검수에 맡겨요.
+한마디로 충분하면 거기서 맺어요. 0이면 더 쓰지 않아도 됩니다.
+
 곡이 흐르는 동안 대담을 말로 마무리해 `radio_script_queued`를 받으면
 `radio_status(discussion=true)`로 같은 채널의 순서를 다시 봅니다.
 `channel.next_break.after_discussion.seconds_before_notice`는 대담 녹음이 모두 끝나고

@@ -18,13 +18,17 @@ import type { Stored } from '../src/space.ts'
 type FocusReply = (applied: boolean) => void
 type Close = (target: string) => 'closed' | 'accepted' | 'refused' | 'error'
 
-async function open(t: TestContext) {
+async function open(t: TestContext, headless = true) {
   const place = home(await mkdtemp(join(tmpdir(), 'tabs-')))
   let next = 0
   const attempts: string[] = []
   const focus: boolean[] = []
-  const responses: { close: Close; focus: (enabled: boolean, reply: FocusReply) => void } = {
-    close: () => 'closed', focus: (_enabled, reply) => { reply(true) },
+  const responses: {
+    close: Close
+    activate: (reply: () => void) => void
+    focus: (enabled: boolean, reply: FocusReply) => void
+  } = {
+    close: () => 'closed', activate: reply => { reply() }, focus: (_enabled, reply) => { reply(true) },
   }
   const destroy = (targetId: string) => protocol.arrived({ method: 'Target.targetDestroyed', params: { targetId } })
   const created = (targetId: string, url: string, openerId?: string) => protocol.arrived({
@@ -36,6 +40,10 @@ async function open(t: TestContext) {
       const targetId = String(++next)
       created(targetId, String(params?.['url']))
       protocol.arrived({ id, result: { targetId } })
+    } else if (method === 'Target.activateTarget') {
+      responses.activate(() => protocol.arrived({ id, result: {} }))
+    } else if (method === 'Extensions.loadUnpacked') {
+      protocol.arrived({ id, error: { code: -1, message: 'no tab names in this test' } })
     } else if (method === 'Emulation.setFocusEmulationEnabled') {
       const enabled = params?.['enabled'] === true
       focus.push(enabled)
@@ -52,7 +60,7 @@ async function open(t: TestContext) {
       protocol.arrived({ id, result: { sessionId: String(id) } })
     } else protocol.arrived({ id, result: {} })
   })
-  const host = await Host.start({ protocol, process: new ChildProcess(), ended: Promise.resolve() }, place, true, { replaced: async () => false })
+  const host = await Host.start({ protocol, process: new ChildProcess(), ended: Promise.resolve() }, place, headless, { replaced: async () => false })
   const server = createServer(socket => { void host.serve(socket) })
   const lines: Line[] = []
   t.after(async () => {
@@ -79,6 +87,46 @@ async function open(t: TestContext) {
   })
   return { line, client, attempts, saved, responses, destroy, created, move, focus, host, place }
 }
+
+test('a missing activation answer releases control and a late answer cannot transfer it', { timeout: 12_000 }, async t => {
+  const { line, responses, focus, saved } = await open(t, false)
+  const asked = Promise.withResolvers<() => void>()
+  responses.activate = reply => { asked.resolve(reply) }
+  const request = line.call('handOffTaskSpace', [])
+  const late = await asked.promise
+  await assert.rejects(request, { code: 'EGO_OPERATION_FAILED', message: /Target.activateTarget/ })
+  late()
+  await line.call('useTaskSpace', [1])
+  await line.call('listTabs', [])
+  assert.equal((await saved())[0]?.ownership, 'agent')
+  assert.deepEqual(focus, [true])
+  responses.activate = reply => { reply() }
+  await line.call('handOffTaskSpace', [])
+  assert.equal((await saved())[0]?.ownership, 'agentDelegatedToUser')
+  await line.call('takeOverTaskSpace', [])
+  assert.deepEqual(focus, [true, false, true])
+  await line.call('closeTaskSpace', [])
+})
+
+test('a popup joining its opener during a claim leaves the transfer unconfirmed', async t => {
+  const { line, created, focus, responses, saved } = await open(t)
+  await line.call('completeTaskSpace', [])
+  const first = Promise.withResolvers<FocusReply>(), popup = Promise.withResolvers<FocusReply>()
+  responses.focus = (_enabled, reply) => { first.resolve(reply) }
+  const claim = line.call('claimTaskSpace', [1])
+  const finish = await first.promise
+  responses.focus = (_enabled, reply) => { popup.resolve(reply) }
+  created('popup', 'https://example.org/popup', '1')
+  const refuse = await popup.promise
+  refuse(false)
+  finish(true)
+  await assert.rejects(claim, { code: 'EGO_OPERATION_FAILED', message: /tabs changed/ })
+  assert.deepEqual(focus, [true, false, true, true])
+  responses.focus = (_enabled, reply) => { reply(true) }
+  await line.call('claimTaskSpace', [1])
+  assert.deepEqual(focus, [true, false, true, true, true])
+  assert.deepEqual((await saved())[0]?.pages.map(page => page.targetId), ['1', 'popup'])
+})
 
 test('a transfer waits for browser confirmation and prevents a conflicting change of control', async t => {
   const { line, client, focus, saved, responses, move } = await open(t)

@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type Running, startChromium } from './chromium.ts'
 import { type Fields, type Json, SdkError, reason, toWire } from './errors.ts'
-import { TabFocus } from './focus.ts'
+import { FOCUS_MS, TabFocus } from './focus.ts'
 import { type Home, findChromium, hasScreen } from './place.ts'
 import { type Point, approach } from './pointer.ts'
 import type { Channel, Message } from './protocol.ts'
@@ -296,7 +296,7 @@ export class Host {
     this.#destroyed.set(tab, gone.resolve)
     tab.closing = true
     try {
-      const asked = this.#protocol.send('Target.closeTarget', { targetId }).then(result => {
+      const asked = this.#protocol.send('Target.closeTarget', { targetId }, undefined, END_MS).then(result => {
         if (result['success'] === false) throw new SdkError('the browser refused to close a tab')
         return gone.promise
       })
@@ -315,19 +315,25 @@ export class Host {
     this.#passing.add(space)
     try {
       if (owner === 'agentDelegatedToUser' && space.active) {
-        await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId })
+        await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId }, undefined, FOCUS_MS)
       }
       if (name) space.name = name
       space.ownership = owner
       const saved = this.#save()
       const prefix = `task space ${space.id} now belongs to ${owner}`
       if (!saved) throw new SdkError(`${prefix} but the browser is ending and could not save it`)
-      const focus = [...space.tabs].map(tab => tab.focus.pending)
+      const tabs = [...space.tabs]
+      const focus = tabs.map(tab => tab.focus.pending)
       const [written, ...changes] = await Promise.allSettled([saved, ...focus] as const)
       const failed = changes.find(change => change.status === 'rejected')
       const issues: string[] = []
       if (written.status === 'rejected') issues.push(`saving failed: ${reason(written.reason)}`)
       if (failed) issues.push(`focus change unconfirmed: ${reason(failed.reason)}`)
+      // A popup can join while its opener is awaiting confirmation. Its
+      // focus and the later write are outside the results collected here.
+      if (space.tabs.size !== tabs.length || tabs.some(tab => !space.tabs.has(tab))) {
+        issues.push('the tabs changed during the transfer')
+      }
       if (issues.length) throw new SdkError(`${prefix} but ${issues.join(', ')}. Check the space before continuing`)
     } finally { this.#passing.delete(space) }
   }

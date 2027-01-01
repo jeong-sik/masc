@@ -4,8 +4,8 @@ import { SdkError, reason } from './errors.ts'
 import type { Protocol } from './protocol.ts'
 import { within } from './within.ts'
 
-// Leave time for a pending change followed by its opposite within one SDK call.
-const FOCUS_MS = 5_000
+// Activation, an outstanding change and its opposite must fit in one SDK call.
+export const FOCUS_MS = 4_000
 
 export class TabFocus {
   #enabled: boolean | undefined = false
@@ -26,7 +26,7 @@ export class TabFocus {
       if (session === undefined) throw new SdkError('no browser session for the focus change')
       const left = FOCUS_MS - (performance.now() - start)
       if (left <= 0) return late()
-      await within(left, protocol.send('Emulation.setFocusEmulationEnabled', { enabled }, session), late)
+      await protocol.send('Emulation.setFocusEmulationEnabled', { enabled }, session, Math.ceil(left))
       this.#enabled = enabled
     }
     const done = prior ? prior.done.then(apply, apply) : apply()

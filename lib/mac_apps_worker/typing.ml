@@ -293,7 +293,9 @@ module Make (Mac : S) = struct
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
     let outcome = Option.bind at (Aim_of.landing run) in
     let hides = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
-    let hidden_before = if hides then Option.map hidden field else None in
+    (* What was chosen in it right before can still be on its way from a page at rest. *)
+    let hidden_now field = Pages_of.catch_up run.pages run.clock window [ field ]; hidden field in
+    let hidden_before = if hides then Option.map hidden_now field else None in
     let all_letters_show field () =
       Option.fold hidden_before ~none:false ~some:(fun before -> has_come_in text ~before ~now:(hidden field)) in
     let lacks_letters sent =

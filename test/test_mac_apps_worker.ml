@@ -2319,6 +2319,7 @@ module Page () = struct
   let reported_range = ref (fun from length -> Some (from, length))
   let empty_paragraph_only = ref false
   let hint : string option ref = ref None  (* of a field for a password in Safari *)
+  let choosing_takes = ref 0.  (* seconds until what was chosen in the menu is done *)
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2433,7 +2434,8 @@ module Page () = struct
         | "AXValue", Text now -> changes (fun () -> put_in now)
         (* It says that it takes a text over what is chosen, and leaves everything as it is. *)
         | _, _ -> ());
-    let all = entry "Select All" ~does:(fun () -> changes choose_all; Ok ()) and bar = element "AXMenuBar" [] in
+    let choose_later () = Mac.after !choosing_takes (fun () -> changes choose_all); Ok () in
+    let all = entry "Select All" ~does:choose_later and bar = element "AXMenuBar" [] in
     set all "AXMenuItemCmdChar" (Text "A");
     set all "AXMenuItemCmdModifiers" (Number 0.);
     add bar (entry "Edit" ~opens:(menu [ all ]));
@@ -2677,6 +2679,22 @@ let a_password_that_a_page_has_not_got_is_not_sent () =
       check (list string) "what is sent" (if is_there then [ "s3cret" ] else []) !P.sent)
     [ "", all, true; "", none, true; "", the_first_one, true; "s3cret", all, true; "s3cret", none, true;
       "s3cret", the_first_one, true; "s3cret", none, false ]
+
+(* The page tells that the old one is chosen when it is asked after that, and the new one is as long. *)
+let a_password_takes_the_place_of_another_in_a_page_at_rest () =
+  List.iter (fun seconds ->
+      let module P = Page () in
+      set P.draft "AXSubrole" (Text "AXSecureTextField");
+      P.has ~rich:false "h1dden";
+      P.choose 6 0;
+      P.telling () ();
+      P.choosing_takes := seconds;
+      P.cover 7;
+      let told = P.look () in
+      let secret = on (number_of told "secure text field \"Draft\"") in
+      let send = click [ on (number_of told "button \"Send\"") ] in
+      went_well (P.run [ click [ secret ]; press "Meta+a"; write "s3cret"; send ]);
+      check (list string) "the new one is sent" [ "s3cret" ] !P.sent) [ 0.; 0.4 ]
 
 (* The hint has as many letters as either password. *)
 let a_password_goes_into_a_page_of_safari () =
@@ -4594,6 +4612,8 @@ let () =
       case "a field that tells no more what it holds gets no Enter"
         a_field_that_tells_no_more_what_it_holds_gets_no_enter;
       case "a password that a page has not got is not sent" a_password_that_a_page_has_not_got_is_not_sent;
+      case "a password takes the place of another in a page at rest"
+        a_password_takes_the_place_of_another_in_a_page_at_rest;
       case "a password goes into a page of Safari" a_password_goes_into_a_page_of_safari;
       case "a page confirms the selection and its surroundings" a_page_confirms_the_selection_and_its_surroundings;
       case "a cleared rich paragraph and a plain newline" a_cleared_paragraph_is_not_a_line_of_a_plain_draft;

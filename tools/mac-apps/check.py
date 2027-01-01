@@ -1272,7 +1272,7 @@ def shown(lines: list[str]) -> str:
 
 
 def text_ways(look: Answer) -> list[Way]:
-    message, draft, secret = look.named("Message"), look.named("Draft"), look.named("Secret")
+    message, draft = look.named("Message"), look.named("Draft")
     everything = press("Meta+a")
     others = LINES[::-1]
     return [
@@ -1285,10 +1285,16 @@ def text_ways(look: Answer) -> list[Way]:
         Way("types over a rich text", [click(draft), everything, write("\n".join(others))], f"text Draft {shown(others)}"),
         Way("empties a rich text", [step("fill", element=draft, text="")], "text Draft[ /]*"),
         Way("empties a field", [step("fill", element=message, text="")], "text Message ?"),
-        # A field shows as many dots for each of these as its hint has letters, and two for the picture of rice.
+    ]
+
+
+def password_ways(look: Answer) -> list[Way]:
+    """A field shows as many dots for each of these as its hint has letters, and two for the picture of rice."""
+    secret = look.named("Secret")
+    return [
         Way("fills a password", [step("fill", element=secret, text="s3cret")], "text Secret s3cret", is_hidden=True),
         Way("fills another one", [step("fill", element=secret, text="f1lled")], "text Secret f1lled", is_hidden=True),
-        Way("types over it", [click(secret), everything, write("h1🌾en")], "text Secret h1🌾en", is_hidden=True),
+        Way("types over it", [click(secret), press("Meta+a"), write("h1🌾en")], "text Secret h1🌾en", is_hidden=True),
         Way("empties it", [step("fill", element=secret, text="")], "text Secret ?", is_hidden=True),
     ]
 
@@ -1344,13 +1350,16 @@ def use_a_page_in_every_way(s: Stage, name: str, window: int, *, of_chromium: bo
     for where in ("in the back", "in front", "behind the other app") if of_chromium else ("in the back", "in front"):
         called, front = f"{name}, {where}", where == "in front"
         at_rest.append(of_chromium and not front and rests(s, called, window))
+        # Once it has had such a field in front, Electron does not put its page to rest any more.
+        if not front:
+            use_a_page(s, called, window, password_ways(look))
         ways = text_ways(look) + pointer_ways(s, called, look, rests=at_rest[-1])
         use_a_page(s, called, window, ways, front=front)
     s.fact(f"{name}: the page was at rest", at_rest)
     with keyboard(s, "Korean"):
         for front in (False, True):
             called = f"{name} with a Korean keyboard, {'in front' if front else 'in the back'}"
-            use_a_page(s, called, window, text_ways(look), front=front)
+            use_a_page(s, called, window, password_ways(look) + text_ways(look), front=front)
     return at_rest
 
 
@@ -1528,7 +1537,8 @@ def use_a_page_from_another_space(s: Stage, name: str, window: int, *, of_chromi
     s.expect(look.tells('button "Send"'), f"{called}: a look has what is in the page", look.words)
     at_rest = of_chromium and rests(s, called, window)
     s.fact(f"{called}: the page is at rest", at_rest)
-    use_a_page(s, called, window, text_ways(look) + pointer_ways(s, called, look, rests=at_rest))
+    ways = password_ways(look) + text_ways(look) + pointer_ways(s, called, look, rests=at_rest)
+    use_a_page(s, called, window, ways)
 
 
 def pages_are_used_from_another_space(s: Stage) -> None:

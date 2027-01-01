@@ -1964,6 +1964,48 @@ let test_workflow_owns_only_output_tables () =
     | _ -> Alcotest.fail "off must leave the job in the file")
 ;;
 
+let test_workflow_personal_output () =
+  with_workflow_models (fun place config contents _save _job ->
+    Masc_test_rbac_fixture.with_fixture ~base_path:place.base @@ fun people ->
+    let original = contents () in
+    let edit = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\nmax_output_tokens = 3000\n") in
+    let compared = output_change config edit in
+    let person = "kp-workflow-person" in
+    Masc_test_rbac_fixture.create_person_keeper people
+      ~owner:people.worker_user_id ~keeper_id:"workflow-person" ~engine_name:person;
+    let instance_id = "observer-instance" in
+    let binding =
+      let open Masc in
+      `Assoc
+        [ "instance_id", `String instance_id
+        ; "run_id", `String "world"
+        ; "observation_seq", `Int 0
+        ; "binding", `Assoc [ "sources", `List [] ]
+        ; "package", `Assoc [ "state_storage", `String "ephemeral"
+                            ; "resources", `Assoc [ "max_reply_bytes", `Int 4096 ] ]
+        ; "configuration", Lane_addon_retained_binding.configuration_owner_json
+            { id = "observer"; source_path = "observer.toml"; revision = "1" }
+        ; "visibility", Lane_addon_visibility.visibility_to_json (Keeper_only person)
+        ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
+        ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
+        ; "execution_authority", `Null
+        ; "resource", `Null ]
+    in
+    Masc.Lane_addon_retained_binding.check_retained_binding binding |> ok "valid private binding";
+    Masc.Lane_addon_store.save_binding (Masc.Lane_addon_store.of_config config) ~instance_id binding
+      |> ok "retain private binding";
+    let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
+        |> ok "export only shared jobs" in
+    let remaining = (workflow_file exported.toml).outputs in
+    Alcotest.(check (list string)) "only the unrelated assignment is visible" ["other"]
+      (List.map (fun (rule : Server_workflow_model_rules.t) -> rule.lane.declaration_id) remaining);
+    Alcotest.(check string) "rechecking names is refused" "refused"
+      (standing_word (find_row (workflow_preview config edit) Item.Runtime));
+    Alcotest.(check (list string)) "the original preview no longer permits a save" ["refused"]
+      (List.map outcome_word (workflow_apply config edit [compared]));
+    Alcotest.(check string) "kept the person's model" original (contents ()))
+;;
+
 let test_workflow_output_names_and_steps () =
   with_workflow_models (fun _ config contents save _job ->
     save (contents () ^ {|
@@ -2483,6 +2525,7 @@ let () =
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
         ; Alcotest.test_case "a named Add-on model keeps other accounts and jobs" `Quick test_workflow_owns_only_output_tables
+        ; Alcotest.test_case "a saved personal binding fences exports and a pending write" `Quick test_workflow_personal_output
         ; Alcotest.test_case "preserve a quoted installation, model steps, and a default job" `Quick test_workflow_output_names_and_steps
         ; Alcotest.test_case "hand off an exact output only to a saved walk" `Quick test_workflow_patchbay_output
         ; Alcotest.test_case "retime a Keeper without touching the message" `Quick test_workflow_retime_wake

@@ -108,13 +108,13 @@ type error = [ `Invalid_result of string | `Not_now of string ]
 let not_now result = Result.map_error (fun why -> `Not_now why) result
 let did_not_come ~status ~words = "the host answered " ^ Trpg_answer.said ~status ~words
 
-let refuses_story host (table : State.t) ~at reason =
+let refuses_story host (table : State.t) ~at ~again reason =
   match State.pending table with
   | None -> Error (State.refusal table Turns.Nothing_is_asked)
   | Some pending ->
     let special = [ Turns.Refuses_the_telling, (fun _ ->
         Ok [ Event.Narration_refused { request_id = pending.request_id; round = pending.round; reason; at } ]) ] in
-    Write.answer host table ~at special (Turns.telling_failed table.turns)
+    Write.answer host table ~at special (Turns.telling_failed table.turns again)
 
 let tells host (table : State.t) (written : Trpg_narrate.written) ~at =
   let told line event = [ line, (fun table -> Write.with_picture host table ~at (event (table.State.turns.round + 1))) ] in
@@ -125,15 +125,18 @@ let tells host (table : State.t) (written : Trpg_narrate.written) ~at =
       told Turns.Tells_the_end (fun of_round -> Event.Epilogue { of_round; narration; epilogue; at }) in
   Write.answer host table ~at special (Turns.telling_told table.turns)
 
-let story host table result ~at =
-  let refuses = refuses_story host table ~at in
+(* The model reads why its answer was refused, so the first answer to a scene
+   that cannot be read is asked for once more. The operator decides about the
+   next one, and about a story that no model answered or no reply can hold. *)
+let story host (table : State.t) result ~at =
+  let refuses ~unfit = refuses_story host table ~at ~again:(unfit && Int.equal table.refusals 0) in
   let* came = not_now (match result with
-    | Trpg_answer.Did_not_come { status; words } -> refuses (did_not_come ~status ~words)
+    | Trpg_answer.Did_not_come { status; words; unfit } -> refuses ~unfit (did_not_come ~status ~words)
     | Trpg_answer.Came output ->
       (match Trpg_narrate.written table output with
        | Ok written -> tells host table written ~at
-       | Error reason -> refuses reason)) in
-  Ok { what = Answers.A_story; came; instead = (fun why -> Result.to_option (refuses why)) }
+       | Error reason -> refuses ~unfit:true reason)) in
+  Ok { what = Answers.A_story; came; instead = (fun why -> Result.to_option (refuses ~unfit:false why)) }
 
 let status_only ~status ~words : Event.responder =
   ("status", `String status) :: if String.equal words "" then [] else [ "words", `String words ]
@@ -143,7 +146,7 @@ let decision host (table : State.t) result ~at =
   let ask_id = asked.State.ask_id in
   let* answers, event =
     match result with
-    | Trpg_answer.Did_not_come { status; words } ->
+    | Trpg_answer.Did_not_come { status; words; unfit = _ } ->
       Ok (Answers.Never_came,
           Event.Decision_answered { ask_id; retry = false; responder = status_only ~status ~words; at })
     | Trpg_answer.Came { Trpg_answer.responses; responder; at } ->
@@ -207,7 +210,7 @@ let declares_for_the_operator host (table : State.t) does ~at =
 
 let declaration host table result ~at =
   let* does = match result with
-    | Trpg_answer.Did_not_come { status; words } -> Ok (holds_back ~status ~words ~at)
+    | Trpg_answer.Did_not_come { status; words; unfit = _ } -> Ok (holds_back ~status ~words ~at)
     | Trpg_answer.Came answered -> operator_does table answered in
   let* came = not_now (declares_for_the_operator host table does ~at) in
   let instead why =
@@ -223,7 +226,7 @@ let seat host (table : State.t) who result ~at =
         [ Turns.Declares, (fun table -> acts table who ~choice ~intent ~at) ] lines in
   let nothing why = None, skipped ^ ": " ^ why in
   let does = match result with
-    | Trpg_answer.Did_not_come { status; words } -> nothing (did_not_come ~status ~words)
+    | Trpg_answer.Did_not_come { status; words; unfit = _ } -> nothing (did_not_come ~status ~words)
     | Trpg_answer.Came output ->
       (match Trpg_seats.written output with
        | Error why -> nothing why
@@ -255,9 +258,15 @@ let next host ~number (table : State.t) request_id result ~at =
       follows = table.follows; language = opened.language; theme = opened.theme;
       party = List.map (again written.ruleset) table.party; pictures = table.draws } in
   let made = match result with
-    | Trpg_answer.Did_not_come { status; words } -> Error (did_not_come ~status ~words)
-    | Trpg_answer.Came output -> follows output in
-  let came = match made with Ok events -> events | Error why -> no_next request_id why ~at in
+    | Trpg_answer.Did_not_come { status; words; unfit } -> Error (unfit, did_not_come ~status ~words)
+    | Trpg_answer.Came output -> Result.map_error (fun why -> true, why) (follows output) in
+  (* As with a scene: the first answer that opens nothing is asked for once
+     more, by saying again what follows. Then the table waits. *)
+  let came = match made with
+    | Ok events -> events
+    | Error (unfit, why) ->
+      let again = unfit && Option.is_none table.next.untold in
+      no_next request_id why ~at @ if again then [ Event.Follows_set { follows = table.follows; at } ] else [] in
   { what = Answers.A_next_story; came; instead = (fun _ -> Some (unkept_story request_id ~at)) }
 
 (* -- The pictures. -- *)
@@ -271,7 +280,7 @@ let unkept_picture asked ~at = no_picture asked "the answer for this picture cou
 
 let picture asked result ~at =
   let came = match result with
-    | Trpg_answer.Did_not_come { status; words } -> no_picture asked (did_not_come ~status ~words) ~at
+    | Trpg_answer.Did_not_come { status; words; unfit = _ } -> no_picture asked (did_not_come ~status ~words) ~at
     | Trpg_answer.Came output ->
       (match Trpg_picture.of_json output "the picture" with
        | Ok shapes -> [ Event.Picture_drawn { picture = picture_named asked; shapes; at } ]

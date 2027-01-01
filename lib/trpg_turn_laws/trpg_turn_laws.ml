@@ -442,12 +442,15 @@ let telling_told t =
   | Told_badly -> Refused Nothing_is_asked
   | The_operator_decides -> Refused Nothing_is_asked
 
-(** val telling_failed : ('a1, 'a2) table -> answer **)
+(** val telling_failed : ('a1, 'a2) table -> bool -> answer **)
 
-let telling_failed t =
+let telling_failed t again =
   match t.next with
   | Nothing_asked -> Refused Nothing_is_asked
-  | The_host_tells -> Write (Refuses_the_telling :: (Asks_the_decision :: []))
+  | The_host_tells ->
+    if again
+    then Write (Refuses_the_telling :: (Asks_next :: []))
+    else Write (Refuses_the_telling :: (Asks_the_decision :: []))
   | Told_badly -> Refused Nothing_is_asked
   | The_operator_decides -> Refused Nothing_is_asked
 

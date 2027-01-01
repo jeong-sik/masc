@@ -2,7 +2,9 @@ open Trpg_json
 
 open Result.Syntax
 
-type 'a result_of = Came of 'a | Did_not_come of { status : string; words : string }
+type 'a result_of = Came of 'a | Did_not_come of { status : string; words : string; unfit : bool }
+
+let answered = "answered" and invalid_output = "invalid_output"
 
 let said ~status ~words = if String.equal words "" then status else status ^ ": " ^ words
 
@@ -23,8 +25,8 @@ let when_answered value read =
   let made =
     let* fields = obj value "a result" in
     let* status = text (get fields "status") "status" in
-    if String.equal status "answered" then Result.map (fun it -> Came it) (read fields)
-    else Ok (Did_not_come { status; words = words_of fields }) in
+    if String.equal status answered then Result.map (fun it -> Came it) (read fields)
+    else Ok (Did_not_come { status; words = words_of fields; unfit = String.equal status invalid_output }) in
   Result.map_error (fun (`Log_error why) -> `Invalid_result why) made
 
 let output value = when_answered value (fun fields ->

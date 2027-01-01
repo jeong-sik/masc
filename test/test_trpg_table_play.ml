@@ -83,6 +83,12 @@ let scene choices =
   answered [ "narration", `String "The lamp is out."; "situation", `String "The door is shut."; "options", `List choices ]
 
 let playable = scene [ choice "str" "Force the door."; choice "cha" "Call out." ]
+let same_twice = scene [ choice "str" "Force the door."; choice "str" "Kick the door."; choice "cha" "Call out." ]
+
+(* A model answered, and the host could not read it; or no model answered. *)
+let unreadable : Json.t = `Assoc [ "status", `String "invalid_output"; "detail", `String "the answer is not JSON" ]
+let unanswered : Json.t = `Assoc [ "status", `String "not_allowed" ]
+
 let takes number = answered [ "choice", `Int number; "how", `String "With the shoulder." ]
 
 let listed flow = ok "the listing" (T.Flow.listing flow)
@@ -92,6 +98,10 @@ let id request = text (get "request_id" request)
 let output request = match get "output" request with
   | `String output -> output
   | _ -> text (get "kind" request)
+
+let told request = match items (get "messages" request) with
+  | [ message ] -> Json.from_string (text (get "text" message))
+  | _ -> Alcotest.fail "one message"
 
 let asks what expected flow = Alcotest.(check (list string)) what expected (List.map output (listed flow))
 
@@ -205,11 +215,36 @@ let asks_the_operator flow result folder =
   Alcotest.(check bool) "nothing that was written goes" true (String.starts_with ~prefix:written (log folder));
   asks "a scene is asked for again" [ "narrate" ] again
 
-let twice folder =
+(* One answer out of shape does not stop a campaign that nobody watches. *)
+let asked_once_more result folder =
   let flow = table folder in
   opens flow;
-  asks_the_operator flow
-    (scene [ choice "str" "Force the door."; choice "str" "Kick the door."; choice "cha" "Call out." ]) folder
+  let first = asked flow "narrate" in
+  brings flow "narrate" result ~at:1.5;
+  asks "the cable is asked again, and no operator" [ "narrate" ] (table folder);
+  let again = asked flow "narrate" in
+  Alcotest.(check bool) "by another name" false (String.equal (id first) (id again));
+  Alcotest.(check string) "told why its answer was refused" (Option.get (last flow).stall).reason
+    (text (get "refused" (told again)));
+  asks_the_operator flow result folder;
+  let flow = table folder in
+  brings flow "narrate" result ~at:4.0;
+  asks "who is asked about every later one" [ "ask" ] flow
+
+let once_more_in_each_scene folder =
+  let flow = table folder in
+  opens flow;
+  brings flow "narrate" unreadable ~at:1.5;
+  brings flow "narrate" playable ~at:2.0;
+  brings flow "seat_1" (takes 1) ~at:3.0;
+  brings flow "narrate" same_twice ~at:4.0;
+  asks "the next scene is asked for once more too" [ "narrate" ] flow;
+  Alcotest.(check int) "and the round before it is counted once" 1 (List.length (last flow).results)
+
+let nobody_told folder =
+  let flow = table folder in
+  opens flow;
+  asks_the_operator flow unanswered folder
 
 let without_room folder =
   let too_long _ ~receipt ~seconds:_ =
@@ -329,6 +364,30 @@ let by_answers_alone folder =
   write flow "the operator stops it there" (T.Flow.follows flow Campaigns.Stop ~at:71.0);
   asks "nothing is asked any more" [] flow
 
+(* The rounds, up to the one that decides the campaign. *)
+let rec decided folder at =
+  let flow = table folder in
+  match (last flow).turns.decided, listed flow with
+  | Some _, _ -> flow, at
+  | None, _ when at > 60.0 -> Alcotest.fail "the campaign is not decided"
+  | None, [] -> Alcotest.fail "nothing is asked and the campaign is not decided"
+  | None, request :: _ ->
+    Alcotest.(check bool) (output request ^ " is taken") true
+      (delivers flow (id request) (an_answer (last flow) request ~at) ~at);
+    decided folder (at +. 1.0)
+
+let an_epilogue_out_of_shape folder =
+  opens (table folder);
+  let flow, at = decided folder 2.0 in
+  let first = asked flow "narrate" in
+  brings flow "narrate" unreadable ~at;
+  let again = asked (table folder) "narrate" in
+  Alcotest.(check bool) "asked for once more, by another name" false (String.equal (id first) (id again));
+  Alcotest.(check string) "told why its answer was refused" (Option.get (last flow).stall).reason
+    (text (get "refused" (told again)));
+  brings flow "narrate" playable ~at:(at +. 1.0);
+  asks "a scene in its place is the operator's to decide about" [ "ask" ] (table folder)
+
 (* -- The story of the next campaign. -- *)
 
 (* A campaign that is over, and another is to follow. *)
@@ -338,24 +397,30 @@ let over ?too_long folder =
   write flow "the end" (T.Flow.stops flow ~at:2.0);
   flow
 
-let told request = match items (get "messages" request) with
-  | [ message ] -> Json.from_string (text (get "text" message))
-  | _ -> Alcotest.fail "one message"
-
 let a_story_that_opens_nothing folder =
   let flow = over folder in
+  let another what request =
+    let why = match (last flow).next.untold with
+      | Some untold -> untold.reason
+      | None -> Alcotest.fail "the log says why" in
+    let again = asked (table folder) "next" in
+    Alcotest.(check bool) (what ^ ": another request") false (String.equal (id request) (id again));
+    Alcotest.(check string) (what ^ ": that tells why") why (text (get "refused" (told again)));
+    again in
   let first = asked flow "next" in
   brings flow "next" (story ~goal_track:99 ()) ~at:3.0;
-  asks "it is not asked for again by itself" [] (table folder);
-  let why = match (last flow).next.untold with
-    | Some untold -> untold.reason
-    | None -> Alcotest.fail "the log says why" in
-  write flow "the operator says what follows" (T.Flow.follows flow Campaigns.Next ~at:4.0);
-  let again = asked (table folder) "next" in
-  Alcotest.(check bool) "another request" false (String.equal (id first) (id again));
-  Alcotest.(check string) "that tells why" why (text (get "refused" (told again)));
-  brings flow "next" (story ()) ~at:5.0;
+  let second = another "once more by itself" first in
+  brings flow "next" unreadable ~at:4.0;
+  asks "then it waits for the operator" [] (table folder);
+  write flow "the operator says what follows" (T.Flow.follows flow Campaigns.Next ~at:5.0);
+  let (_ : Json.t) = another "for the operator" second in
+  brings flow "next" (story ()) ~at:6.0;
   asks "the next campaign begins" [ "narrate" ] flow
+
+let nobody_told_what_follows folder =
+  let flow = over folder in
+  brings flow "next" unanswered ~at:3.0;
+  asks "it waits for the operator at once" [] (table folder)
 
 let is_over number flow = match (shown flow).current.state with
   | Campaigns.Over (last, _) -> Alcotest.(check int) "the campaign that is over" number last
@@ -407,6 +472,7 @@ let () =
     "campaigns", [
       case "one after another, by answers alone" by_answers_alone;
       case "a story that opens nothing" a_story_that_opens_nothing;
+      case "a story that nobody told" nobody_told_what_follows;
       case "a story that no reply could show" a_story_without_room;
       case "a story that could not be refused" no_room_for_no_story ];
     "a round", [
@@ -418,7 +484,11 @@ let () =
       Alcotest.test_case "who sits down" `Quick who_sits ];
     "rulesets", [ Alcotest.test_case "one that no scene could be told in" `Quick two_abilities ];
     "answers", [
-      case "a scene that offers a choice twice" twice;
+      case "a scene that offers a choice twice" (asked_once_more same_twice);
+      case "a scene that the host could not read" (asked_once_more unreadable);
+      case "one answer out of shape in each scene" once_more_in_each_scene;
+      case "an epilogue out of shape" an_epilogue_out_of_shape;
+      case "a scene that nobody told" nobody_told;
       case "a scene that no reply could show" without_room;
       case "a picture that could not be refused" without_room_for_a_refusal;
       case "a picture that failed in many words" a_long_failure;

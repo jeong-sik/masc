@@ -11,13 +11,16 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_broadcast_case import BroadcastCase
 from models import (
+    PROGRAMME_ENDED,
     REQUEST_RECEIVED,
     AskState,
     PlaybackMode,
     RequestStatus,
     SegmentKind,
+    ShiftStatus,
     SignalKind,
 )
+from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from store import MAX_SIGNAL_ATTEMPTS
 from panel_inbox import inbox_payload
 
@@ -1219,6 +1222,62 @@ class WakeDelivery(BroadcastCase):
         self._ask_for("Another song")
         self.air.wired_outputs.discard(REQUEST_RECEIVED)
         self.assertEqual(await self._request_calls(), ["mic-host-a"])
+
+    async def _endings(self, *times):
+        """What goes out about a finished programme while the clock passes these times."""
+        from signal_delivery import pump_signals_once
+
+        sent = []
+
+        async def deliver(_ws, _port, _inst, binding, signal_id, _kind, **options):
+            if binding == PROGRAMME_ENDED:
+                sent.append(options["context"])
+            return signal_id, False
+
+        with patch("signal_delivery.deliver", deliver):
+            for at in times:
+                self.now = at
+                await self.air.tick(at)
+                await pump_signals_once(self.store, self.root, 8935, "radio", now=at, air=self.air)
+        return sent
+
+    async def test_the_end_of_a_programme_goes_out_once(self):
+        self.air.wired_outputs.add(PROGRAMME_ENDED)
+        start, end = _kst_ts(16, 0), _kst_ts(18, 0)
+        self.assertEqual(await self._endings(self.now, end - 1), [])
+        told, = await self._endings(end, end + 1, end + 60)
+        self.assertEqual((told["channel"], told["slot_start"], told["slot_end"]), ("cinema", start, end))
+
+    async def test_a_programme_that_never_went_on_the_air_has_no_end(self):
+        self.air.wired_outputs.add(PROGRAMME_ENDED)
+        self.store.upsert_shift(channel="cinema", slot_start=int(_kst_ts(13, 0)), slot_end=int(_kst_ts(14, 0)),
+                                show_title="Missed", host="host-b", status=ShiftStatus.COMMITTED,
+                                now=_kst_ts(12, 0))
+        self.assertEqual(await self._endings(self.now, self.now + 1), [])
+
+    async def test_a_programme_its_presenter_left_for_good_has_no_report_to_tell_of(self):
+        self.air.wired_outputs.add(PROGRAMME_ENDED)
+        await self.air.tick(self.now)
+        shift = self.store.get_shift("cinema", int(_kst_ts(16, 0)))
+        self.assertEqual(shift["status"], ShiftStatus.ON_AIR)
+        self.now = _kst_ts(17, 0)
+        self.store.transition_shift(shift["id"], ShiftStatus.RELEASED, now=self.now)
+        end = _kst_ts(18, 0)
+        self.assertEqual(await self._endings(self.now + 60, end, end + 60), [])
+
+    async def test_an_hour_outside_the_lineup_is_not_a_programme(self):
+        self.air.wired_outputs.add(PROGRAMME_ENDED)
+        lineup = MULTI_CHANNEL_TOML.rindex("  [[channels.shows]]")
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML[:lineup] + 'default_host = "host-b"\n')
+        self.config.reload_strict()
+        hour = _kst_ts(17, 0)
+        self.assertEqual(await self._endings(self.now, hour), [])
+        self.assertEqual([row["host"] for row in self.store.ended_programmes("cinema", hour)], ["host-b"])
+
+    async def test_a_station_without_the_output_keeps_no_news_of_the_end(self):
+        await self._endings(self.now, _kst_ts(18, 0))
+        self.assertEqual(self.store.db.execute(
+            "SELECT COUNT(*) FROM signals WHERE binding=?", (PROGRAMME_ENDED,)).fetchone()[0], 0)
 
     async def test_pause_and_request_coalescing_do_not_drop_an_earlier_unanswered_song(self):
         import signal_delivery

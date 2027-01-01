@@ -11,7 +11,7 @@ let calendar = Signal.calendar_review
 
 type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
-type owner = Outside | Planning | Calendar | Reserve | Submission
+type owner = Outside | Planning | Calendar | Reserve | Submission | Programme
 type t = Other of owner | To_presenter of string * microphone | To_editor of string * string * notice
 
 let invalid field = Error ("invalid newsroom field: " ^ field)
@@ -75,4 +75,5 @@ let read (alert : Signal.kept) =
       To_presenter (channel, { host; starts; ends; items })
     | Some (`String source) when String.equal source editorial -> to_editor alert
     | Some (`String "music") -> Ok (Other Reserve)
+    | Some (`String source) when String.equal source Signal.programme -> Ok (Other Programme)
     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) -> invalid "source"

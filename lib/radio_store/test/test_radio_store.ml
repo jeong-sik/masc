@@ -1021,6 +1021,7 @@ let () =
                     station "a dismissed submission stays off the line" Radio_newsroom_cases.submission;
                     station "a plan expires when its broadcast day begins" Radio_newsroom_cases.planning;
                     station "a disabled channel retires its alert" Radio_newsroom_cases.disabled;
+                    station "the end of a programme waits for no desk" Radio_newsroom_cases.programme;
                     station "a warning follows the committed deferral" Radio_newsroom_cases.publication ];
       "handover", [ case "a shortened line keeps its speaker" (test_interrupted_handover "finished");
                     case "a skipped line keeps its speaker" (test_interrupted_handover "skipped");
@@ -1028,7 +1029,9 @@ let () =
                     case "open and close once after a late first tick" test_late_handover;
                     case "preempt before reservation" (test_preemption `Before_claim);
                     case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);
-                    case "recheck the private recipient after restart" test_recipient_after_restart ];
+                    case "recheck the private recipient after restart" test_recipient_after_restart;
+                    station "tell of a programme once when its time is over" Radio_recipient_cases.ending;
+                    station "an hour outside the lineup ends nothing" Radio_recipient_cases.outside_the_lineup ];
       "breaks", [ station "a line across the closing boundary" Radio_break_cases.closing;
                   station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
                   station "a failed review invitation releases the presenter" Radio_break_cases.review;

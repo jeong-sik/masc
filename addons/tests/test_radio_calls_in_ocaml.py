@@ -57,7 +57,7 @@ OFTEN = (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPA
 SCRIPTS = (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED)
 REASONS = ("prepare_script", "pre_break", "pre_break_reminder", "idle", "calendar_review", "news_review",
            "news_unavailable", "music_research", "day_plan", "reserve_needed", "reserve_offer", "station_fill",
-           "panel_timeout", "ann is ill")
+           "programme_ended", "panel_timeout", "ann is ill")
 # Most calls of these kinds have one of these reasons, and then say more.
 FITTING = {SignalKind.BREAK_DUE: ("prepare_script", "pre_break") * 12,
            SignalKind.BREAK_REMINDER: ("station_fill",) * 24}
@@ -381,7 +381,7 @@ class ReservedCalls(unittest.IsolatedAsyncioTestCase):
              {**music, "prepare_panel": True, "check_requests": True}),
             *((kind, {**clock, **script, "kind_only": 1}, script) for kind in SCRIPTS),
             *((SignalKind.NEWSROOM_BRIEF, {**clock, "reason": reason}, {**clock, "reason": reason})
-              for reason in ("music_research", "day_plan")),
+              for reason in ("music_research", "day_plan", "programme_ended")),
             *((SignalKind.NEWSROOM_BRIEF, {"channel": "main", "reason": reason, "replaces": "private"},
                {"channel": "main", "reason": reason}) for reason in ("reserve_needed", "reserve_offer")),
         ]

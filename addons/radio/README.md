@@ -2618,6 +2618,28 @@ and in English, the longer one is kept, up to 1,200 letters of each section and
 7,000 in all. Without a data directory there are no notes and the tool is
 refused.
 
+### When a programme ends
+
+`programme_ended` goes out once for a programme in the lineup, on the first
+clock tick after its time is over. It means that the [report](#review-a-completed-programme)
+can be read now, so a programme without one sends nothing: a presenter left
+partway and nobody took over, the channel closed, or the station read a book
+without a presenter. Neither does an hour outside the lineup. If another
+presenter took over, it goes out once at the end. It has no cable at first.
+Connect it in Patchbay to whoever should learn from what aired, such as the
+editor who picks the songs. With `wake = "carry"` the news waits for that
+Keeper's next turn. With `wake = "now"` it starts one.
+
+Each part keeps to its own work:
+
+- The station says that the programme is over, with its channel and hours.
+  It grades nothing and picks no reader.
+- The cable carries that to the Keeper at its other end.
+- The Keeper reads the report and decides what it means for the next show.
+
+The broadcast does not wait for any of this. A song or a conversation that
+runs past the hour can still be on the air when the signal goes out.
+
 ### Review a completed programme
 
 Use `radio_shifts(action="list", channel="main", date="2026-12-14")` for the

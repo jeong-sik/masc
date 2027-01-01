@@ -262,6 +262,11 @@ class SignalKind(StrEnum):
 REQUEST_RECEIVED = "request_received"
 
 
+# Goes out when the report of a programme can be read. The station does not
+# choose who hears it or what they make of it. That is up to the cables.
+PROGRAMME_ENDED = "programme_ended"
+
+
 def canonical(value) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False

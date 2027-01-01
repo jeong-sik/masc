@@ -108,6 +108,12 @@ let outstanding db ~now =
   Result.map (judged (Laws.outstanding now))
     (found db "slot_end > ? ORDER BY slot_start, channel" [ Db.number now ])
 
+let ended db ~channel ~at =
+  found db
+    "channel = ? AND status = ? AND updated_at = ? \
+     AND EXISTS (SELECT 1 FROM shift_airtime a WHERE a.shift_id = shifts.id) ORDER BY slot_start"
+    [ Db.text channel; status Laws.Completed; Db.real at ]
+
 let on_duty db ~host ~now =
   let now = Instant.second now in
   let* there = found db "host = ? AND slot_start <= ? AND slot_end > ? ORDER BY slot_start DESC, channel"

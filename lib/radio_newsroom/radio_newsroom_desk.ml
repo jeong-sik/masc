@@ -437,6 +437,11 @@ let owner t db (config : Config.t) ~desks ~heartbeat ~at role (notice : Signal.k
       | Planning -> Radio_store.Editors.check db ctx notice ~outputs ~current ~heartbeat
       | Calendar -> desks.calendar db ctx notice ~outputs ~current
       | Reserve -> desks.music db ctx notice ~outputs ~current
+      | Programme ->
+        (* It ended, whoever is on the air by now. *)
+        let line = Signal.programme_ended in
+        Ok (if String.equal notice.binding line && List.mem line outputs
+            then Radio_store.Recipients.Deliver else Radio_store.Recipients.Retire)
       | Outside -> Error "this signal does not belong to the newsroom" in
     match decision with
     | Radio_store.Recipients.Deliver -> Laws.Goes

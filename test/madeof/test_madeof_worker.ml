@@ -284,6 +284,7 @@ let facts_are_numbered_by_data_rows state_folder =
   reply "idea_1" [ "F2"; "A|B" ] "첫 시안";
   reply "idea_2" [ "**F2**"; "F 3" ] "둘째 시안";
   reply "idea_3" [ "번호" ] "제목을 인용한 시안";
+  count "the completed page is ready after observation" 1 (ready (observe client));
   names "only data rows support a retained idea" [ "첫 시안"; "둘째 시안" ] (kept (read client name));
   names "the header is not a third fact" [] (outputs (waiting client))
 

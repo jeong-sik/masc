@@ -43,7 +43,7 @@ let message = function
   | Not_queued -> "The operation is no longer queued."
   | Idempotency_conflict -> "This operation identity already belongs to another request."
   | Native_call_unsettled -> "The operation has an unsettled native call."
-  | Store_fenced -> "The operation store is fenced; the request was not accepted."
+  | Store_fenced -> "Keeper could not verify its saved state. This request was not accepted."
   | Store_commit_unknown -> "The operation store failed during the request; whether it was recorded is unknown."
   | Store_unreadable -> "The operation store could not be read; the request was not applied."
   | Owner_unavailable -> "The Keeper owner is unavailable; the request was not accepted."

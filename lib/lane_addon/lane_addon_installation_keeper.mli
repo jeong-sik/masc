@@ -32,6 +32,14 @@ val installation_visibility_now
     declaration gives, as an installation that is turned off has. What changes an
     installation or its schedules asks {!installation_visibility}. *)
 
+val installation_keeper_owner_now
+  :  config:Workspace.config
+  -> installation_id:string
+  -> (string option, string) result
+(** The Keeper from {!installation_visibility_now}. Used when rechecking
+    an existing receipt inside a worker call. Never wait for a configuration
+    pass that may be waiting for that worker to finish. *)
+
 val installation_keeper_owner_for_provision :
   config:Workspace.config -> installation_id:string -> (string option, string) result
 (** Reconciles current ownership with retained ownership before a personal

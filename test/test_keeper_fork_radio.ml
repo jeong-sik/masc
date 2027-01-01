@@ -8,16 +8,17 @@ module J = Yojson.Safe.Util
 let require = function Ok v -> v | Error detail -> fail detail
 let stored result = require (Result.map_error S.describe result)
 let keeper = "panelist"
-let wire body =
-  Station.wire ~keeper ~event:"evt" ~installation:"studio" ~output:"panel-panelist" ~body
+let notice ?(output="line-7") body =
+  Station.notice ~keeper ~event:"evt" ~installation:"studio" ~output ~body
 ;;
-let invitation = Option.get (wire {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","channel":"fm"}}|})
+let received = Option.get (notice {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","channel":"fm"}}|})
+let invitation = Option.get (Station.wire ~guest:keeper received)
 
 let coordinates =
   ["ask_id",`String "ask"; "channel",`String "fm"; "thread_id",`String "thread"; "guest",`String keeper]
 ;;
 let identity =
-  ["webhook_event_id",`String "evt"; "installation",`String "studio"; "output",`String "panel-panelist"]
+  ["webhook_event_id",`String "evt"; "installation",`String "studio"; "output",`String "line-7"]
   @ coordinates
 ;;
 
@@ -70,25 +71,26 @@ let admit db payload =
 let draft text : F.draft = {text;runtime="fixture";input_tokens=Some 100;output_tokens=Some 12}
 
 let test_binding () =
-  let body = {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask"}}|} in
-  let bound keeper output = Option.is_some
-      (Station.wire ~keeper ~event:"evt" ~installation:"fm-two" ~output ~body) in
-  check bool "shared cue remains ordinary" false (bound keeper "cue");
-  check bool "different guest" false (bound keeper "panel-reporter");
-  check bool "return guest" true (bound keeper "return-panelist");
-  check bool "folded handle" true (bound "Guest.Name" "panel-guest-name-fb961f483a");
-  check bool "truncated handle" true (bound (String.make 61 'a')
-      ("return-" ^ String.make 45 'a' ^ "-701a51e138"))
+  let body = {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","guest":"panelist"}}|} in
+  let bound ~guest output = Option.bind (notice ~output body) (Station.wire ~guest) in
+  check bool "neither the name nor a sender-supplied guest can override the actual line" true
+    (Option.is_none (bound ~guest:"reporter" "panel-panelist"));
+  let rerouted = Option.get (bound ~guest:keeper "a-different-line") in
+  check bool "a question from another output cannot satisfy the new line" true
+    (Result.is_error (Station.snapshot rerouted (current ())));
+  let current = rewrite (current ()) "output" (`String "a-different-line") in
+  let accepted = require (Station.snapshot rerouted current) in
+  check string "the accepted address stays opaque" "a-different-line" accepted.invitation.output
 ;;
 
 let test_address () =
   check bool "not every return is a panel question" true
-    (Option.is_none (wire {|{"delivery_id":"source","payload":{"kind":"radio_panel_reply"}}|}));
+    (Option.is_none (notice {|{"delivery_id":"source","payload":{"kind":"radio_panel_reply"}}|}));
   check bool "ambiguous event" true
-    (Option.is_none (wire {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","kind":"other"}}|}));
+    (Option.is_none (notice {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","kind":"other"}}|}));
   let valid = current () in
   let sealed = require (Station.snapshot invitation valid) in
-  check bool "read one occurrence" true (Station.inbox invitation = `Assoc ["webhook_event_id",`String "evt"]);
+  check bool "read one occurrence" true (Station.inbox received = `Assoc ["webhook_event_id",`String "evt"]);
   check bool "only one question" true (Yojson.Safe.from_string sealed.context = J.member "question" valid);
   let bad item = check bool "invalid invitation" true (Result.is_error (Station.snapshot invitation item)) in
   List.iter (fun k -> bad (rewrite valid k (`String "another")))
@@ -165,7 +167,7 @@ let test_effect review_required model reply expected db =
     check string "recording, review and decline are distinct" state J.(evidence |> member "state" |> to_string)
   | Ready (Uncertain _), None ->
     let closed state = `Assoc (("state",`String state) :: identity) in
-    let evidence x = Station.closure_evidence invitation completed x in
+    let evidence x = Station.closure_evidence received completed x in
     check bool "ambiguous reply holds the resource" true (S.held completed);
     check bool "a send response is not an inbox script reference" true
       (Option.is_none (evidence (rewrite (closed "open") "reply_script" review)));
@@ -195,7 +197,11 @@ let test_lost_review state db =
   check bool "thread held" true (Option.is_none (claim ()));
   let script = `Assoc ["script_id",`String "script"; "revision",`Int 1; "state",`String state] in
   let readback = `Assoc (identity @ ["state",`String "open"; "reply_script",script]) in
-  let evidence = Station.closure_evidence invitation joined in
+  check bool "a replacement recipient cannot answer this notice" true
+    (Option.is_none (Station.wire ~guest:"new-guest" received));
+  check bool "an active invitation is never eligible for closure" true
+    (Option.is_none (Station.closure_evidence received active readback));
+  let evidence = Station.closure_evidence received joined in
   List.iter (fun payload ->
     check bool "no premature release" true (Option.is_none (evidence payload)))
     [rewrite readback "ask_id" (`String "another");
@@ -203,6 +209,8 @@ let test_lost_review state db =
      rewrite readback "reply_script" (rewrite script "revision" (`Int 0));
      rewrite readback "reply_script" (rewrite script "state" (`String "unknown"))];
   let closed = change joined (Destination_closed (Option.get (evidence readback))) in
+  check bool "closure cannot be consumed again" true
+    (Option.is_none (Station.closure_evidence received closed readback));
   check bool "lost response remains uncertain" true
     (closed.phase = joined.phase && S.receipt closed = Some receipt);
   check string "the next invitation can run" (F.id next) (Option.get (claim ())).id

@@ -39,6 +39,17 @@ val keeper_subject : string -> (string, error) result
     unknown Keeper has none, so it reads no retained body. A grant written
     while its owner was disabled is read once the owner is active again. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
+val retained_fork :
+  config:Workspace.config -> installation_id:string -> binding_id:string ->
+  authority_revision:string -> output_id:string ->
+  (Lane_webhook_config.fork option, error) result
+(** For an already authenticated receipt. A private line can be checked
+    against the operator declaration, key and saved owner while its worker
+    is starting. The check reads local state without waiting for a worker
+    or the configuration pass and can run at RPC dispatch. [Ok None] means
+    an ordinary line. Never returns a key or the means to authenticate new
+    requests. A declaration does not grant access to the receipt. *)
+
 type turn_input = Whole_body | Project of Lane_webhook_turn_context.t
 type turn_policy =
   | Evidence_only

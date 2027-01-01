@@ -125,6 +125,25 @@ let resolve_inbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_inbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
 
+let retained_fork ~config ~installation_id ~binding_id ~authority_revision ~output_id =
+  let* declaration = load ~config ~installation_id in
+  let* item = selected declaration binding_id in
+  match item.direction, item.fork with
+  | Outbound _, _ -> Error Direction_mismatch
+  | Inbound line, _ when not (String.equal output_id line.output_id) -> Error Authority_changed
+  | Inbound _, None -> Ok None
+  | Inbound _, Some role ->
+    (* An arriving HTTP request needs an active installation. Here the
+       receipt already names the issuing configuration. Do not turn a
+       temporary worker outage into a withdrawal of an invitation. *)
+    let owner = Lane_addon_installation_keeper.installation_keeper_owner_now ~config ~installation_id in
+    let* connection, _ = Systhread_host.run ~label:"webhook-private-line" (fun () ->
+      materialize ~declaration ~owner ~principal
+        ~read_key:(read_key ~base_path:config.base_path) item) in
+    if String.equal connection.authority_revision authority_revision
+    then Ok (Some role)
+    else Error Authority_changed
+
 type turn_input = Whole_body | Project of Lane_webhook_turn_context.t
 type turn_policy =
   | Evidence_only

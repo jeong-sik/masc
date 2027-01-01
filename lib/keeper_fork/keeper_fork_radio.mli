@@ -1,13 +1,19 @@
 (** Protocol for one invited guest at one station. The host obtains the
     event under the current Keeper principal before calling this module.
     A question and an eventual acknowledgement come from the worker. *)
-type wire
-val wire :
+type notice
+val notice :
   keeper:string -> installation:string -> output:string -> event:string ->
-  body:string -> wire option
-(** Only a panel question. The authenticated webhook contains no script. *)
+  body:string -> notice option
+(** Decode an authenticated notice belonging to the actual recipient.
+    Even a shared cue can contain a panel question notice. *)
 
-val inbox : wire -> Yojson.Safe.t
+type wire
+val wire : guest:string -> notice -> wire option
+(** Only the declared guest can prepare a reply. The output is an opaque
+    return address. [None] when the actual recipient differs. *)
+
+val inbox : notice -> Yojson.Safe.t
 
 val inbox_unavailable : Yojson.Safe.t option -> bool
 (** Only for a failed read. Recognize the worker's structured error,
@@ -41,10 +47,11 @@ val prepare :
     revalidate live authority after the supervisor persists intent. *)
 
 val closure_evidence :
-  wire -> Keeper_fork_store.row -> Yojson.Safe.t -> string option
-(** A read can establish that the old invitation no longer admits a reply,
-    including a handoff to the script desk. It cannot establish who sent
-    a particular answer or overwrite the original outcome. *)
+  notice -> Keeper_fork_store.row -> Yojson.Safe.t -> string option
+(** For a held destination only. A read can establish that the old
+    invitation no longer admits a reply, including a handoff to the script
+    desk. It cannot establish who sent a particular answer or overwrite
+    the original outcome. *)
 
 type disposition = In_review | Recorded | Declined
 

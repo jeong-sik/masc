@@ -5,6 +5,9 @@ module Operation_id = Keeper_chat_operation.Operation_id
 val submit :
   Keeper_owner_actor.t -> operation_id:Operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t ->
   (Keeper_operation_inventory.operation_acceptance, Keeper_owner_error.error) result
+(** A generic submission can only join the ordinary queue. It shares
+    the operation identity space with [submit_connector], but can never
+    claim a connector's receipt. *)
 
 val submit_connector :
   Keeper_owner_actor.t ->

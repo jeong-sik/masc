@@ -5,7 +5,10 @@
 
     The signature covers only the body, so the name is as trustworthy as the
     delivery ID beside it: a sender that holds the secret chose both. *)
-type t = private string
+type t = private Pull_request | Other of string
+(** Classify the event exactly once on HTTP intake or journal replay.
+    Other tokens remain distinct for evidence and redelivery checks.
+    None of them can stand for a pull request. *)
 
 val of_headers : (string * string) list -> (t, string) result
 (** The one [X-GitHub-Event] value. A missing header, two of them, or a value

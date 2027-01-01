@@ -276,6 +276,10 @@ can instead use the [PR review example](keeper-review-wake.md).
 at `/repository/full_name` and allowed strings at `/action`. The server
 checks the event, the signed base and head repositories, public visibility,
 PR identifiers and commit before [reading the PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request).
+Only the `pull_request` [event type](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#check-the-event-type-and-action-before-processing-the-event)
+can select this lookup. Other event names stay in their receipts. Even
+an identical body on `pull_request_review` yields `invalid_source` before
+the intake can use a cached result or contact GitHub.
 It sends an anonymous GET to the GitHub.com API with the configured project
 and PR number. It follows no redirects. Use the list option for private
 projects, other hosts and forks.
@@ -535,6 +539,44 @@ connection, a changed principal or a caller outside the receiving Keepers
 cannot establish an assignment. A worker on a host without this capability
 must reject the assigned operation when the outer field is absent. Tools
 without the annotation keep their existing calls.
+
+### Declare a panel invitation
+
+The Radio installer sets this field on a guest's private incoming
+`masc_v1` connection with installation identity. It also sets it on
+that guest's return line when the station uses `--steer`.
+
+```toml
+fork = { kind = "radio_panel", guest = "Guest.Name" }
+```
+
+This declaration belongs to the operator. The installation and its
+signing key must still match the receipt. The signed body carries a
+notice. The guest name and question stay out of it. A shared cue and
+any connection without the declaration use the ordinary Keeper inbox.
+The cable must actually have delivered the event to this guest. Only
+the station can confirm an open question and accept its reply. A queued
+read or reply checks the line again when its turn at the station arrives.
+Rotating the key during that wait prevents dispatch.
+
+The dashboard shows the guest and preserves it on edits to the
+same line. Change the routing in the station configuration and publish
+the station with its intended options. Automatic upgrades leave changed
+webhooks for the operator to review.
+
+Publishing a different package changes the authority recorded on new
+deliveries, even when only the manifest path changes. Finish pending
+questions before publishing. A fork that already claimed an old notice
+cannot open it under the new authority or issue a new reply. The Keeper
+receives the failure and the original `webhook_event_id` in its queue.
+If a send was already attempted and its outcome is unknown, the original
+recipient can still use the current inbox to verify closure of that exact
+question. The send remains unconfirmed.
+
+Before reverting to a server that predates this field, drain pending
+forks and restore the previous webhook declarations or remove the
+`fork` field from each affected connection. Older servers reject an
+entire declaration containing an unknown field.
 
 ## Check a retry
 

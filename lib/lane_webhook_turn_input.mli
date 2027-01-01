@@ -2,7 +2,7 @@
     Each delivery resolves its own recipient and binding authority. Only
     GitHub's wait deadline carries over to subsequent observations. *)
 type batch
-val batch : ?get:Lane_webhook_turn_context.get -> unit -> batch
+val batch : ?get:Github_http.public_get -> unit -> batch
 
 type content = Body of string | Facts of Yojson.Safe.t
 type t = { content : content; writers : Outside_text_writer.identity list }

@@ -9,11 +9,15 @@ val parse :
 
 val to_json : t -> Yojson.Safe.t
 
-type get = Github_http.public_get
-type batch
-val batch : ?get:get -> unit -> batch
+type projection = private
+  | Local of Yojson.Safe.t
+  | Observe_pull of Lane_webhook_public_pull.request
 
-val describe :
-  batch -> t -> after_read:(unit -> unit) ->
-  event:Lane_webhook_github_event.t option -> payload:Yojson.Safe.t -> Yojson.Safe.t
-(** No raw fallback. Missing or unsupported fields are marked explicitly. *)
+val project :
+  t -> event:Lane_webhook_github_event.t option -> payload:Yojson.Safe.t -> projection
+(** Pure selection. Missing or unsupported fields and an invalid source
+    are local answers. They cannot request a network or cached read. *)
+
+val observed :
+  Lane_webhook_public_pull.request -> Lane_webhook_public_pull.observation -> Yojson.Safe.t
+(** Present the public observation alongside this delivery's own facts. *)

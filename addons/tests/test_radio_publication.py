@@ -162,6 +162,23 @@ class PublishTests(unittest.TestCase):
         command = tomllib.loads(manifest.read_text(encoding="utf-8"))["command"]
         self.assertEqual(command[command.index("--web-port") + 1], "19425")
 
+    def test_an_upgrade_cannot_give_an_ordinary_line_a_guest(self):
+        station = self.multi_channel_station()
+        self.install("--data-dir", str(station.parent))
+        text = self.declaration.read_text(encoding="utf-8")
+        # Keep the names, targets and keys intact. The operator withdrew
+        # just the permission to offer private questions on these lines.
+        ordinary = text.replace('fork = { kind = "radio_panel", guest = "guest-c" }\n', '')
+        connections = tomllib.loads(ordinary)["webhooks"]
+        guest, = (hook for hook in connections if hook["id"] == "panel-guest-c")
+        self.assertNotIn("fork", guest)
+        self.declaration.write_text(ordinary, encoding="utf-8")
+        before = self.patch.read_bytes()
+        self.release("An upgrade with the same outputs")
+        self.upgrade(refused=True)
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), ordinary)
+        self.assertEqual(self.patch.read_bytes(), before)
+
     def test_an_upgrade_does_not_restore_a_removed_webhook(self):
         self.install()
         # Leave every output in the station, but take one webhook out of its declaration.

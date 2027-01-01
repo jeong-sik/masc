@@ -18,15 +18,27 @@ type decision =
   | Reuse of receipt
   | Journal_fault of string
 
-val choose :
-  base_path:string -> keeper:string -> busy:bool -> offer:offer option ->
+type request = Turn_only | Native of offer option
+(** A native retry can still ask for its original receipt without a new
+    offer. A turn-only producer can only replay an ordinary operation. *)
+
+type observation
+(** The original records for this operation and, only for a new offer,
+    the presence of an earlier ordinary message in the conversation. *)
+
+val observe :
+  base_path:string -> keeper:string -> busy:bool -> request:request ->
   operation_id:Keeper_operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t ->
-  Keeper_chat_operation_store.t -> (decision, Keeper_chat_operation_store.error) result
-(** Blocking reads of both journals and the ordinary queue. Do not
-    interleave any other admission between [choose] and the commit.
-    [busy] says that the Keeper runs a turn or has one waiting. A new
-    message starts a fork only then. A message whose fork was handed back
-    is an ordinary one. *)
+  Keeper_chat_operation_store.t -> (observation, Keeper_chat_operation_store.error) result
+(** Blocking reads on the Owner's store worker. Every producer can name
+    an operation already held by a connector. Only an authenticated
+    connector can supply an offer. Do not interleave another admission
+    before the commit. *)
+
+val decide : observation -> (decision, Keeper_chat_operation_store.error) result
+(** Pure. A new message can branch only when the Keeper is busy and no
+    earlier turn of this conversation waits. A handed-back message is
+    ordinary. A journal fault cannot establish absence. *)
 
 val submit :
   base_path:string -> meta:Keeper_meta_contract.keeper_meta option ->

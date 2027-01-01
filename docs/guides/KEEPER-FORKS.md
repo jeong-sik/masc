@@ -75,8 +75,10 @@ forks. One check answers this for both the tool list and every new start.
 - A channel or station fork also needs the Keeper's own identity (its
   Keeper ID) and the reactive gate turned on. Without either, the message
   goes to the ordinary turn. Nothing is refused for this reason.
-- Any channel the Keeper answers in can fork. Any station panel invitation
-  addressed to the Keeper can fork. There is no channel or output list.
+- Any channel the Keeper answers in can fork. A station declares the
+  [guest for each private line](lane-webhooks.md#declare-a-panel-invitation).
+  The Keeper must also own the receipt and the station must confirm the
+  question. Renaming an output cannot confer a guest's rights.
 - Only an authenticated, single-event webhook with a `now` or `steer` wake
   can fork. Batched events, `at_tick` and `carry` stay on the ordinary
   path. A shared cue never grants an invitation.
@@ -145,6 +147,28 @@ of the broadcast.
 A Keeper that is busy with a long turn can answer a short message in a Slack
 thread or a Discord channel at the same time. Any channel the Keeper
 answers in can fork.
+
+The operation ID is a lookup key. Only the native connector can offer
+a new dialogue or acknowledge an existing fork. A caller presenting
+the same ID through ordinary chat cannot claim that fork. The Owner
+checks both stores before creating new work. If the fork journal exists
+but cannot be read, every Keeper in that workspace refuses new chat
+operations, including dashboard messages and delegations. A refused
+request has no place in the queue. Retry it with the same ID after
+recovery. Already accepted turns keep their place. A caller with the
+same input can read back an ordinary turn, and queued channel turns
+automatically become eligible again when the room can be checked.
+
+If a new chat returns `store_fenced`, check the Keeper log for
+`keeper-forks.sqlite3`. The journal is shared by the workspace. Verify
+that `.masc/keeper-forks.sqlite3` is the original regular file, has one
+link, belongs to the server user and is private to that user (mode
+`0600`). Permission repairs on the same file take effect on the next
+read. For damaged data, preserve the journal, its SQLite sidecars and
+the parent receipts together for recovery. Deleting the journal loses
+the proof that a reply was sent. The running supervisor pins the device
+and inode. If recovery replaces the file, restart the server after
+restoring consistent data so the supervisor opens the restored journal.
 
 - A fork starts only while the Keeper is busy: its own turn runs or an
   operation waits in its queue. An idle Keeper answers in its own turn, as
@@ -268,6 +292,10 @@ closed. The journal and the queue have separate commit points.
 
 An uncertain station call holds only that conversation until an
 authoritative read proves it can no longer accept the original action.
+If a line changes after dispatch, a Keeper with the original delivery
+grant and current inbox access can still check closure. This check uses
+the original station, output, event and question. It cannot authorize
+another answer.
 Closing the destination releases the hold and preserves uncertainty. A
 missing reply, transport error or elapsed time supplies no such evidence.
 A call already sent cannot be recalled.
@@ -480,15 +508,17 @@ comparing time and tokens. Repeat on held-out tasks before changing production.
 
 ### Exercise the station and parent queue together
 
-With the compiled timeline test, run this from the source root.
+Run the station test from the source root. Dune reuses the Keeper timeline
+executable. The Python peer uses the standard library and a temporary station.
 
 ```sh
-python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_fork_timeline.exe
+dune build @@test/runtest-test_keeper_fork_station
 ```
 
 The test holds a private proposal of one Keeper until a panel result of
-the same Keeper is readable in the parent queue. It checks the
-invitation body, model input, MCP calls, recording, review, refusal,
+the same Keeper is readable in the parent queue. It gives the Keeper the
+installer's actual declaration for the output chosen by the worker, including
+a return line. It checks the invitation body, model input, MCP calls, recording, review, refusal,
 withdrawal before and after preflight, missing or denied consent and a lost station acknowledgement. It then
 reopens both stores and verifies the two results in reverse ticket order.
 For accepted answers it advances the test station from music through the

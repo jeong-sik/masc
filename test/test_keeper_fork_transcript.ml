@@ -398,28 +398,44 @@ let replacement ~uid ~base_path ~database =
   check "a reused trace cannot let a retired ticket hide this owner" (chosen.id=F.id fresh)
 ;;
 
-let transient ~uid ~base_path ~database:_ =
+let transient ~uid ~base_path ~database =
   let owner = Keeper_owner_registry.get ~base_path ~keeper_name:keeper
     |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> require in
-  let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper-forks.sqlite3" in
-  Unix.mkdir path 0o700;
+  let result r = require (Result.map_error Keeper_owner_error.error_to_string r) in
+  ignore (database ());
+  let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) S.database_filename in
+  let mode = (Unix.stat path).st_perm in
   let _,d,_,_ = envelope ~uid ~network:`Discord ~event:"111" () in
   let native_id,source,input = ordinary d in
-  check "a missing journal cannot be captured with a native id"
-    (Result.is_error (Keeper_owner.submit_operation owner ~operation_id:native_id ~source ~input));
-  let operation_id = require (Keeper_operation_id.of_string "ordinary-turn") in
-  ignore (Keeper_owner.submit_operation owner ~operation_id ~source ~input
-    |> Result.map_error Keeper_owner_error.error_to_string |> require);
-  let blocked = Keeper_owner.operation_projection owner in
-  check "failed room read is not a permission or an operation store fault"
-    (blocked.channel_observation_due && not blocked.has_claimable_queued && not blocked.store_unavailable);
-  Unix.rmdir path;
+  let submit operation_id = Keeper_owner.submit_operation owner ~operation_id ~source ~input in
+  let prior = require (Keeper_operation_id.of_string "already-queued") in
+  let accepted = result (submit prior) in
+  check "a queued turn can start while its room is readable"
+    (Keeper_owner.operation_projection owner).has_claimable_queued;
+  Fun.protect ~finally:(fun () -> Unix.chmod path mode) (fun () ->
+    Unix.chmod path 0o640;
+    List.iter (fun id ->
+      match submit id with
+      | Error (Keeper_owner_error.Store_fenced _) -> ()
+      | Error why -> Alcotest.fail (Keeper_owner_error.error_to_string why)
+      | Ok _ -> Alcotest.fail "a different ID cannot bypass an unreadable journal")
+      [native_id; require (Keeper_operation_id.of_string "ordinary-turn")];
+    check "the existing turn cannot pass an unreadable room"
+      (result (Keeper_owner.claim_next_operation owner) = None);
+    let blocked = Keeper_owner.operation_projection owner in
+    check "only the earlier turn waits for room observation"
+      (blocked.queued_count=1 && blocked.channel_observation_due
+       && not blocked.has_claimable_queued && not blocked.store_unavailable));
   let clock = Eio_context.get_clock_opt () |> Option.get in
   let rec observe () =
     let fresh = Keeper_owner.operation_projection owner in
     if fresh.channel_observation_due then (Eio.Time.sleep clock 0.02; observe ())
     else check "readiness recovered without another mailbox command" fresh.has_claimable_queued in
-  Eio.Time.with_timeout_exn clock 12. observe
+  Eio.Time.with_timeout_exn clock 12. observe;
+  let running = Option.get (result (Keeper_owner.claim_next_operation owner)) in
+  check "the original turn resumes in its original place"
+    (Keeper_operation_id.equal prior running.operation_id && running.sequence = accepted.operation.sequence);
+  ignore (result (Keeper_owner.succeed_running_operation owner ~operation_id:prior ~outcome_ref:"ordinary"))
 ;;
 
 module Registry = Keeper_owner_registry

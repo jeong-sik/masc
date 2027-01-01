@@ -22,7 +22,18 @@ val is_dynamic_port_package : string -> bool
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
+type fork = Radio_panel of { guest : string }
+(** An operator-declared private line. It does not grant a recipient
+    access to a delivery or turn a shared cue into a question. *)
+
+val supports_fork : identity:identity -> protocol:protocol -> bool
+(** Inbound origins allowed to carry a fork declaration. Checked both at
+    declaration time and when reading an authenticated delivery. *)
+
 type t = private { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
+  fork : fork option;
+      (** Only an installation's inbound masc_v1 connection can name a
+          guest. With no declaration the delivery stays ordinary. *)
   deliver_when : Lane_webhook_condition.t;
       (** Only an inbound connection may declare one. A delivery that does not
           meet it is retained and never offered to Patchbay. *)
@@ -37,6 +48,7 @@ val parse : Yojson.Safe.t -> (t list, string) result
     that is not read as it is written fail. *)
 val to_json : t -> Yojson.Safe.t
 val identity_to_json : identity -> Yojson.Safe.t
+val fork_to_json : fork -> Yojson.Safe.t
 val is_one_segment : string -> bool
 (** Whether a name can stand in a connection's address, and name the directory
     of an installation's keys. *)

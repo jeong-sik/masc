@@ -71,6 +71,20 @@
  (libraries masc masc.keeper_runtime masc.keeper_fork masc.keeper_scheduling_laws masc.fs_compat
   alcotest eio eio_main unix yojson sqlite3))
 
+; The installer, station and Keeper exchange their own declarations and
+; messages. Reuse the timeline executable with its private station peer.
+(rule
+ (alias runtest-test_keeper_fork_station)
+ (deps ../addons/tests/radio_fixture.py ../addons/tests/radio_script_desk_case.py
+       ../addons/protocol.py (glob_files ../addons/radio/*.py)
+       ../addons/radio/clock-material.toml
+       ../scripts/install-radio.py ../scripts/lib/stable_executable.py)
+ (action
+  (run python3 -E -S -B %{dep:../addons/tests/keeper_fork_station.py}
+   %{exe:test_keeper_fork_timeline.exe})))
+
+(alias (name runtest) (deps (alias runtest-test_keeper_fork_station)))
+
 (test
  (name test_keeper_fork_observation)
  (modules test_keeper_fork_observation)

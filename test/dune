@@ -5901,8 +5901,8 @@
 
 (test
  (name test_lane_webhook_binding)
- (modules test_lane_webhook_binding lane_webhook_cloudevent_cases lane_webhook_inbox_cases)
- (libraries masc_test_deps masc.patchbay_stage digestif))
+ (modules test_lane_webhook_binding lane_webhook_cloudevent_cases lane_webhook_inbox_cases lane_webhook_panel_case)
+ (libraries masc_test_deps keeper_fork_lab masc.patchbay_stage mcp_protocol digestif))
 
 (test
  (name test_external_activity)

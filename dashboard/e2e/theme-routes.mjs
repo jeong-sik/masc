@@ -504,6 +504,11 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
     timestamp_tolerance_seconds: null, deliver_when: {}, event_key: [],
     turn_context: ['/order/id'], credential_status: 'ready', can_provision: true,
   }
+  const booth = {
+    ...binding, id: 'studio', port: 'studio', secret_name: 'studio_key', turn_context: null,
+    patchbay_jack: 'addon:ops/orders.out.studio', endpoint_path: '/api/v1/lane-webhooks/orders/studio',
+    fork: { kind: 'radio_panel', guest: 'Guest.Name' },
+  }
   await page.route(url => url.pathname === '/api/v1/lane-addons/webhook-tunnel', route => {
     assert.equal(route.request().method(), 'GET')
     return route.fulfill({ json: {
@@ -516,7 +521,7 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
   await page.route(url => url.pathname === '/api/v1/lane-addons/webhooks', route =>
     route.fulfill({ json: { complete: true, declarations: [{
       ...source, package_id: 'webhook', operator_authority: true, forbids_binding_sources: true,
-      forbids_binding_records: true, available_outputs: ['paid'], available_actions: [], bindings: [binding],
+      forbids_binding_records: true, available_outputs: ['paid', 'studio'], available_actions: [], bindings: [binding, booth],
     }] } }))
   await page.route(url => url.pathname === '/graphql', route => {
     const request = route.request()
@@ -524,7 +529,7 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
     return route.fulfill({ json: laneAddonDeclarationRelayData({
       ...source, source_text: 'id = "orders"\npackage = "webhook"\n',
       validation: { valid: true, messages: [] }, binding: {},
-      webhook_ports: [{ id: binding.id, direction: binding.direction, port: binding.port }],
+      webhook_ports: [binding, booth].map(({ id, direction, port }) => ({ id, direction, port })),
     }) })
   })
   await visit(patchbayPath(), '[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]')
@@ -567,6 +572,9 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
   })
 
   await drawer.getByTestId('pb-wh-mode-webhooks').click(wait)
+  const guest = drawer.locator('[data-webhook-id="studio"]').getByText(booth.fork.guest, { exact: true })
+  await guest.scrollIntoViewIfNeeded(wait)
+  await capture(page, 'webhook-guest-' + size)
   await drawer.getByTestId('webhook-edit-btn-order').click(wait)
   const editor = drawer.getByTestId('addon-webhook-editor-form')
   const mode = editor.getByLabel('Keeper에 전달할 정보')
@@ -585,6 +593,7 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
   assert.equal(request.kind, 'replace_webhook')
   assert.equal(request.webhook_id, binding.id)
   assert.deepEqual(request.fields.turn_context, ['/order/id', '/order '])
+  assert.equal(request.fields.fork, undefined)
 }
 
 // Follow a real selection as focus moves between the row, another control

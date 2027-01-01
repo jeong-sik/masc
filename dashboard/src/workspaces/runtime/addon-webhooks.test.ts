@@ -272,6 +272,39 @@ describe('같은 알림으로 볼 칸', () => {
 })
 
 describe('addon-webhooks wire decoding and validation', () => {
+  it('같은 회선의 패널 초대는 저장하고 다른 수신처로 넘기지 않는다', () => {
+    const fork = { kind: 'radio_panel', guest: 'Guest.Name' }
+    const read = (role: unknown) => decodeWebhookInventoryPayload({
+      complete: true,
+      declarations: [{
+        installation_id: 'station', run_id: 'station', package_id: 'station',
+        file_name: 'station.toml', source_path: '/cfg/station.toml', source_revision: 'a'.repeat(64),
+        enabled: true, operator_authority: true, forbids_binding_sources: true, forbids_binding_records: true,
+        available_outputs: ['line', 'another'], available_actions: [],
+        bindings: [{
+          id: 'line', identity: { kind: 'installation' }, direction: 'inbound', port: 'line',
+          destination: null, endpoint_path: '/api/v1/lane-webhooks/station/line',
+          patchbay_jack: 'addon:station/station.out.line', protocol: 'masc_v1', secret_name: 'signing',
+          timestamp_tolerance_seconds: null, deliver_when: {}, event_key: [], fork: role,
+          credential_status: 'ready', can_provision: true,
+        }],
+      }],
+    }).declarations[0]!.bindings
+    const draft = {
+      id: 'line', direction: 'inbound' as const, port: 'line', destination: '', identityKind: 'installation' as const,
+      keeperName: '', protocol: 'masc_v1' as const, secretName: 'new_key', timestampToleranceSeconds: '', eventKey: '',
+    }
+    const inventory = read(fork)
+    const checked = validateWebhookDraft(draft, inventory, 'line')
+    if (!checked.ok) throw new Error(checked.error)
+    expect(changeBody({ kind: 'replace_webhook', webhookId: 'line', webhook: checked.value.spec }))
+      .toMatchObject({ fields: { fork, secret_name: 'new_key' } })
+    expect(validateWebhookDraft({ ...draft, port: 'another' }, inventory, 'line').ok).toBe(false)
+    expect(validateWebhookDraft({ ...draft, identityKind: 'keeper', keeperName: 'owner' }, inventory, 'line').ok).toBe(false)
+    expect(() => read({ ...fork, kind: 'other' })).toThrow()
+    expect(() => read({ ...fork, guest: null })).toThrow()
+  })
+
   it('decodes strict webhook inventory and rejects unknown credential status', () => {
     const decoded = decodeWebhookInventoryPayload({
       complete: true,

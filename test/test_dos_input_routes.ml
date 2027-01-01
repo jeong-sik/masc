@@ -318,8 +318,14 @@ let test_a_person_plays_in_turn () =
           check int "the operator passes to the invite" 200
             (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}));
           check (option string) "the invite holds the controller" (Some "minsu") (controller ());
-          check int "the invite presses on its turn" 200
-            (status_of (post ~headers:player "/api/v1/dos/press" {|{"keys":["x"]}|}));
+          let pressed = post ~headers:player "/api/v1/dos/press" {|{"keys":["x"]}|} in
+          check int "the invite presses on its turn" 200 (status_of pressed);
+          let receipt = body_of pressed in
+          let field = Yojson.Safe.Util.member in
+          let data = field "data" receipt in
+          check bool "the machine confirmed the press" true (field "ok" receipt = `Bool true);
+          check bool "the count also covers a single key" true (field "keys_pressed" data = `Int 1);
+          check bool "the reply accounts for unsaved writes" true (field "unsaved" data = `List []);
           let who, action = newest_activity () in
           check string "the press is the invite's in the activity" "minsu" who;
           check bool "and names the press" true (starts_with ~prefix:"press" action);

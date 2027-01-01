@@ -16,7 +16,7 @@ import {
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
 import type { Hand, KeyMove } from './machine-held-keys'
-import { keysTaken, newKeyboard, type TypedMove } from './machine-keyboard'
+import { newKeyboard, pressResult, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
 
 export const machineStreamSources = [
@@ -342,17 +342,31 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         input.settle()
       }
       if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
+      const stop = (reason: string) => dropKeys(failed === '' ? reason : failed + ' · ' + reason)
       if (failure !== null) {
-        failed = dropKeys(input.sent + ' 실패: ' + failure)
+        failed = stop(input.sent + ' 실패: ' + failure)
+        continue
+      }
+      if (input.kind === 'pass' && !(isRecord(answer) && answer.ok === true)) {
+        failed = stop(input.sent + ' 결과를 확인하지 못했습니다')
         continue
       }
       // Taken back while this piece was on its way, the key is not held any more.
       let line = input.held && !keyboard.idle ? sendingLine(input) : input.sent + ' 전달됨'
       if (input.kind === 'press') {
         const { keys } = input.body
-        const taken = keysTaken(input.body, answer)
-        if (taken === null) {
-          failed = dropKeys(input.sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
+        const receipt = pressResult(input.body, answer)
+        if (receipt === null) {
+          failed = stop(input.sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
+          continue
+        }
+        const { taken, saveIssue } = receipt
+        if (saveIssue !== null) {
+          // A ledger write can stop a batch even when there is time left.
+          // Name the unsent keys alongside the ones that already landed.
+          const warning = saveIssue === 'failed' ? '저장 실패' : '저장 결과 미확인'
+          if (taken < keys.length) waiting.current.unshift(pressOf({ keys: keys.slice(taken) }))
+          failed = stop(keys.slice(0, taken).join(' ') + ' 전달됨 · ' + warning)
           continue
         }
         if (taken < keys.length) {

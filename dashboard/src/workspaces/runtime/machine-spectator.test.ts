@@ -404,7 +404,7 @@ it('sends DOS input to the workspace showing the stream', async () => {
   stream.push('machine_frame', frame(machine, red, 1))
   const fetchMock = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(stream.response)
-    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(dosTook(1))
     .mockResolvedValueOnce(Response.json({ error: '다른 사람이 조작 중입니다' }, { status: 400 }))
     .mockResolvedValueOnce(Response.json({ ok: true }))
   const screenFetch = stubFetch(fetchMock)
@@ -553,7 +553,7 @@ it('does not hold an MSX key on into the machine that replaced the one it was fo
 })
 
 // A DOS press that succeeded with this many of its keys in the machine.
-const dosTook = (keys_pressed: number) => Response.json({ ok: true, message: '', data: { keys_pressed } })
+const dosTook = (keys_pressed: number) => Response.json({ ok: true, message: '', data: { keys_pressed, unsaved: [] } })
 
 async function liveDos(answers: Array<Response | Promise<Response>>) {
   const machine = machineStreamSources[0]
@@ -576,7 +576,7 @@ it.each(['no_machine', 'unavailable', 'replacement', 'ordinary'])('keeps waiting
   const machine = machineStreamSources[0]
   const { view, canvas, pressed, stream, drawImage } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
-    Response.json({ ok: true }),
+    dosTook(1),
   ])
   fireEvent.keyDown(canvas, { key: '1' })
   fireEvent.keyDown(canvas, { key: 'Enter' })
@@ -586,7 +586,7 @@ it.each(['no_machine', 'unavailable', 'replacement', 'ordinary'])('keeps waiting
   if (change === 'replacement') next.incarnation = 'worker-2'
   stream.push('machine_frame', next)
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(2))
-  await act(async () => { answer(Response.json({ ok: true })) })
+  await act(async () => { answer(dosTook(1)) })
   if (change === 'ordinary') expect(pressed()).toEqual([['1'], ['return']])
   else {
     expect(pressed()).toEqual([['1']])
@@ -598,7 +598,7 @@ it('does not let a late refusal drop a key for the replacement machine', async (
   let answer!: (response: Response) => void
   const { view, canvas, pressed, stream, drawImage } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
-    Response.json({ ok: true }),
+    dosTook(1),
   ])
   fireEvent.keyDown(canvas, { key: '1' })
   fireEvent.keyDown(canvas, { key: 'Enter' })
@@ -626,7 +626,7 @@ it('sends the keys made while an input is pending after it in one call, in order
   await waitFor(() => expect(view.container.textContent).toContain('1 보내는 중… · 다음 차례: return y'))
   expect(pressed()).toEqual([['1']])
 
-  answer(Response.json({ ok: true }))
+  answer(dosTook(1))
   await waitFor(() => expect(view.container.textContent).toContain('return y 전달됨'))
   expect(pressed()).toEqual([['1'], ['return', 'y']])
   expect(view.container.textContent).not.toContain('다음 차례')
@@ -648,6 +648,49 @@ it('sends the rest of the keys first when the DOS call stopped between two of th
   second(dosTook(1))
   await waitFor(() => expect(view.container.textContent).toContain('return 전달됨'))
   expect(pressed()).toEqual([['1'], ['2', '3', '4'], ['3', '4'], ['return']])
+})
+
+it.each([
+  ['no result', {}],
+  ['no count', { ok: true }],
+  ['a refusal over HTTP 200', { ok: false, data: { keys_pressed: 1, unsaved: [] } }],
+  ['an impossible count', { ok: true, data: { keys_pressed: 2, unsaved: [] } }],
+] as const)('does not confirm or repeat a single DOS key on %s', async (_, reply) => {
+  let answer!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+  ])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.keyDown(canvas, { key: '2' })
+  answer(Response.json(reply))
+  await waitFor(() => expect(view.container.textContent).toContain('보내지 않음: 2'))
+  expect(view.container.textContent).not.toContain('1 전달됨')
+  expect(pressed()).toEqual([['1']])
+})
+
+it('distinguishes the delivered DOS prefix from a failed write and still releases the controller', async () => {
+  let first!: (response: Response) => void
+  const { view, canvas, fetchMock } = await liveDos([
+    new Promise<Response>((resolve) => { first = resolve }),
+    Response.json({ ok: true, data: { keys_pressed: 1, unsaved: ['ledger write'], autosave: { saved: true } } }),
+    Response.json({ ok: true }),
+  ])
+  for (const key of ['1', '2', '3']) fireEvent.keyDown(canvas, { key })
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  first(dosTook(1))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+  expect(view.container.textContent).toContain('2 전달됨 · 저장 실패 · 보내지 않음: 3')
+  expect(routes(fetchMock)).toEqual([
+    ['press', '{"keys":["1"]}'], ['press', '{"keys":["2","3"]}'], ['pass', '{}'],
+  ])
+})
+
+it('does not claim the DOS controller was released without an acknowledgment', async () => {
+  const { view, fetchMock } = await liveDos([Response.json({ ok: false })])
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 결과를 확인하지 못했습니다'))
+  expect(view.container.textContent).not.toContain('컨트롤러 놓기 전달됨')
+  expect(routes(fetchMock)).toEqual([['pass', '{}']])
 })
 
 it('sends no key again when the DOS answer does not say how many went in', async () => {
@@ -764,7 +807,7 @@ it('does not send the keys behind one the machine refused, and names them', asyn
   let answer!: (response: Response) => void
   const { view, canvas, pressed } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
-    Response.json({ ok: true }),
+    dosTook(1),
   ])
 
   fireEvent.keyDown(canvas, { key: '1' })
@@ -783,7 +826,7 @@ it('takes back the keys still waiting when asked, and sends the next one made', 
   let answer!: (response: Response) => void
   const { view, canvas, pressed } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
-    Response.json({ ok: true }),
+    dosTook(1),
   ])
 
   fireEvent.keyDown(canvas, { key: 'Enter' })
@@ -793,7 +836,7 @@ it('takes back the keys still waiting when asked, and sends the next one made', 
   expect(view.container.textContent).toContain('return 보내는 중… · 보내지 않음: return y')
   expect(view.queryByRole('button', { name: '기다리는 입력 지우기' })).toBeNull()
 
-  answer(Response.json({ ok: true }))
+  answer(dosTook(1))
   await waitFor(() => expect(view.container.textContent).toContain('return 전달됨'))
   expect(pressed()).toEqual([['return']])
   fireEvent.click(view.getByRole('button', { name: '3' }))
@@ -805,7 +848,7 @@ it.each(['clear', 'drain', 'other'])('returns focus only when the waiting button
   let answer!: (response: Response) => void
   const { view, canvas } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
-    Response.json({ ok: true }),
+    dosTook(1),
   ])
   fireEvent.keyDown(canvas, { key: '1' })
   fireEvent.keyDown(canvas, { key: 'Enter' })
@@ -814,13 +857,13 @@ it.each(['clear', 'drain', 'other'])('returns focus only when the waiting button
   if (mode === 'other') other.focus()
   else clear.focus()
   if (mode === 'clear') fireEvent.click(clear)
-  await act(async () => { answer(Response.json({ ok: true })) })
+  await act(async () => { answer(dosTook(1)) })
   expect(clear.isConnected).toBe(false)
   expect(document.activeElement).toBe(mode === 'other' ? other : canvas)
 })
 
 it('offers the digit and y/n keys a menu prompt asks for', async () => {
-  const { view, pressed } = await liveDos([Response.json({ ok: true }), Response.json({ ok: true })])
+  const { view, pressed } = await liveDos([dosTook(1), dosTook(1)])
   const choices = within(view.getByRole('group', { name: 'DOS 숫자·선택 키' }))
   expect(choices.getAllByRole('button').map(button => button.textContent))
     .toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'y', 'n'])
@@ -1009,7 +1052,7 @@ it('makes no AudioContext and reads no clip until its button is pressed, then pl
       clips.push(url)
       return new Response(toneWav(100), { headers: { 'Content-Type': 'audio/wav' } })
     }
-    return url.includes('/press') ? Response.json({ ok: true }) : stream.response
+    return url.includes('/press') ? dosTook(1) : stream.response
   })
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${dos} epoch=${currentSessionEpoch()} />`)

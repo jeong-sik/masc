@@ -35,7 +35,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다. 
 
 저장된 원본 HTML 바이트는 그대로 보존된다. 파운데이션 CSS는 보여 줄 때 덧붙는다.
 
-공유 링크는 `<html data-masc-foundation="on">`(또는 `"theme"`)을 선언한 문서에만 테마 색을 입히고, `data-masc-chart` 를 차트가 아니라 표로 보여 준다. 대시보드, 다운로드, 공유 링크의 차이는 `references/foundation-opt-in-and-out.md` 의 「보는 곳마다 다른 점」에 있다.
+공유 링크는 `<html data-masc-foundation="on">`(또는 `"theme"`)을 선언한 문서에만 테마 색을 입힌다. `data-masc-chart` 는 공유 링크에서도 차트로 그린다. 대시보드, 다운로드, 공유 링크의 차이는 `references/foundation-opt-in-and-out.md` 의 「보는 곳마다 다른 점」에 있다.
 
 | 구분 | 항목 | 이유 |
 |---|---|---|

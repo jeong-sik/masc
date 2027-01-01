@@ -26,6 +26,6 @@
 - 차트 표에서는 `rowspan`/`colspan` 병합이나 중첩 서식을 쓰지 않는다(일반 본문 표에서는 사용 가능).
 - 같은 `<figure>` 안에 직접 만든 `<svg>`를 넣으면 자동 차트 합성은 건너뛴다.
 - 루트 `<html>`에 `data-masc-foundation="off"`가 설정되어 있으면 파운데이션 CSS와 함께 `data-masc-chart` 자동 SVG 합성도 비활성화된다.
-- `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드, PDF·HWPX·HWP·DOCX·PPTX·Markdown 내보내기에서 일어난다. XLSX에는 고칠 수 있는 엑셀 차트로 들어간다. 공유 링크와 내보낸 HTML에서는 표 그대로 보인다.
+- `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드, 공유 링크, PDF·HWPX·HWP·DOCX·PPTX·Markdown 내보내기에서 일어난다. XLSX에는 고칠 수 있는 엑셀 차트로 들어간다. 내보낸 HTML에서는 표 그대로 보인다.
 - 산출물은 PDF·HWPX·HWP·DOCX·PPTX·XLSX·Markdown·HTML로 내보낼 수 있다. `<details>`와 `.masc-tabs`는 펼쳐진 채로 들어간다. 직접 만든 라디오 탭은 PDF에 고른 탭만 찍히니 `@media print`에서 모든 칸을 펼친다.
 - 내보낸 문서의 차례와 슬라이드는 `<h1>`~`<h6>`에서, 엑셀 시트는 `<table>`에서 나온다. 제목과 표를 `<div>`로 흉내 내지 않는다. 머리글은 `<thead>`, 합계는 `<tfoot>`에 쓴다. 그래야 엑셀에서 머리글이 고정되고 합계가 수식이 된다.

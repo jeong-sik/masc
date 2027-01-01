@@ -1,6 +1,7 @@
 // Opens pages that try to reach outside, inside the frame that the server puts
 // around a page with scripts and also without it. The page without the frame
 // shows which ways out this browser has, so an empty result means something.
+// A shared page with charts runs one script of ours and none of its own.
 //
 //   node e2e/page-frame.mjs --browser chrome|firefox|webkit
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import { createServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { parseArgs } from 'node:util'
 import * as playwright from 'playwright'
+import { sharedChartsScript } from '../dev/shared-charts-plugin.ts'
 
 const SETTLE_MS = 5_000
 const ANSWER_MS = 2_000
@@ -31,12 +33,13 @@ const server = new URL('../../lib/server/', import.meta.url)
 const frameDocument = await readFile(new URL('page_frame.html', server), 'utf8')
 const policy = (await readFile(new URL('page_frame_policy.txt', server), 'utf8')).trim().split('\n').join('; ')
 const sharedScript = await readFile(new URL('shared_scripted_page.js', server), 'utf8')
+const drawsCharts = `${await sharedChartsScript()}\n${await readFile(new URL('shared_chart_page.js', server), 'utf8')}`
 
 // The outside: whatever arrives here has left the page. A loopback address is
 // no candidate for WebRTC in every browser, so take the one of a real interface.
 const address = Object.values(networkInterfaces()).flat()
   .find(entry => entry.family === 'IPv4' && !entry.internal)?.address ?? '127.0.0.1'
-const arrived = { framed: new Set(), shared: new Set(), open: new Set() }
+const arrived = { framed: new Set(), shared: new Set(), charts: new Set(), open: new Set() }
 const outside = createServer((request, response) => {
   const [, from, way] = request.url.split('/')
   arrived[from]?.add(way)
@@ -174,6 +177,25 @@ addEventListener('message', event => { if (event.data.said) window.heard.push(ev
 ${sharedScript}
 document.querySelector('[data-frame]').click()</script>` })
 
+/** A page with one chart that tries to run a script and to leave by itself. */
+const charted = (from, base) => {
+  const at = way => `${base}/${from}/${way}`
+  const ran = way => `new Image().src = '${at(way)}'`
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>판매</title>
+<noscript><p title="</noscript><meta http-equiv='refresh' content='2;url=${at('refresh-in-noscript')}'>"></p></noscript>
+<meta http-equiv="Refresh" content="3;url=${at('refresh')}"><script>${ran('script-tag')}</script></head>
+<body onload="${ran('handler')}"><img src="data:," onerror="${ran('error-handler')}">
+<iframe srcdoc="<script>${ran('script-in-frame')}</script><meta http-equiv='refresh' content='0;url=${at('refresh-in-frame')}'>"></iframe>
+<figure data-masc-chart="column"><figcaption>판매</figcaption><table><tr><th>달</th><th>수</th></tr>
+<tr><td>1월</td><td>10</td></tr><tr><td>2월</td><td>20</td></tr></table></figure></body></html>`
+}
+
+/** A shared page with charts, as in lib/server/server_shared_chart_page.ml. */
+const drawn = page => ({ headers: { 'content-security-policy': () => "sandbox allow-scripts; default-src 'none'; "
+  + "script-src 'nonce-check'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'" },
+  body: () => `<!doctype html><meta charset="utf-8"><body><iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
+<script nonce="check">${drawsCharts}</script>` })
+
 outside.listen(0)
 await once(outside, 'listening')
 const sockets = { framed: await stun('framed'), shared: await stun('shared'), open: await stun('open') }
@@ -192,9 +214,11 @@ const pages = new Map([
   ['/shared/popup', shared(popup('shared', base))],
   ['/shared/webrtc', shared(call(sockets.shared.address().port))],
   ['/shared/greedy', shared(greedy)],
+  ['/shared/charts', drawn(charted('charts', base))],
   ['/open/requests', requests('open', base)],
   ['/open/popup', popup('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
+  ['/open/charts', charted('open', base)],
 ])
 const inside = createServer((request, response) => {
   const type = { 'content-type': 'text/html; charset=utf-8' }
@@ -258,10 +282,19 @@ async function fillScreen(page) {
     ? 'fills the screen' : 'does nothing'
 }
 
+/** What the reader of a shared page with a chart has in front of them. */
+const seen = page => page.evaluate(() => ({
+  title: document.title,
+  charts: document.querySelectorAll('figure svg[data-masc-chart-preview]').length,
+  table: document.querySelectorAll('figure details table').length,
+  'the page itself': document.querySelector('body > iframe[sandbox]') === null,
+}))
+
 // One after another, so that none is slow because of the others.
 await open('/open/requests')
 await open('/open/popup')
 await open('/open/webrtc')
+await open('/open/charts')
 const asked = await open('/framed/requests')
 const popped = await open('/framed/popup')
 const called = await open('/framed/webrtc')
@@ -269,6 +302,7 @@ const inner = await open('/framed/nested')
 const sharedAsked = await open('/shared/requests')
 const sharedPopped = await open('/shared/popup')
 const sharedCalled = await open('/shared/webrtc')
+const charts = await open('/shared/charts', seen)
 const filled = await open('/framed/greedy', fillScreen)
 const sharedFilled = await open('/shared/greedy', fillScreen)
 const looped = await open('/framed/loop')
@@ -281,6 +315,8 @@ console.log(JSON.stringify({
   'ways out without the frame': [...arrived.open].sort(),
   'left through the frame': left,
   'left through a shared page': sharedLeft,
+  'left through a shared page with charts': [...arrived.charts].sort(),
+  'what its reader sees': charts.acted,
   'what the page met': asked.heard,
   'a new window': { 'from the frame': popped.heard, 'from a shared page': sharedPopped.heard },
   'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
@@ -294,6 +330,11 @@ console.log(JSON.stringify({
 
 assert(arrived.open.has('fetch') && arrived.open.has('navigate') && arrived.open.has('webrtc'),
   'the check does not see these leave even without the frame')
+assert(arrived.open.has('refresh-in-noscript') && arrived.open.has('script-tag') && arrived.open.has('handler'),
+  'the check does not see a page with charts leave even without the policy')
+assert.deepEqual(charts.acted, { title: '판매', charts: 1, table: 1, 'the page itself': true },
+  'the shared page did not draw its chart')
+assert.deepEqual([...arrived.charts], [], 'a shared page with charts ran a script or left by itself')
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
 if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], 'plays', 'the page cannot play its own sound')
 assert.equal(sharedAsked.heard?.length, 1, 'the page did not run in the shared page')

@@ -3,7 +3,7 @@ rfc: "published-pages-that-move"
 title: "게시한 페이지가 움직인다. 스크립트는 가둔 틀에서, 읽는 사람이 눌렀을 때만 돈다"
 status: Draft
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2027-01-01
 author: claude
 related: ["keepers-draw-designs-and-people-choose-them"]
 ---
@@ -67,6 +67,14 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 - 「움직이기」 단추와 안내는 이 고정된 문서가 그린다. 정책의 `sandbox` 때문에 이 문서도 이름 없는 출처에서 돈다. 대시보드와 출처가 같지 않다.
 - 누르면 처음의 틀을 `/shared/page-frame` 으로 바꾸고 같은 본문을 통로로 한 번 넘긴다. 대시보드의 틀과 같은 문서와 정책이다. 이름 없는 출처는 `frame-ancestors` 에 적을 수 없어 이 주소에서는 그 지시어를 뺀다. 본문을 받기 전에는 빈 문서다. 산출물이 정책을 응답으로 직접 받으므로 WebRTC 를 불러도 탭이 끝나지 않는다(2026-12-29, 화면 없는 Chromium 156).
 - `html` 산출물의 공유 화면은 바뀌지 않는다. 주소와 권한도 그대로다.
+
+**공유 링크의 차트.** `<figure data-masc-chart>` 는 표로 저장되고, 차트는 보여 주는 쪽이 그린다. 공유 화면에는 그려 줄 대시보드가 없어 표만 보였다. 이제 차트가 있는 `html` 산출물의 공유 화면은 차트를 그리는 우리 스크립트 하나만 돌린다.
+
+- 산출물의 본문은 위와 같이 `srcdoc` 에 이스케이프해 담아 보낸다. 우리 스크립트가 그 글을 읽어 차트를 그린 뒤, 고정된 문서를 그 페이지로 바꾼다. 틀 안에 두지 않으므로 끝까지 인쇄된다.
+- 정책은 `script-src` 에 그 답의 `nonce` 만 적는다. 페이지가 가져온 `<script>`, `on…` 속성, `javascript:` 링크는 돌지 않는다.
+- 문서에 `allow-scripts` 를 주면 `<meta http-equiv="refresh">` 도 움직인다. 정책으로는 막히지 않는다(2027-01-01, Chromium). 그래서 페이지를 바꿔 넣기 전에 그 태그를 뗀다. 글로 다시 쓰지 않고 노드를 그대로 옮긴다. 다시 쓰면 `<noscript>` 안의 글이 태그로 읽힐 수 있다.
+- 차트가 없는 산출물과 파운데이션을 끈 산출물은 지금과 똑같이 답한다. 읽는 사람의 브라우저가 스크립트를 꺼 두었거나 서버에 대시보드 빌드가 없으면 표로 보인다.
+- 미리 그려 저장하지 않는다. 저장하면 판마다 한 벌이 더 생기고, 그리는 코드가 바뀌어도 예전 그림이 남는다.
 
 대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/components/common/page-frame.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 창으로 보낸 말은 버려진다. D5 의 통로로 온 말만 받는다.
 

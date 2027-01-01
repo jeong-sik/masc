@@ -134,6 +134,18 @@ let test_insertion_point () =
       ignore (check_spliced ~label ~at:(String.length prefix) (prefix ^ rest)))
     cases
 
+let test_which_pages_ask_for_charts () =
+  let figure = "<figure data-masc-chart=\"column\"><table><tr><td>1</td></tr></table></figure>" in
+  List.iter
+    (fun (label, expected, html) ->
+      Alcotest.(check bool) label expected (F.asks_for_charts html))
+    [ ("a chart in a themed page", true, "<html data-masc-foundation=\"on\"><body>" ^ figure);
+      ("a chart in a plain page", true, "<section><div>" ^ figure ^ "</div></section>");
+      ("a page that takes no foundation", false, "<html data-masc-foundation=\"off\"><body>" ^ figure);
+      ("a figure with a picture", false, "<figure><img src=\"data:,\"></figure>");
+      ("a page that writes about charts", false, "<p>data-masc-chart=\"column\"</p>");
+      ("a commented chart", false, "<!-- " ^ figure ^ " -->") ]
+
 let () =
   Alcotest.run "artifact_foundation"
     [ ( "inject",
@@ -142,4 +154,6 @@ let () =
           Alcotest.test_case "author colour fallbacks" `Quick test_author_colour_fallbacks;
           Alcotest.test_case "opt-out" `Quick test_opt_out_is_unchanged;
           Alcotest.test_case "insertion point" `Quick test_insertion_point;
-          Alcotest.test_case "misnested input" `Quick test_misnested_input_is_read_quickly ] ) ]
+          Alcotest.test_case "misnested input" `Quick test_misnested_input_is_read_quickly ] );
+      ( "charts",
+        [ Alcotest.test_case "which pages ask for them" `Quick test_which_pages_ask_for_charts ] ) ]

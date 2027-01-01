@@ -910,6 +910,55 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         let frame = String.lowercase_ascii frame in
         Alcotest.(check bool) "the frame connects to nothing" true
           (has "connection-allowlist: ()" frame && has "connect-src 'none'" frame);
+        let charted =
+          "<!doctype html><p title=\"a\">판매</p><script>const s = '</iframe>'; run()</script>"
+          ^ "<figure data-masc-chart=\"column\"><table><tr><th>달</th><th>수</th></tr>"
+          ^ "<tr><td>1월</td><td>10</td></tr></table></figure>" in
+        ignore (publish ~base_path
+          (publication_request ~id:artifact.id ~expected_revision:3 ~format:"html" charted));
+        let assets = Filename.concat base_path "test-assets" in
+        let dashboard = Filename.concat assets "dashboard" in
+        Unix.mkdir assets 0o700;
+        Unix.mkdir dashboard 0o700;
+        Masc_test_deps.with_process_env "MASC_ASSETS_DIR" (Some assets) (fun () ->
+          let view_status, rendered = request [] view in
+          check "a chart page is shared without the drawing" 200 view_status;
+          Alcotest.(check bool) "its tables are then shown as they are" true
+            (has "content-security-policy: sandbox;" (String.lowercase_ascii rendered)
+             && String.ends_with ~suffix:"</table></figure>" rendered);
+          Fs_compat.save_file (Filename.concat dashboard "shared-charts.js") "var mascCharts = {}";
+          let view_status, rendered = request [] view in
+          check "a shared chart page is anonymous" 200 view_status;
+          let headers, body =
+            match String_util.find_substring rendered "\r\n\r\n" with
+            | Some index ->
+              ( String.lowercase_ascii (String.sub rendered 0 index)
+              , String.sub rendered (index + 4) (String.length rendered - index - 4) )
+            | None -> Alcotest.fail "expected an HTTP response body" in
+          let elements name = Markup_document.(elements_named name (parse_html_text body)) in
+          let page =
+            match elements "iframe" with
+            | [ frame ] ->
+              Alcotest.(check (option string)) "the page waits in a frame without scripts" (Some "")
+                (Markup_document.attribute "sandbox" frame);
+              Option.value ~default:"" (Markup_document.attribute "srcdoc" frame)
+            | frames -> Alcotest.failf "expected one frame, got %d" (List.length frames) in
+          Alcotest.(check bool) "with the foundation and all of its text" true
+            (has "<style data-masc-artifact-foundation=\"v1\">" page
+             && String.ends_with ~suffix:"</table></figure>" page);
+          (match elements "script" with
+           | [ script ] ->
+             let nonce = Option.value ~default:"" (Markup_document.attribute "nonce" script) in
+             Alcotest.(check bool) "only the drawing is a script of the document" true
+               (String.starts_with ~prefix:"var mascCharts = {}" (Markup_document.text_content script));
+             Alcotest.(check bool) "and only its nonce may run" true
+               (nonce <> "" && has (Printf.sprintf "script-src 'nonce-%s';" nonce) headers)
+           | scripts -> Alcotest.failf "expected one script, got %d" (List.length scripts));
+          List.iter (fun (label, text) -> Alcotest.(check bool) label true (has text headers))
+            [ "a document without an origin", "content-security-policy: sandbox allow-scripts; default-src 'none';"
+            ; "it is not framed itself", "frame-ancestors 'none'"
+            ; "a page with a nonce is not stored", "cache-control: no-store"
+            ]);
         check "Player token does not bypass its permission even for a shared document" 403 (status player doc);
         check "Service token cannot read shared document as member" 403 (status service doc);
         check "invalid token does not become an anonymous shared read" 401 (status invalid doc);

@@ -29,3 +29,8 @@ val inject : string -> string
     tag. The author's [<head>] tag is then ignored with its attributes, which
     the Dashboard preview keeps. Otherwise the result matches the preview
     without writing the document out again. *)
+
+val asks_for_charts : string -> bool
+(** Whether the page takes the foundation and has a [<figure data-masc-chart>].
+    The Dashboard preview draws those charts from their tables, and {!inject}
+    leaves the tables. *)

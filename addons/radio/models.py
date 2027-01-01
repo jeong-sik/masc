@@ -257,6 +257,11 @@ class SignalKind(StrEnum):
     LISTENER_REQUEST = "radio_listener_request"
 
 
+# Every listener request goes out here too, whoever is on air. The station
+# does not choose who hears it. That is up to the cables.
+REQUEST_RECEIVED = "request_received"
+
+
 def canonical(value) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False

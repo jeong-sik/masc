@@ -220,16 +220,22 @@ let wanted t sent =
        let+ query = one_line "query" ~most:longest_words text in
        { song = None; query })
 
-(* -- Telling the presenter. -- *)
+(* -- Telling the presenter, and whoever else the cables reach. -- *)
 
 let tell t db config (channel : Config.channel) request ~at =
   let* now = Presenters.now (Database.reading db) config channel ~at in
-  let* binding = Signal.presenter_line ~outputs:(t.station.outputs ()) From_listener now.presenter in
-  Signals.post db ~binding Radio_signals_laws.Listener_request
-    [ "channel", `String channel.id; "request_id", `String request;
-      "host", Option.fold now.presenter ~none:`Null ~some:(fun presenter -> `String presenter) ]
-    ~key:(String.concat ":" [ "req"; channel.id; request ]) ~coalesce:("requests:" ^ channel.id)
-    ~returns:(fun _ -> None) ~at ()
+  let outputs = t.station.outputs () in
+  let* binding = Signal.presenter_line ~outputs From_listener now.presenter in
+  let about = [ "channel", `String channel.id; "request_id", `String request ] in
+  let post = Signals.post db Radio_signals_laws.Listener_request
+      ~key:(String.concat ":" [ "req"; channel.id; request ]) ~returns:(fun _ -> None) ~at in
+  let host = Option.fold now.presenter ~none:`Null ~some:(fun presenter -> `String presenter) in
+  let* told = post ~binding ~coalesce:("requests:" ^ channel.id) (about @ [ "host", host ]) () in
+  if not (List.mem Signal.request_received outputs) then Ok told.wakes
+  else
+    (* One signal for each request. Nothing takes its place. *)
+    let+ received = post ~binding:Signal.request_received about () in
+    told.wakes || received.wakes
 
 let closed_for_a_book =
   Reply.json ~status:409
@@ -273,7 +279,7 @@ let ask t _ sent =
            | Requests.Full | Requests.Closed | Requests.Submission_mismatch | Requests.Repeated _ ->
              Ok (added, false)
            | Requests.Added { id; _ } ->
-             let+ { wakes; _ } = tell t db config channel id ~at in
+             let+ wakes = tell t db config channel id ~at in
              added, wakes)) in
        if wakes then t.station.wake ();
        let receipt ~repeated (kept : Requests.kept) =

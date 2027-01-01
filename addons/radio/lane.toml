@@ -73,6 +73,10 @@ lanes = ["radio/script_review"]
 [world.outputs.requests]
 lanes = ["radio/requests"]
 
+# Once for every listener request, also while a presenter is on air.
+[world.outputs.request_received]
+lanes = ["radio/request_received"]
+
 [resources]
 max_reply_bytes = 524288
 

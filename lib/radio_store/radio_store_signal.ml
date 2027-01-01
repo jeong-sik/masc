@@ -70,6 +70,7 @@ let stop_of_string ~unsent text =
 
 let cue = "cue"
 let requests = "requests"
+let request_received = "request_received"
 
 let presenter_line ~outputs what host =
   let+ own = match host with

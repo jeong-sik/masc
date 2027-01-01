@@ -23,6 +23,10 @@ val calendar_review : string
 val cue : string
 (** The output that every presenter hears. *)
 
+val request_received : string
+(** Every listener request goes out here too, whoever is on air. The station
+    does not choose who hears it. That is up to the cables. *)
+
 val presenter_line : outputs:string list -> Laws.notice -> string option -> (string, string) result
 (** The first line for this notice and presenter. An empty list means
     Patchbay has not reported the installed outputs yet. *)

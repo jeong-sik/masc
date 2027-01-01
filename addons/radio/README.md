@@ -1830,6 +1830,23 @@ disable new calls. End existing calls in the browser.
    local monitor. The microphone stays closed. Neither speaker can send
    requests, queue a segment or interrupt the station.
 
+### Who hears about a listener request
+
+The presenter on air gets the request on their own microphone line. New
+requests share one notice there until it is sent. With nobody on air it
+goes out on `requests`.
+
+`request_received` is for everyone else. It goes out once for every request,
+also while a presenter is on air and after they have answered. It has no
+cable at first. Connect it in Patchbay to whoever should follow requests,
+such as a writer who turns one into a later script with `wake = "now"`, or
+an editor who reads them before planning tomorrow with `wake = "carry"`.
+
+The signal names the channel and says that a request came in. The
+listener's name and words stay at the station. A Keeper on the station's
+staff reads them with `radio_requests`; `status="all"` includes the
+answered ones.
+
 ### Following a listener request
 
 Open **My requests** on the receiver that sent the request. Each channel

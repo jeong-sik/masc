@@ -992,7 +992,9 @@ def _render_outputs_and_cables(
     return_ports: set[str] = set()
     # Port allocation happens once. Both the cable and the operator's
     # invitation declaration use this plan, including on a return line.
-    lines: dict[str, _PrivateLine | None] = {"cue": None, "requests": None, "script_review": None}
+    lines: dict[str, _PrivateLine | None] = {
+        "cue": None, "requests": None, "request_received": None, "script_review": None,
+    }
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
         source = f"addon:{installation}/{installation}.out.{output}"

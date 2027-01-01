@@ -76,9 +76,14 @@ that the scene does not offer, another shape, or none at all. The seat holds
 back that round, and the declaration says why. So a round never waits for a
 seat that has been answered for.
 
-A refused narration waits for the operator, who has it asked again or ends the
-campaign. A next story that opens no campaign waits too: `next_last_refused`
-on the table's row says why, and the `then` action asks again.
+A model that answers out of shape is asked once more, with the reason: for each
+scene, for the epilogue and for the next story. The operator is asked about a
+second such answer to the same scene, and about a narration that no model
+answered or that is too long to keep: they have it asked again or end the
+campaign. A next story waits for them in the same cases: `next_last_refused` on
+the table's row says why, and the `then` action asks again. The log holds the
+table's own second request for a next story as a `then_set` on the line of the
+`next_refused`.
 
 ### Choices and tracks
 
@@ -111,8 +116,9 @@ replies cannot hold, a narration request that does not fit the frame). A
 broken end names only its cause; the host's words stay on the line of the
 answer they came with, when that line fits. The operator's `end` after an
 end is decided ends the campaign as decided. The model never ends a
-campaign: it offers the choices, and the dice and the tracks decide. A refused answer is never repaired: the operator chooses
-between asking again, with the reason told to the model, and ending. Words
+campaign: it offers the choices, and the dice and the tracks decide. A refused
+answer is never repaired. Once it is the operator's, they choose between
+asking again, with the reason told to the model, and ending. Words
 the operator writes in place of a choice ask again too. The model reads them
 with the reason until the scene is narrated. The `end` action is refused
 while the Add-on asks the operator a question: a campaign that ends empties

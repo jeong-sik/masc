@@ -154,7 +154,9 @@ Definition asked_for (t : T.table seat R.decision) (f : facts) (picture next : o
     is another table. *)
 Definition taken (t : T.table seat R.decision) (one : request) : Prop :=
   match one with
-  | Tells _ => (exists lines, T.telling_told t = T.Write lines) /\ (exists lines, T.telling_failed t = T.Write lines)
+  | Tells _ =>
+    (exists lines, T.telling_told t = T.Write lines) /\
+    (forall again, exists lines, T.telling_failed t again = T.Write lines)
   | Draws _ => True
   | Decides _ => forall again, exists lines, T.deciding t again = T.Write lines
   | Declares _ => exists s lines, T.operator_declaring same t = Some (s, lines)
@@ -180,7 +182,7 @@ Proof.
   - unfold T.open_story in E. destruct (T.next t) eqn:N; try discriminate E.
     destruct (story f) as [called |]; [| discriminate E]. injection E as E. subst one. cbn [taken].
     unfold T.telling_told, T.telling_failed. rewrite N.
-    split; [destruct (T.decided t) |]; eexists; reflexivity.
+    split; [destruct (T.decided t) | intros [|]]; eexists; reflexivity.
   - unfold asks_the_seats in E. destruct (existsb (Nat.eqb (T.round t)) (told f)); [| destruct E].
     apply in_map_iff in E. destruct E as [[n s] [E I]]. cbn [fst snd] in E. subst one. cbn [taken].
     rewrite (T.an_asked_seat_declares same same_is_equal t n s I). eexists. reflexivity.

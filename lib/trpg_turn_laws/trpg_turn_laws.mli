@@ -158,7 +158,7 @@ val sitting :
 
 val telling_told : ('a1, 'a2) table -> answer
 
-val telling_failed : ('a1, 'a2) table -> answer
+val telling_failed : ('a1, 'a2) table -> bool -> answer
 
 val deciding : ('a1, 'a2) table -> bool -> answer
 

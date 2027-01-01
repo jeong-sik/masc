@@ -6,7 +6,13 @@
     An answer without one of its parts is refused: the host keeps it and
     shows that the delivery failed. *)
 
-type 'a result_of = Came of 'a | Did_not_come of { status : string; words : string }
+type 'a result_of =
+  | Came of 'a
+  | Did_not_come of {
+      status : string;
+      words : string;
+      unfit : bool;  (** A model answered, and the host could not read its answer by the schema. *)
+    }
 
 val said : status:string -> words:string -> string
 (** As the log writes it. *)

@@ -315,9 +315,12 @@ Definition telling_told (t : table seat decision) : answer :=
   | Nothing_asked | Told_badly | The_operator_decides => Refused Nothing_is_asked
   end.
 
-Definition telling_failed (t : table seat decision) : answer :=
+(** The answer gave no story. [again]: the table asks for it once more by itself.
+    Else the operator decides. *)
+Definition telling_failed (t : table seat decision) (again : bool) : answer :=
   match next t with
-  | The_host_tells => Write [Refuses_the_telling; Asks_the_decision]
+  | The_host_tells =>
+    if again then Write [Refuses_the_telling; Asks_next] else Write [Refuses_the_telling; Asks_the_decision]
   | Nothing_asked | Told_badly | The_operator_decides => Refused Nothing_is_asked
   end.
 
@@ -501,7 +504,7 @@ Inductive act :=
   | The_round_is_closed (named : nat)
   | The_operator_sits (s : seat) (says : bool)
   | The_host_told (others : nat)  (** A scene offers one choice and these others. *)
-  | The_host_failed
+  | The_host_failed (again : bool)
   | The_operator_decided (again : bool)
   | The_operator_ends
   | No_answer_fits  (** An answer came that the log cannot hold, nor what stands for it
@@ -515,7 +518,7 @@ Definition written (t : table seat decision) (a : act) : answer :=
   | The_round_is_closed named => closing t named
   | The_operator_sits s says => sitting t s says
   | The_host_told _ => telling_told t
-  | The_host_failed => telling_failed t
+  | The_host_failed again => telling_failed t again
   | The_operator_decided again => deciding t again
   | The_operator_ends => ending t
   | No_answer_fits => if ended t then Refused Over else Write [Ends]
@@ -530,7 +533,7 @@ Definition details_of (stand_in : seat) (t : table seat decision) (a : act)
       (match operator_takes t says picked with Takes_choice c => Some c | Holds_back _ _ => None end) 0 comes
   | The_operator_sits s _ => Details s s None 0 comes
   | The_host_told others => Details stand_in stand_in None (S others) comes
-  | The_round_is_closed _ | The_host_failed | The_operator_decided _ | The_operator_ends | No_answer_fits =>
+  | The_round_is_closed _ | The_host_failed _ | The_operator_decided _ | The_operator_ends | No_answer_fits =>
     Details stand_in stand_in None 0 comes
   end.
 
@@ -1065,14 +1068,26 @@ Proof.
         unfold owes in Wn. apply andb_true_iff in Wn. destruct Wn as [Wn _]. rewrite Wn in X. discriminate X.
 Qed.
 
-Lemma the_host_failed_well : forall t lines d, sound t -> telling_failed t = Write lines -> leaves d t lines.
+(** The round before a story stays counted once, whoever has the story asked again. *)
+Lemma badly_told_is_ready : forall t, sound t -> next t <> Nothing_asked -> ready (with_next t Told_badly).
 Proof.
-  intros t lines d H W. unfold telling_failed in W. destruct (next t) eqn:P; try discriminate W.
-  injection W as W. subst lines. apply leaves_sound.
-  assert (Y : next t <> Nothing_asked) by (rewrite P; discriminate).
-  cbn [read_all event_of]. unfold read at 1. rewrite (still_open t H).
-  cbn [read_all event_of]. unfold read. cbn [ended with_next]. rewrite (still_open t H).
-  eexists. split; [reflexivity |]. destruct H. constructor; cbn; auto; try discriminate.
+  intros t H Y. pose proof (counted_once t H Y) as Cn. pose proof (no_question t H Y) as Q.
+  pose proof (closed_meanwhile t H Y) as C. destruct H. constructor; cbn; auto. rewrite Cn. apply le_n.
+Qed.
+
+Lemma the_host_failed_well : forall t again lines d, sound t -> fair (result d) ->
+  telling_failed t again = Write lines -> leaves d t lines.
+Proof.
+  intros t again lines d H F W. unfold telling_failed in W. destruct (next t) eqn:P; try discriminate W.
+  apply leaves_sound. assert (Y : next t <> Nothing_asked) by (rewrite P; discriminate).
+  set (u := with_next t Told_badly).
+  assert (First : read t (event_of d t Refuses_the_telling) = Reads u).
+  { cbn [event_of]. unfold read. rewrite (still_open t H). reflexivity. }
+  destruct again; injection W as W; subst lines; cbn [read_all]; rewrite First.
+  - destruct (asking_goes_well d u (badly_told_is_ready t H Y) F) as [after [E G]]. exists after. rewrite E.
+    split; [reflexivity | exact G].
+  - cbn [event_of]. unfold read, u. cbn [ended next with_next]. rewrite (still_open t H).
+    eexists. split; [reflexivity |]. destruct H. constructor; cbn; auto; try discriminate.
 Qed.
 
 Lemma the_operator_decided_well : forall t again lines d, sound t -> fair (result d) ->
@@ -1085,10 +1100,7 @@ Proof.
   { cbn [event_of]. unfold read. rewrite (still_open t H), P. reflexivity. }
   destruct again.
   - apply leaves_sound. cbn [read_all]. rewrite First.
-    assert (R : ready u).
-    { pose proof (counted_once t H Y) as Cn. pose proof (no_question t H Y) as Q.
-      pose proof (closed_meanwhile t H Y) as C. destruct H. constructor; cbn; auto. rewrite Cn. apply le_n. }
-    destruct (asking_goes_well d u R F) as [after [E G]]. exists after. rewrite E. split; [reflexivity | exact G].
+    destruct (asking_goes_well d u (badly_told_is_ready t H Y) F) as [after [E G]]. exists after. rewrite E. split; [reflexivity | exact G].
   - destruct (ending_goes_well d u (still_open t H)) as [final [E1 E2]]. exists final. cbn [read_all].
     rewrite First, E1. split; [reflexivity | right; split; [exact E2 | reflexivity]].
 Qed.
@@ -1130,7 +1142,7 @@ Theorem what_is_written_is_read_back : forall stand_in t a comes fits lines,
 Proof.
   intros stand_in t a comes fits lines H F W.
   assert (L : leaves (details_of stand_in t a comes) t lines).
-  { destruct a as [s picked | says picked | named | s says | others | | again | |]; cbn [written] in W.
+  { destruct a as [s picked | says picked | named | s says | others | again | again | |]; cbn [written] in W.
     - apply leaves_sound. destruct (declaring t s) as [found |] eqn:E; [| discriminate W].
       injection W as W. subst found.
       exact (a_seat_answers_well t s picked lines (details_of stand_in t (A_seat_answers s picked) comes) H F E
@@ -1145,7 +1157,7 @@ Proof.
         (details_of stand_in t (The_round_is_closed named) comes) H F W).
     - apply leaves_sound. apply (the_operator_sits_well t s says lines _ H W). reflexivity.
     - apply (the_host_told_well t lines _ H); [cbn [details_of offers_now]; discriminate | exact W].
-    - exact (the_host_failed_well t lines _ H W).
+    - exact (the_host_failed_well t again lines (details_of stand_in t (The_host_failed again) comes) H F W).
     - exact (the_operator_decided_well t again lines
         (details_of stand_in t (The_operator_decided again) comes) H F W).
     - exact (the_operator_ends_well t lines _ H W).

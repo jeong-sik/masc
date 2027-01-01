@@ -116,4 +116,9 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
           match receipt with
           | Pending _ | Awaiting_revision | Source_conflict ->
             Command.refused "duplicate_script" "This story already has another pending draft"
-          | New -> publish writer desk ~installation ~station ~at ~fits ~mark_effect kept copy)
+          | New ->
+            let* () =
+              if Laws.unjudged kept.script then
+                Radio_store_script_submission.check_song_slot db ctx ~except:kept.script.sc_id copy
+              else Ok () in
+            publish writer desk ~installation ~station ~at ~fits ~mark_effect kept copy)

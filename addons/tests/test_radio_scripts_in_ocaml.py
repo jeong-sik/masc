@@ -31,7 +31,7 @@ import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_report_excerpt as excerpts  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import SpeechUnavailable  # noqa: E402
-from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
+from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, TrackSource, binding_id, identity  # noqa: E402
 from patchbay_signal import event_id  # noqa: E402
 from radio_mcp import frame_bytes, response  # noqa: E402
 from radio_script_desk_case import ScriptDeskCase  # noqa: E402
@@ -1183,6 +1183,45 @@ host = "host-a"
         self.assertEqual(revised["revision"], 2)
         self.assertIsNotNone(self.event(revised))
         self.assertEqual(await self.waiting(), [])
+
+    async def test_unjudged_song_must_reclaim_the_slot_for_either_way_back(self):
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\none_song_ahead = true", 1))
+        self.cfg_live.reload_strict()
+
+        def song(track_id, title):
+            self.store.upsert_track(track_id=track_id, source=TrackSource.YOUTUBE,
+                                    artist="하늘", title=title, seconds=140)
+            request = self.store.add_listener_request(channel="main", listener_name="listener",
+                                                      query_text=title, track_id=track_id, now=self.now)
+            return dict(text=f"이어서 하늘의 {title}입니다.", channel="main", consent=True,
+                        request_id=request["id"], track_id=track_id)
+
+        earlier = song("ABCDEFGHIJK", "먼 바다")
+        later = song("ZZYYXXWWVVU", "언덕")
+        first = await self.call("host-a", "radio_speak", **earlier)
+        question, = await self.waiting()
+        self.assertTrue(await self.bring(question["request_id"], status="invalid_output"))
+        self.assertFalse(self.air.scripts.next_song_reserved("main", for_request=True))
+
+        second = await self.call("host-a", "radio_speak", **later)
+        edit = dict(script_id=first["script_id"], revision=1, text="하늘의 먼 바다를 들으시죠.", consent=True)
+        for tool, args in (("radio_speak", earlier), ("radio_script_revise", edit)):
+            denied = await self.call("host-a", tool, **args, rejected=True)
+            self.assertEqual(denied["code"], "next_song_reserved")
+        self.assertEqual(self.air.scripts._get(first["script_id"])["revision"], 1)
+        next_question, = await self.waiting()
+        self.assertNotEqual(next_question["request_id"], question["request_id"])
+        await self.call("host-a", "radio_script_cancel", script_id=second["script_id"], revision=1)
+        retried = await self.call("host-a", "radio_speak", **earlier)
+        self.assertEqual((retried["script_id"], retried["judgment"]["round"]), (first["script_id"], 2))
+        # The new question has not even been read by the native worker.
+        denied = await self.call("host-a", "radio_speak", **later, rejected=True)
+        self.assertEqual(denied["code"], "next_song_reserved")
+        retry_question, = await self.waiting()
+        self.assertTrue(await self.bring(retry_question["request_id"], status="invalid_output"))
+        revised = await self.call("host-a", "radio_script_revise", **edit)
+        self.assertEqual(revised["revision"], 2)
+        self.assertTrue(self.air.scripts.next_song_reserved("main", for_request=True))
 
     async def test_unjudged_copy_rejoins_only_on_submission_and_withdrawal_ends_it(self):
         words = "창가의 눈이 녹고 있습니다."

@@ -196,9 +196,13 @@ let revision db =
   let review = latest db in
   check_delivery db "the second revision" review (Some (draft, 2));
   check_history db review;
-  let _approved = write db (fun writing ->
+  let approved = write db (fun writing ->
     Script.decide writing draft ~revision:2 (Script.Accepts { feedback = None })
       ~by:"editor" ~event:(event review) ~at:106.) in
+  let second_invitation = Database.transaction db (fun writing ->
+    Script.invite_the_editor writing ~installation approved ~at:107. ()) in
+  Alcotest.(check bool) "the recording has already been approved" true (Result.is_error second_invitation);
+  Alcotest.(check string) "there is no new invitation" review.id (latest db).id;
   change db
     "INSERT INTO segments(id, kind, status, speaker, text, duration, created_at) \
      VALUES ('voice', 'voice', 'queued', 'rin', 'Back', 2, 107)" [];

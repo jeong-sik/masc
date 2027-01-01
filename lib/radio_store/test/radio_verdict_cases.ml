@@ -75,7 +75,11 @@ let rewrite db =
 (* A script that nobody could judge lets the next one through, and the same
    words get a question of their own. *)
 let unjudged db =
-  let first = ask db ~sources:[ held source ] (script db ()) in
+  let handed = script db () in
+  let first = ask db ~sources:[ held source ] handed in
+  let invitation = Database.transaction db (fun w ->
+    Script.invite_the_editor w ~installation:"station" handed ~at:101. ()) in
+  Alcotest.(check bool) "the patch already has this revision" true (Result.is_error invitation);
   let _next = script db ~id:"second" () in
   Alcotest.(check (list string)) "both wait" [ "first"; "second" ] (line db);
   let asked, kept = settle db first (answer "approve") in

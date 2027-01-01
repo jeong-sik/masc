@@ -883,6 +883,7 @@ let () =
         station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
+        station "an unjudged introduction must reclaim its slot on revision" Radio_revision_cases.unjudged_request;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
       "presenter submissions", [
         case "a lost receipt survives reopening, but only in its own programme" (fun ~state ~file:_ ->
@@ -891,6 +892,7 @@ let () =
         station "changed attribution and private notes do not duplicate the copy" Radio_submission_cases.recredited;
         station "an introduction sent back for edits must be revised" Radio_submission_cases.returned;
         station "words that nobody judged are asked about again" Radio_submission_cases.unjudged_words;
+        station "a resubmitted request must reclaim its slot" Radio_submission_cases.retry_needs_the_slot;
         station "and so is an introduction for a listener" Radio_submission_cases.unjudged_song ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;

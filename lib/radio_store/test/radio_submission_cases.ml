@@ -146,6 +146,28 @@ let returned db =
   Alcotest.(check (list string)) "removing a song requires a revision" [id] (scripts db);
   Alcotest.(check int) "nothing more was asked" 1 (List.length (questions db))
 
+let retry_needs_the_slot db =
+  let station = { config with one_song_ahead = true } in
+  let about = introduction db in
+  let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
+    ~query:"The first song" ~at:99. in
+  let song = Option.map (fun (song : Copy.song) -> { song with station_music = None }) about.song in
+  let resubmit at = submit ~station ~about:{ about with song; request = Some request } ~at db in
+  let id = submitted (resubmit now) in
+  settle db (`Assoc [ "status", `String "outcome_unknown" ]) ~at:125.;
+  let later = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"other"
+    ~query:"Another song" ~at:126. in
+  Draft.change db "INSERT INTO segments(id, channel, kind, status, duration, created_at) \
+                   VALUES ('later', 'main', 'track', 'queued', 30, 127)" [];
+  Draft.change db "UPDATE listener_requests SET reply_segment_id='later' WHERE id=?"
+    [ Addon_database.text later ];
+  refused "next_song_reserved" (resubmit 128.);
+  Alcotest.(check int) "still the first round" 1 (List.length (questions db));
+  Alcotest.(check (list string)) "no question leaked" [] (open_ db);
+  Draft.change db "UPDATE segments SET status='cancelled' WHERE id='later'" [];
+  Alcotest.(check string) "the same script can come back" id (submitted (resubmit 129.));
+  Alcotest.(check int) "the retry opens exactly one more round" 2 (List.length (questions db))
+
 (* The author hears of each time that nobody could judge the words, and the
    same words are a new question instead of an old receipt. *)
 let unjudged db about =

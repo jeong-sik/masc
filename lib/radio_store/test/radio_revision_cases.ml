@@ -34,10 +34,11 @@ let edit ?(id = Draft.draft) ?(revision = 1) ?(words = "A shorter line") fields 
   ] @ fields)))
 
 let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?in_programme ?(ahead = []) ?(following = [])
-    db request =
+    ?(one_song_ahead = station.one_song_ahead) db request =
   let load reading ~at =
     let open Result.Syntax in
-    let* ctx = Command.failed (context reading at) in
+    let station = { station with one_song_ahead } in
+    let* ctx = Command.failed (Clock.inspect reading station (Radio_recipient_cases.main station) ~at) in
     let programme = if Option.is_some in_programme then in_programme else ctx.programme in
     let current (kept : Script.kept) = Ok (Option.equal String.equal programme (Some kept.script.sc_programme)) in
     let invitation asked =
@@ -218,6 +219,27 @@ let reselect db =
   match copy with
   | Copy.Presents p -> Alcotest.(check bool) "old observation removed" true (Option.is_none p.reflection)
   | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected the revised introduction"
+
+let unjudged_request db =
+  let listener = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
+    ~query:"First recording" ~at:99. in
+  let copy = introduction db ~request:listener () in
+  let show = programme db in
+  let first = write db (fun writer ->
+    Script.add writer ~id:Draft.draft ~channel:"main" ~author:"host" ~programme:show
+      ~context:[] copy ~at:100.) in
+  let asked = Radio_verdict_cases.ask db first in
+  let _ = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "invalid_output" ]) in
+  let other = String.make 64 'e' in
+  let another = ok (Copy.of_string
+      {|{"text":"Other","track_id":"ZZYYXXWWVVU","recording":{"id":"ZZYYXXWWVVU","source":"youtube","artist":"A","title":"B","seconds":200},"request_id":"another"}|}) in
+  Author.add ~copy:another db other show;
+  let retry () = invoke ~one_song_ahead:true db (edit []) in
+  refused "next_song_reserved" (retry ());
+  Alcotest.(check int) "the old revision survives" 1 (saved db Draft.draft).version.revision;
+  write db (fun w -> Result.map (ignore : bool -> unit) (Script.withdraw w other ~reason:"withdrawn" ~at:110.));
+  let _ = accepted (retry ()) in
+  Alcotest.(check int) "a free slot admits the edit" 2 (saved db Draft.draft).version.revision
 
 let requested db =
   let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"

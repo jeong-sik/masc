@@ -121,6 +121,11 @@ val promised : kept -> (string * Radio_store_piece.kept) option
 (** Which request these queued words or their song answer. Only a pair's
     song is its answer. A script still in review has no such piece. *)
 
+val queued_song :
+  Radio_store_database.t -> channel:string -> station_songs:bool -> for_request:bool -> (bool, string) result
+(** Whether a recording in the live queue reserves the next slot. A request
+    only waits for another request, including one recorded in a legacy script. *)
+
 val next_song_kept :
   Radio_store_database.t -> channel:string -> ?but:string -> stand_in:bool -> for_request:bool -> unit ->
   (bool, string) result
@@ -166,6 +171,7 @@ val invite_the_editor :
   Radio_store_database.writing -> installation:string -> kept -> ?instead_of:string -> ?recover:bool -> at:float -> unit ->
   (string, string) result
 (** Sends the last version to the editor and gives the id of the signal.
+    A revision handed to the patch or waiting for recording cannot be invited.
     [instead_of] names a previous signal. [recover] enables watching
     only a first invitation made on air with current settings. *)
 

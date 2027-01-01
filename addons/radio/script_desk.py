@@ -1320,6 +1320,7 @@ class ScriptDesk:
                         and (last := self._patch_request(pending)) and last["settled_at"] is not None):
                     if self.presenter_review != PresenterReview.PATCH:
                         raise ValueError("Patch review is off. Revise this script for the editor or cancel it first.")
+                    self._rejoin_song_slot(pending, version, now)
                     self._request_round(pending["script_id"], pending["revision"], last["round"] + 1, now)
                 return self._summary(pending)
             # The queue version tracks recordings. A second choice with
@@ -1355,7 +1356,8 @@ class ScriptDesk:
                 show = st.channel(channel).current_show(now, st.tz())[0]
                 if show and show.review_music_breaks:
                     if copy["request_id"]:
-                        self._check_listeners_turn(channel)
+                        if not st.one_song_ahead:
+                            self._check_song_slot(channel, for_request=True)
                     else:
                         self._check_planned_music(channel, programme, author, now)
             self.db.execute(
@@ -1549,6 +1551,8 @@ class ScriptDesk:
             ):
                 raise ValueError("This story already has another draft. Read radio_scripts and use "
                                  "radio_script_cancel on the redundant draft, or change the wording.")
+            if row["decision"] is None:
+                self._rejoin_song_slot(row, updated_copy, now)
             self._version(script_id, revision + 1, updated_copy, now)
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))
@@ -1629,28 +1633,39 @@ class ScriptDesk:
             return True
         rows = self.db.execute(
             """SELECT s.state, v.decision FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
-               WHERE s.channel=? AND (s.state=? OR (s.state=? AND v.decision IS NOT NULL))
+               WHERE s.channel=? AND (s.state=? OR (s.state=? AND (v.decision IS NOT NULL OR EXISTS (
+                   SELECT 1 FROM radio_script_patch_rounds p
+                    WHERE p.script_id=s.script_id AND p.revision=s.revision AND p.settled_at IS NULL))))
                  AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
                  AND s.script_id IS NOT ? AND (NOT ? OR json_extract(v.copy_json, '$.request_id') IS NOT NULL)""",
             (channel, State.REVIEW, State.CHANGES, replacing_script, for_request),
         )
         return any(not (for_fill and self._awaiting_recording(row)) for row in rows)
 
-    def _check_listeners_turn(self, channel: str) -> None:
-        if self.next_song_reserved(channel, for_request=True):
+    def _check_song_slot(self, channel: str, *, for_request: bool, replacing_script: str | None = None) -> None:
+        if self.next_song_reserved(channel, replacing_script=replacing_script, for_request=for_request):
             raise Refusal("next_song_reserved",
-                          "Another listener's song is already in review or queued. Check radio_scripts and "
-                          "radio_status. Leave this request pending until that song starts or is withdrawn.")
+                          "Another listener's song is already in review or queued. Leave this request pending "
+                          "until that song starts or is withdrawn." if for_request else
+                          "The next song is already in review or queued. Check radio_scripts and radio_status. "
+                          "Choose another after it starts or is withdrawn. A listener's song can be submitted now.")
+
+    def _rejoin_song_slot(self, row: dict, copy: dict, now: float) -> None:
+        # The draft retains its own recording and request, but an unanswered
+        # round released the next slot. Claim it again under the writer lock.
+        if copy.get("track_id") is None:
+            return
+        station = self.air.config.station
+        channel = row["channel"]
+        requested = copy.get("request_id") is not None
+        show = station.channel(channel).current_show(now, station.tz())[0]
+        if station.one_song_ahead or (requested and show and show.review_music_breaks):
+            self._check_song_slot(channel, for_request=requested, replacing_script=row["script_id"])
 
     def check_unreserved(self, channel: str, track_id: str, now: float, *, replacing_script: str | None = None,
                          for_request: bool = False):
-        one_ahead = self.air.config.station.one_song_ahead
-        if one_ahead and for_request:
-            self._check_listeners_turn(channel)
-        elif one_ahead and self.next_song_reserved(channel, replacing_script=replacing_script):
-            raise Refusal("next_song_reserved",
-                          "The next song is already in review or queued. Check radio_scripts and radio_status. "
-                          "Choose another after it starts or is withdrawn. A listener's song can be submitted now.")
+        if self.air.config.station.one_song_ahead:
+            self._check_song_slot(channel, for_request=for_request, replacing_script=replacing_script)
         if track_id in self.reserved_tracks(channel, now):
             if self.air.config.station.song_cooldown_hours:
                 raise ValueError("This song is reserved or has aired recently on this channel. Choose a different song.")

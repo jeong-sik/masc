@@ -21,6 +21,12 @@ type desk = {
 
 type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
 
+val check_song_slot :
+  Radio_store_database.t -> Radio_store_clock.context -> ?except:string -> Radio_store_copy.t ->
+  (unit, Radio_store_command.trouble) result
+(** Check a new or returning song before writing the version or opening
+    another round. [except] is the draft being resubmitted. *)
+
 val unreserved :
   Radio_store_database.t -> desk -> channel:string -> listener:string option ->
   (unit, Radio_store_command.trouble) result

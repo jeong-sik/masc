@@ -3692,6 +3692,11 @@ the judgment. Editing the patch changes who can receive the next question.
 After a restart the host can list the original question again. If the host
 cannot obtain a judgment, the author can change the words or submit the same
 words for another round. A late answer cannot approve that new round.
+An unjudged draft keeps the recording and its request, but frees the next
+song slot. Resubmitting or revising it checks that slot again. If another
+request has taken the slot, wait until its song starts or is withdrawn.
+The new round reserves the slot as soon as the station accepts it, including
+the time it takes the worker to read sources.
 Recording checks the exact approval and follows submission order.
 A listener's song goes before the presenter's own pick that is not approved yet.
 Withdrawing a script closes the station's question and clears its stored

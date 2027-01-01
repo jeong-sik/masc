@@ -1,4 +1,4 @@
-"""Operator edits of one-line [station] values in station.toml.
+"""Operator edits of station.toml: one-line [station] values, and programmes.
 
 A setting's kind comes from the value the operator already wrote, so a key
 added to station.toml later shows up without a list kept here. Every edit
@@ -8,25 +8,25 @@ copies unrelated text verbatim and is checked by parsing the whole result.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 import hashlib
-import json
 from pathlib import Path
-import re
 import tomllib
-from zoneinfo import ZoneInfoNotFoundError
 
 from inputs import fields, require_enum, require_str
-from models import MAX_CONFIG_BYTES, LiveConfig, StationConfig, read_private_file, token
+from models import LiveConfig, StationConfig, read_private_file, token
+from station_lines import checked, is_header, parse, splice
+from station_programmes import edit_programmes, parse_edits, programmes
 from voice_config import replace_station
 
 STALE = "Station settings changed. Read them again before saving."
 EDIT_FORM = "Write the setting on its own `key = value` line under a single [station] header to edit it here"
-# TOML bare keys need no quotes; anything else is written as a basic string.
-BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 # A JSON number beyond this loses digits in the dashboard, so such a value stays file-only.
 JSON_SAFE_INTEGER = 2**53 - 1
+# The requests that change nothing.
+READS = ("status", "programmes")
 
 
 class Kind(Enum):
@@ -53,7 +53,7 @@ class Layout:
     end: int
 
     def row(self, key: str, current: Scalar) -> int | None:
-        rows = [i for i in range(self.start + 1, self.end) if _parse(self.lines[i]) == {key: current}]
+        rows = [i for i in range(self.start + 1, self.end) if parse(self.lines[i]) == {key: current}]
         return rows[0] if len(rows) == 1 else None
 
 
@@ -68,32 +68,13 @@ def _scalar(value: object) -> tuple[Kind, Scalar] | None:
     return None
 
 
-def _encode(value: Scalar) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _parse(text: str) -> dict | None:
-    try:
-        return tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return None
-
-
-def _is_header(line: str) -> bool:
-    return line.lstrip().startswith("[") and _parse(line) is not None
-
-
 def _layout(source: str) -> Layout | None:
     lines = tuple(source.splitlines(keepends=True))
-    starts = [i for i, line in enumerate(lines) if _is_header(line) and _parse(line) == {"station": {}}]
+    starts = [i for i, line in enumerate(lines) if is_header(line) and parse(line) == {"station": {}}]
     if len(starts) != 1:
         return None
     start = starts[0]
-    end = next((i for i in range(start + 1, len(lines)) if _is_header(lines[i])), len(lines))
+    end = next((i for i in range(start + 1, len(lines)) if is_header(lines[i])), len(lines))
     return Layout(lines, start, end)
 
 
@@ -130,7 +111,10 @@ def parse_changes(items: object) -> tuple[Change, ...]:
             case Kind.BOOLEAN:
                 valid = isinstance(value, bool)
             case Kind.INTEGER:
-                valid = isinstance(value, int) and not isinstance(value, bool) and abs(value) <= JSON_SAFE_INTEGER
+                valid = isinstance(value, int) and not isinstance(value, bool)
+                if valid and abs(value) > JSON_SAFE_INTEGER:
+                    raise ValueError(f"{item['key']} is outside the dashboard's safe integer range "
+                                     f"({-JSON_SAFE_INTEGER} to {JSON_SAFE_INTEGER})")
             case Kind.TEXT:
                 valid = isinstance(value, str)
         if not valid:
@@ -139,18 +123,6 @@ def parse_changes(items: object) -> tuple[Change, ...]:
     if len({change.key for change in changes}) != len(changes):
         raise ValueError("Name each setting once")
     return tuple(changes)
-
-
-def _splice(line: str, key: str, current: Scalar, value: Scalar) -> str:
-    body = line.rstrip("\r\n")
-    ending = line[len(body):]
-    # The first `#` after which the line still reads as the same assignment starts the comment.
-    comment = next((i for i, ch in enumerate(body) if ch == "#" and _parse(body[:i]) == {key: current}), len(body))
-    kept = body[comment:]
-    spacing = body[:comment][len(body[:comment].rstrip()):] if kept else ""
-    indent = body[:len(body) - len(body.lstrip())]
-    name = key if BARE_KEY.fullmatch(key) else json.dumps(key, ensure_ascii=False)
-    return f"{indent}{name} = {_encode(value)}{spacing}{kept}{ending}"
 
 
 def edit_settings(data: bytes, changes: tuple[Change, ...]) -> bytes:
@@ -173,25 +145,9 @@ def edit_settings(data: bytes, changes: tuple[Change, ...]) -> bytes:
         row = layout.row(change.key, current)
         if row is None:
             raise ValueError(EDIT_FORM)
-        lines[row] = _splice(lines[row], change.key, current, change.value)
+        lines[row] = splice(lines[row], change.key, current, change.value)
         expected[change.key] = change.value
-    candidate = "".join(lines)
-    try:
-        output = candidate.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise ValueError("Text values must be valid Unicode") from exc
-    if len(output) > MAX_CONFIG_BYTES:
-        raise ValueError("Updated station.toml is too large")
-    parsed = _parse(candidate)
-    if parsed is None:
-        raise ValueError("A new value cannot be written as TOML, such as text with a control character")
-    if parsed != {**document, "station": expected}:
-        raise ValueError(EDIT_FORM)
-    try:
-        StationConfig._parse_station_doc(parsed)
-    except (KeyError, ZoneInfoNotFoundError) as exc:
-        raise ValueError(f"Invalid station.toml: {exc}") from exc
-    return output
+    return checked("".join(lines), {**document, "station": expected}, EDIT_FORM)
 
 
 def _revision(raw: bytes) -> str:
@@ -199,7 +155,7 @@ def _revision(raw: bytes) -> str:
 
 
 class StationSettings:
-    """The radio_settings operator tool: read the [station] values, then save a changed few."""
+    """The radio_settings operator tool: read the [station] values or the programmes, then save a changed few."""
 
     def __init__(self, config: LiveConfig):
         self.config = config
@@ -221,23 +177,43 @@ class StationSettings:
             raise ValueError(STALE)
         return raw
 
-    def _status(self, raw: bytes) -> dict:
+    @staticmethod
+    def _status(raw: bytes) -> dict:
         source = raw.decode("utf-8")
         return {"revision": _revision(raw), "settings": settings(source, tomllib.loads(source))}
 
+    @staticmethod
+    def _programmes(raw: bytes) -> dict:
+        return {"revision": _revision(raw), **programmes(tomllib.loads(raw.decode("utf-8")))}
+
     async def invoke(self, args: dict, mark_effect) -> dict:
-        action = require_enum(args["action"], "action", {"status", "save"})
-        if action == "status":
-            fields(args, ("action",))
-            return self._status(self._read())
-        fields(args, ("action", "revision", "values"))
-        changes = parse_changes(args["values"])
+        match require_enum(args["action"], "action", {*READS, "save", "save_programmes"}):
+            case "status":
+                fields(args, ("action",))
+                return self._status(self._read())
+            case "programmes":
+                fields(args, ("action",))
+                return self._programmes(self._read())
+            case "save":
+                fields(args, ("action", "revision", "values"))
+                changes = parse_changes(args["values"])
+                return self._status(await self._save(args["revision"], mark_effect,
+                                                     lambda raw: edit_settings(raw, changes)))
+            case _:  # save_programmes
+                fields(args, ("action", "revision", "programmes"))
+                edits = parse_edits(args["programmes"])
+                return self._programmes(await self._save(args["revision"], mark_effect,
+                                                         lambda raw: edit_programmes(raw, edits)))
+
+    async def _save(self, revision: object, mark_effect, edit: Callable[[bytes], bytes]) -> bytes:
         raw = self._read()
-        if token(args["revision"]) != _revision(raw):
+        if token(revision) != _revision(raw):
             raise ValueError(STALE)
-        updated = edit_settings(raw, changes)
+        updated = edit(raw)
+        candidate = StationConfig._parse_station_doc(tomllib.loads(updated.decode("utf-8")))
+        self.config.for_broadcast(candidate)
         await asyncio.to_thread(replace_station, self._path(), raw, updated, mark_effect)
         fresh = self._read()
         if fresh != updated:
             raise ValueError(STALE)
-        return self._status(fresh)
+        return fresh

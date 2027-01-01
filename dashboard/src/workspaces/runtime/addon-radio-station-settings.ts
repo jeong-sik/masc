@@ -20,6 +20,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
   const plan = data ? planOf(data, draft) : null
   const changed = plan?.kind === 'valid' ? plan.changes.map(change => change.key) : []
   const invalid = plan?.kind === 'invalid' ? plan.keys : []
+  const outOfRange = plan?.kind === 'invalid' ? plan.outOfRange : []
   const dirty = !!data && JSON.stringify(draft) !== JSON.stringify(draftOf(data))
 
   function edit(key: string, value: boolean | string) {
@@ -67,7 +68,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
         <bdi className="mono">${item.key}</bdi>
         <input type="text" spellCheck=${false} value=${typeof entry === 'string' ? entry : ''}
           inputMode=${item.kind === 'integer' ? 'numeric' : undefined}
-          aria-invalid=${invalid.includes(item.key) || undefined}
+          aria-invalid=${invalid.includes(item.key) || outOfRange.includes(item.key) || undefined}
           onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(item.key, e.currentTarget.value)} />
       </label>
     `
@@ -79,7 +80,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
     <div className="rv-desk rset-desk">
       <div className="rv-head">
         <p className="rv-hint">station.toml의 [station] 표에서 한 줄짜리 값만 보입니다.
-          목록, 채널, 편성표는 파일에서 고치세요.</p>
+          프로그램은 「편성」에서, 목록과 채널은 파일에서 고치세요.</p>
         <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
           <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 불러오기' : '다시 불러오기'}
         </button>
@@ -93,6 +94,9 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
           ${fields.length > 0 && html`<div className="rset-fields" role="group" aria-label="숫자와 글자 설정">
             ${fields.map(row)}</div>`}
           ${invalid.length > 0 && html`<p role="alert">정수를 확인해 주세요. ${invalid.join(', ')}</p>`}
+          ${outOfRange.length > 0 && html`
+            <p role="alert">${outOfRange.join(', ')}에는 ${Number.MIN_SAFE_INTEGER}부터 ${Number.MAX_SAFE_INTEGER}까지의 정수를 입력해 주세요.</p>
+          `}
           <div className="rv-actions">
             ${dirty && html`<button type="button" onClick=${() => { setDraft(draftOf(data)); setIssue('') }}>변경 취소</button>`}
             <button className="rv-save" type="button" disabled=${!changed.length || invalid.length > 0}

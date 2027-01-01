@@ -23,8 +23,9 @@ import test_radio_edits_in_ocaml as edits  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import Refusal  # noqa: E402
-from models import LiveConfig, SpeechProfile, StationConfig  # noqa: E402
-from station_settings import StationSettings, _encode  # noqa: E402
+from models import SHOW_TEXT_LIMITS, LiveConfig, SpeechProfile, StationConfig  # noqa: E402
+from station_lines import encode  # noqa: E402
+from station_settings import StationSettings  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 import tomllib  # noqa: E402
 import voice  # noqa: E402
@@ -52,10 +53,31 @@ WRONG_PREVIEWS: tuple[dict[str, Json], ...] = (
     {"speaker": "nobody"}, {"route": {"model": "studio-box"}}, {"route": "no-such-model"}, {"text": "소식 " * 40},
     {"text": "[크게] 안녕"}, {"allow_paid": 1}, {"backchannel": "yes"}, {"loud": True}, {"revision": "0" * 64},
     {"route": "runtime"}, {"route": {"model": "eleven_v4_turbo", "voice": "nobody"}, "allow_paid": True})
+PROGRAMMES: Json = {"action": "programmes"}
+HERE: dict[str, Json] = {"channel": "main", "start_hour": 8}
+TITLE: Json = {"key": "title", "text": "새 아침"}
+NINE: list[Json] = [{"key": "start_hour", "hour": 9}, {"key": "end_hour", "hour": 10}]
+WRONG_PROGRAMMES: tuple[Json, ...] = (
+    [], ["main"], [HERE], [{"channel": "main"}], [{**HERE, "remove": False}], [{"channel": "main", "remove": True}],
+    [{**HERE, "values": [TITLE], "remove": True}], [{**HERE, "values": [TITLE], "remove": False}],
+    [{**HERE, "values": [TITLE]}, {**HERE, "remove": True}], [{**HERE, "values": []}], [{**HERE, "values": ["title"]}],
+    [{**HERE, "values": [TITLE], "title": "아침"}], [{"start_hour": 8, "values": [TITLE]}],
+    *([{**HERE, "values": [TITLE], **wrong}] for wrong in (
+        {"channel": "nowhere"}, {"channel": 5}, {"start_hour": 9}, {"start_hour": "8"})),
+    *([{"channel": "main", "values": values}] for values in (
+        [TITLE], NINE, [*NINE, {"key": "title", "text": ""}], [*NINE, TITLE, TITLE],
+        [{"key": "start_hour", "hour": 8}, {"key": "end_hour", "hour": 10}, TITLE])),
+    *([{**HERE, "values": [value]}] for value in (
+        {"key": "title"}, {"key": "title", "text": 5}, {"key": "title", "text": ""}, {"key": "title", "text": "x" * 121},
+        {"key": "title", "names": ["sangsu"]}, {"key": "title", "text": "a", "names": []}, {"key": "title", "hour": 8},
+        {"key": "panelists", "text": "sangsu"}, {"key": "panelists", "names": [5]}, {"key": "host", "text": "two..dots"},
+        {"key": "start_hour", "text": "7"}, {"key": "start_hour", "hour": 9}, {"key": "end_hour", "hour": True},
+        {"key": "end_hour", "hour": 25}, {"key": "format", "text": "reading"}, {"text": "이름 없음"})))
 WRONG_VALUES: tuple[Json, ...] = (
     [], [{"key": "name"}], [{"key": "name", "text": "둘", "integer": 2}], [{"text": "이름 없음"}], ["name"],
     [{"key": "name", "text": 5}], [{"key": "name", "boolean": True}], [{"key": "name", "size": 5}],
-    [{"key": "pre_break_seconds", "integer": 40.5}], [{"key": "channels", "text": "x"}])
+    [{"key": "pre_break_seconds", "integer": 40.5}], [{"key": "song_cooldown_hours", "integer": 2**53}],
+    [{"key": "channels", "text": "x"}])
 
 
 # -- What the operator finds. --
@@ -72,16 +94,33 @@ def station_file(rng: random.Random) -> tuple[edits.Document, str]:
         del settings[key]
     speech = StationConfig._parse_station_doc(document).speech
     parts = [f"{key} = {stations.toml(value)}\n" for key, value in document.items()
-             if key not in ("station", "participants")]
+             if key not in ("station", "participants", "channels", "shows")]
     parts.append("# the station\n[station]\n")
-    parts += [f"{key} = {_encode(value) if isinstance(value, bool | int | str) else stations.toml(value)} # {key}\n"
+    parts += [f"{key} = {encode(value) if isinstance(value, bool | int | str) else stations.toml(value)} # {key}\n"
               for key, value in settings.items()]
     parts.append("\n[participants]\n")
     parts += [f"{key} = {stations.toml(value)}\n" for key, value in participants.items() if key != "speech"]
     for who, profile in speech.items():
         lines = "".join(f"{key} = {stations.toml(value)}\n" for key, value in profile.document().items())
         parts.append(f'\n# how {who} speaks\n[participants.speech."{who}"]\n{lines}')
+    parts += [timetable(rng, "shows", show) for show in document.get("shows", [])]
+    for channel in document.get("channels", []):
+        about = "".join(f"{key} = {stations.toml(value)}\n" for key, value in channel.items() if key != "shows")
+        parts.append(f"\n# a channel\n[[channels]]\n{about}")
+        parts += [timetable(rng, "channels.shows", show) for show in channel["shows"]]
     return document, "".join(parts)
+
+
+def timetable(rng: random.Random, header: str, show: dict[str, Json]) -> str:
+    """A programme below its own header, with a panel that can take several lines."""
+    text = f"\n  # {show['title']}\n  [[{header}]]\n"
+    for key, value in show.items():
+        if isinstance(value, list) and value and rng.random() < 0.5:
+            written = "[\n" + "".join(f"    {stations.toml(name)}, # ]\n" for name in value) + "  ]"
+        else:
+            written = stations.toml(value)
+        text += f"  {key} = {written} # {key}\n"
+    return text
 
 
 def some_numbers(rng: random.Random) -> dict[str, Json]:
@@ -116,7 +155,8 @@ def one_deed(rng: random.Random, document: edits.Document, text: str, sounds: di
     hosts, panel = station.all_participants()
     speakers = hosts + panel + station.all_standby_hosts() + station.all_newsroom() + list(station.speech)
     speaker = rng.choice(speakers) if speakers and rng.random() < 0.85 else rng.choice((*stations.KEEPERS, "nobody"))
-    match rng.choice(("save", "save", "preview", "preview", "preview", "settings", "settings", "others")):
+    match rng.choice(("save", "save", "preview", "preview", "preview", "settings", "settings", "programme", "programme",
+                      "programme", "others")):
         case "save":
             page, steps = "radio_voices", [["radio_voices", {
                 "action": "save", "revision": LAST, "speaker": speaker,
@@ -138,6 +178,11 @@ def one_deed(rng: random.Random, document: edits.Document, text: str, sounds: di
                 for key in rng.sample(sorted(settings), min(len(settings), rng.randint(1, 3)))
                 if (value := edits.another(rng, settings[key])) != settings[key]]
             page, steps = "radio_settings", [["radio_settings", {"action": "save", "revision": LAST, "values": values}]]
+        case "programme":
+            page, steps = "radio_settings", [["radio_settings", {
+                "action": "save_programmes", "revision": LAST, "programmes": some_edits(rng, document)}]]
+            if rng.random() < 0.8:
+                return [[page, PROGRAMMES], *steps]
         case _:
             file, written = rng.choice((
                 ("station.toml", f"{text}\n# somebody was here\n"), ("voices.json", json.dumps(some_numbers(rng)))))
@@ -145,11 +190,41 @@ def one_deed(rng: random.Random, document: edits.Document, text: str, sounds: di
     return steps if rng.random() < 0.2 else [[page, STATUS], *steps]
 
 
+def some_edits(rng: random.Random, document: edits.Document) -> list[Json]:
+    """Something else for a few programmes of a channel, mostly what the station takes."""
+    channels = document.get("channels") or [{"id": "main", "shows": document.get("shows", [])}]
+    channel = rng.choice([channel for channel in channels if channel["shows"]] or channels)
+    shows = channel["shows"]
+    texts = (*stations.WORDS, "새 이름 # 아님", "")
+    asked: list[Json] = []
+    for show in rng.sample(shows, min(len(shows), rng.choice((1, 1, 2)))):
+        place: dict[str, Json] = {"channel": channel["id"], "start_hour": show["start_hour"]}
+        if rng.random() < 0.2:
+            asked.append({**place, "remove": True})
+            continue
+        values: list[Json] = [{"key": key, "text": rng.choice(texts)} for key in rng.sample(sorted(SHOW_TEXT_LIMITS), 2)]
+        if rng.random() < 0.3:
+            values.append({"key": "host", "text": rng.choice((*stations.KEEPERS[:2], ""))})
+        if rng.random() < 0.3:
+            values.append({"key": "panelists", "names": stations.some(rng, stations.KEEPERS, 3)})
+        if rng.random() < 0.3:
+            values.append({"key": "end_hour", "hour": show["end_hour"] + rng.choice((-1, 1))})
+        asked.append({**place, "values": values})
+    if not asked or rng.random() < 0.4:
+        free = [hour for hour in range(24) if not any(show["start_hour"] <= hour < show["end_hour"] for show in shows)]
+        start = rng.choice(free or [0])
+        asked.append({"channel": channel["id"], "values": [
+            {"key": "start_hour", "hour": start}, {"key": "end_hour", "hour": start + 1},
+            {"key": "title", "text": rng.choice(stations.WORDS)}, {"key": "aim", "text": rng.choice(texts)},
+            {"key": "panelists", "names": stations.some(rng, stations.KEEPERS, 2)}]})
+    return asked
+
+
 def some_visit(rng: random.Random, document: edits.Document, text: str, sounds: dict[str, bytes]) -> list[Step]:
     steps = [step for _ in range(rng.randint(3, 6)) for step in one_deed(rng, document, text, sounds)]
     if rng.random() < 0.1:
         steps += [["write", "station.toml", "[station\n"], ["radio_voices", STATUS]]
-    return [*steps, ["radio_settings", STATUS], ["radio_voices", STATUS]]
+    return [*steps, ["radio_settings", PROGRAMMES], ["radio_settings", STATUS], ["radio_voices", STATUS]]
 
 
 # -- Both sides. --
@@ -181,7 +256,8 @@ async def python_visit(station: voices.Station, address: str, live: str | None, 
         except (Refusal, KeyError, ValueError):
             return {"refused": True, "changed": bool(changed)}
         last.update({key: answer[key] for key in last if key in answer})
-        return {"ok": answer, "changed": bool(changed), "reads only": sent["action"] in ("status", "preview_result")}
+        return {"ok": answer, "changed": bool(changed),
+                "reads only": sent["action"] in ("status", "preview_result", "programmes")}
 
     answers: list[Json] = []
     with (
@@ -302,7 +378,7 @@ class DesksInOcaml(unittest.TestCase):
                 answers = self.visit(self.stations(f"{number}", text, story), live, most, steps)
                 for step, answer in zip(steps, answers, strict=True):
                     self.count(step, answer, seen)
-        self.assertGreater(min(seen[f"{what} {how}"] for what in ("save", "preview", "settings")
+        self.assertGreater(min(seen[f"{what} {how}"] for what in ("save", "preview", "settings", "save_programmes")
                                for how in ("done", "refused")), 8, seen)
         self.assertGreater(min(seen["ready"], seen["failed"], seen["status done"], seen["status refused"]), 8, seen)
 
@@ -318,14 +394,20 @@ class DesksInOcaml(unittest.TestCase):
             seen[f"{what} {'done' if said else 'refused'}"] += 1
 
     def test_the_pages_refuse_the_same(self) -> None:
-        text = ('[station]\nname = "하나"\npre_break_seconds = 40\n[participants]\nhosts = ["sangsu"]\n'
-                '[local_voices.studio-box]\nvoices = { low = "낮은 목소리" }\n')
+        text = ('[station]\nname = "하나"\npre_break_seconds = 40\nsong_cooldown_hours = 30\n[participants]\nhosts = ["sangsu"]\n'
+                '[local_voices.studio-box]\nvoices = { low = "낮은 목소리" }\n'
+                '[[shows]]\nstart_hour = 8\nend_hour = 9\ntitle = "아침"\n')
         good: dict[str, Json] = {"action": "preview", "revision": LAST, "speaker": "sangsu", "route": "supertonic",
                                  "text": "안녕 preset=sound 끝."}
         asked = [("radio_voices", {**good, **wrong}) for wrong in WRONG_PREVIEWS]
         save: dict[str, Json] = {"action": "save", "revision": LAST, "profile": {"models": ["runtime"]}}
         asked += [("radio_voices", {**save, "speaker": who}) for who in ("nobody", "two..dots", 5)]
         asked += [("radio_settings", {"action": "save", "revision": LAST, "values": values}) for values in WRONG_VALUES]
+        asked += [("radio_settings", {"action": "save_programmes", "revision": LAST, "programmes": programmes})
+                  for programmes in WRONG_PROGRAMMES]
+        asked += [("radio_settings", {"action": "save_programmes", "revision": "0" * 64,
+                                      "programmes": [{**HERE, "values": [TITLE]}]}),
+                  ("radio_settings", {"action": "save_programmes", "revision": LAST, **HERE, "values": [TITLE]})]
         asked += [(page, wrong) for page in ("radio_voices", "radio_settings") for wrong in WRONG]
         steps = [step for page, wrong in asked for step in ([page, STATUS], [page, wrong])]
         story = voices.Story(names={"sangsu": "A" * 20})

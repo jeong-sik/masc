@@ -161,9 +161,32 @@ let spoken most = Text.spoken ~most
 
 (* Programmes *)
 
+type about = Title | Credit | Concept | Topic | Audience | Aim | Direction | Sound | Lens
+
+let abouts = [ Title; Credit; Concept; Topic; Audience; Aim; Direction; Sound; Lens ]
+
+let about_key = function
+  | Title -> "title"
+  | Credit -> "credit"
+  | Concept -> "concept"
+  | Topic -> "topic"
+  | Audience -> "audience"
+  | Aim -> "aim"
+  | Direction -> "direction"
+  | Sound -> "sound"
+  | Lens -> "lens"
+
+let about_most = function
+  | Credit -> 40
+  | Title | Sound -> 120
+  | Concept | Audience | Lens -> 160
+  | Topic | Aim -> 240
+  | Direction -> 400
+
 let programme_keys =
-  [ "index"; "start_hour"; "end_hour"; "title"; "host"; "credit"; "concept"; "topic"; "audience"; "aim"; "direction";
-    "sound"; "lens"; "panelists"; "review_music_breaks"; "format"; "music_editor"; "review_panel_sources" ]
+  List.map about_key abouts
+  @ [ "index"; "start_hour"; "end_hour"; "host"; "panelists"; "review_music_breaks"; "format"; "music_editor";
+      "review_panel_sources" ]
 
 let hour ~least ~most table key = match find table key with
   | None -> error "%s has no %s" table.place key
@@ -185,15 +208,16 @@ let programme ~default_host place position entry =
   let* sh_reads = reads entry in
   let* host = filled Text.handle entry "host" in
   let* sh_panel = texts Text.handle entry "panelists" in
-  let* title = required (plain 120) entry "title" in
-  let* credit = filled (plain 40) entry "credit" in
-  let* concept = filled_or "" (plain 160) entry "concept" in
-  let* topic = filled_or "" (plain 240) entry "topic" in
-  let* audience = filled_or "" (plain 160) entry "audience" in
-  let* aim = filled_or "" (plain 240) entry "aim" in
-  let* direction = filled_or "" (plain 400) entry "direction" in
-  let* sound = filled_or "" (plain 120) entry "sound" in
-  let* lens = filled_or "" (plain 160) entry "lens" in
+  let text about = filled_or "" (plain (about_most about)) entry (about_key about) in
+  let* title = required (plain (about_most Title)) entry (about_key Title) in
+  let* credit = filled (plain (about_most Credit)) entry (about_key Credit) in
+  let* concept = text Concept in
+  let* topic = text Topic in
+  let* audience = text Audience in
+  let* aim = text Aim in
+  let* direction = text Direction in
+  let* sound = text Sound in
+  let* lens = text Lens in
   let* review_music_breaks = flag entry "review_music_breaks" in
   let* review_panel_sources = flag entry "review_panel_sources" in
   let* music_editor = given Text.handle entry "music_editor" in
@@ -605,3 +629,16 @@ let load path =
   let* text = Radio_station_file.read path ~most:most_bytes in
   let* text = Option.to_result text ~none:(path ^ " is not there") in
   of_toml text
+
+(* Who can be on it *)
+
+let of_channels (station : t) names = List.concat_map (fun (channel : channel) -> names channel.air) station.channels
+
+let all_hosts (station : t) =
+  let of_channel (air : _ Laws.channel) =
+    Option.to_list air.ch_default @ List.filter_map (fun show -> show.Laws.sh_host) air.ch_shows in
+  station.hosts @ Option.to_list station.default_host @ of_channels station of_channel
+
+let all_panelists (station : t) =
+  let of_channel (air : _ Laws.channel) = List.concat_map (fun show -> show.Laws.sh_panel) air.ch_shows in
+  station.panelists @ of_channels station of_channel

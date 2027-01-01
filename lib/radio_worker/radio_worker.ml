@@ -147,8 +147,9 @@ let respond worker port ?id ~previous_pending args =
   match target with
   | Settings ->
     let* request = invalid (Settings.request fields) in
+    let on_air = Configure.check_edit worker.db in
     send (Settings.edit request) (fun change ~fits ->
-      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits (Some writes) worker.station request))
+      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits ~on_air (Some writes) worker.station request))
   | Voices ->
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->

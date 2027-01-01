@@ -37,6 +37,7 @@ import { checkStudioPalettes } from './theme-studio.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { checkOwnPages } from './theme-workshop-own.mjs'
+import { checkRadioProgrammes } from './theme-radio-programmes.mjs'
 import { boardArticleSelector, checkRoutes, checkWebhookConditions } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkWorld } from './theme-world.mjs'
@@ -274,6 +275,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'account-menu') return await checkAccountMenu({ page, origin, size, capture })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'own-pages') return await checkOwnPages({ page, capture, size, origin })
+    if (journey === 'radio-programmes') return await checkRadioProgrammes({ page, capture, size, origin })
     if (journey === 'delegate-replies') return await checkDelegatedReplies({ page, origin, size, capture })
     if (journey === 'step-run') return await checkStepRuns({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
@@ -565,6 +567,7 @@ try {
   if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')
   if (names.includes('webhook-conditions')) journeys.push('webhook-conditions')
   if (names.includes('goal-measurement')) journeys.push('goal-measurement')
+  if (names.includes('radio-programmes')) journeys.push('radio-programmes')
   if (names.includes('readme')) journeys.push('readme')
   assert.deepEqual([...names, ...leftOut].filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))

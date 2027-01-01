@@ -170,6 +170,42 @@
 .rset-desk .rset-switch[data-changed="true"],
 .rset-desk .rset-field[data-changed="true"] input { border-color: var(--brass-1); }
 .rset-desk .rset-field input[aria-invalid="true"] { border-color: var(--err-fg); }
+.rset-desk .rset-field[data-changed="true"] :is(textarea, select) { border-color: var(--brass-1); }
+.rset-desk .rset-field textarea[aria-invalid="true"] { border-color: var(--err-fg); }
+/* A sticky child of a grid stays in its own row. */
+.rv-desk.rprog-desk { display: flex; flex-direction: column; }
+.rprog-channel, .rprog-channel ol, .rprog-people { display: grid; gap: var(--sp-2); min-width: 0; }
+.rprog-channel h4 { font-size: var(--fs-13); color: var(--fg-1); }
+.rprog-channel ol { gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.rprog-channel li { min-width: 0; }
+.rprog-channel li[data-gone="true"] { display: flex; gap: var(--sp-2); }
+.rprog-channel li[data-gone="true"] > button:last-child { flex: none; }
+.rprog-channel li[data-gone="true"] strong { text-decoration: line-through; }
+.radio-voices .rprog-gap { border-style: dashed; background: transparent; }
+.rprog-desk .rset-field { align-content: start; }
+.rprog-hour-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 120px)); gap: var(--sp-2); }
+.rprog-save {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+  background: var(--bg-1);
+}
+.rprog-save:empty { display: none; }
+.radio-voices .rprog-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  width: 100%;
+  gap: var(--sp-1) var(--sp-3);
+  text-align: start;
+}
+.radio-voices .rprog-row[aria-expanded="true"] { background: var(--brass-soft); border-color: var(--brass-1); }
+.rprog-row span { color: var(--fg-2); font-size: var(--fs-12); }
+.rprog-row .rprog-hours { font-variant-numeric: tabular-nums; }
+.rprog-row .rprog-edited { display: inline-flex; align-items: center; gap: var(--sp-1); margin-inline-start: auto; color: var(--brass-fg); }
+.rprog-row + .rv-form { padding: var(--sp-3) var(--sp-3) var(--sp-4); }
 .rv-health .rv-head { align-items: center; }
 .rv-health .rv-head .rv-hint { flex: 1 1 200px; }
 .rv-health-summary, .rv-health li {

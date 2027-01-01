@@ -9,10 +9,11 @@ type value = Flag of bool | Number of int | Text of string
 
 (* JavaScript counts exactly up to here. *)
 let largest = (1 lsl 53) - 1
+let exact number = number >= -largest && number <= largest
 
 let value item = match Table.flag_of item, Table.whole_of item, Table.text_of item with
   | Some flag, _, _ -> Some (Flag flag)
-  | None, Some number, _ -> if number >= -largest && number <= largest then Some (Number number) else None
+  | None, Some number, _ -> if exact number then Some (Number number) else None
   | None, None, Some text -> Some (Text text)
   | None, None, None -> None
 
@@ -80,6 +81,158 @@ let speaker text name speech =
     let edits = List.map (fun (key, value) -> Lines.render_path [ "speech"; name; key ], value) changes in
     let* text = Result.map_error Lines.nested_edit_error_message (Lines.edit_fields_in_table text ~table edits) in
     checked text
+
+type said =
+  | Start of int
+  | End of int
+  | About of Config.about * string
+  | Host of string
+  | Panel of string list
+
+let key = function
+  | Start _ -> "start_hour"
+  | End _ -> "end_hour"
+  | About (about, _) -> Config.about_key about
+  | Host _ -> "host"
+  | Panel _ -> "panelists"
+
+let unsaid = [ Start 0; End 0 ] @ List.map (fun about -> About (about, "")) Config.abouts @ [ Host ""; Panel [] ]
+
+(* An empty text or list stands for a key that the file leaves out. *)
+let now entry said =
+  let text make = Result.map make (Table.given_or "" Result.ok entry (key said))
+  and hour make = Result.map make (Table.whole ~most:24 ~default:0 entry (key said)) in
+  match said with
+  | Start _ -> hour (fun hour -> Start hour)
+  | End _ -> hour (fun hour -> End hour)
+  | About (about, _) -> text (fun text -> About (about, text))
+  | Host _ -> text (fun text -> Host text)
+  | Panel _ -> Result.map (fun names -> Panel names) (Table.texts Result.ok entry (key said))
+
+let in_file : said -> Lines.value = function
+  | Start hour | End hour -> Lines.Int hour
+  | About (_, text) | Host text -> Lines.String text
+  | Panel names -> Lines.String_list names
+
+(* The path of each channel's table and its programmes as the file has them.
+   Nothing says yet that the station would load them. *)
+let timetables text =
+  let* document = Otoml_strings.parse text in
+  let* document = Table.table Table.whole_file document in
+  let programmes path (table : Table.table) =
+    let* shows = Table.items table "shows" in
+    let+ programmes = Masc_result_list.mapi (fun position item ->
+      Table.table (Printf.sprintf "%s.shows[%d]" table.place position) item) shows in
+    path, programmes in
+  match Table.find document "channels" with
+  | None -> Result.map (fun timetable -> [ timetable ]) (programmes [] document)
+  | Some _ ->
+    let* items = Table.items document "channels" in
+    Masc_result_list.mapi (fun position item ->
+      let* table = Table.table (Printf.sprintf "channels[%d]" position) item in
+      programmes [ "channels", position ] table) items
+
+let channels text =
+  let* station = Config.of_toml text in
+  let* timetables = timetables text in
+  if List.compare_lengths timetables station.channels <> 0 then
+    Table.error "station.toml has other channels than it says"
+  else
+    Ok (station, List.map2 (fun channel (_, programmes) -> channel, programmes) station.channels timetables)
+
+type edit =
+  | Change of { channel : string; start_hour : int; values : said list }
+  | Remove of { channel : string; start_hour : int }
+  | Add of { channel : string; values : said list }
+
+let in_lines result =
+  let* edited = Result.map_error Lines.refusal_message result in
+  Option.to_result edited ~none:"write each programme below its own [[channels.shows]] header to edit it here"
+
+let distinct values = match Json.repeated (List.map key values) with
+  | Some key -> Table.error "%s is there twice" key
+  | None -> Ok ()
+
+let starts_at hour (entry : Table.table) = Option.bind (Table.find entry "start_hour") Table.whole_of = Some hour
+
+(* A guest is booked by this number, so it cannot be another programme's. *)
+let unused_index original programmes =
+  let indices = List.mapi (fun position (entry : Table.table) ->
+    Option.value ~default:position (Option.bind (Table.find entry "index") Table.whole_of)) in
+  let used = indices original @ indices programmes in
+  let rec first index = if List.mem index used then first (index + 1) else index in
+  first 0
+
+let programmes text edits =
+  let* station, _ = channels text in
+  let* before = timetables text in
+  let channel id =
+    match List.find_index (fun (channel : Config.channel) -> String.equal channel.id id) station.channels with
+    | Some number -> Ok number
+    | None -> Table.error "the station has no channel %s" id in
+  (* Every start hour is the one in the file, whatever the others become. *)
+  let place id start_hour =
+    let* number = channel id in
+    let path, programmes = List.nth before number in
+    match List.find_index (starts_at start_hour) programmes with
+    | Some position -> Ok ((number, position), path @ [ "shows", position ], List.nth programmes position)
+    | None -> Table.error "no programme of %s starts at %d" id start_hour in
+  let named = List.filter_map (function
+    | Change { channel; start_hour; _ } | Remove { channel; start_hour } -> Some (channel, start_hour)
+    | Add _ -> None) edits in
+  let* () =
+    if List.length (List.sort_uniq compare named) = List.length named then Ok ()
+    else Error "a programme is there twice" in
+  let change text = function
+    | Remove _ | Add _ -> Ok text
+    | Change { channel; start_hour; values } ->
+      let* () = distinct values in
+      let* _, path, entry = place channel start_hour in
+      let* fields = Masc_result_list.map (fun said ->
+        let+ now = now entry said in
+        if now = said then None else Some (key said, Some (in_file said))) values in
+      (match List.filter_map Fun.id fields with
+       | [] -> Ok text
+       | fields -> in_lines (Lines.edit_entry_at text ~path fields)) in
+  let* removed = Masc_result_list.map (function
+    | Change _ | Add _ -> Ok None
+    | Remove { channel; start_hour } ->
+      let+ position, path, _ = place channel start_hour in
+      Some (position, path)) edits in
+  (* The last first, so that the others keep their place. *)
+  let removed = List.sort (fun (a, _) (b, _) -> compare b a) (List.filter_map Fun.id removed) in
+  (* Make implicit booking numbers explicit before the removal shifts the
+     positions in this channel. Leave other channels untouched. *)
+  let numbered = List.mapi (fun number (path, entries) ->
+    let deleted = List.filter_map (fun ((at, position), _) ->
+      if at = number then Some position else None) removed in
+    if deleted = [] then [] else
+      List.mapi (fun position entry ->
+        if List.mem position deleted || Option.is_some (Table.find entry "index") then None
+        else Some (path @ [ "shows", position ], position)) entries
+      |> List.filter_map Fun.id) before |> List.concat in
+  let number_entry text (path, index) =
+    in_lines (Lines.edit_entry_at text ~path [ "index", Some (Lines.Int index) ]) in
+  let add text = function
+    | Change _ | Remove _ -> Ok text
+    | Add { channel = id; values } ->
+      let* () = distinct values in
+      let* number = channel id in
+      let* now = timetables text in
+      let path, programmes = List.nth now number in
+      let fields = List.filter_map (fun said ->
+        match said with
+        | About (_, "") | Host "" | Panel [] -> None
+        | Start _ | End _ | About _ | Host _ | Panel _ -> Some (key said, in_file said)) values in
+      let index = unused_index (snd (List.nth before number)) programmes in
+      in_lines (Lines.add_entry_at text ~path ~key:"shows" (("index", Lines.Int index) :: fields)) in
+  let all step text items =
+    List.fold_left (fun text item -> Result.bind text (fun text -> step text item)) (Ok text) items in
+  let* text = all change text edits in
+  let* text = all number_entry text numbered in
+  let* text = all (fun text (_, path) -> in_lines (Lines.remove_entry_at text ~path)) text removed in
+  let* text = all add text edits in
+  checked text
 
 let save writes path ~was text =
   let current () =

@@ -1029,6 +1029,100 @@ let test_an_inline_key_at_the_path_is_refused () =
     Alcotest.failf "wrong refusal: %s" (Toml_line_editor.entry_error_message other)
   | Ok produced -> Alcotest.failf "must be refused, but produced:\n%s" produced
 
+(* Programmes have no id of their own: the third is the third below its channel. *)
+let test_an_entry_is_edited_by_its_place () =
+  let source =
+    {|[[channels]]
+id = "one"
+[[channels.shows]]
+title = "a"
+[[channels]]
+id = "two"
+[[channels.shows]]
+title = "b"
+# the next one
+[[channels.shows]]
+title = "c" # as on the page
+panel = [ # keep this
+  "x#part", # ]
+] # last
+
+[station]
+title = "d"
+|}
+  in
+  let edit ~path fields =
+    match Toml_line_editor.edit_entry_at source ~path fields with
+    | Ok edited -> edited
+    | Error refusal -> Alcotest.failf "refused: %s" (Toml_line_editor.refusal_message refusal)
+  in
+  Alcotest.(check (option string)) "only the lines of that entry change"
+    (Some
+       {|[[channels]]
+id = "one"
+[[channels.shows]]
+title = "a"
+[[channels]]
+id = "two"
+[[channels.shows]]
+title = "b"
+# the next one
+[[channels.shows]]
+title = "e" # as on the page
+# keep this
+# ]
+panel = ["y"] # last
+host = "z"
+
+[station]
+title = "d"
+|})
+    (edit ~path:[ "channels", 1; "shows", 1 ]
+       [ "title", Some (Toml_line_editor.String "e")
+       ; "panel", Some (Toml_line_editor.String_list [ "y" ])
+       ; "host", Some (Toml_line_editor.String "z")
+       ]);
+  List.iter
+    (fun path ->
+      Alcotest.(check (option string)) "no header opens this entry" None
+        (edit ~path [ "title", Some (Toml_line_editor.String "e") ]))
+    [ [ "channels", 0; "shows", 1 ]; [ "channels", 2; "shows", 0 ]; [ "shows", 0 ]; [ "station", 0 ] ];
+  let done_or_refused = function
+    | Ok edited -> edited
+    | Error refusal -> Alcotest.failf "refused: %s" (Toml_line_editor.refusal_message refusal)
+  in
+  let add ~path content =
+    done_or_refused
+      (Toml_line_editor.add_entry_at content ~path ~key:"shows" [ "title", Toml_line_editor.String "f" ])
+  in
+  let remove ~path content = done_or_refused (Toml_line_editor.remove_entry_at content ~path) in
+  Alcotest.(check (option string)) "what is added and removed again leaves nothing behind" (Some source)
+    (Option.bind (add source ~path:[ "channels", 0 ]) (remove ~path:[ "channels", 0; "shows", 1 ]));
+  Alcotest.(check (option string)) "a removed entry leaves the comment about the next one"
+    (Some
+       {|[[channels]]
+id = "one"
+[[channels.shows]]
+title = "a"
+[[channels]]
+id = "two"
+# the next one
+[[channels.shows]]
+title = "c" # as on the page
+panel = [ # keep this
+  "x#part", # ]
+] # last
+
+[station]
+title = "d"
+|})
+    (remove source ~path:[ "channels", 1; "shows", 0 ]);
+  Alcotest.(check (option string)) "the first entry of an array goes to the end of its table"
+    (Some "[[channels]]\nid = \"one\"\n\n[[channels.shows]]\ntitle = \"f\"\n\n# two\n[[channels]]\nid = \"two\"\n")
+    (add "[[channels]]\nid = \"one\"\n\n# two\n[[channels]]\nid = \"two\"\n" ~path:[ "channels", 0 ]);
+  Alcotest.(check (option string)) "an array written as a value gets no header" None
+    (add "[[channels]]\nshows = []\n" ~path:[ "channels", 0 ])
+
 let test_a_standard_table_at_the_path_is_refused () =
   match
     Toml_line_editor.upsert_table_array_entry "[voice.tts.endpoints]\nid = \"only-one\"\n"
@@ -1921,6 +2015,8 @@ let () =
             test_dropping_a_multiline_array_field_closes_it
         ; Alcotest.test_case "an inline key at the path is refused" `Quick
             test_an_inline_key_at_the_path_is_refused
+        ; Alcotest.test_case "an entry is edited by its place" `Quick
+            test_an_entry_is_edited_by_its_place
         ; Alcotest.test_case "a standard table at the path is refused" `Quick
             test_a_standard_table_at_the_path_is_refused
         ; Alcotest.test_case "a CRLF file still finds its entries" `Quick

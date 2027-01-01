@@ -4,6 +4,9 @@
 
 type value = Flag of bool | Number of int | Text of string
 
+val exact : int -> bool
+(** Whether a page, which counts in JavaScript, can hold this number. *)
+
 val settings : string -> ((string * value) list, string) result
 (** What a page can show and change: the flags, whole numbers and texts that
     are right in the table [station]. A number that JavaScript would round is
@@ -15,6 +18,44 @@ val change : string -> (string * value) list -> (string, string) result
 
 val speaker : string -> string -> Radio_station_config.speech -> (string, string) result
 (** How somebody speaks, by their name. *)
+
+(** {1 The timetable} *)
+
+type said =
+  | Start of int
+  | End of int
+  | About of Radio_station_config.about * string
+  | Host of string
+  | Panel of string list
+(** One thing that [station.toml] says of a programme. *)
+
+val unsaid : said list
+(** Everything that can be said, empty. *)
+
+val key : said -> string
+(** What the file calls it. *)
+
+val now : Radio_station_table.table -> said -> (said, string) result
+(** The same thing as the programme's table has it: empty when it is left out. *)
+
+val channels :
+  string ->
+  (Radio_station_config.t * (Radio_station_config.channel * Radio_station_table.table list) list, string) result
+(** Each channel of this [station.toml] and the tables of its programmes, in the
+    order of the file. *)
+
+type edit =
+  | Change of { channel : string; start_hour : int; values : said list }
+  | Remove of { channel : string; start_hour : int }
+  | Add of { channel : string; values : said list }
+(** [start_hour] is when the programme starts in the file. *)
+
+val programmes : string -> edit list -> (string, string) result
+(** Make all these edits, each in the lines below its programme's own header. The
+    station is asked about the result alone, so that programmes can change
+    places. Removing a programme preserves the numbers of the other
+    programmes, even when those numbers came from their positions.
+    Additions cannot reuse numbers removed in the same edit. *)
 
 val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
 (** Check the expected contents and permissions before staging and again

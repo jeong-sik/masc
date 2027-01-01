@@ -1,12 +1,16 @@
 (** The tool [radio_settings], with which the operator changes the station's
-    settings on a page. *)
+    settings and its programmes on a page. *)
 
 type request
 
 val request : Yojson.Safe.t -> (request, string) result
 (** [{"action": "status"}], or ["save"] with the [revision] that the page shows
     and the new [values]: each a [key] with one of [boolean], [integer] and
-    [text]. *)
+    [text]. [{"action": "programmes"}], or ["save_programmes"] with that
+    [revision] and the [programmes] to edit. Each has its [channel]. One with
+    the [start_hour] that the file says and [values] changes, one with [values]
+    alone is new, and one with [start_hour] and [remove] goes. A value is a
+    [key] with a [text], an [hour] or, for the panel, [names]. *)
 
 val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
@@ -21,16 +25,20 @@ val diagnostic : problem -> string
 (** For local diagnostics only. *)
 
 val perform :
+  ?on_air:(Radio_station_config.t -> (Radio_station_config.t, problem) result) ->
   fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
   (Yojson.Safe.t, problem) result
+(** Check the candidate with the live channel and schedule overrides
+    before replacing the file. A file-only caller can omit [on_air]. *)
 
 val answer :
   ?fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
   (Yojson.Safe.t, string) result
 (** From the [station.toml] at this path: its revision, and every setting that
-    {!Radio_station_edit.settings} gives. Nothing is saved when the file has
-    another revision than the page showed, or when the saved page would
-    exceed the worker's reply limit. *)
+    {!Radio_station_edit.settings} gives, or every programme with the people
+    who can be on it. Nothing is saved when the file has another revision than
+    the page showed, or when the saved page would exceed the worker's reply
+    limit. *)
 
 val stale : string
 (** What the operator is told then. *)

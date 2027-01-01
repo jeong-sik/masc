@@ -93,6 +93,20 @@ it('holds a number it cannot read and names the key', async () => {
   expect(calls).toEqual([{ action: 'status' }])
 })
 
+it('distinguishes an oversized integer and clears the error at the safe limit', async () => {
+  const calls = stub(() => ({ status: 'confirmed', result: station }))
+  const screen = await open()
+  const field = await screen.findByLabelText('song_cooldown_hours')
+  fireEvent.change(field, { target: { value: '9007199254740992' } })
+  expect(field.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByRole('alert').textContent).toContain(String(Number.MAX_SAFE_INTEGER))
+  expect(screen.getByRole('button', { name: '설정 저장' })).toHaveProperty('disabled', true)
+  fireEvent.change(field, { target: { value: String(Number.MAX_SAFE_INTEGER) } })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button', { name: '설정 1개 저장' })).toHaveProperty('disabled', false)
+  expect(calls).toEqual([{ action: 'status' }])
+})
+
 it('says which add-on to install when the worker has no settings tool', async () => {
   stub(() => ({ status: 'failed_before_effect', result: { code: 'unknown_tool', message: 'Unknown radio tool' } }))
   const screen = await open()

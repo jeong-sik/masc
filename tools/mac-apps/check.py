@@ -708,7 +708,9 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
         time.sleep(1.5)
 
     def they_are_in(window: str, when: str) -> None:
-        s.expect(f'"{window}"' in windows()[0], f"{window} is on top {when}", windows())
+        # An app puts its window up a moment after it has been asked to.
+        is_on_top = wait_for(lambda: f'"{window}"' in windows()[0], 0.5)
+        s.expect(is_on_top, f"{window} is on top {when}", windows())
         before = keys()
         type_by_hand(KEY_X)
         wait_for(lambda: keys() != before, 2)

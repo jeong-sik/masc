@@ -815,6 +815,17 @@ separates assignments, newsroom leads, review time, completed conversations,
 aired copy, song starts and credited introductions. A gap in the station log
 cannot establish what a listener heard through the independent receiver.
 
+**방송별 준비** shows each presenter's or editor's latest ordered suggestions,
+who saved them and why. Tomorrow's page shows only that date's candidates.
+Today's ZIP includes `choices.csv`. For each candidate it counts starts of
+that recording on the channel during the effective programme window, strictly
+after the list was saved and through the observation time. A change to the
+list restarts the comparison for all its entries. A future window has a blank
+count. A start cut to zero duration does not count. A match alone cannot tell
+who triggered playback or whether a listener heard it. Use `playlist.csv` for
+the actual order and credits captured at airtime. A candidate's artist and
+title come from the catalogue at publication.
+
 For a completed scripted presenter line, **방송 원고** and `spoken.csv`
 show the aired revision and seconds from its submission to creation of
 the final review invitation, from creation to confirmed delivery, from

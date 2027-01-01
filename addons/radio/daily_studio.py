@@ -309,15 +309,30 @@ def _assignment(db, row, at):
     return {**row, "host": host, "key": key}
 
 
+def _choices(db, start, end):
+    """Read the editor's current order, including the time it replaced the previous one."""
+    return [dict(r) for r in db.execute(
+        """SELECT c.channel, c.slot_start, c.programme, c.track_id, c.chosen_at, c.chosen_by, c.reason,
+                  t.artist, t.title
+             FROM show_songs c JOIN tracks t ON t.id=c.track_id
+            WHERE c.slot_end>? AND c.slot_end<=? AND c.slot_start>=?
+            ORDER BY c.channel, c.slot_start, c.position""", (start, end, start))]
+
+
 def _programme_notes(db, edition, home):
+    orders = {}
+    for song in _choices(db, edition.start, edition.end):
+        key = song["channel"], song["slot_start"], song["programme"]
+        orders.setdefault(key, []).append(song)
     programmes, versions = [], []
     for planned in edition.programmes:
         row = _assignment(db, planned, edition.at)
         version, note = (latest_brief(db, row["channel"], row["start"], row["key"],
                                       excerpts_at=home if edition.excerpts else None)
                          if row["key"] else (0, None))
-        versions.append((row["key"], version))
-        programmes.append({**row, "note": note or {}, "version": version if note else None})
+        choices = orders.get((row["channel"], row["start"], row["key"]), [])
+        versions.append((row["key"], version, choices))
+        programmes.append({**row, "note": note or {}, "version": version if note else None, "choices": choices})
     return replace(edition, programmes=programmes), versions
 
 
@@ -355,6 +370,10 @@ def _signature(db, day, start, end):
     ).fetchone()
     recalls = _recalls(db, start, end)
     stamp = identity("radio-studio-closure-v1", day, start, end, recalls, last, briefs, shifts, submitted, reviewed)
+    # Reordering or replacing the entire list need not change a brief.
+    # Keep the previous receipt for dates without selections.
+    if choices := _choices(db, start, end):
+        stamp = identity(stamp, choices)
     return [start, end, recalls, stamp]
 
 

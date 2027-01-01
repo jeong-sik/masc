@@ -35,13 +35,15 @@ function required(key: keyof typeof values) {
 }
 const binary = resolve(required('binary')), dashboard = resolve(required('dashboard'))
 const sha = required('source-sha'), cache = resolve(required('browser-cache'))
-const output = resolve(required('output')), scratch = join(output, 'private'), evidence = join(output, 'evidence')
+const output = resolve(required('output')), scratch = join(output, 'private')
+const progress = join(output, 'progress'), staged = join(scratch, 'publication')
 const inputs = join(scratch, 'inputs')
 assert.match(sha, /^[a-f0-9]{40}$/)
 mkdirSync(dirname(output), { recursive: true })
 mkdirSync(output)
 mkdirSync(scratch, { mode: 0o700 })
-mkdirSync(evidence)
+mkdirSync(progress)
+mkdirSync(staged)
 
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 const identity = (dir: string) => JSON.parse(readFileSync(join(dir, '.build-identity.json'), 'utf8'))
@@ -49,15 +51,18 @@ const manifest: Manifest = {
   source_sha: sha, binary_sha256: '', dashboard_identity: null,
   inputs: {}, runs: [], passed: false, stage: 'prepare',
 }
-function save() {
+// If the probe is killed, the workflow can still publish the last incomplete
+// receipt. This directory never contains a success or a partially written file.
+function checkpoint() {
+  assert.equal(manifest.passed, false)
   const pending = join(scratch, 'acceptance.json')
   writeFileSync(pending, JSON.stringify(manifest, null, 2) + '\n')
-  renameSync(pending, join(evidence, 'acceptance.json'))
+  renameSync(pending, join(progress, 'acceptance.json'))
 }
 
 function entering(stage: Manifest['stage']) {
   manifest.stage = stage
-  save()
+  checkpoint()
 }
 
 function checkSource() {
@@ -286,14 +291,14 @@ async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
   mkdirSync(keepers, { recursive: true })
   for (const name of readdirSync(keepers)) if (name.endsWith('.toml')) unlinkSync(join(keepers, name))
   env.MASC_CONFIG_BOOTSTRAP = 'skip'
-  const resultDir = join(evidence, `run-${number}`)
+  const resultDir = join(staged, `run-${number}`)
   mkdirSync(resultDir)
   const record: Installation = {
     run: number, private_home: home, private_prefix: prefix, isolated_environment: isolated,
     binary_sha256: installedDigest, server_exits: [], passed: false,
   }
   manifest.runs.push(record)
-  save()
+  checkpoint()
 
   async function journey(phase: Phase) {
     entering(`${phase}-startup`)
@@ -313,7 +318,7 @@ async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
       server.stop()
       const code = await server.closed
       record.server_exits.push({ phase, code, stopped: code !== null })
-      save()
+      checkpoint()
     }
     const { code } = await server.result()
     assert.equal(code, 0, 'owned server failed to stop cleanly')
@@ -328,7 +333,7 @@ async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
     writeFileSync(join(patchDir, id + '.toml'), content, { flag: 'wx' })
   await journey('refusals')
   record.passed = true
-  save()
+  checkpoint()
 }
 
 function privateError(file: string, error: unknown) {
@@ -350,7 +355,7 @@ async function publish() {
       // The viewer is executable. Load it only after verifying its committed bytes.
       const { report }: typeof import('./patchbay-installed-report.mts') =
         await import(pathToFileURL(join(inputs, viewer)).href)
-      const result = report(evidence, manifest, controls)
+      const result = report(staged, manifest, controls)
       if (manifest.passed && !result.complete) {
         manifest.passed = false
         manifest.stage = 'report'
@@ -362,8 +367,8 @@ async function publish() {
       // exposing one final result. No child or async operation remains at rename.
       await setImmediate()
       if (signal.aborted && result.complete)
-        writeFileSync(pending, report(evidence, { ...manifest, passed: false }, controls).html)
-      renameSync(pending, join(evidence, 'index.html'))
+        writeFileSync(pending, report(staged, { ...manifest, passed: false }, controls).html)
+      renameSync(pending, join(staged, 'index.html'))
     }
   } catch (error) {
     if (manifest.passed) {
@@ -376,13 +381,15 @@ async function publish() {
   } finally {
     cancelled()
     if (manifest.passed) manifest.stage = 'complete'
-    save()
+    // Publish the page, receipt, readbacks and images in one filesystem operation.
+    writeFileSync(join(staged, 'acceptance.json'), JSON.stringify(manifest, null, 2) + '\n')
+    renameSync(staged, join(output, 'evidence'))
     console.log(JSON.stringify({ kind: 'a12-installed-acceptance', ...manifest }))
   }
 }
 
 try {
-  save()
+  checkpoint()
   checkSource()
   await prepareInputs()
   const fixture = fixtures()

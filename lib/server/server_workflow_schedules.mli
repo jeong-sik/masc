@@ -48,7 +48,8 @@ val apply
   -> Server_settings_apply.chosen list
   -> Server_settings_apply.applied list
 (** Queue edits run before patch saves, Patchbay edits after them.
-    Only already stored cables count. Take
-    the patch lock through the change to a Patchbay wake. The schedule
-    store compares the instance under its own lock. Unless the rule changed,
-    timing stays as it stands in that store. *)
+    Take the patch lock through a new handoff. Only already stored cables
+    count there. A timing edit on an existing route preserves its payload
+    without imposing the first handoff's requirements on its current cables.
+    The schedule store checks the instance under its own lock. Unless the
+    rule changed, timing stays as it stands in that store. *)

@@ -169,16 +169,20 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
       | Running -> Error "실행 중인 회차가 끝난 뒤 다시 비교하세요."
       | Cancelled | Expired | Succeeded | Failed -> Error "이미 종료된 예약입니다."
     in
-    let* destination, path =
-      match route.delivery with
-      | W.Queue priority -> Ok (`Queue priority, [])
-      | W.Patchbay ->
-        let+ patch, cable, wake = handoff ~message:current.message ~has_reply:current.has_reply route (Lazy.force patches) in
-        `Patchbay, [ patch; cable; wake ]
-    in
-    let+ payload =
-      if keep_delivery then Ok (D.payload_to_yojson request.payload)
-      else P.reroute_recurring_wake request ~destination
+    (* Timing alone keeps the complete stored delivery. Only a new
+       handoff depends on the presence of a unique, unconditional cable. *)
+    let+ payload, path =
+      if keep_delivery then Ok (D.payload_to_yojson request.payload, [])
+      else
+        match route.delivery with
+        | W.Queue priority ->
+          let+ payload = P.reroute_recurring_wake request ~destination:(`Queue priority) in
+          payload, []
+        | W.Patchbay ->
+          let* patch, cable, wake =
+            handoff ~message:current.message ~has_reply:current.has_reply route (Lazy.force patches) in
+          let+ payload = P.reroute_recurring_wake request ~destination:`Patchbay in
+          payload, [ patch; cable; wake ]
     in
     let label delivery =
       W.delivery_name delivery ^
@@ -338,9 +342,9 @@ let apply ~config ~agent ~keeper_caller routes chosen =
       in
       let* rows = rows in
       let* current = find rows route.id in
-      match route.delivery with
-      | W.Queue _ -> Ok (update current route)
-      | W.Patchbay ->
+      match current.route.delivery, route.delivery with
+      | W.Queue _, Queue _ | Patchbay, (Queue _ | Patchbay) -> Ok (update current route)
+      | Queue _, Patchbay ->
         let config_root = Patchbay_patch_store.config_root_of config in
         Patchbay_patch_files.with_lock ~config_root (fun () -> update current route)
     in

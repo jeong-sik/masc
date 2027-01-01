@@ -1,18 +1,19 @@
 module D = Schedule_domain
 module P = Schedule_payload_projection
 module W = Server_workflow_toml
+module Ownership = Lane_addon_installation_keeper
 module Timing = Server_workflow_timing
 module Apply = Server_settings_apply
 module Plan = Server_settings_plan
 
 open Result.Syntax
 
-let read ~config (request : D.schedule_request) =
+let read ~owner_of ~config (request : D.schedule_request) =
   let* target = P.lane_act_installation_id_result request in
   match target with
   | None -> Ok None
   | Some installation_id ->
-    let* owner = Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id in
+    let* owner = owner_of ~config ~installation_id in
     let* shared =
       match owner with
       | None -> Ok true
@@ -29,7 +30,7 @@ let read ~config (request : D.schedule_request) =
 ;;
 
 let export ~config rows =
-  let+ entries = Masc_result_list.map (read ~config) rows in
+  let+ entries = Masc_result_list.map (read ~config ~owner_of:Ownership.installation_keeper_owner_now) rows in
   List.filter_map Fun.id entries
 ;;
 
@@ -43,7 +44,7 @@ let check ~config ~keeper_caller rows (target : W.action) =
     List.find_opt (fun (row : D.schedule_request) -> String.equal row.schedule_id target.schedule_id) rows
     |> Option.to_result ~none:"이 계정으로 변경할 수 있는 반복 예약이 없습니다."
   in
-  let* current = read ~config request in
+  let* current = read ~config ~owner_of:Ownership.installation_keeper_owner request in
   let* () =
     match current with
     | None -> Error "공유 Add-on 실행 예약만 편집할 수 있습니다."

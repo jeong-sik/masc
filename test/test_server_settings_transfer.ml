@@ -1912,6 +1912,55 @@ let test_workflow_retime_wake () =
           = Ok Payload.Patchbay_route))
 ;;
 
+let test_workflow_retime_existing_patchbay () =
+  let cable ~id ~source =
+    Printf.sprintf {|
+[[cables]]
+id = %S
+from = %S
+to = "keeper:alpha.in.inbox"
+wake = "now"
+when = "any"
+|} id source
+  in
+  let direct = "[patch]\nname = 'Morning'\nenabled = true\n"
+    ^ cable ~id:"primary" ~source:"schedule:daily.out.tick" in
+  let check label wiring =
+    with_workflow_wake (fun place config _before read_current ->
+      let install source =
+        ignore (Patchbay_toml.parse_stored ~id:"clock" source
+                |> Result.map_error Patchbay_toml.parse_error_to_string |> ok label);
+        put place.config_root "patches/clock.toml" source
+      in
+      let schedule = workflow_file (schedule_file ()) in
+      let retime = workflow_file (schedule_file () ^
+          "recurrence = {kind = 'interval', interval_sec = 7200}\n") in
+      install wiring;
+      Alcotest.(check string) (label ^ " still prevents a new handoff") "refused"
+        (standing_word (find_row (workflow_preview config retime) Item.Schedules));
+      install direct;
+      Alcotest.(check (list string)) "connect the direct cable first" ["written"]
+        (List.map outcome_word (workflow_apply config schedule (workflow_preview config schedule)));
+      (* The rack may add conditions or more cables once the route is live. *)
+      install wiring;
+      let before = read_current () in
+      let plan = workflow_preview config retime in
+      Alcotest.(check string) (label ^ " allows a clock-only edit") "change"
+        (standing_word (find_row plan Item.Schedules));
+      Alcotest.(check (list string)) "write the new interval" ["written"]
+        (List.map outcome_word (workflow_apply config retime plan));
+      let changed = read_current () in
+      Alcotest.(check bool) "keep the route and the reply while changing only the clock" true
+        (changed.payload = before.payload
+         && changed.recurrence = Schedule_domain.Interval { interval_sec = 7200 }
+         && Payload.route_of_payload (Schedule_domain.payload_to_yojson changed.payload)
+            = Ok Payload.Patchbay_route);
+      Alcotest.(check string) "rack preserved" wiring (read place.config_root "patches/clock.toml"))
+  in
+  check "a gate" (direct ^ "gate = 'approval_clear'\n");
+  check "two cables" (direct ^ cable ~id:"also" ~source:"schedule:daily.out.all")
+;;
+
 let test_workflow_retime_action () =
   with_workflow_wake (fun _place config keeper read_current ->
     let payload = `Assoc [
@@ -2224,6 +2273,7 @@ let () =
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
         ; Alcotest.test_case "retime a Keeper without touching the message" `Quick test_workflow_retime_wake
+        ; Alcotest.test_case "retime a gated or double-wired Patchbay wake" `Quick test_workflow_retime_existing_patchbay
         ; Alcotest.test_case "retime only the existing direct action" `Quick test_workflow_retime_action
         ; Alcotest.test_case "generate an editable draft without writing" `Quick test_workflow_draft
         ; Alcotest.test_case "a route uses the reviewed cable" `Quick test_workflow_rechecks_saved_cable

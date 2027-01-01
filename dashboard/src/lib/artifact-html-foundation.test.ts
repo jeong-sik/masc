@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from 'vitest'
+import ELEMENT_CSS from './artifact-foundation/elements.css?raw'
 import {
   parseMascChartTable,
   prepareArtifactHtmlPreview,
@@ -20,6 +21,25 @@ function parseTable(htmlSnippet: string): HTMLTableElement {
   const doc = new DOMParser().parseFromString(htmlSnippet, 'text/html')
   return doc.querySelector('table') as HTMLTableElement
 }
+
+describe('element styles', () => {
+  // A rule that gives an element an ink beats the one it would inherit, so a
+  // dark box with light text would show its bold words dark.
+  it('leave text in a box of the page the ink of that box', () => {
+    const box = document.createElement('div')
+    box.innerHTML = `<h2>제목</h2><h6>작은 제목</h6><p><strong>총액</strong><b>합계</b><small>단위</small></p>
+      <ul><li>항목</li></ul><blockquote>인용</blockquote><details><summary>더 보기</summary></details>
+      <table><thead><tr><th>품목</th></tr></thead><tbody><tr><th>원두</th><td>20</td></tr></tbody></table>
+      <figure><figcaption>설명</figcaption></figure>`
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(ELEMENT_CSS)
+    const ownInk = Array.from(sheet.cssRules).filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule
+      && rule.style.getPropertyValue('color').startsWith('var(--fg-') && rule.style.getPropertyValue('background') === '')
+    const recoloured = Array.from(box.querySelectorAll('*')).filter(element =>
+      ownInk.some(rule => element.matches(rule.selectorText.replace(/::[\w-]+$/, ''))))
+    expect(recoloured.map(element => element.localName)).toEqual([])
+  })
+})
 
 describe('HTML artifact surfaces', () => {
   const surfaces = {

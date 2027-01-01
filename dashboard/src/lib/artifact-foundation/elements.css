@@ -26,8 +26,10 @@
   overflow-wrap: anywhere;
 }
 
+/* A page puts a box of its own colours anywhere, and only an inherited ink fits
+   it. So a rule names an ink only where it names the paper too, and quieter text
+   is a part of the ink around it. */
 :where(h1, h2, h3, h4, h5, h6) {
-  color: var(--fg-1);
   line-height: 1.28;
   letter-spacing: -0.015em;
   font-weight: 650;
@@ -45,7 +47,7 @@
 :where(h3) { font-size: 1.15rem; }
 :where(h4) { font-size: 0.95rem; }
 :where(h5) { font-size: 0.88rem; }
-:where(h6) { font-size: 0.82rem; color: var(--fg-3); }
+:where(h6) { font-size: 0.82rem; color: color-mix(in oklab, currentColor 70%, transparent); }
 
 :where(p) {
   margin: 0 0 0.85em;
@@ -56,12 +58,11 @@
 }
 
 :where(strong, b) {
-  color: var(--fg-1);
   font-weight: 600;
 }
 
 :where(small) {
-  color: var(--fg-3);
+  color: color-mix(in oklab, currentColor 70%, transparent);
   font-size: 0.86em;
 }
 
@@ -72,7 +73,7 @@
 }
 
 :where(a:hover) {
-  color: var(--fg-1);
+  color: inherit;
 }
 
 :where(ul, ol) {
@@ -85,7 +86,7 @@
 }
 
 :where(li)::marker {
-  color: var(--fg-3);
+  color: color-mix(in oklab, currentColor 70%, transparent);
 }
 
 :where(hr) {
@@ -98,7 +99,7 @@
   margin: 14px 0;
   padding: 2px 0 2px 16px;
   border-left: 3px solid var(--line-2);
-  color: var(--fg-2);
+  color: color-mix(in oklab, currentColor 85%, transparent);
 }
 
 :where(code, kbd, samp) {
@@ -185,13 +186,12 @@
 :where(th, td):where(:last-child) { padding-inline-end: 0; }
 
 :where(th) {
-  color: var(--fg-1);
   font-weight: 600;
   text-align: left;
 }
 
 :where(thead th) {
-  color: var(--fg-3);
+  color: color-mix(in oklab, currentColor 70%, transparent);
   font-size: 0.88em;
   border-bottom-color: var(--fg-2);
 }
@@ -215,7 +215,6 @@
 :where(summary) {
   cursor: pointer;
   font-weight: 600;
-  color: var(--fg-1);
   list-style: none;
   display: flex;
   align-items: center;
@@ -228,7 +227,7 @@
 
 :where(summary)::before {
   content: "\25B8";
-  color: var(--fg-3);
+  color: color-mix(in oklab, currentColor 70%, transparent);
   font-size: 0.85em;
   transition: transform 140ms ease;
 }
@@ -249,7 +248,7 @@
 :where(figcaption) {
   font-size: 0.88em;
   font-weight: 600;
-  color: var(--fg-2);
+  color: color-mix(in oklab, currentColor 85%, transparent);
   margin-bottom: 10px;
 }
 

@@ -24,6 +24,10 @@ val decode_attach :
 val decode_observe : instance_id:string -> Yojson.Safe.t -> (receipt, string) result
 val decode_retain : instance_id:string -> Yojson.Safe.t -> (receipt, string) result
 
+val detach_declaration : instance_id:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+(** Check the addressed instance, the terminal phase and the lifecycle release.
+    The declaration alone cannot establish that the worker stopped. *)
+
 val decode_evidence :
   instance_id:string -> row_ids:string list -> keeper_name:string option ->
   broadcast:bool -> request_id:string option -> Yojson.Safe.t -> (receipt, string) result

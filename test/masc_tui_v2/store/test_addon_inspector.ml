@@ -469,7 +469,10 @@ let test_restart_during_log_read () =
 let test_detach () =
   let receipt id fields =
     Wire_addon_detach.decode ~instance_id:"selected"
-      (`Assoc ["instance_id", `String id; "declaration", `Assoc fields])
+      (`Assoc ["instance_id", `String id; "incarnation", `String id;
+               "phase", `Assoc ["kind", `String "detached"];
+               "lifecycle", `Assoc ["kind", `String "detached"; "release", `Assoc ["kind", `String "never_created"]];
+               "declaration", `Assoc fields])
   in
   let removed = ["outcome", `String "removed"; "path", `String "one.toml"] in
   let kept = ["outcome", `String "kept"; "reason", `String "applied_by_another_instance"] in
@@ -482,6 +485,7 @@ let test_detach () =
         = Ok Wire_addon_detach.Recheck_failed);
   Alcotest.(check bool) "never claim removal from a different or incomplete receipt" true
     (Result.is_error (receipt "other" removed)
+     && Result.is_error (receipt "selected" (("success", `Bool false) :: removed))
      && Result.is_error (receipt "selected" ["outcome", `String "removed"]))
 
 let package : Wire_lane_addon_packages.addon_package_preview =

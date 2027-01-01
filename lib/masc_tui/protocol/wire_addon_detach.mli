@@ -1,4 +1,4 @@
-(** What the server did with the declaration file when it detached this instance. *)
+(** What the server did with the declaration file after confirming the release of this instance. *)
 type outcome =
   | Removed of string
   | Not_declared

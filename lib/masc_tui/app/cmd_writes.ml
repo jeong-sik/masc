@@ -45,7 +45,9 @@ let detach_label ~instance_id outcome =
       result (file ^ " 삭제 및 등록 해제 완료") ("Removed declaration " ^ file)
   | Not_declared -> result "수동 실행 분리 완료" "Manual run detached"
   | Absent -> result "분리 완료 · 등록 파일이 이미 없었습니다" "Detached · declaration already absent"
-  | Already_detached -> result "이미 분리된 실행 · 등록 파일 유지" "Already detached · declaration kept"
+  | Already_detached ->
+      result "이미 분리된 실행 · 켜진 등록 설정은 다시 실행될 수 있으니 확인하세요"
+        "Already detached. Check the current declaration. If enabled it may start a new worker."
   | Another_instance -> result "다른 실행이 쓰는 등록 파일은 유지했습니다" "Declaration kept for another worker"
   | Changed_during_cleanup ->
       result "실행 종료 · 정리 중 바뀐 등록 파일 유지" "Worker stopped · changed declaration kept"
@@ -112,8 +114,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     let label = Say.make ~ko:(ko ^ ": " ^ name) ~en:(en ^ ": " ^ name) in
     say (Reply_preset_mutation { submission_id; label; result = read (decode ~name) })
   in
+  let addon_result decode = Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body ~decode in
   let addon_changed ?submission_id decode =
-    say (Reply_lane_addon_mutation { submission_id; result = read decode })
+    say (Reply_lane_addon_mutation { submission_id; result = addon_result decode })
   in
   let browser_reply ~modal_submission_id request =
     let result = read (Wire_browser_lane.decode_browser_op_receipt ~request) in
@@ -436,9 +439,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_lane_addon_detach target ->
       let answer = match target with
         | Nav.Detach_worker instance_id ->
-            read (Wire_addon_detach.decode ~instance_id) |> Result.map (detach_label ~instance_id)
+            addon_result (Wire_addon_detach.decode ~instance_id) |> Result.map (detach_label ~instance_id)
         | Nav.Remove_inactive file ->
-            read (Wire_addon_detach.decode_removal file) |> Result.map (function
+            addon_result (Wire_addon_detach.decode_removal file) |> Result.map (function
               | Wire_addon_detach.Owner_recheck {durable=true} ->
                   Say.make ~ko:"등록 파일을 삭제했습니다. 소유자 기록을 다시 확인하세요."
                     ~en:"Declaration removed. Check its ownership record."
@@ -461,7 +464,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
         for_modal = Some (Nav.Addon_detach_confirm { target; title = "" });
         result = Result.map (fun _ -> ()) answer })
   | Post_lane_addon_action { instance_id; request_id; submission_id; _ } ->
-      let result = read (Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id) in
+      let result = addon_result (Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id) in
       say (Reply_lane_addon_action_receipt { instance_id; request_id; submission_id; operation = `Post; result })
   | Post_lane_addon_ask_answer { declaration_id; ask_id; _ } ->
       let result = read Wire_lane_addons.decode_lane_addon_ask_answer in

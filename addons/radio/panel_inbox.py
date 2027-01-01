@@ -8,6 +8,32 @@ from news_wire import active_sources
 from shift_log import on_air_today, standby_history
 
 
+def first_reply_window(air: AirEngine, actor: str, channel: str, now: float, *,
+                       for_ask: str | None = None) -> dict | None:
+    """Show the invited guest the same private hold the presenter currently sees."""
+    if air.config.last_error:
+        return None
+    head = air.store.next_queued(channel)
+    if not head or not head["thread_id"] or head["is_panel"]:
+        return None
+    ask = air.store.question_for_segment(head["id"])
+    if (not ask or ask["guest"] != actor or ask["channel"] != channel
+            or (for_ask is not None and ask["id"] != for_ask)
+            or not ask["reply_review_id"] or not air.question_preparing(ask, now)
+            or air.scripts.reply_revision(ask, actor)):
+        return None
+    station = air.config.station
+    ch = station.channel(channel)
+    host, _, _, end = air.effective_host(ch, now, station.tz())
+    if host != ask["host"]:
+        return None
+    hold = air.panel_preparation(ch, host, now, end)
+    if not hold or hold["thread_id"] != ask["thread_id"]:
+        return None
+    limit = hold["hold_limit_at"]
+    return {"hold_limit_at": limit, "remaining_seconds": int(limit - now)}
+
+
 def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, include_history: bool,
                   *, question_offset: int = 0, ask_id: str | None = None) -> dict:
     st = air.config.station
@@ -83,6 +109,11 @@ def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, inc
             entry["panel_report"] = {**report, "untrusted_content": True}
         if draft := air.scripts.reply_revision(ask, actor):
             entry["reply_script"] = draft
+        elif preparing and ask_id is None:
+            # A delivery-bound answer is signed against the recorded words.
+            # Its revision must not depend on the time the guest takes.
+            if window := first_reply_window(air, actor, ask["channel"], now, for_ask=ask["id"]):
+                entry["first_reply_window"] = window
         if (air.panel_mix.available(ask) and actor == ask["guest"]
                 and (preparing or (source["ends_at"] or 0) > now)):
             entry["backchannel"] = {

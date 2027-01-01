@@ -47,6 +47,9 @@ def render(who,words,dest):
         # The station reserves at least one second per voice. Let a quick
         # reaction breathe through that cut instead of lengthening speech.
         room=max(0,48000-raw_samples)
+        # Record the exact leading/trailing samples. Leave whole 1152-sample MP3 frames so the
+        # last few frames never require an end trim larger than the encoder can signal.
+        room+=(-(raw_samples+room))%1152
         print("spoken",dest.name,style,"original samples",raw_samples,"padding",room,flush=True)
         voiced+=bytes(2*room)
         media("-f","s16le","-ar","48000","-ac","1","-i","pipe:0","-c:a","libmp3lame","-b:a","160k",str(dest),source=voiced)

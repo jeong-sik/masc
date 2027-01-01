@@ -578,9 +578,15 @@ class AirBreaksMixin(StationTiming):
         return self.weather.fill(self.store, ch.id, now, remaining, use=use) or self.traffic.fill(
             self.store, ch.id, now, remaining, use=use)
 
-    def _booking_waits(self, ch: ChannelConfig, programme: str, at: float, queued: dict | None, *,
+    def _booking_waits(self, ch: ChannelConfig, st: StationConfig, programme: str, at: float, queued: dict | None, *,
                        listener: bool) -> bool:
-        """A booked clip gives way to a conversation, a listener's turn and queued news."""
+        """A booked clip gives way to a conversation, a listener's turn and queued news.
+
+        The station also starts nothing of its own over a stage that sounds, or right after STOP.
+        """
+        if ((self.stage_active_fn and self.stage_active_fn(ch.id, at))
+                or self._stop_grace(self.store.stopped_at(ch.id), st, at)):
+            return True
         # At a song boundary a standalone introduction may be ahead of an
         # unheard invitation. Its guest does not have the live floor yet.
         if queued and not queued["thread_id"] and self.prepare_panel:
@@ -600,7 +606,7 @@ class AirBreaksMixin(StationTiming):
         room, left = capacity.material, capacity.notice
         tz = st.tz()
         if timed_only:
-            if self._booking_waits(ch, programme, now, queued, listener=pending_request):
+            if self._booking_waits(ch, st, programme, now, queued, listener=pending_request):
                 return None
             return reel.choose_spot(ch.id, StationService(self.store, ch.id, st, now).playable(reel, room), preferred)
         # A late follow-up may use one announced song while the host still
@@ -714,7 +720,7 @@ class AirBreaksMixin(StationTiming):
         at = now
         while (minute := reel.next_timed_at(ch.id, at, st.tz(), st.timed_window_seconds)) is not None and minute < until:
             at = minute
-            if self._booking_waits(ch, programme, minute, following,
+            if self._booking_waits(ch, st, programme, minute, following,
                                    listener=self.listener_has_priority(ch, minute, for_fill=True)):
                 continue
             room = self._booking_room(ch, minute, slot_end, queued=following is not None, skipped=pair).material
@@ -771,7 +777,8 @@ class AirBreaksMixin(StationTiming):
         if (self.store.introduced(seg["id"]) if seg["kind"] == SegmentKind.TRACK
                 else self.scripts.needs_previous_song(seg["id"])):
             return None
-        if self._booking_waits(ch, programme, now, seg, listener=self.listener_has_priority(ch, now, for_fill=True)):
+        if self._booking_waits(ch, st, programme, now, seg,
+                               listener=self.listener_has_priority(ch, now, for_fill=True)):
             return None
         room = self._booking_room(ch, now, slot_end, queued=True).material
 

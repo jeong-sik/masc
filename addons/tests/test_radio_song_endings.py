@@ -154,6 +154,20 @@ class SongEndings(BroadcastCase):
         await self.air.tick(self.now)
         self.assertEqual(await self._aired(2), [("line", -120, LINE_SECONDS), ("song", -114, SONG_SECONDS)])
 
+    async def _over_a_sounding_stage(self, seconds_before):
+        self._book_ads("first")
+        self.air.stage_active_fn = lambda channel, now: channel == "main"
+        await self._introduce(seconds_before)
+        return await self._aired(2)
+
+    async def test_a_song_is_not_cut_for_an_ad_that_a_sounding_stage_keeps_off(self):
+        self.assertEqual(await self._over_a_sounding_stage(120), [
+            ("line", -120, LINE_SECONDS), ("song", -114, SONG_SECONDS)])
+
+    async def test_no_ad_goes_first_over_a_sounding_stage(self):
+        self.assertEqual(await self._over_a_sounding_stage(40), [
+            ("line", -40, LINE_SECONDS), ("song", -34, SONG_SECONDS)])
+
     async def test_a_listeners_own_song_airs_whole(self):
         self._book_ads("first")
         asked = self._request(MINUTE - 120 - SONG_SECONDS)

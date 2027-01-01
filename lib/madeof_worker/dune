@@ -3,7 +3,8 @@
 ;; The madeof Lane Add-on worker, run as `masc-addon-worker madeof --state-dir
 ;; DIR`. It speaks MCP to the host on stdio. A Keeper hands it the question of a
 ;; page and its facts. It asks for three ideas, has them ranked twice and keeps
-;; the two that stand highest. The manifest and an example preset are written
+;; the two that stand highest. What is asked and kept is decided by the extracted
+;; rules (proofs/madeof_ideas). The manifest and an example preset are written
 ;; into the worker; an installation brings a preset of its own in its binding.
 
 (library
@@ -24,6 +25,7 @@
   masc.lane_worker_manifest
   masc.lane_worker_reply
   masc.lane_worker_server
+  masc.madeof_ideas_laws
   masc.result_list
   masc.sqlite_file
   masc.string_util

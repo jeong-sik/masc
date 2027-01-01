@@ -1,6 +1,7 @@
 (* The tools of the worker: what they take, and what they answer. *)
 module Call = Lane_addon_call_context
 module Ideas = Madeof_ideas
+module Laws = Madeof_ideas_laws
 module Preset = Madeof_preset
 module Rpc = Mcp_protocol.Mcp_types
 module Store = Madeof_store
@@ -105,7 +106,7 @@ let words = List.map (fun words -> (`String words : Yojson.Safe.t))
 
 let told_of ({ gathering; questions; state } : Store.view) : Yojson.Safe.t =
   let by slot = List.find_map (fun ({ part; by; answer; _ } : Store.question) ->
-      if part = Ideas.Idea slot && Option.is_some answer then by else None) (List.rev questions) in
+      if part = Laws.Idea slot && Option.is_some answer then by else None) (List.rev questions) in
   let ways = Store.ways gathering in
   let way slot = Option.to_list (Option.map (fun { Madeof_way.name; _ } -> "way", `String name) (List.assoc_opt slot ways)) in
   let strong slot = "strong", `List (words (List.map (fun { Ideas.strong; _ } -> strong) (Ideas.notes state slot))) in
@@ -115,14 +116,14 @@ let told_of ({ gathering; questions; state } : Store.view) : Yojson.Safe.t =
       `Assoc (sent @ way slot @ [ strong slot; weak slot ] @ by)) (Ideas.idea state slot) in
   let in_short slot = Option.map (fun { Ideas.name; _ } -> `Assoc (("name", `String name) :: way slot @ [ strong slot ]))
       (Ideas.idea state slot) in
-  let came = Ideas.came state in
+  let came = Laws.came_to state in
   let misses = List.map (fun (part, why) ->
       `String (Printf.sprintf "%s: %s" (Ideas.part_name part) (clipped why))) (Ideas.misses state) in
   let of_page = [ "ideas", `String gathering.name; "question", `String gathering.brief.question ] in
   let how_far = match Ideas.next state with
     | Ask asks -> [ "state", `String "gathering"; "came", `Int (List.length came); "waiting", `Int (List.length asks) ]
     | Keep kept ->
-      [ "state", `String "ready"; "came", `Int (List.length came); "ranked", `Bool (Ideas.is_ranked state);
+      [ "state", `String "ready"; "came", `Int (List.length came); "ranked", `Bool (Laws.is_ranked state);
         "kept", `List (List.filter_map whole kept);
         "left_out", `List (List.filter_map in_short (List.filter (fun slot -> not (List.mem slot kept)) came)) ] in
   `Assoc (of_page @ how_far @ (match misses with [] -> [] | _ :: _ -> [ "unusable_answers", `List misses ]))

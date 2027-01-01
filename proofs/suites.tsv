@@ -138,3 +138,4 @@ proofs/design_lines	MascDesignLines	DesignLinesLaws.v	design_lines_laws	lib/desi
 proofs/login_sharing	MascLoginSharing	LoginSharingLaws.v	login_sharing_laws	lib/login_sharing_laws	21
 proofs/scoped_review	MascScopedReview	ScopedReviewLaws.v	scoped_review_laws	lib/keeper	35
 proofs/tool_cable	MascToolCable	ToolCableLaws.v	tool_cable_laws	lib/tool_cable_laws	23
+proofs/madeof_ideas	MascMadeofIdeas	MadeofIdeasLaws.v	madeof_ideas_laws	lib/madeof_ideas_laws	17

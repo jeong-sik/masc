@@ -1,11 +1,12 @@
-(* The questions of every page and what was answered, in one SQLite file. What is
-   next follows from the answers, and the change that it makes is written in the
-   transaction that takes an answer in. *)
+(* The questions of every page and what was answered, in one SQLite file. What
+   is next follows from the answers by Madeof_ideas_laws, and the change that
+   it makes is written in the transaction that takes an answer in. *)
 module Brief = Madeof_brief
 module Db = Addon_database
 module File = Sqlite_database_file
 module Ideas = Madeof_ideas
 module Json = Json_decode_fields
+module Laws = Madeof_ideas_laws
 module Preset = Madeof_preset
 module Way = Madeof_way
 
@@ -102,7 +103,7 @@ let gathering db name =
 let ways { name; brief; preset; _ } =
   Way.deal ~gathering:name (Option.map (fun ({ name; _ } : Preset.kind) -> name) brief.kind) preset.ways
 
-type question = { id : string; call : int; part : Ideas.part; by : string option; answer : Ideas.answer option }
+type question = { id : string; call : int; part : Laws.part; by : string option; answer : Ideas.answer option }
 
 let part_at row column =
   let* name = Db.text_at row column in
@@ -121,15 +122,14 @@ let questions db { name; brief; _ } =
       let+ answer = match said, missed with
         | Some said, _ ->
           Result.map Option.some (Result.bind (json_of said) (Ideas.read brief.sheet ~gathering:name part))
-        | None, Some why -> Ok (Some (Ideas.missed part ~why ~final:(final <> 0)))
+        | None, Some why -> Ok (Some (Ideas.missed part why (if final <> 0 then Nobody_to_ask else Not_usable)))
         | None, None -> Ok None in
       { id; call; part; by; answer })
 
 let state_of { calls; _ } questions =
-  let hear state call =
-    let answers = List.filter_map (fun question -> if question.call = call then question.answer else None) questions in
-    List.fold_left Ideas.hear (Ideas.reopen state) answers in
-  List.fold_left hear Ideas.begun (List.init calls succ)
+  let answers_of call =
+    List.filter_map (fun question -> if question.call = call then question.answer else None) questions in
+  Laws.recorded (List.init calls (fun before -> answers_of (before + 1)))
 
 (* -- What is asked. -- *)
 
@@ -146,11 +146,11 @@ let recent db { seq; _ } =
 
 let texts words : Yojson.Safe.t = `List (List.map (fun words -> `String words) words)
 
-let body ({ name; brief; preset; _ } as gathering) ~id ~recent state { Ideas.part; again; _ } : Yojson.Safe.t =
+let body ({ name; brief; preset; _ } as gathering) ~id ~recent state { Laws.about; again; _ } : Yojson.Safe.t =
   let of_way told slot = Option.to_list (Option.map (fun way -> "way", told way) (List.assoc_opt slot (ways gathering))) in
   let refused = Option.to_list (Option.map (fun why -> "last_answer_was_not_usable", `String why) again) in
-  let system, told = match part with
-    | Ideas.Idea slot ->
+  let system, told = match about with
+    | Laws.Idea slot ->
       let angle = Option.map (fun angle -> "angle", `String angle) (List.assoc_opt slot preset.angles) in
       preset.think, Brief.staging brief @ Option.to_list angle @ of_way Way.to_json slot @ [ "recent", `List recent ]
     | Ranking round ->
@@ -161,17 +161,17 @@ let body ({ name; brief; preset; _ } as gathering) ~id ~recent state { Ideas.par
       preset.judge, [ "standard", texts preset.standard; "ideas", `List ideas ] in
   let told = `Assoc (Brief.about brief @ told @ refused @ [ Brief.facts brief ]) in
   `Assoc [
-    "kind", `String "exact_output"; "request_id", `String id; "output", `String (Ideas.output part);
+    "kind", `String "exact_output"; "request_id", `String id; "output", `String (Ideas.output about);
     "system", `String system; "unconfigured", `String "refuse";
     "messages", `List [ `Assoc [ "role", `String "user"; "text", `String (Yojson.Safe.pretty_to_string told) ] ] ]
 
-let question_id { name; calls; _ } { Ideas.part; attempt; _ } =
-  Printf.sprintf "%s-%d-%s-%d" name calls (Ideas.part_name part) attempt
+let question_id { name; calls; _ } { Laws.about; attempt; _ } =
+  Printf.sprintf "%s-%d-%s-%d" name calls (Ideas.part_name about) attempt
 
-let put db gathering recent state (ask : Ideas.ask) =
+let put db gathering recent state (ask : string Laws.ask) =
   let id = question_id gathering ask in
   one_row db "INSERT INTO questions (id, gathering, call, part, attempt, body) VALUES (?, ?, ?, ?, ?, ?)"
-    [ Db.text id; Db.text gathering.name; Db.number gathering.calls; Db.text (Ideas.part_name ask.part); Db.number ask.attempt;
+    [ Db.text id; Db.text gathering.name; Db.number gathering.calls; Db.text (Ideas.part_name ask.about); Db.number ask.attempt;
       Db.text (Yojson.Safe.to_string (body gathering ~id ~recent state ask)) ]
 
 let finish db ~now gathering state kept =
@@ -179,8 +179,8 @@ let finish db ~now gathering state kept =
   let of_best part = Db.text_or_null (Option.map part best) in
   one_row db "UPDATE gatherings SET kept = ?, ready_at = ?, came = ?, ranked = ?, first_name = ?, first_opening = ? \
               WHERE name = ? AND kept IS NULL"
-    [ Db.text (Yojson.Safe.to_string (texts (List.map (fun slot -> Ideas.part_name (Ideas.Idea slot)) kept)));
-      Db.real now; Db.number (List.length (Ideas.came state)); Db.number (Bool.to_int (Ideas.is_ranked state));
+    [ Db.text (Yojson.Safe.to_string (texts (List.map (fun slot -> Ideas.part_name (Laws.Idea slot)) kept)));
+      Db.real now; Db.number (List.length (Laws.came_to state)); Db.number (Bool.to_int (Laws.is_ranked state));
       of_best (fun { Ideas.name; _ } -> name); of_best (fun { Ideas.opening; _ } -> opening); Db.text gathering.name ]
 
 let go_on db ~now gathering =
@@ -212,26 +212,26 @@ let begin_it db ~now ~name =
   let* begun = Option.to_result begun ~none:"a page was not kept" in
   go_on db ~now begun
 
-(* The same page under the same preset is the same gathering, so a call that is
-   sent again asks no model again. One that ended without a ranking lacks
-   something: nobody was connected, or an answer could not be used. Calling it
-   again asks for what is missing. *)
+(* The same page under the same preset is the same gathering. *)
 let gather db ~now ~who brief (preset : Preset.t) =
   let name = name_of ~who brief preset in
   write db (fun db ->
-      let* known = first db "SELECT ranked FROM gatherings WHERE name = ?" [ Db.text name ] (fun row ->
-          Db.number_or_null_at row 0) in
-      let+ () = match known with
-        | None ->
+      let* standing = first db "SELECT ranked FROM gatherings WHERE name = ?" [ Db.text name ] (fun row ->
+          let+ ranked = Db.number_or_null_at row 0 in
+          match ranked with
+          | None -> Laws.Gathering
+          | Some ranked -> Ready (ranked <> 0)) in
+      let+ () = match Laws.when_called (Option.value standing ~default:Laws.Unknown) with
+        | Begin_it ->
           let* () = one_row db "INSERT INTO gatherings (name, who, at, brief, preset) VALUES (?, ?, ?, ?, ?)"
               [ Db.text name; Db.text who; Db.real now; Db.text (Yojson.Safe.to_string (Brief.to_json brief));
                 Db.text (Yojson.Safe.to_string preset.sent) ] in
           begin_it db ~now ~name
-        | Some (Some 0) ->
+        | Ask_for_the_rest ->
           let* () = one_row db "UPDATE gatherings SET calls = calls + 1, kept = NULL, ready_at = NULL, came = NULL, \
                                 ranked = NULL, first_name = NULL, first_opening = NULL WHERE name = ?" [ Db.text name ] in
           begin_it db ~now ~name
-        | Some (Some _ | None) -> Ok () in
+        | Leave_it -> Ok () in
       name)
 
 type view = { gathering : gathering; questions : question list; state : Ideas.t }
@@ -255,7 +255,7 @@ let waiting db ~after = read db (fun db ->
 
 type outcome =
   | Came of Yojson.Safe.t * string
-  | Did_not of { why : string; final : bool }
+  | Did_not of { why : string; how : Laws.miss }
 
 let answered_by result =
   let* slot = Json.optional_string_field result "slot" in
@@ -276,9 +276,9 @@ let outcome result =
     Came (output, by)
   | "invalid_output" ->
     let+ why = Json.required_string_field result "detail" in
-    Did_not { why; final = false }
-  | "not_allowed" -> Ok (Did_not { why = "nobody is connected to answer this question"; final = true })
-  | other -> Ok (Did_not { why = "the question ended as " ^ other; final = false })
+    Did_not { why; how = Not_usable }
+  | "not_allowed" -> Ok (Did_not { why = "nobody is connected to answer this question"; how = Nobody_to_ask })
+  | other -> Ok (Did_not { why = "the question ended as " ^ other; how = Not_usable })
 
 let settle db ~now ~id result =
   write db (fun db ->
@@ -296,7 +296,8 @@ let settle db ~now ~id result =
         let* gathering = Option.to_result known ~none:"a question belongs to no page" in
         let* outcome = outcome result in
         let said, by, missed, final = match outcome with
-          | Did_not { why; final } -> None, None, Some why, final
+          | Did_not { why; how = Nobody_to_ask } -> None, None, Some why, true
+          | Did_not { why; how = Not_usable } -> None, None, Some why, false
           | Came (output, by) ->
             (match Ideas.read gathering.brief.sheet ~gathering:name part output with
              | Ok (_ : Ideas.answer) -> Some (Yojson.Safe.to_string output), Some by, None, false

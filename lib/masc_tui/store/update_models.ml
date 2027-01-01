@@ -45,7 +45,7 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
       post (Cmd.Post_model_account_key { attempt; account; key; revision })
   | Remove_login { attempt; service; login } ->
       post (Cmd.Post_model_login_removal { attempt; service; login })
-  | List_models { account } -> post (Cmd.Post_model_listing { account })
+  | List_models request -> post (Cmd.Post_model_listing request)
   | Open_page page -> Cmd.Open_external_url page
   | Copy text -> Cmd.Copy_clipboard text
 
@@ -282,9 +282,15 @@ let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
         (Models_joining.check_ended ~attempt ~may_be_asked)
         result m
 
-let listed ~now ~account =
-  take ~now ~ko:"서버의 모델 목록 묻기" ~en:"Asking a server for its models"
-    (Models_joining.listed ~account)
+let listed ~now ~request result (m : Model.t) =
+  match Models_store.over m.runtime.models with
+  | Some (settings, Model choice) when Models_choice.awaits settings ~request choice ->
+      take ~now ~ko:"서버의 모델 목록 묻기" ~en:"Asking a server for its models"
+        (Models_joining.listed ~request) result m
+  | Some
+      ( _, (Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _
+           | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _) )
+  | None -> (m, [])
 
 (* {1 The rest} *)
 

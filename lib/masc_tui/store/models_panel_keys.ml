@@ -78,6 +78,13 @@ let one_more settings (choice : Models_choice.t) =
   | (Change _ | Everywhere _ | Describe _), _ ->
       []
 
+let review_remaining choice =
+  match Models_choice.remaining_order choice with
+  | None -> []
+  | Some kept ->
+      [ on ~key:Tab "Tab" ~ko:"남은 순서 확인" ~en:"Review remaining order"
+          (change (Models_panel.Model kept)) ]
+
 let take_back (choice : Models_choice.t) =
   match choice.purpose, choice.query with
   | New_order { chosen = _ :: _; _ }, "" ->
@@ -120,31 +127,42 @@ let turns settings (choice : Models_choice.t) line =
   manners @ accounts @ values
 
 (* Has the server of the account say which models it has. *)
-let look_further settings choice (account : account) listing =
+let look_further (settings : Wire_models.t) choice (account : account) listing =
   let ko, en =
     match (listing : Models_items.listing option) with
     | None -> ("더 찾기", "Find more")
-    | Some (Asked | Answered _ | Not_answered _) -> ("다시 찾기", "Look again")
+    | Some (Asked _ | Checking_settings _ | Answered _ | Not_answered _) -> ("다시 찾기", "Look again")
   in
   let ask : act =
    fun t ->
-    let choice = Models_choice.ask_account settings ~account:account.name choice in
-    ( Models_store.change (Model choice) t
-    , [ Models_request.List_models { account = account.name } ] )
+    match Models_store.before_listing t with
+    | Some wait -> wait
+    | None ->
+        let request = Wire_model_listing.prepare ~revision:settings.revision ~account:account.name in
+        let choice = Models_choice.ask_account settings ~request choice in
+        (Models_store.change (Model choice) t, [ Models_request.List_models request ])
   in
   on ~key:Enter "Enter" ~ko ~en ask
 
 let model settings (choice : Models_choice.t) =
   let line = Models_choice.current settings choice in
   match choice.question, Models_choice.under_cursor settings choice with
-  | None, Some (More { account; listing; _ }) ->
-      [ look_further settings choice account listing; give_up ]
+  | None, Some (More { account; listing; _ }) -> (
+      match listing with
+      | Some (Asked _) -> [ give_up ]
+      | Some (Checking_settings _) ->
+          let refresh t = Option.value ~default:(t, []) (Models_store.before_listing t) in
+          [ on ~key:Enter "Enter" ~ko:"설정 확인" ~en:"Check settings" refresh; give_up ]
+      | Some (Answered _ | Not_answered _) | None ->
+          if Option.is_some (Wire_models.unread settings) then [ give_up ]
+          else [ look_further settings choice account listing; give_up ])
   | None, (Some (Line _) | None) ->
       List.concat
         [
           [ saves settings choice ];
           Option.fold ~none:[] ~some:(turns settings choice) line;
           one_more settings choice;
+          review_remaining choice;
           take_back choice;
           [ give_up ];
         ]

@@ -46,7 +46,7 @@ val check_ended : attempt:int -> may_be_asked:bool -> (unit, Say.t) result -> st
 
 (** {1 The models of a server} *)
 
-val listed : account:string -> (Wire_model_listing.answer, Say.t) result -> step
+val listed : request:Wire_model_listing.request -> (Wire_model_listing.answer, Say.t) result -> step
 (** For the list of models that asked the server of this account. *)
 
 (** {1 The connection} *)

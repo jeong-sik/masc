@@ -311,18 +311,23 @@ let not_listed settings refusal =
   | Some (Say_window | Drop_step _ | Fill_order _) | None ->
       Models_refusal.refusal settings refusal
 
-let listed ~account (result : (Wire_model_listing.answer, Say.t) result) : step =
+let listed ~request (result : (Wire_model_listing.answer, Say.t) result) : step =
  fun t ->
   match t.panel, Observed.to_option t.settings with
   | Some (Model choice), Some settings ->
-      let result =
-        match result with
-        | Ok (Models models) -> Ok models
-        | Ok (Declined refusals) ->
-            Error (Say.concat ~sep:" " (List.map (not_listed settings) refusals))
-        | Error why -> Error why
+      let heard reply =
+        let defer = Observed.is_stale t.settings in
+        change (Model (Models_choice.heard ~defer settings ~request reply choice)) t
       in
-      change (Model (Models_choice.heard settings ~account result choice)) t
+      if not (Models_choice.awaits settings ~request choice) then (t, [])
+      else (
+        match result with
+        | Ok Settings_changed ->
+            (Models_store.revision_conflict t, [ Models_request.Settings Read ])
+        | Ok (Models models) -> heard (Ok models)
+        | Ok (Declined refusals) ->
+            heard (Error (Say.concat ~sep:" " (List.map (not_listed settings) refusals)))
+        | Error why -> heard (Error why))
   | Some (Model _), None
   | ( ( Some
           ( Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _

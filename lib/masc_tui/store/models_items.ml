@@ -23,7 +23,9 @@ let without_maker model =
   | Some slash -> String.sub model (slash + 1) (String.length model - slash - 1)
 
 type listing =
-  | Asked
+  | Asked of Wire_model_listing.request
+  | Checking_settings of
+      Wire_model_listing.request * (Wire_model_listing.model list, Say.t) result
   | Answered of Wire_model_listing.model list
   | Not_answered of Say.t
 
@@ -64,7 +66,7 @@ let may_meet (model : Wire_model_listing.model) = function
 let answer_of (listings : listings) (account : account) =
   match List.assoc_opt account.name listings with
   | Some (Answered models) -> models
-  | Some (Asked | Not_answered _) | None -> []
+  | Some (Asked _ | Checking_settings _ | Not_answered _) | None -> []
 
 (* What two accounts say of one model, as far as both let a call go: either of them
    can be the one that answers. *)
@@ -81,7 +83,7 @@ let both (one : Wire_model_listing.model) (other : Wire_model_listing.model) :
     window =
       (match one.window, other.window with
       | Some one, Some other -> Some (Int.min one other)
-      | (Some _ as said), None | None, said -> said);
+      | Some _, None | None, (Some _ | None) -> None);
     takes_tools = able one.takes_tools other.takes_tools;
     takes_images = able one.takes_images other.takes_images;
     efforts =

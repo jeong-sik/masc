@@ -16,10 +16,12 @@ type purpose =
 type manner = As_each_step_says | Up_to_service | Reasons of effort | Thinks of bool
 type question = { window : string; tools : bool option; images : bool option }
 
+type focus = On_line of int | Finish_order | No_selection | Listing_expired
+
 type t = {
   purpose : purpose;
   query : string;
-  cursor : int option;
+  focus : focus;
   manner : manner;
   accounts : string list option;
   drops_values : bool;
@@ -385,9 +387,14 @@ let finds_nothing settings t =
 
 let clamp ~last value = Int.max 0 (Int.min last value)
 
+let cursor t =
+  match t.focus with
+  | On_line index -> Some index
+  | Finish_order | No_selection | Listing_expired -> None
+
 let under_cursor settings t =
   let items = items settings t in
-  Option.bind t.cursor (fun cursor ->
+  Option.bind (cursor t) (fun cursor ->
       List.nth_opt items (clamp ~last:(List.length items - 1) cursor))
 
 let current settings t =
@@ -469,7 +476,13 @@ let turn_values t = { t with drops_values = not t.drops_values }
 
 (* {1 Moving} *)
 
-let on settings is_it t = { t with cursor = List.find_index is_it (items settings t) }
+let on settings is_it t =
+  let focus =
+    match List.find_index is_it (items settings t) with
+    | None -> No_selection
+    | Some index -> On_line index
+  in
+  { t with focus }
 
 let is_model ~service ~model = function
   | Line line ->
@@ -487,7 +500,27 @@ let on_same settings item =
   | Line line -> on_model settings ~service:(service_of line).name ~model:(model_of line)
   | More { account; _ } -> on settings (is_account account.name)
 
-let follow ~before ~after t =
+let retire_listings t =
+  let purpose, removed =
+    match t.purpose with
+    | New_order order ->
+        let chosen =
+          List.filter
+            (fun (picked : chosen) -> Models_edit.still_listed None picked.call)
+            order.chosen
+        in
+        (New_order { order with chosen }, List.length chosen <> List.length order.chosen)
+    | (Change _ | Add _ | Everywhere _ | Describe _) as purpose -> (purpose, false)
+  in
+  if removed || t.listings <> [] then
+    { t with purpose; listings = []; focus = Listing_expired; question = None; leads = None }
+  else t
+
+let follow ~(before : Wire_models.t) ~(after : Wire_models.t) t =
+  let t =
+    if not (String.equal before.revision after.revision) || Option.is_some (Wire_models.unread after)
+    then retire_listings t else t
+  in
   Option.fold ~none:t ~some:(fun item -> on_same after item t) (under_cursor before t)
 
 let nothing_said = { window = ""; tools = None; images = None }
@@ -515,7 +548,7 @@ let said_so_far t line =
   | None -> said
 
 let ask ?(said = nothing_said) t =
-  match t.question, t.cursor with
+  match t.question, cursor t with
   | Some _, _ | None, None -> t
   | None, Some _ -> { t with question = Some said }
 
@@ -533,22 +566,26 @@ let has_chosen t =
    the list would go into it with them. *)
 let on_first t =
   let is_made = has_chosen t && String.equal (String.trim t.query) "" in
-  { t with cursor = (if is_made then None else Some 0) }
+  { t with focus = (if is_made then Finish_order else On_line 0) }
+
+let remaining_order t =
+  if t.focus = Listing_expired && has_chosen t then
+    Some { t with focus = Finish_order; query = "" }
+  else None
 
 let ready t =
-  match t.purpose, t.cursor with
-  | New_order { chosen = first :: next; _ }, None -> Some (first, next)
-  | New_order { chosen = []; _ }, None
-  | New_order _, Some _
-  | (Change _ | Add _ | Everywhere _ | Describe _), (Some _ | None) ->
-      None
+  match t.purpose, t.focus with
+  | New_order { chosen = first :: next; _ }, Finish_order -> Some (first, next)
+  | New_order { chosen = []; _ }, Finish_order
+  | (Change _ | Add _ | Everywhere _ | Describe _), Finish_order
+  | _, (On_line _ | No_selection | Listing_expired) -> None
 
 let start settings purpose =
   let t =
     {
       purpose;
       query = "";
-      cursor = Some 0;
+      focus = On_line 0;
       manner = Up_to_service;
       accounts = None;
       drops_values = false;
@@ -581,8 +618,8 @@ let move settings by t =
   | Some _ -> t
   | None ->
       let last = List.length (items settings t) - 1 in
-      let there = match t.cursor with None -> 0 | Some cursor -> cursor + by in
-      { t with cursor = Some (clamp ~last there) }
+      let there = match cursor t with None -> 0 | Some cursor -> cursor + by in
+      { t with focus = On_line (clamp ~last there) }
 
 (* The choice [by] places on from [now], going around. *)
 let turn by now choices =
@@ -659,35 +696,60 @@ let with_listing settings ~account listing t =
   let t = { t with listings = (account, listing) :: List.remove_assoc account t.listings } in
   Option.fold ~none:t ~some:(fun item -> on_same settings item t) now
 
-let ask_account settings ~account = with_listing settings ~account Asked
+let ask_account settings ~(request : Wire_model_listing.request) =
+  with_listing settings ~account:request.account (Asked request)
 
-let look_at settings ~service ~account t =
-  ask_account settings ~account { t with leads = Some service }
-  |> on settings (is_account account)
+let look_at settings ~service ~(request : Wire_model_listing.request) t =
+  ask_account settings ~request { t with leads = Some service }
+  |> on settings (is_account request.account)
 
-let heard settings ~account result t =
-  match List.assoc_opt account t.listings with
-  | Some (Answered _ | Not_answered _) | None -> t
-  | Some Asked -> (
-      let waits =
-        Option.fold ~none:false ~some:(is_account account) (under_cursor settings t)
-      in
-      let listing =
-        match result with Ok models -> Answered models | Error why -> Not_answered why
-      in
-      let t = with_listing settings ~account listing t in
-      let is_its = function
-        | Line (Listed { service; _ }) ->
-            List.exists (fun (a : account) -> String.equal a.name account) service.accounts
-        | Line (Offered _ | Written _) | More _ -> false
-      in
-      match List.find_index is_its (items settings t) with
-      | Some _ as cursor when waits -> { t with cursor }
-      | Some _ | None -> t)
+let awaits (settings : Wire_models.t) ~(request : Wire_model_listing.request) t =
+  Option.is_none (Wire_models.unread settings)
+  && String.equal request.source_revision settings.revision
+  &&
+  match List.assoc_opt request.account t.listings with
+  | Some (Asked sent) ->
+      String.equal sent.listing_id request.listing_id
+      && String.equal sent.source_revision request.source_revision
+  | Some (Checking_settings _ | Answered _ | Not_answered _) | None -> false
+
+let apply_listing settings ~(request : Wire_model_listing.request) result t =
+  let account = request.account in
+  let waits =
+    Option.fold ~none:false ~some:(is_account account) (under_cursor settings t)
+  in
+  let listing =
+    match result with Ok models -> Answered models | Error why -> Not_answered why
+  in
+  let t = with_listing settings ~account listing t in
+  let is_its = function
+    | Line (Listed _ as line) -> List.mem account (found_on t.listings line)
+    | Line (Offered _ | Written _) | More _ -> false
+  in
+  match List.find_index is_its (items settings t) with
+  | Some index when waits -> { t with focus = On_line index }
+  | Some _ | None -> t
+
+let heard ?(defer = false) settings ~request result t =
+  if not (awaits settings ~request t) then t
+  else if defer then
+    with_listing settings ~account:request.account (Checking_settings (request, result)) t
+  else apply_listing settings ~request result t
+
+let confirm_listings (settings : Wire_models.t) t =
+  let confirm t = function
+    | _, Checking_settings (request, result) ->
+        if String.equal request.source_revision settings.revision
+           && Option.is_none (Wire_models.unread settings)
+        then apply_listing settings ~request result t
+        else retire_listings t
+    | _, (Asked _ | Answered _ | Not_answered _) -> t
+  in
+  List.fold_left confirm t t.listings
 
 let lost ~reason t =
   let after = function
-    | account, Asked -> (account, Not_answered reason)
+    | account, (Asked _ | Checking_settings _) -> (account, Not_answered reason)
     | (_, (Answered _ | Not_answered _)) as listing -> listing
   in
   { t with listings = List.map after t.listings }

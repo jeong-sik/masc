@@ -61,6 +61,16 @@ val key_revision_check : (int * string) option -> t -> t
 val reserve : generation:int -> Observed.read -> t -> t
 val discard_settings_reply : generation:int -> t -> t
 val invalidate : t -> t
+(** A notice may also concern usage or provider availability. Keep pending
+    attempts but defer their answers until the settings are current again. *)
+
+val before_listing : t -> (t * Models_request.t list) option
+(** Wait for the outstanding settings read or request one if stale.
+    [None] when a listing can be requested. *)
+
+val revision_conflict : t -> t
+(** Retire listing-dependent drafts and supersede any read started before
+    this conflict. The caller requests the new settings. *)
 
 val arrived :
   ?after_key_save:bool ->

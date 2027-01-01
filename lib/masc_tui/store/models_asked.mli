@@ -21,6 +21,9 @@ val follows : Models_save.action -> t -> bool
 val left_behind : t -> t
 (** The person goes somewhere else, so the cursor follows none of them. *)
 
+val retire_listings : t -> t
+(** Keep drafts and their origins consistent after a revision conflict. *)
+
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
 (** What opens again goes by the settings that were read last. *)
 

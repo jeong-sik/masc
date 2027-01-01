@@ -828,13 +828,30 @@ let test_the_other_step_with_the_same_model () =
     (is_on "main" 2 left (read left store))
 
 let test_a_question_is_about_the_line_it_was_asked_of () =
-  let asked = letters "+glm-6" @ [ enter ] and written = letters "262k" @ [ tab; enter ] in
-  let sent_with between =
-    snd (press (asked @ between @ written) (on_order "main" Fixture.settings))
+  let settings = with_efforts_in_their_names in
+  let service = "minimax" and model = "minimax-m9" in
+  let started, requests =
+    press (letters "+minimax minimax-m9 max" @ [ enter ]) (on_order "main" settings)
   in
-  Alcotest.(check bool) "the size is saved with the model" true (sent_with [] <> []);
-  Alcotest.check sent "and the list behind the question does not move" (sent_with [])
-    (sent_with [ down; down; plain End; up ])
+  Alcotest.check sent "entering the question did not query another service" [] requests;
+  (match open_now started with
+   | Model { question = Some _; _ } -> ()
+   | _ -> Alcotest.fail "the model question did not open");
+  let steps = specs settings "main" @ [ plain_spec ~effort:Effort_max service model ] in
+  let expected =
+    writes
+      [ Setting
+          (Describe_model
+             { service; model; max_context = 262_000; tools_support = Some true;
+               efforts = Some [ Effort_max ]; images_support = None });
+        Set_order { order = "main"; steps; max_context = None } ]
+  in
+  let written = letters "262k" @ [ tab; enter ] in
+  List.iter
+    (fun between ->
+      Alcotest.check sent "the original model receives the size and tool declaration"
+        expected (snd (press (between @ written) started)))
+    [ []; [ down; down; plain End; up ] ]
 
 let test_a_menu_item_that_is_gone () =
   let settings = Fixture.settings in

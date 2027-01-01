@@ -292,7 +292,7 @@ type post_request =
       request : Wire_model_login.request;
     }
   | Post_model_login_removal of { attempt : int; service : string; login : string }
-  | Post_model_listing of { account : string }
+  | Post_model_listing of Wire_model_listing.request
   | Post_ma_setup_account_key of {
       integration_id : string;
       key : string;
@@ -1138,7 +1138,7 @@ let post_request_body = function
   | Post_model_login { request; attempt = _; login = _ } -> Wire_model_login.body request
   | Post_model_login_removal { service; login; attempt = _ } ->
       Wire_model_kept_login.body ~service ~login
-  | Post_model_listing { account } -> Wire_model_listing.body ~account
+  | Post_model_listing request -> Wire_model_listing.body request
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
   | Post_setup_account_verify request ->

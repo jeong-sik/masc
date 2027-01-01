@@ -284,7 +284,30 @@ let without_file t =
   in
   { t with waiting = List.filter is_kept t.waiting }
 
+let follow_action settings = function
+  | Change edit -> Change (Models_edit.follow settings edit)
+  | (Connect _ | Go _ | Read_file) as action -> action
+
+(* Only the local permission to reuse a description is retired. Never change
+   the wire request, which still determines whether a lost save took effect. *)
+let follow settings t =
+  let update = follow_action settings in
+  let sent (s : sent) = { s with action = update s.action } in
+  let progress =
+    match t.progress with
+    | Quiet -> Quiet
+    | Sending s -> Sending (sent s)
+    | Rereading s -> Rereading (sent s)
+    | Settling s -> Settling { s with action = update s.action }
+    | Stopped s -> Stopped { s with action = update s.action }
+    | Unanswered s -> Unanswered { s with sent = sent s.sent }
+  in
+  { t with progress; waiting = List.map update t.waiting }
+
+let retire_listings t = follow None t
+
 let read (settings : Wire_models.t) t =
+  let t = follow (Some settings) t in
   let stays t = (t, [], None) in
   let goes_on (t, requests) = (t, requests, None) in
   let has_landed action t =

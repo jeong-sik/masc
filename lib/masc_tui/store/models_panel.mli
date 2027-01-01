@@ -109,6 +109,9 @@ val joining : t -> Models_save.joining option
 val unread : why:Say.t -> t -> t
 (** What it was about to read does not come. *)
 
+val retire_listings : t -> t
+(** Retire choices on a model panel once the server reports a conflict. *)
+
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
 (** When the settings are read again. A Keeper that is gone goes nowhere. *)
 

@@ -5,11 +5,14 @@ open Wire_models_write
 type at = { owner : owner; step : int; was : spec }
 type direction = Earlier | Later
 
+type listing = Unlisted | Listed_on of string | Retired_listing
+
 type description = {
   max_context : int;
   tools_support : bool option;
   efforts : effort list option;
   images_support : bool option;
+  listing : listing;
 }
 
 type call = { spec : spec; describe : description option }
@@ -53,6 +56,7 @@ type obstacle =
   | Step_missing of at
   | Service_missing of string
   | Account_missing of { service : string; account : string }
+  | Listing_changed
   | Settings_moved_on
 
 open Result.Syntax
@@ -231,7 +235,7 @@ let on_account settings ~service ~account edit =
 
 let describing ~service ~model = function
   | None -> []
-  | Some { max_context; tools_support; efforts; images_support } ->
+  | Some { max_context; tools_support; efforts; images_support; listing = _ } ->
       [
         Setting
           (Describe_model
@@ -399,12 +403,47 @@ let remove_order settings order keepers_to =
      else [])
   @ [ Remove_order { order } ]
 
+(* The line may wait behind another save or be retried after a conflict. *)
+let listing_after (settings : Wire_models.t option) = function
+  | Listed_on revision ->
+      (match settings with
+       | Some file when Option.is_none (Wire_models.unread file)
+                        && String.equal file.revision revision -> Listed_on revision
+       | Some _ | None -> Retired_listing)
+  | (Unlisted | Retired_listing) as listing -> listing
+
+let valid settings (description : description option) =
+  match description with
+  | None -> true
+  | Some d -> listing_after settings d.listing <> Retired_listing
+
+let check_listing settings description =
+  if valid (Some settings) description then Ok () else Error Listing_changed
+
+let still_listed settings (call : call) = valid settings call.describe
+
+let follow settings =
+  let update = Option.map (fun (d : description) -> { d with listing = listing_after settings d.listing }) in
+  let keep (call : call) = { call with describe = update call.describe } in
+  function
+  | Add_step step -> Add_step { step with call = keep step.call }
+  | Change_step step -> Change_step { step with call = keep step.call }
+  | New_order order ->
+      New_order { order with first = keep order.first; next = List.map keep order.next }
+  | Replace_model model -> Replace_model { model with describe = update model.describe }
+  | ( Set _ | Drop_values _ | Move_step _ | Remove_step _ | Limit_order _
+    | Remove_order _ | Remove_orders _ | Put_keepers _ | For_everybody _
+    | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
+    | Leave_default _ | Follow_default _ ) as edit -> edit
+
 let changes settings = function
   | Set setting -> Ok [ Setting setting ]
   | Add_step { owner; call } ->
+      let* () = check_listing settings call.describe in
       let* specs = specs settings owner in
       Ok (calling settings call @ [ set settings owner (specs @ [ call.spec ]) ])
   | Change_step { at; call } ->
+      let* () = check_listing settings call.describe in
       let* saved =
         on_step settings at (fun index specs ->
             Some (replaced index call.spec specs))
@@ -421,6 +460,13 @@ let changes settings = function
       match order_named settings name with
       | Some _ -> Error (Order_taken name)
       | None ->
+          let* () =
+            List.fold_left
+              (fun valid (call : call) ->
+                 let* () = valid in
+                 check_listing settings call.describe)
+              (Ok ()) (first :: next)
+          in
           let calls = with_shared_efforts (first :: next) in
           let steps = List.map (fun call -> call.spec) calls in
           (* Two models of one service ask the same of it. *)
@@ -447,6 +493,7 @@ let changes settings = function
       let* _ = some_or (Order_missing order) (order_named settings order) in
       Ok (for_everybody settings order)
   | Replace_model { service; model; with_; describe } ->
+      let* () = check_listing settings describe in
       Ok
         (describing ~service:with_.service ~model:with_.model describe
         @ (if String.equal with_.service service then []

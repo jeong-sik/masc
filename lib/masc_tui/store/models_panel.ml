@@ -140,6 +140,11 @@ let cost settings account ~is_changed =
 let disconnect settings account =
   Disconnect { account; cost = cost settings account ~is_changed:false }
 
+let retire_listings = function
+  | Model choice -> Model (Models_choice.retire_listings choice)
+  | ( Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _
+    | Joining _ | Check _ | Disconnect _ | Remove_login _ ) as panel -> panel
+
 let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   let still_there =
     List.filter (fun name ->

@@ -19,11 +19,18 @@ type direction =
   | Earlier
   | Later
 
+type listing = Unlisted | Listed_on of string | Retired_listing
+(** Only an account listing is tied to a particular settings revision.
+    Once retired, it stays so even when that revision reappears. *)
+
 type description = {
   max_context : int;
   tools_support : bool option;
   efforts : effort list option;
   images_support : bool option;
+  listing : listing;
+      (** The file read to obtain this account's listing, when the description
+          uses it. Kept by the editor and never sent as a model property. *)
 }
 (** What a person says of a model the catalog does not know. *)
 
@@ -82,6 +89,8 @@ type obstacle =
   | Step_missing of at
   | Service_missing of string
   | Account_missing of { service : string; account : string }
+  | Listing_changed
+      (** A model description came from an account listing on a different file. *)
   | Settings_moved_on
       (** The steps a person agreed to lose with an account were those of before. *)
 (** What keeps a change from being made on these settings. *)
@@ -102,6 +111,13 @@ val plain : service:string -> Wire_model_connections.suggestion -> spec
 val begun_with : Wire_models.t -> spec -> change list
 (** Makes the first order of this step, for every Keeper. Nothing where there is an
     order: an account is only connected then. *)
+
+val still_listed : Wire_models.t option -> call -> bool
+(** Whether this call can be kept in an unfinished order. [None] means a
+    conflict proved that the file changed before we could read it. *)
+
+val follow : Wire_models.t option -> t -> t
+(** Retire any listing the current file can no longer vouch for. *)
 
 val changes : Wire_models.t -> t -> (change list, obstacle) result
 (** Every key of a step that the change does not name goes back as it was

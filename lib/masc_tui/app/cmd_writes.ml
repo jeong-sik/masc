@@ -176,12 +176,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
           ~decode:(Wire_model_kept_login.decode_removed ~service ~login)
       in
       say (Reply_model_login_removal { attempt; result })
-  | Post_model_listing { account } ->
+  | Post_model_listing request ->
       let result =
-        read_status (fun status -> Wire_model_listing.decode ~status)
+        read_status (fun status -> Wire_model_listing.decode request ~status)
           ~refusal:(fun status -> Some (Wire_model_listing.decode_declined ~status))
       in
-      say (Reply_model_listing { account; result })
+      say (Reply_model_listing { request; result })
   | Post_ma_setup_account_key { integration_id; _ } ->
       let result = read Wire_account.decode_key_register_response in
       say (Reply_ma_setup_account_key_register { integration_id; result })

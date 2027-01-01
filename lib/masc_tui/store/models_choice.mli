@@ -36,13 +36,13 @@ type question = {
 }
 (** What has to be said of a model nobody describes. *)
 
+type focus = On_line of int | Finish_order | No_selection | Listing_expired
+
 type t = private {
   purpose : purpose;
   query : string;
-  cursor : int option;
-      (** [None] when what is called now is not on the list: nothing else is
-          chosen in its place. Also in a new order that has a model, until something is
-          typed: Enter makes it of those that are chosen. *)
+  focus : focus;
+      (** A lost selection must never act like an intentional end of an order. *)
   manner : manner;  (** What was asked for, whichever line the cursor is on. *)
   accounts : string list option;
   drops_values : bool;
@@ -89,6 +89,9 @@ val limit : int option list -> int option
 
 val finds_nothing : Wire_models.t -> t -> bool
 (** Something was typed that names no model, not even one that cannot do the work. *)
+
+val cursor : t -> int option
+(** The position to highlight, if a line is selected. *)
 
 val under_cursor : Wire_models.t -> t -> item option
 
@@ -166,20 +169,27 @@ val accounts_left : Wire_models.t -> t -> line -> string list
 
 (** {1 Models the catalog does not know} *)
 
-val ask_account : Wire_models.t -> account:string -> t -> t
+val ask_account : Wire_models.t -> request:Wire_model_listing.request -> t -> t
 (** Its server is asked now. *)
 
-val look_at : Wire_models.t -> service:string -> account:string -> t -> t
+val look_at : Wire_models.t -> service:string -> request:Wire_model_listing.request -> t -> t
 (** Asks the server of the account too. What it has goes first, and the cursor
     waits for that. *)
 
+val awaits : Wire_models.t -> request:Wire_model_listing.request -> t -> bool
+(** The account, request and current settings all still match. *)
+
 val heard :
+  ?defer:bool ->
   Wire_models.t ->
-  account:string ->
+  request:Wire_model_listing.request ->
   (Wire_model_listing.model list, Say.t) result ->
   t ->
   t
-(** From the account, the cursor goes on to the first model it listed. *)
+(** A deferred answer consumes the attempt but is not a choice yet. *)
+
+val confirm_listings : Wire_models.t -> t -> t
+(** After following a fresh settings read, show only the answers for that file. *)
 
 val lost : reason:Say.t -> t -> t
 (** What was asked is answered no more. *)
@@ -189,8 +199,17 @@ val listed_as : t -> line -> Wire_model_listing.model option
 
 (** {1 Moving and writing} *)
 
+val remaining_order : t -> t option
+(** Select just the independent steps that survived a changed listing. The
+    person must still decide whether to save them. *)
+
+val retire_listings : t -> t
+(** Drop only the listing-dependent draft steps. Enter will not submit a prefix. *)
+
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
-(** Stays on the same line when the settings are read again. *)
+(** Stays on the same line when the settings are read again. A change of file
+    retires model listings, their pending requests and any steps picked from
+    them. Keep independently entered steps until the person confirms them. *)
 
 val move : Wire_models.t -> int -> t -> t
 val turn_manner : Wire_models.t -> int -> t -> t

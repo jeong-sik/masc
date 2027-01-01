@@ -196,7 +196,24 @@ let on_settings t act =
   | None -> (t, [])
   | Some settings -> goes_on settings (act settings t.save) t
 
-let answered answer t = on_settings t (fun settings -> Models_save.answered settings answer)
+let revision_conflict t =
+  { t with
+    settings = Observed.invalidate t.settings;
+    settings_generation = t.settings_generation + 1;
+    panel = Option.map Models_panel.retire_listings t.panel;
+    save = Models_save.retire_listings t.save;
+    asked = Models_asked.retire_listings t.asked }
+
+let answered answer t =
+  let t =
+    match answer with
+    | Ok Wire_models_answer.Revision_conflict -> (
+        match t.save.progress with
+        | Sending _ -> revision_conflict t
+        | Quiet | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> t)
+    | Ok (Saved _ | Refused _) | Error _ -> t
+  in
+  on_settings t (fun settings -> Models_save.answered settings answer)
 
 let sent chosen_in action t =
   let asked = Models_asked.add chosen_in action t.asked in
@@ -301,6 +318,13 @@ let observe_settings ~after_key_save ~observed_at data t =
 
 let invalidate t = { t with settings = Observed.invalidate t.settings }
 
+let before_listing t =
+  match t.settings with
+  | Value { freshness = Stale; reading = Reading _; _ } -> Some (t, [])
+  | Value { freshness = Stale; reading = (Idle | Read_failed _); _ } ->
+      Some (t, [ Models_request.Settings Read ])
+  | Value { freshness = Fresh; _ } | Loading _ | Unreported | Failed _ | Absent -> None
+
 let first_return ~now settings =
   List.fold_left
     (fun first at ->
@@ -393,6 +417,16 @@ let arrived ?(after_key_save = false) ~now ~observed_at (settings : Wire_models.
         read_at = Some now;
         wake_at = first_return ~now settings;
       }
+  in
+  (* A second notification during the read leaves even its answer stale.
+     Follow changed revisions immediately, but do not publish a held list yet. *)
+  let t =
+    match t.panel with
+    | Some (Model choice) when not (Observed.is_stale t.settings) ->
+        change (Model (Models_choice.confirm_listings settings choice)) t
+    | Some (Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _
+           | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _)
+    | None -> t
   in
   let save, requests, landed = Models_save.read settings t.save in
   let t, requests = goes_on settings (save, requests) t in

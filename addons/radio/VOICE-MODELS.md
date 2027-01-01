@@ -80,6 +80,7 @@ checkpoints, start a broadcaster or publish previews.
 | `voxcpm2` | MLX Audio, VoxCPM2 | Required `style` describes the voice |
 | `libra` | MLX, installed `libra_tts` and Libra-TTS weights | `speaker` and optional `style` |
 | `supertonic` | Supertonic Python package and local ONNX directory | `speaker` such as `F2` or `M2`. Give the warm model a distinct ID like `fast`. The built-in `supertonic` uses the worker's existing per-call helper. |
+| `drama3` | MLX Audio with `fish_drama3`, Drama 3 MLX checkpoint. Set `idle_seconds` and `room_gb`. | Required `reference` WAV and `transcript`, the words spoken in it. Optional `style` is the acting direction for every line. |
 | `raon` | PyTorch and an explicitly selected Raon pipeline, `device` set to `mps`, `cuda` or `cpu` | `default` or a named preset with a permitted `reference` WAV |
 | `voxtream3` | CPU GGUF bundle, `mimi.safetensors`, `redim.pt`, installed `voxtream`, `redimnet2` and llama-cpp-python. Set `config_dir` to the directory with `generator.json` and `speaking_rate.json`. | Required `reference` WAV. The process pre-encodes prompts at startup. |
 | `meari` | Korean Meari regional `t2s_encoder`, `t2s_prefill` and `t2s_step` ONNX files, `onnxruntime`, `jamo`, `g2pk2` with local language data. Set `vocoder_dir` to the base directory containing `vits.onnx`. | Required `reference` NPZ containing `phones`, `prompt`, `spec` and `sv`. Use distinct model IDs for each regional checkpoint. |
@@ -89,6 +90,28 @@ directory containing `corpora/cmudict.zip`. Meari also needs
 `python-mecab-ko`. VoXtream3 needs `taggers/averaged_perceptron_tagger.zip`.
 For Qwen3, use the 1.7B CustomVoice checkpoint for style instructions.
 The 0.6B checkpoint supports named speakers only.
+
+Drama 3 acts a line instead of reading it, and needs about 28 GB of memory
+while it speaks. The process starts without the model. It loads the model for
+the first line, which took 32 to 84 seconds on an M3 Max, and lets it go after
+`idle_seconds` without a line. When macOS cannot give up `room_gb` of free
+pages and cached files, the line is refused and the station goes on to the
+speaker's next voice. Set `timeout_seconds` in `station.toml` long enough for
+the load and the line together.
+
+```toml
+[drama]
+version = "v1"
+backend = "drama3"
+weights = "models/drama3"
+idle_seconds = 600
+room_gb = 24
+
+[drama.presets.critic]
+reference = "voices/critic.wav"
+transcript = "숫자가 지난달과 다르게 적혀 있습니다."
+style = "반쯤 빈정거리며"
+```
 
 For Raon, review and install the model's Python package in its inference
 environment. The launcher additionally requires an explicit

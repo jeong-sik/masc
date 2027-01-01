@@ -110,10 +110,16 @@ const layout = { saves_name: 'game', buttons: [
 const response = (json, status = 200) => ({ status, json: async () => json });
 const emptyRoom = { viewer:'minsu', messages:[], members:[], has_more:false, presence_seconds:60 };
 
+function postedRoom({ client_id, message_id, text, machine }, id = 1) {
+  const who = emptyRoom.viewer;
+  return { ...emptyRoom, posted:{ client_id, message_id, text, machine, who, row_id:id },
+    messages:[{ id, who, text, machine, at:1, speaker:'participant' }] };
+}
+
 const gameReply = ({ url }) => response(url === '/api/v1/play/seat' ? seat : url === '/api/v1/play/pad' ? layout
   : url === PARTICIPANTS_PATH ? roster : frame);
 
-function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamType = 'text/event-stream', roomReply = () => response(emptyRoom),
+function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamType = 'text/event-stream', roomReply = ({ body }) => response(body?.action === 'say' ? postedRoom(body) : emptyRoom),
   sessionReply = ({ body }) => response({ ok:true, connected:body.connected }), decode = decodePng,
   screenReply = ({ url }) => pictureOf(url), audioContext = undefined } = {}) {
   const nodes = new Map();
@@ -288,5 +294,5 @@ const stall = signal => new Promise((_, reject) =>
 
 module.exports = {
   pngOf, decodePng, RED, SCREEN_PATH, pictureResponse, pictureOf, screenNamed, activity, seatOf, seat,
-  roster, PARTICIPANTS_PATH, frame, layout, response, emptyRoom, gameReply, fixture, normalReply, stall,
+  roster, PARTICIPANTS_PATH, frame, layout, response, emptyRoom, postedRoom, gameReply, fixture, normalReply, stall,
 };

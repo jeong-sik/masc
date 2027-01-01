@@ -1,7 +1,7 @@
 // The shared conversation: speaking, receipts, history and what a reload keeps.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { seatOf, response, emptyRoom, gameReply, fixture, normalReply } = require('./fixture.cjs');
+const { seatOf, response, emptyRoom, postedRoom, gameReply, fixture, normalReply } = require('./fixture.cjs');
 
 const roomMessage = (id, text, who = 'keeper-a') => ({ id, text, who, at:1, speaker:'keeper', machine:'dos' });
 
@@ -20,8 +20,9 @@ test('a spectator can speak with several Keepers without moving another controll
   const page = fixture(request => request.url === '/api/v1/play/seat'
     ? response(seatOf({ controller:'operator' })) : gameReply(request), {
     roomReply: ({ body }) => {
-      if (body.action === 'say') messages.push(roomMessage(3, body.text, 'minsu'));
-      return response({ ...emptyRoom, messages, members:[
+      const snapshot = body.action === 'say' ? postedRoom(body, 3) : emptyRoom;
+      if (body.action === 'say') messages.push(snapshot.messages[0]);
+      return response({ ...snapshot, messages, members:[
         { name:'keeper-a', speaker:'keeper', machine:'dos', seen_at:1 },
         { name:'keeper-b', speaker:'keeper', machine:'msx', seen_at:1 }] });
     }
@@ -45,7 +46,7 @@ test('an uncertain public message preserves its exact receipt and draft through 
     if (body.action === 'say') {
       sends.push(body);
       if (sends.length === 1) throw new Error('acknowledgment lost');
-      return response({ ...emptyRoom, messages:[roomMessage(1, body.text, 'minsu')] });
+      return response(postedRoom(body));
     }
     return response(emptyRoom);
   };
@@ -75,6 +76,66 @@ test('an uncertain public message preserves its exact receipt and draft through 
     'disconnect leaves both the fresh document and recovered send clients');
 });
 
+test('a read page, mismatch, timeout or contradictory reply keeps the same send across reload', async () => {
+  const storage = new Map();
+  const sends = [];
+  const replies = [
+    page => response({ ...page, posted:undefined }),
+    page => response(page, 202),
+    page => response(page, 408),
+    page => response({ ...page, error:'busy' }),
+    page => response({ ...page, posted:{ ...page.posted, client_id:'another-tab' } }),
+    page => response({ ...page, posted:{ ...page.posted, message_id:'another-line' } }),
+    page => response({ ...page, messages:[{ ...page.messages[0], text:'another post' }] }),
+    page => response({ ...page, messages:[], has_more:true }),
+  ];
+  const roomReply = ({ body }) => {
+    if (body.action !== 'say') return response(emptyRoom);
+    sends.push(body);
+    const page = postedRoom(body);
+    return replies.length ? replies.shift()(page) : response(page);
+  };
+  const first = fixture(gameReply, { storage, roomReply });
+  await first.settle();
+  first.get('chat-text').value = 'exact line';
+  while (replies.length) {
+    const before = replies.length;
+    first.get('chat-send').handlers.click();
+    await first.settle();
+    assert.equal(replies.length, before - 1);
+    assert.equal(first.get('chat-text').value, 'exact line');
+    assert.equal(JSON.parse(storage.get('masc.play.room.draft')).pending.message_id, sends[0].message_id);
+  }
+  const reloaded = fixture(gameReply, { storage, hash:'', roomReply });
+  await reloaded.settle();
+  reloaded.get('chat-send').handlers.click();
+  await reloaded.settle();
+  assert.equal(sends.length, 9);
+  for (const body of sends) assert.deepEqual(body, sends[0]);
+  assert.equal(reloaded.get('chat-text').value, '');
+  assert.equal(JSON.parse(storage.get('masc.play.room.draft')).pending, null);
+});
+
+test('revocation on retry does not settle the first attempt', async () => {
+  const storage = new Map();
+  let attempts = 0;
+  const page = fixture(gameReply, { storage, roomReply: ({ body }) => {
+    if (body.action !== 'say') return response(emptyRoom);
+    return ++attempts === 1 ? response(emptyRoom) : response({ error:'revoked' }, 403);
+  } });
+  await page.settle();
+  page.get('chat-text').value = 'uncertain';
+  page.get('chat-send').handlers.click();
+  await page.settle();
+  const pending = JSON.parse(storage.get('masc.play.room.draft')).pending;
+  page.get('chat-send').handlers.click();
+  await page.settle();
+  await page.get('leave').handlers.click();
+  assert.equal(attempts, 2);
+  assert.equal(pending.text, 'uncertain');
+  assert.deepEqual(JSON.parse(storage.get('masc.play.room.draft')).pending, pending);
+});
+
 test('an edited next draft cannot replace the unconfirmed public message after reload', async () => {
   const storage = new Map();
   const sends = [];
@@ -82,6 +143,7 @@ test('an edited next draft cannot replace the unconfirmed public message after r
     if (body.action === 'say') {
       sends.push(body);
       if (sends.length === 1) throw new Error('first outcome unknown');
+      return response(postedRoom(body, sends.length));
     }
     return response(emptyRoom);
   };
@@ -112,7 +174,7 @@ test('an empty next draft still allows reconciliation of an uncertain public mes
   let calls = 0;
   const page = fixture(gameReply, { roomReply: ({ body }) => {
     if (body.action === 'say' && ++calls === 1) throw new Error('unknown result');
-    return response(emptyRoom);
+    return response(body.action === 'say' ? postedRoom(body) : emptyRoom);
   } });
   await page.settle();
   page.get('chat-text').value = 'keep this receipt';
@@ -151,7 +213,7 @@ for (const blocked of ['/api/v1/play/seat', '/api/v1/lane-addons/live']) {
 test('public chat reserves one send while preserving edits made during its acknowledgment', async () => {
   let finish;
   const page = fixture(gameReply, { roomReply: ({ body }) => body.action === 'say'
-    ? new Promise(resolve => { finish = () => resolve(response(emptyRoom)); }) : response(emptyRoom) });
+    ? new Promise(resolve => { finish = () => resolve(response(postedRoom(body))); }) : response(emptyRoom) });
   await page.settle();
   page.get('chat-text').value = 'first';
   page.get('chat-send').handlers.click();
@@ -233,7 +295,7 @@ test('a late room acknowledgment and disconnect cannot erase a newer document dr
   const storage = new Map();
   let acknowledge;
   const first = fixture(normalReply, { storage, roomReply: ({ body }) => body.action === 'say'
-    ? new Promise(resolve => { acknowledge = () => resolve(response(emptyRoom)); }) : response(emptyRoom) });
+    ? new Promise(resolve => { acknowledge = () => resolve(response(postedRoom(body))); }) : response(emptyRoom) });
   await first.settle();
   first.get('chat-text').value = 'first message';
   first.get('chat-send').handlers.click();
@@ -266,7 +328,7 @@ test('a user send bypasses a hung room read and ignores its late response', asyn
       readSignal = signal;
       return new Promise(resolve => { finishRead = () => resolve(response({ ...emptyRoom, messages:[] })); });
     }
-    return response({ ...emptyRoom, messages:[roomMessage(1, body.text)] });
+    return response(postedRoom(body));
   } });
   await page.settle();
   page.get('chat-text').value = 'without waiting for read';
@@ -298,7 +360,7 @@ test('a read started during a send cannot overwrite the acknowledged message', a
   let finishSend, finishRead, readSignal, reads = 0;
   const page = fixture(gameReply, { roomReply: ({ body }, signal) => {
     if (body.action === 'say') return new Promise(resolve => {
-      finishSend = () => resolve(response({ ...emptyRoom, messages:[roomMessage(1, body.text)] }));
+      finishSend = () => resolve(response(postedRoom(body)));
     });
     if (++reads === 1) return response(emptyRoom);
     readSignal = signal;
@@ -321,7 +383,7 @@ test('a public message bypasses a hung read and preserves its next draft', async
   const storage = new Map();
   let finishRead;
   const page = fixture(gameReply, { storage, roomReply: ({ body }) => body.action === 'read'
-    ? new Promise(resolve => { finishRead = () => resolve(response(emptyRoom)); }) : response(emptyRoom) });
+    ? new Promise(resolve => { finishRead = () => resolve(response(emptyRoom)); }) : response(postedRoom(body)) });
   await page.settle();
   page.get('chat-text').value = 'admitted message';
   page.get('chat-send').handlers.click();
@@ -389,7 +451,7 @@ test('a superseded document cannot acknowledge an identical restored pending dra
   const storage = new Map();
   let finish;
   const older = fixture(gameReply, { storage, roomReply: ({ body }) => body.action === 'say'
-    ? new Promise(resolve => { finish = () => resolve(response(emptyRoom)); }) : response(emptyRoom) });
+    ? new Promise(resolve => { finish = () => resolve(response(postedRoom(body))); }) : response(emptyRoom) });
   await older.settle();
   older.get('chat-text').value = 'pending message';
   older.get('chat-send').handlers.click();
@@ -461,7 +523,7 @@ test('disconnect preserves an active or unknown chat receipt until explicit reco
       aborted = signal;
       return new Promise((_, reject) => { failSend = () => reject(new Error('receipt lost')); });
     }
-    return response(emptyRoom);
+    return response(body.action === 'say' ? postedRoom(body) : emptyRoom);
   } });
   await page.settle();
   page.get('chat-text').value = 'retain this exact receipt';

@@ -1,22 +1,11 @@
+import { validRoom, roomMessageConfirmed, type RoomMember, type RoomMessage, type RoomSend } from '../../lib/play-room-receipt.mjs'
 import { randomUuid } from '../../lib/uuid'
 import { isRecord } from '../../lib/type-guards'
 
 // Wire shapes of the shared game room (`/api/v1/play/*`). The server writes
 // them in lib/play/play_room.ml and lib/server/server_routes_http_routes_play.ml.
 
-export type PlayMachine = 'dos' | 'msx'
-export type RoomSpeaker = 'keeper' | 'participant'
-
-export type RoomMessage = {
-  readonly id: number
-  readonly at: number
-  readonly who: string
-  readonly speaker: RoomSpeaker
-  readonly machine: PlayMachine
-  readonly text: string
-}
-
-export type RoomMember = { readonly name: string; readonly speaker: RoomSpeaker; readonly machine: PlayMachine }
+export type { PlayMachine, RoomMember, RoomMessage, RoomSpeaker } from '../../lib/play-room-receipt.mjs'
 
 /** One page of `GET /api/v1/play/room`, oldest message first. */
 export type RoomPage = {
@@ -24,27 +13,6 @@ export type RoomPage = {
   readonly messages: readonly RoomMessage[]
   readonly members: readonly RoomMember[]
   readonly hasMore: boolean
-}
-
-const machineOf = (value: unknown): PlayMachine | null => (value === 'dos' || value === 'msx' ? value : null)
-const speakerOf = (value: unknown): RoomSpeaker | null =>
-  (value === 'keeper' || value === 'participant' ? value : null)
-
-function decodeMessage(value: unknown): RoomMessage | null {
-  if (!isRecord(value)) return null
-  const { id, at, who, text } = value
-  const speaker = speakerOf(value.speaker)
-  const machine = machineOf(value.machine)
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof at !== 'number' || !Number.isFinite(at)
-    || typeof who !== 'string' || typeof text !== 'string' || speaker === null || machine === null) return null
-  return { id, at, who, speaker, machine, text }
-}
-
-function decodeMember(value: unknown): RoomMember | null {
-  if (!isRecord(value) || typeof value.name !== 'string') return null
-  const speaker = speakerOf(value.speaker)
-  const machine = machineOf(value.machine)
-  return speaker === null || machine === null ? null : { name: value.name, speaker, machine }
 }
 
 function decodeAll<T>(value: unknown, decode: (entry: unknown) => T | null): readonly T[] | null {
@@ -58,14 +26,9 @@ function decodeAll<T>(value: unknown, decode: (entry: unknown) => T | null): rea
   return decoded
 }
 
-export function decodeRoomPage(value: unknown): RoomPage | null {
-  if (!isRecord(value) || typeof value.has_more !== 'boolean') return null
-  const viewer = value.viewer === undefined ? null : value.viewer
-  if (viewer !== null && typeof viewer !== 'string') return null
-  const messages = decodeAll(value.messages, decodeMessage)
-  const members = decodeAll(value.members, decodeMember)
-  if (messages === null || members === null) return null
-  return { viewer, messages, members, hasMore: value.has_more }
+export function decodeRoomPage(value: unknown, sent?: RoomSend): RoomPage | null {
+  if (!validRoom(value) || (sent !== undefined && !roomMessageConfirmed(value, sent))) return null
+  return { viewer: value.viewer, messages: value.messages, members: value.members, hasMore: value.has_more }
 }
 
 /** Every message of [held] and [page] once, oldest first. */

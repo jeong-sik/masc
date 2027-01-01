@@ -7,7 +7,15 @@ type message = {
   machine : Machine_lane.t; text : string;
 }
 type member = { name : string; speaker : speaker; machine : Machine_lane.t; seen_at : float }
-type snapshot = { messages : message list; members : member list; has_more : bool }
+
+(** Evidence of a successful say, available only on that request's reply. *)
+type posting
+type snapshot = {
+  messages : message list;
+  members : member list;
+  has_more : bool;
+  posting : posting option;
+}
 type error = Invalid_request of string | Conflict of string | Unavailable of string
 type operation = Join | Read of int option | Say of { message_id : string; text : string } | Leave
 type action
@@ -44,7 +52,9 @@ val read : base_path:string -> now:float -> before:int option -> (snapshot, erro
 (** Read only; does not renew presence. [None] reads the most recent page. *)
 val snapshot_json : ?viewer:string -> snapshot -> Yojson.Safe.t
 (** Authenticated transports supply their verified viewer identity; it is
-    response metadata and is never persisted as part of the shared history. *)
+    response metadata and is never persisted as part of the shared history.
+    Only the sender receives [posted] with the request identity and durable
+    row ID. A replay can refer to a row older than this page. *)
 val error_message : error -> string
 
 val dirname : string

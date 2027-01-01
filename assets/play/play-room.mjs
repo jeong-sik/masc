@@ -228,6 +228,7 @@ function sendChat() {
   }
   // An edited textarea is the next draft, not permission to abandon a send
   // whose outcome is still unknown. Reconcile that exact payload first.
+  const retry = pendingChat !== null;
   const text = pendingChat ? pendingChat.text : el('chat-text').value;
   if (roomClosed() || chatSending || text.trim() === '' || !roomConnectionCurrent(true)) return;
   if (new TextEncoder().encode(text).length > 4096) {
@@ -245,7 +246,7 @@ function sendChat() {
   setRoomControls();
   roomRequest({ action:'say', ...request }).then(result => {
     if (ended || departureConfirmed || !result || !roomConnectionCurrent(true)) return;
-    if (result.status === 200 && validRoom(result.json)) {
+    if (result.status === 200 && validRoom(result.json) && roomMessageConfirmed(result.json, request)) {
       // Reads begun during this send cannot replace its acknowledged history.
       roomReadRequest = null;
       roomBusy = false;
@@ -257,7 +258,8 @@ function sendChat() {
       el('room-messages').scrollTop = el('room-messages').scrollHeight;
       el('room-status').textContent = el('chat-text').value === '' ? ''
         : '이전 대화 전송을 확인했습니다. 작성 중인 초안은 따로 보낼 수 있습니다.';
-    } else if (result.status >= 400 && result.status < 500) {
+    } else if (result.status >= 400 && result.status < 500 && result.status !== 408
+               && (!retry || result.status === 409)) {
       settledChatRequest = request;
       el('room-status').textContent = (result.json && result.json.error) || '대화 전송이 거절되었습니다. 초안은 남겨 두었습니다.';
     } else {

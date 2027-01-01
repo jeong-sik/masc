@@ -64,6 +64,17 @@ const page = (messages: unknown[], hasMore = false) => ({
 
 type Call = { readonly url: string; readonly method: string; readonly body: unknown }
 
+function confirmed(call: Call, id: number) {
+  const { client_id, message_id, machine, text } = call.body as {
+    client_id: string; message_id: string; machine: string; text: string
+  }
+  const who = 'operator'
+  return {
+    ...page([{ ...message(id, who, text), machine }]),
+    posted: { who, row_id: id, client_id, message_id, machine, text },
+  }
+}
+
 function stubRoom(answer: (call: Call) => Response | Promise<Response>) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -117,15 +128,15 @@ it('sends a line once even when the same text is sent again after a failure', as
   const calls = stubRoom(call => {
     if (call.method === 'GET') return json(page([]))
     if (fail) { fail = false; return json({ error: { code: 'room_unavailable', message: 'busy' } }, 503) }
-    return json(page([message(3, 'operator', '같이 해요')]))
+    return json(confirmed(call, 3))
   })
   const view = renderPanel()
   await view.findByText('아직 대화가 없습니다.')
   const input = view.getByLabelText('DOS 대화 입력') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: '같이 해요' } })
   fireEvent.keyDown(input, { key: 'Enter' })
-  await view.findByText(/보내지 못했습니다/)
-  fireEvent.click(view.getByRole('button', { name: '대화 보내기' }))
+  await view.findByText(/전송 결과를 확인하지 못했습니다/)
+  fireEvent.click(view.getByRole('button', { name: '이전 전송 확인' }))
   await view.findByText('operator (나)')
 
   const posts = calls.filter(call => call.method === 'POST').map(call => call.body as Record<string, unknown>)
@@ -136,13 +147,57 @@ it('sends a line once even when the same text is sent again after a failure', as
   expect(input.value).toBe('')
 })
 
+it('settles the original send outside the latest page before sending a new draft', async () => {
+  let attempt = 0
+  const calls = stubRoom(call => {
+    if (call.method === 'GET') return json(page([]))
+    const reply = confirmed(call, 3)
+    switch (++attempt) {
+      case 1: return json(page(reply.messages))
+      case 2: return json(reply, 408)
+      case 3: return json(reply, 202)
+      case 4: return json({ ...reply, posted: { ...reply.posted, machine: 'msx' } })
+      case 5: return json({ ...reply, posted: { ...reply.posted, text: '다른 글' } })
+      case 6: return json({ ...reply, posted: { ...reply.posted, row_id: 2 } })
+      case 7: return json({ ...reply, viewer: 'someone-else' })
+      case 8: return json({ ...reply, messages: [message(3, 'kim', '첫 줄')] })
+      case 9: return json({ ...reply, messages: [message(7, 'kim', '새 소식'), message(3, 'kim', '오래된 소식')], has_more: true })
+      case 10: return json({ ...reply, messages: [message(7, 'kim', '새 소식')], has_more: true })
+      default: return json(confirmed(call, 8))
+    }
+  })
+  const view = renderPanel()
+  await view.findByText('아직 대화가 없습니다.')
+  const input = view.getByLabelText('DOS 대화 입력') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: '첫 줄' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await view.findByText(/전송 결과를 확인하지 못했습니다/)
+  expect(input.value).toBe('첫 줄')
+  fireEvent.change(input, { target: { value: '' } })
+  for (let next = 2; next <= 10; ++next) {
+    if (next === 3) fireEvent.change(input, { target: { value: '다음 줄' } })
+    const retry = view.getByRole('button', { name: '이전 전송 확인' }) as HTMLButtonElement
+    expect(retry.disabled).toBe(false)
+    await act(async () => { fireEvent.click(retry) })
+    await waitFor(() => expect(attempt).toBe(next))
+    expect(calls.at(-1)!.body).toEqual(calls[1]!.body)
+    if (next < 10) expect(view.queryByRole('list')).toBeNull()
+  }
+  expect(await view.findByText('새 소식')).toBeTruthy()
+  expect(input.value).toBe('다음 줄')
+  fireEvent.click(view.getByRole('button', { name: '대화 보내기' }))
+  expect(await view.findByText('다음 줄', { selector: 'li div' })).toBeTruthy()
+  expect(calls.at(-1)!.body).not.toMatchObject({ message_id: (calls[1]!.body as { message_id: string }).message_id })
+  expect(input.value).toBe('')
+})
+
 it('keeps what was typed while a send was on its way', async () => {
   let releasePost!: () => void
   const posted = new Promise<void>(resolve => { releasePost = resolve })
   stubRoom(async call => {
     if (call.method === 'GET') return json(page([]))
     await posted
-    return json(page([message(4, 'operator', '첫 줄')]))
+    return json(confirmed(call, 4))
   })
   const view = renderPanel()
   await view.findByText('아직 대화가 없습니다.')
@@ -187,14 +242,14 @@ it('retries a send on the machine it was first sent from after the viewer switch
   const calls = stubRoom(call => {
     if (call.method === 'GET') return json(page([]))
     if (fail) { fail = false; return json({ error: { code: 'room_unavailable', message: 'busy' } }, 503) }
-    return json(page([message(5, 'operator', '같이 해요')]))
+    return json(confirmed(call, 5))
   })
   const view = renderPanel()
   await view.findByText('아직 대화가 없습니다.')
   const input = view.getByLabelText('DOS 대화 입력') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: '같이 해요' } })
   fireEvent.keyDown(input, { key: 'Enter' })
-  await view.findByText(/보내지 못했습니다/)
+  await view.findByText(/전송 결과를 확인하지 못했습니다/)
 
   view.rerender(html`<${PlayRoomPanel} machine="msx" label="MSX" epoch=${currentSessionEpoch()} />`)
   const moved = view.getByLabelText('MSX 대화 입력') as HTMLTextAreaElement

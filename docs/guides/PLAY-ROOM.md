@@ -23,8 +23,9 @@ when the dashboard's observer stream announces a `play_room` change, and after
 that stream reconnects. It does not open `/api/v1/play/events`, so it neither
 joins the member list nor advances MSX; that stream is the invite page's. It
 sends messages tagged with the machine being watched. Enter sends a message,
-Shift+Enter adds a newline. A send that failed keeps its message id, so sending
-the same text again posts it once.
+Shift+Enter adds a newline. When a reply is lost, **이전 전송 확인** retries
+the same message on its original machine. Edits stay in the next draft.
+Keep the dashboard panel open until that message is confirmed.
 
 Guests reach the room through a Play invite. Administrators open **같이 하기 초대**
 on the **Machine 스트림** card to issue, list and revoke invitations; the same
@@ -75,7 +76,12 @@ Messages live in `<base-path>/.masc/play/room.sqlite3`, using SQLite transaction
 with full synchronous durability. The authenticated name, client id and message
 id form a unique send receipt. An identical retry does not append again. Reusing
 the receipt for different content returns 409, with no message or presence write.
-Clients retain drafts and receipt ids after an uncertain write, so users can retry.
+For HTTP `say`, status 200 includes `posted` with the authenticated `who`,
+`client_id`, `message_id`, `machine`, `text` and stored `row_id`. Only the
+sender receives it in this response. History reads omit the send identifiers.
+The same receipt is returned if an identical retry is older than the latest
+page. A page without a matching receipt leaves the send unconfirmed.
+Upgrade the server before the dashboard. Guests receive the client from the server.
 
 An unavailable store returns 503; malformed requests return 400. Expired or
 revoked invite tokens cannot read or write the room. Public history remains in

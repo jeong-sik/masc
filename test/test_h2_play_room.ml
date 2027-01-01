@@ -83,9 +83,9 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
     | _ -> fail "fixture body" in
   let refused, _ = request ~token ~meth:`POST ~body:foreign client path in
   check int "H2 refuses foreign workspace before writing" 409 refused;
-  let status, _ = request ~token ~meth:`POST ~body client path in
+  let status, first = request ~token ~meth:`POST ~body client path in
   check int "room write reaches H2 handler" 200 status;
-  let status, _ = request ~token ~meth:`POST ~body client path in
+  let status, replay = request ~token ~meth:`POST ~body client path in
   check int "retry keeps same idempotent receipt" 200 status;
   let snapshot = match Masc.Play_room.read ~base_path ~now:(Time_compat.now ()) ~before:None with
     | Ok snapshot -> snapshot | Error error -> fail (Masc.Play_room.error_message error) in
@@ -93,6 +93,18 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
   let message = List.hd snapshot.messages in
   check string "authenticated actor owns message" "guest" message.who;
   check string "body preserved" "hello from H2" message.text;
+  let module U = Yojson.Safe.Util in
+  List.iter (fun page ->
+    let sent = U.member "posted" page in
+    check string "sender" message.who (U.member "who" sent |> U.to_string);
+    check string "sender tab" "tab-a" (U.member "client_id" sent |> U.to_string);
+    check string "sent message" "once" (U.member "message_id" sent |> U.to_string);
+    check int "points to stored row" message.id (U.member "row_id" sent |> U.to_int);
+    check string "stored text" message.text (U.member "text" sent |> U.to_string);
+    check string "stored machine" "dos" (U.member "machine" sent |> U.to_string))
+    [first; replay];
+  let _, page = request ~token ~meth:`GET client path in
+  check bool "no client address on a history read" true (U.member "posted" page = `Null);
   let scope = { Server_play_room_events.play_client = "tab-a"; machine = Masc.Machine_lane.Dos } in
   (match Server_play_room_events.connect ~base_path ~agent_name:"guest" ~role:Masc_domain.Player
     ~narrowing:Auth.Unnarrowed ~scope ~sse_client_id:91 with

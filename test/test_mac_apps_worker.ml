@@ -2245,6 +2245,31 @@ let a_password_that_is_cut_short_is_not_sent () =
     [ true, (fun _ -> write "s3cret"); false, (fun _ -> write "s3cret");
       true, (fun told -> step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ]) ]
 
+let hidden_typing_never_reports_a_character_count () =
+  let enter ~hides ~interrupt =
+    let module S = Scene () in
+    let field = S.field ~takes_text:(not interrupt) "" (at 720. 250. 100. 20.) in
+    if hides then set field "AXSubrole" (Text "AXSecureTextField");
+    add S.window field;
+    S.Mac.put_caret field;
+    let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+    S.Mac.on_key := (fun ~code:_ ~text _ ->
+        S.Mac.write_over field text;
+        S.Mac.time := !S.Mac.time +. limits.longest_run +. 1.);
+    let ran = S.run [ write "sample"; send ] in
+    if interrupt then begin
+      stops_at 0 ran;
+      check string "only the first keystroke arrived" "s" (held field);
+      check (list string) "no submission after interruption" [] !S.pressed
+    end else begin
+      went_well ran;
+      check string "the whole value arrived" "sample" (held field);
+      check (list string) "submission went through" [ "New" ] !S.pressed
+    end;
+    check bool "only ordinary input discloses the requested length" (not hides) (has ran.words "6 letters")
+  in
+  List.iter (fun hides -> enter ~hides ~interrupt:false; enter ~hides ~interrupt:true) [ true; false ]
+
 let fill_replaces_what_is_there () =
   let module S = Scene () in
   let size = element "AXSlider" (("AXValue", Number 10.) :: at 720. 250. 100. 20.) ~takes:[ "AXValue"; "AXFocused" ] in
@@ -4596,6 +4621,7 @@ let () =
       case "a password takes the place of one as long" a_password_takes_the_place_of_one_as_long;
       case "a password that was not seen to go is not sent" a_password_that_was_not_seen_to_go_is_not_sent;
       case "a password that is cut short is not sent" a_password_that_is_cut_short_is_not_sent;
+      case "hidden typing reports no character count" hidden_typing_never_reports_a_character_count;
       case "fill replaces what is there" fill_replaces_what_is_there;
       case "a page sends what was written" a_page_sends_what_was_written;
       case "a rich text that no key writes is left alone" a_rich_text_that_no_key_writes_is_left_alone;

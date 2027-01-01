@@ -105,7 +105,7 @@ module Make (Mac : S) = struct
     run.clock.sleep between_keys;
     if is_sent then Ok () else Error "macOS does not send this key"
 
-  (* Each of them in its turn. A Keeper that hears how far it got does not send the first ones again. *)
+  (* Describe partial progress without counting the characters of a hidden field. *)
   let one_by_one ~what them tap =
     let all = List.length them in
     let rec from so_far = function
@@ -114,7 +114,10 @@ module Make (Mac : S) = struct
         (match tap next with
          | Ok () -> from (so_far + 1) more
          | Error _ as refused when so_far = 0 -> refused
-         | Error why -> Error (Printf.sprintf "%s. %d of the %d %s went in before that" why so_far all what)) in
+         | Error why ->
+           match what with
+           | None -> Error (why ^ ". Part of the hidden text may have gone in before that")
+           | Some unit_name -> Error (Printf.sprintf "%s. %d of the %d %s went in before that" why so_far all unit_name)) in
     from 0 them
 
   type took =
@@ -256,14 +259,14 @@ module Make (Mac : S) = struct
   (* Chromium asks the input method itself, and takes the next key when it has the answer. *)
   let breaks_in run element = if Pages_of.is_of_webkit element then in_its_turn run element else at_once
 
-  let type_all (run : Aim_of.t) window ~break strokes =
+  let type_all (run : Aim_of.t) window ~hides ~break strokes =
     let layout = Mac.keyboard () in
     (* A line break waits for its line first, and somebody can bring up another app in the meantime. *)
     let press key =
       let* () = run.in_time () in
       let* () = Aim_of.still_in_front run in
       tap run window layout key in
-    one_by_one strokes ~what:"letters" (function
+    one_by_one strokes ~what:(if hides then None else Some "letters") (function
         | Press key -> press key
         | Break { behind } -> break ~behind (fun () -> press Keys.line_break))
 
@@ -339,7 +342,7 @@ module Make (Mac : S) = struct
          let before = Option.fold in_a_page ~none:Unsaid ~some:answer in
          let stay = Option.fold in_a_page ~none:0 ~some:letters_that_stay in
          let expected = Option.bind in_a_page (fun field -> expected_insertion field text) in
-         let* () = type_all run window strokes ~break in
+         let* () = type_all run window strokes ~hides ~break in
          let went_in = Ok { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid);
                             outcome } in
          let may_rest = Pages_of.may_rest run.pages window in
@@ -386,7 +389,7 @@ module Make (Mac : S) = struct
     (* The app gets no shortcut from a page at rest. A person takes the item for the same thing. *)
     let is_for_the_menu = List.mem Command key.modifiers && Pages_of.may_rest run.pages window in
     let instead = ref "" and doubted = ref None in
-    let+ () = one_by_one (List.init times Fun.id) ~what:"presses" (fun _ ->
+    let+ () = one_by_one (List.init times Fun.id) ~what:(Some "presses") (fun _ ->
         match if is_for_the_menu then Hand_of.by_shortcut run key else None with
         | Some chosen ->
           let+ { Aim.said; doubt; outcome = _ } = chosen in
@@ -479,7 +482,7 @@ module Make (Mac : S) = struct
        | Ok _ when not (is_empty || select_all run item) -> Did_not_take
        | Ok { window; field = _; doubt = _ } ->
          let strokes = if List.is_empty strokes then [ Press Keys.backspace ] else strokes in
-         match type_all run window strokes ~break:(breaks_in run element) with
+         match type_all run window strokes ~hides:item.hides ~break:(breaks_in run element) with
          | Error why -> Broke_off why
          | Ok () ->
            let is_all_there () = holds item text in

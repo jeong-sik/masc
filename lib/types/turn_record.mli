@@ -87,7 +87,8 @@ val usage_of_reported_counts
   -> telemetry:Llm_provider.Types.inference_telemetry option
   -> usage
 (** A decoder's independent counts take precedence over a complete typed
-    fallback. Only a reported per-request input establishes a measured
+    fallback. A rejected cache partition withholds both cache counters
+    independently of the input and output. Only a reported per-request input establishes a measured
     request. Turn totals, session counters and unknown scopes do not. *)
 
 type request_wire_observation =

@@ -133,17 +133,34 @@ let assemble ~partial_usage
     | Some v -> [ (name, `Float v) ]
     | None -> []
   in
-  let reported_cache_creation, reported_cache_read =
-    if usage_missing && Option.is_none partial_usage then None, None
+  let reported_cache_creation, reported_cache_read, rejected_cache_fields =
+    if usage_missing && Option.is_none partial_usage then None, None, []
     else
-      match telemetry, usage_projection with
-      | Some { reported_cache_usage = Some reported; _ }, Cost_ledger.Raw_observation _ ->
-          reported.cache_creation_input_tokens, reported.cache_read_input_tokens
+      let input_tokens =
+        match partial_usage with
+        | Some (reading : Cost_ledger.observed_usage) -> reading.input
+        | None -> Some input_tokens
+      in
+      match usage_projection, Agent_core.Types.cache_partition ~input_tokens telemetry with
+      | Cost_ledger.Raw_observation _, Cache_rejected raw ->
+          (* Keep the provider's surviving integers for inspection only.
+             Putting them back into the top-level fields would turn a
+             rejected partition into an apparently valid read-only hit. *)
+          let evidence =
+            match raw with
+            | None -> []
+            | Some counts ->
+                [ cache_creation_tokens_field, Json_encode.int_opt counts.cache_creation_input_tokens
+                ; cache_read_tokens_field, Json_encode.int_opt counts.cache_read_input_tokens ]
+          in
+          None, None, [ "rejected_cache_partition", `Assoc evidence ]
+      | Cost_ledger.Raw_observation _, Cache_reported reported ->
+          reported.cache_creation_input_tokens, reported.cache_read_input_tokens, []
       (* A resolved reading already carries optional cache counts. The
          terminal response can have a different split, or no usage at all. *)
-      | _, (Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _)
-      | (Some { reported_cache_usage = None; _ } | None), Cost_ledger.Raw_observation _ ->
-          cache_creation_input_tokens, cache_read_input_tokens
+      | (Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _), _
+      | Cost_ledger.Raw_observation _, Cache_unreported ->
+          cache_creation_input_tokens, cache_read_input_tokens, []
   in
   let reported_charge = charge cost_usd in
   let cost_usd =
@@ -463,6 +480,7 @@ let assemble ~partial_usage
          @ resolution_status_fields
          @ trust_fields
          @ cache_token_fields
+         @ rejected_cache_fields
          @ wall_tok_s_fields
          @ upstream_provider_fields
          @ gateway_spend_fields

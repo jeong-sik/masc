@@ -1661,23 +1661,40 @@ let cache_read_from_timing ~input_tokens ~cache_n =
   Option.bind input_tokens (fun input -> bounded_cache_read ~input ~read:cache_n ~write:None)
 ;;
 
+type cache_partition =
+  | Cache_unreported
+  | Cache_reported of reported_cache_usage
+  | Cache_rejected of reported_cache_usage option
+
+let cache_partition ~input_tokens (telemetry : inference_telemetry option) =
+  match telemetry with
+  | None -> Cache_unreported
+  | Some t ->
+    (* A stream replay can retain the typed rejection in the allocation
+       even though no integer write count survived the failed parse. *)
+    if t.invalid_cache_partition
+       || Option.exists
+            (fun (allocation : cache_write_breakdown) ->
+              List.mem Write_total allocation.rejected_fields)
+            t.cache_write_breakdown
+    then Cache_rejected t.reported_cache_usage
+    else match t.reported_cache_usage with
+      | Some reported ->
+        if Prompt_cache_counts.consistent ~input:input_tokens
+             ~read:reported.cache_read_input_tokens ~write:reported.cache_creation_input_tokens
+        then Cache_reported reported
+        else Cache_rejected (Some reported)
+      | None -> Cache_unreported
+;;
+
 let cache_hit (response : api_response) =
   let observation = token_observation ~usage:response.usage ~telemetry:response.telemetry in
   let input = observation.reported_input_tokens in
   let count =
-    match response.telemetry with
-    | Some { invalid_cache_partition = true; _ } -> None
-    | Some { reported_cache_usage = Some reported; _ } ->
-      (* A wire count alone can establish that the provider reported a
-         read or a miss. A measured denominator also constrains it. Never
-         replace a contradictory report with a timing or a legacy count. *)
-      let read = reported.cache_read_input_tokens in
-      let write = reported.cache_creation_input_tokens in
-      (match input with
-       | Some input -> bounded_cache_read ~input ~read ~write
-       | None ->
-         (match write with Some n when n < 0 -> None | Some _ | None -> read))
-    | Some _ | None ->
+    match cache_partition ~input_tokens:input response.telemetry with
+    | Cache_rejected _ -> None
+    | Cache_reported reported -> reported.cache_read_input_tokens
+    | Cache_unreported ->
       let read =
         match response.telemetry with
         | Some { timings = Some { cache_n = Some _ as count; _ }; _ } -> count
@@ -1694,6 +1711,15 @@ let cache_hit (response : api_response) =
   match count with
   | Some n when n >= 0 -> Some (n > 0)
   | Some _ | None -> None
+;;
+
+let attributed_cache_usage (response : api_response) : reported_cache_usage =
+  let counts = token_observation ~usage:response.usage ~telemetry:response.telemetry in
+  match response.usage,
+        cache_partition ~input_tokens:counts.reported_input_tokens response.telemetry with
+  | Some _, Cache_reported reported -> reported
+  | None, _ | Some _, (Cache_unreported | Cache_rejected _) ->
+    { cache_creation_input_tokens = None; cache_read_input_tokens = None }
 ;;
 
 let reported_cache_creation_input_tokens (resp : api_response) =

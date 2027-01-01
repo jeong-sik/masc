@@ -2,6 +2,10 @@
     writes. An omitted write stays unknown. *)
 type t = private { input : int; read : int; write : int option }
 
+val consistent : input:int option -> read:int option -> write:int option -> bool
+(** Check every supplied counter against the other known counters. A
+    missing read, write or input is not evidence for a zero or a hit. *)
+
 val make : input:int -> read:int option -> write:int option -> t option
 (** Reject missing reads, negatives and impossible partitions. A reported
     empty input is valid but cannot supply a denominator. *)

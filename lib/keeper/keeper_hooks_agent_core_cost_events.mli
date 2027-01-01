@@ -67,6 +67,8 @@ val assemble_cost_event_payload
     response's coverage independently of the delta. Resolved cache counts are the resolver's
     optional counts, independent of the last response's telemetry. [non_cached_input_tokens]
     includes cache creation and is null for missing/invalid input partitions.
+    When a decoder rejects a raw partition, any surviving counters appear
+    only under [rejected_cache_partition] and cannot supply a ratio.
     A negative or non-finite charge leaves a pricing issue on the usage
     row. An unobserved usage row has no amount or pricing annotation. *)
 

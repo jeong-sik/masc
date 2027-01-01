@@ -1641,11 +1641,7 @@ let test_the_completion_hook_rows_by_attempt () =
        ~telemetry:(telemetry (Some 900) None) ())
 ;;
 
-(* An AGENT_CORE response's reading carries the cache counts its raw row
-   writes (#47538). The wire reported a cache read and no cache write: the
-   row writes the write as null, and the reading the spend resolves from
-   keeps it unreported instead of a count of zero. *)
-let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
+let with_agent_core_readings f =
   with_temp_base_path @@ fun base_path ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1672,6 +1668,16 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
       () in
   let after_turn = match hooks.Agent_core.Hooks.after_turn with
     | Some hook -> hook | None -> fail "after_turn hook missing" in
+  f ~after_turn ~meta_ref ~operation_id ~readings ~masc_root
+;;
+
+(* An AGENT_CORE response's reading carries the cache counts its raw row
+   writes (#47538). The wire reported a cache read and no cache write: the
+   row writes the write as null, and the reading the spend resolves from
+   keeps it unreported instead of a count of zero. *)
+let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
+  with_agent_core_readings @@ fun ~after_turn ~meta_ref ~operation_id ~readings ~masc_root ->
+  let meta = !meta_ref in
   let response : Agent_core.Types.api_response =
     { id = "resp-ledger"; model = "model"; unreadable_tool_uses = []
     ; stop_reason = Agent_core.Types.EndTurn
@@ -1743,6 +1749,65 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
     |> List.map snd
   in
   check (list (option string)) "durable rows retain each reading's original Task" expected durable
+;;
+
+let test_rejected_cache_partition_stays_out_of_spend () =
+  let module T = Agent_core.Types in
+  let module E = Masc.Keeper_hooks_agent_core_cost_events in
+  with_agent_core_readings @@ fun ~after_turn ~meta_ref:_ ~operation_id:_ ~readings ~masc_root ->
+  let store = Cost_ledger.store_of_masc_root masc_root in
+  let wire =
+    {|{"id":"invalid-write","model":"m","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":10,"cache_write_tokens":-1}}}|}
+  in
+  let response =
+    match Llm_provider.Backend_openai_parse.parse_openai_response_result wire with
+    | Ok response -> response
+    | Error _ -> fail "expected an otherwise valid chat response"
+  in
+  (match T.cache_partition ~input_tokens:(Some 10) response.telemetry with
+   | Cache_rejected (Some raw) ->
+     check (option int) "the diagnostic read survives" (Some 10) raw.cache_read_input_tokens
+   | Cache_rejected None | Cache_unreported | Cache_reported _ ->
+     fail "invalid write lost its rejection or its diagnostic read");
+  check (option int) "the raw parser still exposes the reported read" (Some 10)
+    (T.reported_cache_read_input_tokens response);
+  check (option bool) "not a hit" None (T.cache_hit response);
+  let recorded = Turn_record.usage_of_reported_counts ~scope:Runtime_usage_scope.Per_request
+      ~usage:response.usage ~telemetry:response.telemetry in
+  let partition = pair (option int) (option int) in
+  check partition "the turn still knows the input and output" (Some 10, Some 2)
+    (recorded.input_tokens, recorded.output_tokens);
+  check partition "the turn cannot report a full hit" (None, None)
+    (recorded.cache_creation_input_tokens, recorded.cache_read_input_tokens);
+  ignore (after_turn (Agent_core.Hooks.AfterTurn { turn = 0; response; tool_source_map = None }));
+  let check_sample (reading : Masc.Keeper_usage_resolution.sample option) =
+    match reading with
+    | Some sample ->
+      check (pair int int) "preserve unrelated counts" (10, 2) (sample.input_tokens, sample.output_tokens);
+      check partition "no read-only hit" (None, None)
+        (sample.cache_creation_input_tokens, sample.cache_read_input_tokens)
+    | None -> fail "a rejected write erased the entire response"
+  in
+  (match !readings with
+   | [ _, usage ] -> check_sample usage
+   | _ -> fail "expected one live reading");
+  let row = match Dated_jsonl.read_recent store 10 with
+    | [ row ] -> row | _ -> fail "expected one durable reading" in
+  let open Yojson.Safe.Util in
+  check int "diagnostic read stays separate" 10
+    (row |> member "rejected_cache_partition" |> member "cache_read_tokens" |> to_int);
+  List.iter (fun field ->
+    match List.assoc_opt field (to_assoc row) with
+    | Some `Null -> ()
+    | _ -> failf "rejected split produced %s or lost the field" field)
+    [ "cache_creation_tokens"; "cache_read_tokens"; "non_cached_input_tokens"; "cache_miss_input_tokens" ];
+  let request = Result.get_ok (E.request_cache_fields_of_json row) in
+  check partition "no hit after ledger decoding" (None, None)
+    (request.cache_creation_tokens, request.cache_read_tokens);
+  ignore (Result.get_ok (Cost_ledger.of_json row));
+  match Masc.Keeper_spend_observation.of_json (member Masc.Keeper_spend_observation.field row) with
+  | Ok (Agent_core_response { usage; _ }) -> check_sample usage
+  | Ok (Client_report _) | Error _ -> fail "expected a replayable Agent Core observation"
 ;;
 
 (* The one raw row [emit_client_usage_report] writes for [report]. *)
@@ -3086,6 +3151,8 @@ let () =
             test_the_completion_hook_rows_by_attempt
         ; test_case "an AGENT_CORE reading keeps an unreported cache write unreported" `Quick
             test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported
+        ; test_case "a rejected cache partition stays out of live and recovered spend" `Quick
+            test_rejected_cache_partition_stays_out_of_spend
         ; test_case "a client report row records the report" `Quick
             test_a_client_report_row_records_the_report
         ; test_case "a client report row keeps an unreported cache write unreported" `Quick

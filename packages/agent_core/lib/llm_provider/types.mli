@@ -1182,6 +1182,18 @@ val observed_throughput :
 (** Accept a cache timing only within a measured, inclusive prompt. *)
 val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> int option
 
+type cache_partition =
+  | Cache_unreported
+  | Cache_reported of reported_cache_usage
+  | Cache_rejected of reported_cache_usage option
+
+val cache_partition : input_tokens:int option -> inference_telemetry option -> cache_partition
+(** Classify the provider's declaration before consumers use a read and
+    a write together. A rejected input, rejected write total or counters
+    inconsistent with the input withhold the partition. An unavailable
+    price for a lifetime alone does not.
+    The original diagnostic counters are retained in [Cache_rejected]. *)
+
 (** A captured cache count is authoritative, including a measured zero
     without a compatibility usage record. With a measured input, read
     and write counts must fit that input. A contradictory observation
@@ -1191,6 +1203,12 @@ val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> in
     compatibility count within the measured input establishes a hit.
     A compatibility zero can be a default and stays unknown. *)
 val cache_hit : api_response -> bool option
+
+val attributed_cache_usage : api_response -> reported_cache_usage
+(** Cache counts usable with this response's usage in a ledger or live
+    reading. Both fields are absent on rejection or missing usage.
+    The [reported_cache_*] accessors below retain wire evidence, including
+    individual counters from a rejected partition, for diagnostics. *)
 
 val reported_cache_creation_input_tokens : api_response -> int option
 (** Return the wire-reported [cache_creation_input_tokens] when usage was

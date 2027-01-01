@@ -1,11 +1,20 @@
 type t = { input : int; read : int; write : int option }
 
+let consistent ~input ~read ~write =
+  let nonnegative n = n >= 0 in
+  Option.for_all nonnegative input && Option.for_all nonnegative read
+  && Option.for_all nonnegative write
+  && match input, read, write with
+     | Some n, Some r, w -> r <= n && Option.for_all (fun w -> w <= n - r) w
+     | Some n, None, Some w -> w <= n
+     | None, Some r, Some w -> w <= max_int - r
+     | Some _, None, None | None, (Some _ | None), None | None, None, Some _ -> true
+;;
+
 let make ~input ~read ~write =
   match read with
-  | Some read
-    when read >= 0 && read <= input
-         && Option.for_all (fun n -> n >= 0 && n <= input - read) write ->
-    Some { input; read; write }
+  | Some r when consistent ~input:(Some input) ~read ~write ->
+    Some { input; read = r; write }
   | Some _ | None -> None
 ;;
 

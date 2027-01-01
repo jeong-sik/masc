@@ -799,8 +799,9 @@ module Token_usage = struct
     | Some _ as hit -> hit
     | None
       when Option.is_none response.usage && observed.cache.read = Absent
-           && Option.fold ~none:true ~some:(fun (t : Types.inference_telemetry) ->
-                not t.invalid_cache_partition) response.telemetry
+           && (match Types.cache_partition ~input_tokens:None response.telemetry with
+               | Cache_rejected _ -> false
+               | Cache_reported _ | Cache_unreported -> true)
            && observed.input = Absent
            && Option.is_none (Types.reported_tokens response).reported_input_tokens ->
       (* Native timing-only frames describe actual prefill activity even

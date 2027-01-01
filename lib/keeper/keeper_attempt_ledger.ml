@@ -45,10 +45,10 @@ let report_window (ctx : Keeper_attempt_context.try_provider_ctx) ~runtime_id (s
 ;;
 
 let usage_of (response : Agent_core.Types.api_response) =
-  Option.bind response.usage (fun (usage : Agent_core.Types.api_usage) ->
-    Ledger.usage_of_counts
-      ~input_tokens:usage.input_tokens
-      ~cache_read_input_tokens:(Agent_core.Types.reported_cache_read_input_tokens response))
+  let counts = Agent_core.Types.reported_tokens response in
+  Option.bind counts.reported_input_tokens (fun input_tokens ->
+    let cache = Agent_core.Types.attributed_cache_usage response in
+    Ledger.usage_of_counts ~input_tokens ~cache_read_input_tokens:cache.cache_read_input_tokens)
 ;;
 
 (* An ordinary step is one line per provider call, so it goes out at debug. The

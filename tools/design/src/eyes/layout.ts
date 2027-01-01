@@ -37,7 +37,7 @@ export interface LayoutBox {
   readonly mark?: string
   /** `::before`, `::after` and `::marker` for these. */
   readonly tag: string
-  /** Only for generated words backed by the same quoted CSS content in all matching declarations. */
+  /** A quoted list marker or the same quoted CSS content in all matching declarations. */
   readonly literalContent?: true
   /** Where it lies without what turns it. None for one that has no box of its own, and for words that the styles write, which nobody can ask for their place. */
   readonly at?: Area
@@ -350,7 +350,23 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     top: ['top'], right: ['right'], bottom: ['bottom'], left: ['left'], width: ['width'], height: ['height'], 'inline-size': ['width'], 'block-size': ['height'],
     inset: ['top', 'right', 'bottom', 'left'], 'inset-block': ['top', 'bottom'], 'inset-block-start': ['top'], 'inset-block-end': ['bottom'], 'inset-inline': ['left', 'right'], 'inset-inline-start': ['left'], 'inset-inline-end': ['right'],
   }
-  const apart = (list: string) => list.match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
+  // CSSOM has already parsed the rule. A quoted attribute, an escape or
+  // a nested selector list can still contain a comma inside one selector.
+  const apart = (list: string): string[] => {
+    const all: string[] = []
+    let start = 0, depth = 0, quote = ''
+    for (let i = 0; i < list.length; i++) {
+      const ch = list[i]!
+      if (ch === '\\') { i++; continue }
+      if (quote) { if (ch === quote) quote = ''; continue }
+      if (ch === '"' || ch === "'") quote = ch
+      else if (ch === '(' || ch === '[') depth++
+      else if (ch === ')' || ch === ']') depth--
+      else if (ch === ',' && depth === 0) { all.push(list.slice(start, i)); start = i + 1 }
+    }
+    all.push(list.slice(start))
+    return all
+  }
   const rules = readRules(MARK, value => value).rules.filter(({ on }) => on), besides = rules.flatMap(({ selector, sets }) => apart(selector).flatMap(one => {
     const [, of = '', side] = /^\s*(.*?)::?(before|after|marker|(?:-webkit-input-)?placeholder|-webkit-progress-(?:bar|value))\s*$/s.exec(one) ?? []
     return side ? [{ of: of && !/[\s>+~]$/.test(of) ? of : `${of}*`, side: `::${side}`, sets }] : []

@@ -12,7 +12,7 @@ export interface Numbers {
   readonly inside: <T>(work: () => T) => T
   readonly written: (e: Element, content: string) => Written
   /** What stands before a thing of a list whose styles do not write that themselves, where that is words. */
-  readonly point: (e: Element, style: string) => Written
+  readonly point: (e: Element, style: string) => Written & { readonly literal: boolean }
 }
 
 export function openNumbers(): Numbers {
@@ -69,7 +69,8 @@ export function openNumbers(): Numbers {
     written,
     point(e, style) {
       const own = QUOTED.exec(style), number = own ? undefined : numbered(nth(e), style)
-      return own ? { text: plain(own[1]!), left: '' } : number === undefined ? { text: '', left: style } : { text: `${number}. `, left: '' }
+      if (own) return { text: plain(own[1]!), left: '', literal: true }
+      return number === undefined ? { text: '', left: style, literal: false } : { text: `${number}. `, left: '', literal: false }
     },
   }
 }

@@ -55,9 +55,12 @@ export function pointOf(e: Element, s: CSSStyleDeclaration, { numbers, pen, wear
     }]
   }
 
-  const { text, left: lost } = isOwn ? numbers.written(e, point.content) : isPicture ? { text: '', left: s.listStyleImage } : numbers.point(e, kind), attributes: Style = lost ? { content: lost } : {}
+  const { text, left: lost, literal: fixed } = isOwn
+    ? { ...numbers.written(e, point.content), literal: literalContent(e, '::marker', point.content) }
+    : isPicture ? { text: '', left: s.listStyleImage, literal: false } : numbers.point(e, kind)
+  const attributes: Style = lost ? { content: lost } : {}
   const style: Style = { ...wears(point), 'line-height': s.lineHeight }, held = (words: string) => (words ? [{ text: words, rows: 1, tall: high }] : [])
-  const literal = isOwn && literalContent(e, '::marker', point.content) ? { literalContent: true as const } : {}
+  const literal = fixed ? { literalContent: true as const } : {}
   if (!hangs) return [{ tag: '::marker', ...literal, style: { ...style, 'display': 'inline' }, asked: {}, attributes, kids: held(text) }]
   // Its last space keeps it away from what it stands before, and ends where that begins.
   const shown = text.trimEnd(), track = n(point.letterSpacing)

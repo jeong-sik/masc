@@ -698,6 +698,21 @@ describe('keeper-board-attention strict decoder', () => {
     ])
   })
 
+  it('rejects ambiguous or incomplete evidence even when the first row appears clear', () => {
+    const mine = { keeperName: 'sangsu', waiting: null, failed: null, held: [] }
+    const held = { reason: 'EXACT_FLOW_REPLAYED', count: 1, latestBlockedAt: 1 } as const
+    for (const keepers of [
+      [mine, { ...mine, held: [held] }],
+      [{ ...mine, keeperName: ' sangsu ' }],
+      [{ ...mine, waiting: undefined }],
+      [{ ...mine, failed: undefined }],
+      [{ ...mine, waiting: { count: 0, oldestCreatedAt: 1 } }],
+      [{ ...mine, held: [held, held] }],
+    ]) {
+      expect(decodeKeeperBoardAttention({ keepers, errors: [] }, 'sangsu').ok).toBe(false)
+    }
+  })
+
   it('rejects unknown GraphQL enum/union variants and invalid counts', () => {
     const unknownHeld: KeeperBoardAttentionQuery['response']['keeperBoardAttention'] = {
       keepers: [

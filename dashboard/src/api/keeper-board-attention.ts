@@ -116,14 +116,14 @@ type WireLedger = Extract<
 const UNREADABLE = 'Query.keeperBoardAttention 응답 형식을 해석하지 못했습니다.'
 
 function nonEmptyName(raw: unknown, field: string): Result<string, ApiError> {
-  if (typeof raw !== 'string' || raw.trim() === '') {
+  if (typeof raw !== 'string' || raw.trim() === '' || raw !== raw.trim()) {
     return err(decodeFailed(`${UNREADABLE} (${field})`, 'invalid_board_attention'))
   }
   return ok(raw.trim())
 }
 
-function nonNegativeInt(raw: unknown, field: string): Result<number, ApiError> {
-  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) {
+function positiveCount(raw: unknown, field: string): Result<number, ApiError> {
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) {
     return err(decodeFailed(`${UNREADABLE} (${field})`, 'invalid_board_attention'))
   }
   return ok(raw)
@@ -191,12 +191,15 @@ function decodeKeeperRow(raw: WireKeeper): Result<KeeperBoardAttentionKeeper, Ap
   if (!keeperName.ok) return keeperName
 
   let waiting: KeeperBoardAttentionWaiting | null = null
-  if (raw.waiting !== null && raw.waiting !== undefined) {
+  if (raw.waiting === undefined || raw.failed === undefined) {
+    return err(decodeFailed(`${UNREADABLE} (waiting / failed 누락)`, 'invalid_board_attention'))
+  }
+  if (raw.waiting !== null) {
     const rawWaiting: unknown = raw.waiting
     if (!isRecord(rawWaiting)) {
       return err(decodeFailed(`${UNREADABLE} (waiting)`, 'invalid_board_attention'))
     }
-    const count = nonNegativeInt(raw.waiting.count, 'waiting.count')
+    const count = positiveCount(raw.waiting.count, 'waiting.count')
     if (!count.ok) return count
     const oldestCreatedAt = finiteNumber(raw.waiting.oldestCreatedAt, 'waiting.oldestCreatedAt')
     if (!oldestCreatedAt.ok) return oldestCreatedAt
@@ -204,12 +207,12 @@ function decodeKeeperRow(raw: WireKeeper): Result<KeeperBoardAttentionKeeper, Ap
   }
 
   let failed: KeeperBoardAttentionFailed | null = null
-  if (raw.failed !== null && raw.failed !== undefined) {
+  if (raw.failed !== null) {
     const rawFailed: unknown = raw.failed
     if (!isRecord(rawFailed)) {
       return err(decodeFailed(`${UNREADABLE} (failed)`, 'invalid_board_attention'))
     }
-    const count = nonNegativeInt(raw.failed.count, 'failed.count')
+    const count = positiveCount(raw.failed.count, 'failed.count')
     if (!count.ok) return count
     const latestFailedAt = finiteNumber(raw.failed.latestFailedAt, 'failed.latestFailedAt')
     if (!latestFailedAt.ok) return latestFailedAt
@@ -224,7 +227,10 @@ function decodeKeeperRow(raw: WireKeeper): Result<KeeperBoardAttentionKeeper, Ap
     }
     const reason = decodeHeldReason(item.reason)
     if (!reason.ok) return reason
-    const count = nonNegativeInt(item.count, 'held.count')
+    if (held.some((existing) => existing.reason === reason.value)) {
+      return err(decodeFailed(`${UNREADABLE} (held.reason 중복)`, 'invalid_board_attention'))
+    }
+    const count = positiveCount(item.count, 'held.count')
     if (!count.ok) return count
     const latestBlockedAt = finiteNumber(item.latestBlockedAt, 'held.latestBlockedAt')
     if (!latestBlockedAt.ok) return latestBlockedAt
@@ -256,7 +262,7 @@ function decodeReadError(raw: WireReadError): Result<KeeperBoardAttentionReadErr
       if (!keeperName.ok) return keeperName
       const ledger = decodeLedger(raw.ledger)
       if (!ledger.ok) return ledger
-      const rows = nonNegativeInt(raw.rows, 'error.rows')
+      const rows = positiveCount(raw.rows, 'error.rows')
       if (!rows.ok) return rows
       return ok({
         kind: 'rows_unreadable',
@@ -287,13 +293,15 @@ export function decodeKeeperBoardAttention(
   for (const row of raw.keepers) {
     const decoded = decodeKeeperRow(row)
     if (!decoded.ok) return decoded
+    if (decoded.value.keeperName !== requestedKeeper) continue
+    if (keepers.length) return err(decodeFailed(`${UNREADABLE} (keeperName 중복)`, 'invalid_board_attention'))
     keepers.push(decoded.value)
   }
   const errors: KeeperBoardAttentionReadError[] = []
   for (const item of raw.errors) {
     const decoded = decodeReadError(item)
     if (!decoded.ok) return decoded
-    errors.push(decoded.value)
+    if (decoded.value.keeperName === requestedKeeper) errors.push(decoded.value)
   }
   return ok({ keeper: requestedKeeper, keepers, errors })
 }
@@ -306,6 +314,7 @@ export function boardAttentionEntryFor(
   data: KeeperBoardAttentionData,
   keeperName: string,
 ): KeeperBoardAttentionKeeper | null {
+  if (data.keeper !== keeperName) return null
   return data.keepers.find((row) => row.keeperName === keeperName) ?? null
 }
 

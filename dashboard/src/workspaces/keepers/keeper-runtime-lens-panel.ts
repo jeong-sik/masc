@@ -1,17 +1,12 @@
 import './keeper-runtime-lens-panel.css'
-import { useEffect } from 'react'
 import { html } from '../../lib/html'
 import { sessionEpoch } from '../../core/auth'
 import { readRecordedToolOutcome, recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import type { SentCode } from '../../lib/wire-decode'
+import type { KeeperBoardAttentionReadError } from '../../api/keeper-board-attention'
 import {
-  boardAttentionEntryFor,
-  loadKeeperBoardAttention,
-  observeKeeperBoardAttention,
-  type BoardAttentionHeldReason,
-  type BoardAttentionLedger,
-  type KeeperBoardAttentionReadError,
-} from '../../api/keeper-board-attention'
+  BOARD_ATTENTION_HELD_REASON_LABELS, BOARD_ATTENTION_LEDGER_LABELS, useBoardAttention,
+} from './board-attention-view'
 import {
   KEEPER_RETRYING_LABEL,
   keeperOperatorAction,
@@ -129,21 +124,6 @@ const RECEIPT_KIND_LABELS: Readonly<Record<SourceOutcomeReceiptKind, { readonly 
   ack_hitl_terminal: { label: '사람 개입 종료', tone: 'info' },
   cancelled: { label: '취소됨', tone: 'warn' },
   transferred: { label: '이관됨', tone: 'info' },
-}
-
-const BOARD_HELD_REASON_LABELS: Readonly<Record<BoardAttentionHeldReason, string>> = {
-  candidate_membership_conflict: '후보 소속 충돌',
-  durable_partition_invariant: '파티션 불변식 불일치',
-  exact_flow_replayed: '정확 흐름 재실행 감지',
-  exact_flow_bookkeeping_failed: '정확 흐름 장부 기록 실패',
-  exact_completion_failed: '정확 완료 기록 실패',
-  unexpected_worker_failure: '예기치 않은 워커 실패',
-  exact_execution_quarantined: '정확 실행 격리됨',
-}
-
-const BOARD_LEDGER_LABELS: Readonly<Record<BoardAttentionLedger, string>> = {
-  candidate: '후보 원장',
-  partition: '파티션 원장',
 }
 
 function formatBytes(bytes: number): string {
@@ -337,7 +317,7 @@ function formatReceiptDisposition(kind: string): { readonly label: string; reado
 }
 
 function formatBoardError(error: KeeperBoardAttentionReadError): string {
-  const ledger = BOARD_LEDGER_LABELS[error.ledger]
+  const ledger = BOARD_ATTENTION_LEDGER_LABELS[error.ledger]
   if (error.kind === 'ledger_unavailable') return `${ledger} 조회 불가`
   return `${ledger} 해독 불가 ${error.rows}행`
 }
@@ -847,23 +827,8 @@ export function KeeperAutonomyRecoveryStrip(props: KeeperAutonomyRecoveryStripPr
     : null
   const waitingSummary = turnRow?.waiting ?? rosterRow?.waiting_summary ?? null
 
-  const boardAttention = canReadTurns ? observeKeeperBoardAttention(keeperName).value : null
-
-  useEffect(() => {
-    if (!canReadTurns) return
-    void loadKeeperBoardAttention(keeperName, 'mount')
-  }, [keeperName, canReadTurns, epoch])
-
+  const { status, waiting, failed, held, ledgerErrors, prior } = useBoardAttention(keeperName, epoch, canReadTurns)
   if (!canReadTurns) return null
-
-  const attentionEntry = boardAttention?.kind === 'value'
-    ? boardAttentionEntryFor(boardAttention.data, keeperName)
-    : null
-  const attentionErrors = boardAttention?.kind === 'value' ? boardAttention.data.errors : []
-  const waitingCount = attentionEntry?.waiting?.count ?? 0
-  const failedCount = attentionEntry?.failed?.count ?? 0
-  const heldRows = attentionEntry?.held ?? []
-  const hasBoardIssues = waitingCount > 0 || failedCount > 0 || heldRows.length > 0 || attentionErrors.length > 0
 
   return html`
     <section className="kp-card krl-strip" aria-label="자율 실행 · 복구 상태" data-testid="keeper-autonomy-recovery-strip">
@@ -882,51 +847,48 @@ export function KeeperAutonomyRecoveryStrip(props: KeeperAutonomyRecoveryStripPr
             </div>
           `}
 
-      ${canReadTurns && html`
-        <div className="krl-strip-meta" data-testid="autonomy-board-attention" aria-label="보드 주의 상태 (읽기 전용)">
-          ${!boardAttention || boardAttention.kind === 'loading'
-            ? html`<span className="kp-pill" data-testid="board-attention-loading">보드 주의 확인 중…</span>`
-            : boardAttention.kind === 'failed'
+      <div className="krl-strip-meta" data-testid="autonomy-board-attention" aria-label="보드 주의 상태 (읽기 전용)">
+        ${prior && html`<span className="kp-pill" data-tone="warn" data-testid="board-attention-stale" role="status">이전 조회 결과</span>`}
+        ${status === 'loading'
+          ? html`<span className="kp-pill" data-testid="board-attention-loading">보드 주의 확인 중…</span>`
+          : status === 'clear'
+            ? html`<span className="kp-pill" data-tone="ok" data-testid="board-attention-clear">보드 주의 정상</span>`
+            : status !== 'issues'
               ? html`<span className="kp-pill" data-tone="warn" data-testid="board-attention-unconfirmed" role="status">보드 주의 미확인</span>`
-              : boardAttention.kind === 'value'
-                ? !hasBoardIssues
-                  ? html`<span className="kp-pill" data-tone="ok" data-testid="board-attention-clear">보드 주의 정상</span>`
-                  : html`
-                      ${waitingCount > 0 && html`
-                        <span className="kp-pill" data-tone="info" data-testid="board-attention-waiting">
-                          보드 대기 ${waitingCount}건
-                        </span>
-                      `}
-                      ${failedCount > 0 && html`
-                        <span className="kp-pill" data-tone="bad" data-testid="board-attention-failed">
-                          판단 실패 ${failedCount}건
-                        </span>
-                      `}
-                      ${heldRows.map((held) => html`
-                        <span
-                          key=${held.reason}
-                          className="kp-pill"
-                          data-tone="warn"
-                          data-testid="board-attention-held"
-                          title=${held.reason}
-                        >
-                          보류(${BOARD_HELD_REASON_LABELS[held.reason]}) ${held.count}건
-                        </span>
-                      `)}
-                      ${attentionErrors.map((errItem, idx) => html`
-                        <span
-                          key=${`${errItem.ledger}:${errItem.kind}:${idx}`}
-                          className="kp-pill"
-                          data-tone="bad"
-                          data-testid="board-attention-error"
-                        >
-                          ${formatBoardError(errItem)}
-                        </span>
-                      `)}
-                    `
-                : html`<span className="kp-pill" data-testid="board-attention-unconfirmed">보드 주의 미확인</span>`}
-        </div>
-      `}
+              : html`
+                  ${waiting && html`
+                    <span className="kp-pill" data-tone="info" data-testid="board-attention-waiting">
+                      보드 대기 ${waiting.count}건
+                    </span>
+                  `}
+                  ${failed && html`
+                    <span className="kp-pill" data-tone="bad" data-testid="board-attention-failed">
+                      판단 실패 ${failed.count}건
+                    </span>
+                  `}
+                  ${held.map((held) => html`
+                    <span
+                      key=${held.reason}
+                      className="kp-pill"
+                      data-tone="warn"
+                      data-testid="board-attention-held"
+                      title=${held.reason}
+                    >
+                      보류(${BOARD_ATTENTION_HELD_REASON_LABELS[held.reason]}) ${held.count}건
+                    </span>
+                  `)}
+                  ${ledgerErrors.map((errItem, idx) => html`
+                    <span
+                      key=${`${errItem.ledger}:${errItem.kind}:${idx}`}
+                      className="kp-pill"
+                      data-tone="bad"
+                      data-testid="board-attention-error"
+                    >
+                      ${formatBoardError(errItem)}
+                    </span>
+                  `)}
+              `}
+      </div>
     </section>
   `
 }

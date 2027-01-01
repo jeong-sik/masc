@@ -17,6 +17,8 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import type { TimeWindow } from '../../core/time-window'
+import { isCount } from '../../lib/type-guards'
+import { sampleNote } from '../../lib/keeper-cost-samples'
 import { earliestFirst } from '../../lib/earliest-first'
 import { activityOf, countActivity, keeperTurnSeen, runningCount, type KeeperActivity } from '../../lib/keeper-activity'
 import { formatDuration, formatRelativeUntilSec } from '../../lib/format-time'
@@ -48,25 +50,14 @@ export interface CompactNumber {
  * Zero always formats as `"0"`, NEVER `"없음"`.
  */
 export function formatCompactCount(value: number): CompactNumber {
-  if (!Number.isFinite(value)) {
-    return { short: '0', exact: '0' }
+  if (!isCount(value)) return { short: '미확인', exact: '미확인' }
+  const exact = value.toLocaleString('en-US')
+  for (const [unit, suffix] of [[1_000_000_000, 'B'], [1_000_000, 'M'], [1_000, 'k']] as const) {
+    if (value < unit) continue
+    const n = value / unit
+    return { short: trimTrailingZero(n.toFixed(n >= 100 ? 0 : 1)) + suffix, exact }
   }
-  const exact = Math.round(value).toLocaleString('en-US')
-  const abs = Math.abs(value)
-  const sign = value < 0 ? '-' : ''
-  if (abs >= 1_000_000_000) {
-    const n = abs / 1_000_000_000
-    return { short: `${sign}${trimTrailingZero(n.toFixed(n >= 100 ? 0 : 1))}B`, exact }
-  }
-  if (abs >= 1_000_000) {
-    const n = abs / 1_000_000
-    return { short: `${sign}${trimTrailingZero(n.toFixed(n >= 100 ? 0 : 1))}M`, exact }
-  }
-  if (abs >= 1_000) {
-    const n = abs / 1_000
-    return { short: `${sign}${trimTrailingZero(n.toFixed(n >= 100 ? 0 : 1))}k`, exact }
-  }
-  return { short: `${sign}${Math.round(abs)}`, exact }
+  return { short: exact, exact }
 }
 
 function trimTrailingZero(text: string): string {
@@ -308,25 +299,42 @@ function turnKpi(
   }
 
   // The token subtotal has its own source and refresh state.
-  let tokens: number | null = null
-  let unread = 0
-  if (costs.kind === 'value') {
-    for (const row of costs.data) {
-      if (row.total_tokens !== null) tokens = (tokens ?? 0) + row.total_tokens
-      if (row.records_missing) unread += 1
-    }
-  }
-  const tokFmt = tokens === null ? null : formatCompactCount(tokens)
-  const tokNote = [
-    costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : '',
-    unread > 0 ? ` (못 읽은 기록이 있는 Keeper ${unread}개)` : '',
-  ].join('')
-  const secondary = tokFmt ? `${tokFmt.short} tokens${tokNote}`
-    : costs.kind === 'failed' ? '토큰 조회 실패' : `토큰 미보고${tokNote}`
+  const tokens = tokenReading(costs)
   return {
-    ...base, value, tone: 'brass', secondary: secondary + retained,
-    exactTooltip: `24h 턴 ${turns.exact} · ${notes}${retained}${tokFmt ? ` · 24h 토큰 ${tokFmt.exact}${tokNote}` : ''}`,
+    ...base, value, tone: 'brass', secondary: tokens.short + retained,
+    exactTooltip: `24h 턴 ${turns.exact} · ${notes}${retained} · ${tokens.exact}`,
   }
+}
+
+function tokenReading(costs: Observed<readonly PulseKeeperCostRow[]>): { short: string, exact: string } {
+  if (costs.kind !== 'value') {
+    const label = costs.kind === 'failed' ? '토큰 조회 실패'
+      : costs.kind === 'loading' ? '토큰 조회 중' : '토큰 미확인'
+    return { short: label, exact: label }
+  }
+  let total = 0, missing = 0
+  const samples = { reported: 0, unreported: 0, unread: 0 }
+  for (const row of costs.data) {
+    if (row.total_tokens !== null) total += row.total_tokens
+    samples.reported += row.tokens_samples.reported
+    samples.unreported += row.tokens_samples.unreported
+    samples.unread += row.tokens_samples.unread
+    if (row.records_missing) missing += 1
+  }
+  const detail = sampleNote(samples)
+  const note = [
+    costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : '',
+    detail ? ` (${detail})` : '',
+    missing ? ` (못 읽은 기록이 있는 Keeper ${missing}개)` : '',
+  ].join('')
+  if (samples.reported === 0 || !Number.isSafeInteger(total)) {
+    const label = (!Number.isSafeInteger(total) ? '토큰 합계 범위 초과'
+      : samples.unread || missing ? '토큰 미확인'
+      : samples.unreported ? '토큰 미보고' : '토큰 표본 없음') + note
+    return { short: label, exact: label }
+  }
+  const tokens = formatCompactCount(total)
+  return { short: `${tokens.short} tokens${note}`, exact: `24h 토큰 ${tokens.exact}${note}` }
 }
 
 /** What a failing Keeper's row says ahead of the cause: how many turns in a

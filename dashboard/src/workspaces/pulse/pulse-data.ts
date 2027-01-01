@@ -84,6 +84,7 @@ import type {
   PulseWorldMemory,
 } from './types'
 import { isRecord } from '../../lib/type-guards'
+import { KEEPER_COST_WINDOW_MINUTES, validKeeperCostWindow } from '../../lib/keeper-cost-samples'
 import { asFiniteNumber, asNonEmptyString, parseJsonOrNull } from '../../lib/json-coerce'
 import { decodeFailed } from '../../core/transport'
 
@@ -492,15 +493,22 @@ async function fetchPulseKeepers(
 const pulseDataKeeperCostsQuery = graphql`
   query PulseDataKeeperCostsQuery($windowMinutes: Int!) {
     keeperCosts(windowMinutes: $windowMinutes) {
+      windowMinutes
       keepers {
         keeperName
         recordsRead
         totalCostUsd
         totalTokens
         sampleCount
+        tokensSamples {
+          reported
+          unreported
+          unread
+        }
         costSamples {
           reported
           unreported
+          unread
         }
       }
     }
@@ -512,29 +520,24 @@ async function fetchPulseKeeperCosts(
 ): Promise<Result<readonly PulseKeeperCostRow[], ApiError>> {
   const res = await fetchRelayQuery<PulseDataKeeperCostsQuery>(
     pulseDataKeeperCostsQuery,
-    { windowMinutes: COSTS_WINDOW_MINUTES },
+    { windowMinutes: KEEPER_COST_WINDOW_MINUTES },
     { signal },
   )
   if (!res.ok) return res
   const windowData = res.value.keeperCosts
-  if (!isRecord(windowData) || !Array.isArray(windowData.keepers as unknown)) {
-    return err(decodeFailed('Keeper 비용 응답에서 keepers 목록을 확인할 수 없습니다.'))
+  if (!validKeeperCostWindow(windowData)) {
+    return err(decodeFailed('Keeper별 24시간 집계와 보고 건수를 확인할 수 없습니다.', 'invalid_keeper_costs'))
   }
-  const out: PulseKeeperCostRow[] = []
-  for (const item of windowData.keepers) {
-    if (!isRecord(item)) continue
-    const name = asNonEmptyString(item.keeperName)
-    if (!name) continue
-    out.push({
-      keeper_name: name,
-      records_missing: item.recordsRead !== 'COMPLETE',
-      total_cost_usd: asFiniteNumber(item.totalCostUsd),
-      cost_reported_samples: item.costSamples.reported,
-      cost_unreported_samples: item.costSamples.unreported,
-      total_tokens: asFiniteNumber(item.totalTokens),
-      sample_count: item.sampleCount,
-    })
-  }
+  const out: PulseKeeperCostRow[] = windowData.keepers.map(item => ({
+    keeper_name: item.keeperName,
+    records_missing: item.recordsRead !== 'COMPLETE',
+    total_cost_usd: item.totalCostUsd ?? null,
+    cost_reported_samples: item.costSamples.reported,
+    cost_unreported_samples: item.costSamples.unreported,
+    total_tokens: item.totalTokens ?? null,
+    tokens_samples: item.tokensSamples,
+    sample_count: item.sampleCount,
+  }))
   return ok(out)
 }
 
@@ -773,9 +776,6 @@ async function fetchPulseWorldMemory(signal: AbortSignal): Promise<Result<PulseW
       return err(decodeFailed(`알 수 없는 응답입니다 (${state}). 페이지를 새로고침하세요.`, 'invalid_world_memory'))
   }
 }
-
-/** The cost line covers the last day. */
-const COSTS_WINDOW_MINUTES = 24 * 60
 
 export const PULSE_CACHE_KEYS = {
   shell: 'pulse:shell',

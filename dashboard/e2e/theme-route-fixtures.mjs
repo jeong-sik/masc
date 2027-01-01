@@ -146,7 +146,7 @@ export function routeQuery(request) {
     case 'UsageTabModelsMetricsQuery':
       return data({ modelsMetrics: { ...modelWindow(vars), models: [], totalEntries: 0, totalErrorEntries: 0 } })
     case 'RuntimeToolSeriesQuery': return Response.json(toolSeriesGqlBody(vars))
-    case 'UsageKeepersCostsQuery': return data({ keeperCosts: { keepers: [] } })
+    case 'UsageKeepersCostsQuery': return data({ keeperCosts: { windowMinutes: 1440, keepers: [] } })
     case 'ToolsTabDashboardToolsQuery': return data({ dashboardTools: { tools: [] } })
     case 'ToolsTabMcpClientsQuery': return data({ mcpClients: { clients: [], generatedAt: iso, readFailures: [] } })
     case 'SkillsTabQuery': return data(skillCatalog(0))

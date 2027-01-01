@@ -1,4 +1,4 @@
-import type { AuthSession } from '../../core/auth'
+import { authSession, type AuthSession } from '../../core/auth'
 import { runOutboxMutation } from '../../core/mutation-outbox'
 import { completedToolData } from '../../lib/completed-tool'
 import { apiMutate, type ApiError } from '../../core/transport'
@@ -37,6 +37,8 @@ function readNote(value: unknown, scheduleId: string): ScheduleNote | null {
 // the oldest returned note, excluded from the next page.
 export function readNotesPage(value: unknown, scheduleId: string, before: string | null): ScheduleNotesPage | null {
   if (!isRecord(value) || value.status !== 'ok' || value.schedule_id !== scheduleId
+    || ('ok' in value && value.ok !== true) || ('success' in value && value.success !== true)
+    || value.error != null || value.error_code != null
     || !isCount(value.total_count) || !isCount(value.limit) || value.limit === 0
     || typeof value.has_more_older !== 'boolean' || !Array.isArray(value.notes)
     || value.notes.length > value.limit) return null
@@ -74,7 +76,8 @@ export function addScheduleNote(
   input: Submission,
   options?: { readonly confirmRetry?: boolean },
 ) {
-  return runOutboxMutation<unknown>(
+  const author = authSession.peek()
+  return runOutboxMutation<void>(
     {
       domain: 'schedule',
       actionKind: 'schedule_note_add',
@@ -82,9 +85,16 @@ export function addScheduleNote(
       expectedRevision: input.expected_schedule_instance_id,
       payload: input,
       confirmRetry: options?.confirmRetry,
-      classifyError: (error) => (refusedScheduleNote(error) ? 'rejected' : 'reconciling'),
+      // Refusing a second attempt says nothing about the first append.
+      classifyError: error => !options?.confirmRetry && refusedScheduleNote(error) ? 'rejected' : 'reconciling',
     },
-    () => apiMutate<unknown>('POST', '/api/v1/tools/' + noteTool, input),
+    () => apiMutate<void>('POST', '/api/v1/tools/' + noteTool, input, {
+      decode(value, status) {
+        if (status !== 200 || author.kind !== 'signed_in' || !confirmsScheduleNote(value, input, author)) {
+          throw new Error('메모 저장을 확인할 수 없습니다.')
+        }
+      },
+    }),
   )
 }
 
@@ -96,7 +106,10 @@ export function confirmsScheduleNote(
   if (!isRecord(value) || value.submission_id !== input.submission_id) return false
   const data = completedToolData(value, noteTool)
   if (!data || data.status !== 'ok' || data.error != null || data.error_code != null
-    || ('ok' in data && data.ok !== true) || !isCount(data.note_count) || data.note_count < 1
+    || ('ok' in data && data.ok !== true) || ('success' in data && data.success !== true)
+    || ('schedule_id' in data && data.schedule_id !== input.schedule_id)
+    || ('submission_id' in data && data.submission_id !== input.submission_id)
+    || !isCount(data.note_count) || data.note_count < 1
     || data.schedule_instance_id !== input.expected_schedule_instance_id) return false
   const note = readNote(data.note, input.schedule_id)
   return note?.body === input.body && note.author === author.accountId

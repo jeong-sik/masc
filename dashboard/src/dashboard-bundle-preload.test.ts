@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, type Rollup } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
+import type * as MascCharts from './lib/artifact-masc-charts'
 
 type ManifestEntry = {
   file?: string
@@ -181,6 +182,16 @@ describe('dashboard production bundle preloads', () => {
     expect(shipped.equals(readFileSync(resolve(__dirname, '__generated__/persisted-documents.json')))).toBe(true)
     const bundleHash = createHash('sha256').update(shipped).digest('hex')
     expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(bundleHash)))).toBe(true)
+
+    // The server writes this script into a shared page, where nothing else of
+    // the bundle can be loaded, so it has to draw by itself.
+    const drawing = readFileSync(join(outDir, 'shared-charts.js'), 'utf8')
+    const { enhanceMascChartFigures } = new Function(`${drawing}; return mascCharts`)() as typeof MascCharts
+    const page = new DOMParser().parseFromString(
+      '<figure data-masc-chart="column"><table><tr><th>달</th><th>수</th></tr><tr><td>1월</td><td>10</td></tr></table></figure>',
+      'text/html')
+    enhanceMascChartFigures(page)
+    expect(page.querySelector('figure svg')?.textContent).toContain('1월')
   }, 120_000)
 
   it('does not write a new stamp when bundle generation fails', async () => {

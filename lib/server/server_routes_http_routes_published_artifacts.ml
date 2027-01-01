@@ -329,6 +329,18 @@ let render_document (selected : Published_artifact.revision) content =
        ^ "<main class=\"masc-doc\"><article class=\"masc-section\">\n"
        ^ body ^ "</article></main>")
 
+(* A page without charts is answered as it is, and so is one with charts when
+   this server has no drawing: the reader gets the numbers in their tables. *)
+let drawing_for content =
+  Systhread_host.run ~label:__FUNCTION__ (fun () ->
+    if not (Artifact_foundation.may_have_charts content) then None
+    else
+      match Server_shared_chart_page.drawing () with
+      | Ok drawing -> Some drawing
+      | Error reason ->
+        Log.Misc.warn "a shared page shows tables in place of its charts: %s" reason;
+        None)
+
 let view_shared state request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   match read_document ~prefix:shared_view_prefix ~host_detail:Withheld ~base_path
@@ -337,10 +349,15 @@ let view_shared state request reqd =
   | Ok `Private -> respond_private request reqd
   | Ok (`Allowed (_, _, selected, content)) ->
     let page = render_document selected content in
+    let title = selected.Published_artifact.title in
+    let as_it_is () = Http.Response.html ~headers:shared_view_headers page reqd in
     (match selected.Published_artifact.format with
-     | Html_with_scripts ->
-       Server_shared_scripted_page.respond ~title:selected.Published_artifact.title ~page reqd
-     | Markdown | Html -> Http.Response.html ~headers:shared_view_headers page reqd)
+     | Html_with_scripts -> Server_shared_scripted_page.respond ~title ~page reqd
+     | Markdown -> as_it_is ()
+     | Html ->
+       (match drawing_for content with
+        | None -> as_it_is ()
+        | Some drawing -> Server_shared_chart_page.respond ~drawing ~title ~page reqd))
 
 let export_prefix = "/api/v1/published-artifact-exports/"
 

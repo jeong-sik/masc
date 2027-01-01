@@ -6,7 +6,7 @@
  (wrapped false)
  (modules artifact_foundation artifact_foundation_source)
  (private_modules artifact_foundation_source)
- (libraries masc.markup_document yojson))
+ (libraries masc.markup_document masc.string_util yojson))
 
 ; The stylesheet files the Dashboard injects into its artifact previews. A page
 ; that is opened outside the Dashboard gets its stylesheet from the same files,

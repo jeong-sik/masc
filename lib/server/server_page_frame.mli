@@ -30,3 +30,6 @@ val shared_path : string
 (** Any document may frame it: a shared page has no origin that a policy could
     name. Until that document gives it a page it is empty. *)
 val respond_shared : Http_reqd.t -> unit
+
+(** A policy that is kept in a file with one directive to a line. *)
+val policy_of_lines : string -> string

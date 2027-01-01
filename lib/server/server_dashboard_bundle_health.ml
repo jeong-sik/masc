@@ -2,9 +2,9 @@
 
 let page = "index.html"
 
-let unreadable_reason : Web_dashboard.asset_load_error -> string = function
+let unreadable_reason ~file : Web_dashboard.asset_load_error -> string = function
   | Web_dashboard.Asset_not_manifested ->
-    Printf.sprintf "the dashboard bundle of this server holds no %s" page
+    Printf.sprintf "the dashboard bundle of this server holds no %s" file
   | Web_dashboard.Asset_build_unavailable -> "this launch has no dashboard bundle"
   | Web_dashboard.Asset_binding_invalid (_ : Build_identity.dashboard_asset_invalid_reason) ->
     "the dashboard bundle bound to this launch is not valid"
@@ -24,7 +24,7 @@ let unreadable_kind : Web_dashboard.asset_load_error -> string = function
 let unreadable () =
   match Web_dashboard.load_dashboard_asset page with
   | Ok (_ : Web_dashboard.loaded_asset) -> None
-  | Error error -> Some (unreadable_reason error)
+  | Error error -> Some (unreadable_reason ~file:page error)
 ;;
 
 (** The section for one bundle read. A bundle that cannot be read is an
@@ -45,7 +45,7 @@ let to_yojson = function
       [ "status", `String "unavailable"
       ; "operator_action_required", `Bool true
       ; "reason_kind", `String (unreadable_kind error)
-      ; "status_reasons", `List [ `String (unreadable_reason error) ]
-      ; "operator_action_reasons", `List [ `String (unreadable_reason error) ]
+      ; "status_reasons", `List [ `String (unreadable_reason ~file:page error) ]
+      ; "operator_action_reasons", `List [ `String (unreadable_reason ~file:page error) ]
       ]
 ;;

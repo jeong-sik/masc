@@ -7,6 +7,7 @@
  (private_modules
   page_frame_source
   shared_scripted_page_source
+  shared_chart_page_source
   play_page_source
   music_companion_expected
   keeper_stream_media_state
@@ -278,6 +279,18 @@
     (cat %{dep:shared_scripted_page.css})
     (echo "|shared}\nlet script = {shared|")
     (cat %{dep:shared_scripted_page.js})
+    (echo "|shared}\n")))))
+
+; What a shared page with charts runs (Server_shared_chart_page).
+(rule
+ (target shared_chart_page_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let script = {shared|")
+    (cat %{dep:shared_chart_page.js})
+    (echo "|shared}\nlet policy = {shared|")
+    (cat %{dep:shared_chart_page_policy.txt})
     (echo "|shared}\n")))))
 
 ; The script of the Play page. The page admits only its own inline script, so

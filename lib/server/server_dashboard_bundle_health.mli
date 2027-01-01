@@ -9,8 +9,10 @@
 (** The bundle file whose readability decides the console page. *)
 val page : string
 
-(** Why the bundle cannot give the dashboard page now, in words; [None] when
-    it can. *)
+(** Why the bundle cannot give [file], in words. *)
+val unreadable_reason : file:string -> Web_dashboard.asset_load_error -> string
+
+(** {!unreadable_reason} of {!page} now; [None] when the bundle gives it. *)
 val unreadable : unit -> string option
 
 val to_yojson :

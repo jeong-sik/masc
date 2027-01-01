@@ -20,6 +20,7 @@ function send(path, body, expectedKeys) {
     const applied = r.result.kind === 'done';
     // Queued controller inputs were intended for the state after this one.
     if (!applied || r.result.notice) inputBatch += 1;
+    if (!applied && path === PAD_PATH) padRejected(inputView, body, r.json?.code);
     if (!applied) setStatus('action', (r.json && (r.json.message || r.json.error)) || ('요청이 거절되었습니다 (' + r.status + ')'));
     else setStatus('action', r.result.notice);
     // Defer our projection refresh until serialized input drains. Otherwise

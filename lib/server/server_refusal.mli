@@ -99,6 +99,7 @@ module Code : sig
     | Layout_invalid
     | No_layout
     | Program_changed
+    | Layout_changed
     | Unbound
     | Guide_unrendered
     | Skill_not_found

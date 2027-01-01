@@ -90,6 +90,7 @@ module Code = struct
     | Layout_invalid
     | No_layout
     | Program_changed
+    | Layout_changed
     | Unbound
     | Guide_unrendered
     | Skill_not_found
@@ -420,6 +421,7 @@ module Code = struct
     | Layout_invalid -> "layout_invalid"
     | No_layout -> "no_layout"
     | Program_changed -> "program_changed"
+    | Layout_changed -> "layout_changed"
     | Unbound -> "unbound"
     | Guide_unrendered -> "guide_unrendered"
     | Skill_not_found -> "skill_not_found"
@@ -721,7 +723,7 @@ module Code = struct
     | Unbound | Invalid_play_observation | Invalid_room_request -> `Bad_request
     | Not_a_seat -> `Forbidden
     | No_such_invite | No_layout | Skill_not_found -> `Not_found
-    | Name_taken | No_machine | Program_changed | Room_message_conflict ->
+    | Name_taken | No_machine | Program_changed | Layout_changed | Room_message_conflict ->
       `Conflict
     | Not_saved
     | Release_failed

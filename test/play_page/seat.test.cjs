@@ -72,7 +72,7 @@ test('a failed seat read retries without a new move and restores playable contro
   await page.settle();
   assert.deepEqual(page.requests.find(r => r.method === 'POST'), {
     url: '/api/v1/play/pad', authorization: 'Bearer fixture-token', method: 'POST',
-    body: { button: 'BTN_SOUTH', saves_name: 'game' },
+    body: { button: 'BTN_SOUTH', saves_name: 'game', expected_revision:layout.revision },
   });
 });
 

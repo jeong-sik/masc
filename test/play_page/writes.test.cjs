@@ -1,7 +1,7 @@
 // Keys and text sent to the game, and a write whose answer never came.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { activity, seatOf, seat, frame, response, fixture, normalReply } = require('./fixture.cjs');
+const { activity, seatOf, seat, frame, layout, response, fixture, normalReply } = require('./fixture.cjs');
 
 test('game input works on an HTTP origin without crypto.randomUUID', async () => {
   const storage = new Map();
@@ -130,7 +130,7 @@ test('unavailable tab storage prevents dispatch instead of losing reload recover
 });
 
 for (const [name, reply] of [
-  ['success', response({ ok:true, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
+  ['success', response({ ok:true, revision:layout.revision, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
   ['worker refused before input', response({ ok:false, effect_disposition:'proven_pre_effect' }, 400)],
   ['worker unavailable before input', response({ ok:false, effect_disposition:'proven_pre_effect' }, 503)],
   ['DOS refusal', response({ ok: false, message: 'not your turn' }, 409)],
@@ -177,11 +177,12 @@ for (const [name, reply] of [
   ['fault after input', response({ ok:false, effect_disposition:'proven_post_effect' }, 400)],
   ['unqualified worker failure', response({ ok:false, message:'busy' }, 503)],
   ['timeout', response({ ok:false, error:'timeout', code:'timeout' }, 408)],
-  ['not final', response({ ok:true, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } }, 202)],
+  ['not final', response({ ok:true, revision:layout.revision, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } }, 202)],
   ['contradictory', response({ ok:true, error:'busy', data:{ keys_pressed:1, saves_name:'game' } })],
+  ['stale layout', response({ ok:true, revision:'b'.repeat(64), data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
   ['bare success', response({ ok:true })],
-  ['another program', response({ ok:true, data:{ keys_pressed:1, saves_name:'other' } })],
-  ['more keys than bound', response({ ok:true, data:{ keys_pressed:2, saves_name:'game' } })],
+  ['another program', response({ ok:true, revision:layout.revision, data:{ keys_pressed:1, saves_name:'other' } })],
+  ['more keys than bound', response({ ok:true, revision:layout.revision, data:{ keys_pressed:2, saves_name:'game' } })],
 ]) {
   test(`an uncertain pad reply (${name}) keeps the marker and blocks the next move even on reload`, async () => {
     const storage = new Map();
@@ -503,7 +504,7 @@ test('a key typed through the Korean input method is named by where it sits', as
 });
 
 for (const [name, reply] of [
-  ['success', response({ ok:true, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
+  ['success', response({ ok:true, revision:layout.revision, data:{ keys_pressed:1, saves_name:'game', unsaved:[] } })],
   ['refusal', response({ ok: false, message: 'not your turn' }, 409)],
 ]) {
   test(`a read rejected during an admitted ${name} ends the page once the write settles`, async () => {

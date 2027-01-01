@@ -50,6 +50,11 @@ The current draft and an uncertain-send receipt survive reload in the same tab.
 Disconnect confirms controller release before forgetting its credential; presence
 departure is best effort and cannot hold the disconnect open.
 
+The pad GET returns a `revision` for the displayed game, source, ordered
+button keys and labels. Send it as `expected_revision` with `button` and
+`saves_name` on POST. An outdated layout returns 409 before dispatch.
+Reload older guest pages before pressing buttons.
+
 If a move fails, the worker can still have run the game. A DOS error carries
 `effect_disposition`. Only `proven_pre_effect` establishes a refusal before
 execution. Check the screen after a partial move or a save warning. The

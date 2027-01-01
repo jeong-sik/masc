@@ -103,7 +103,7 @@ const PARTICIPANTS_PATH = '/api/v1/play/participants';
 const frame = { state: 'changed', change_count: 3, incarnation: 'machine-1',
   screen: screenNamed('dos'), activity, sound: { kind: 'off' } };
 
-const layout = { saves_name: 'game', buttons: [
+const layout = { saves_name: 'game', revision:'a'.repeat(64), buttons: [
   { button: 'BTN_SOUTH', label: '결정', keys: ['return'] },
 ] };
 
@@ -289,7 +289,7 @@ function moveAnswer(url, body) {
   assert.ok(['/api/v1/dos/type', '/api/v1/dos/press', '/api/v1/play/pad'].includes(url));
   const keys_pressed = url === '/api/v1/dos/type' ? Buffer.byteLength(body.text)
     : url === '/api/v1/dos/press' ? body.keys.length : layout.buttons[0].keys.length;
-  return { ok:true, data:{ keys_pressed, saves_name:body.saves_name ?? 'game', unsaved:[], autosave:{ saved:true } } };
+  return { ok:true, revision:body.expected_revision, data:{ keys_pressed, saves_name:body.saves_name ?? 'game', unsaved:[], autosave:{ saved:true } } };
 }
 
 const normalReply = ({ url, method, body }) => response(method === 'POST' ? moveAnswer(url, body)

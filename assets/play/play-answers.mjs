@@ -50,8 +50,9 @@ function playMutationResult(path, request, expectedKeys, { status, json }) {
     if (status === 413 || status === 429) return refused;
     if (!json) return unknown;
     const coded = typeof json.code === 'string' && typeof json.error === 'string';
+    if (pad && coded && (status === 500 || status === 503)
+        && ['machine_unavailable', 'screen_failed', 'layout_invalid'].includes(json.code)) return refused;
     if (status === 503 && coded && (json.code === 'not_initialized'
-        || (pad && ['machine_unavailable', 'screen_failed', 'layout_invalid'].includes(json.code))
         // A new seat read precedes another explicit join. A departure can
         // fail after the write, when releasing the controller.
         || (session && request.connected && json.code === 'participation_unavailable'))) return refused;
@@ -80,7 +81,7 @@ function playMutationResult(path, request, expectedKeys, { status, json }) {
     done.remaining = request.text.slice(offset);
     if (done.remaining) notices.push('일부만 입력되었습니다. 남은 글자를 확인한 뒤 직접 보내 주세요.');
   } else {
-    if (pad && data.saves_name !== request.saves_name) return unknown;
+    if (pad && (data.saves_name !== request.saves_name || json.revision !== request.expected_revision)) return unknown;
     if (!pad && path !== '/api/v1/dos/press') return unknown;
     const requested = pad ? expectedKeys : request.keys.length;
     if (!Number.isSafeInteger(requested) || !Number.isSafeInteger(count) || count < 1 || count > requested) return unknown;

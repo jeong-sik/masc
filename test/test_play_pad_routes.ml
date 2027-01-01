@@ -163,8 +163,11 @@ let test_the_pad () =
         |> Masc_test_rbac_fixture.player_credential_headers
       in
       let call ?(body = "") ~headers meth = dispatch ~state ~meth ~headers ~body in
-      let press ?(saves_name = "samguk3") ~headers button =
-        call ~headers "POST" ~body:(Printf.sprintf {|{"button":%S,"saves_name":%S}|} button saves_name)
+      let revision layout = Yojson.Safe.Util.(member "revision" layout |> to_string) in
+      let press ?(saves_name = "samguk3") ~headers ~revision button =
+        call ~headers "POST"
+          ~body:(Printf.sprintf {|{"button":%S,"saves_name":%S,"expected_revision":%S}|}
+                   button saves_name revision)
       in
       eject_quietly ~operator_actor ();
       check int "no program loaded is a conflict" 409 (status_of (call ~headers:player "GET"));
@@ -178,22 +181,29 @@ let test_the_pad () =
          | Some (`List buttons) -> check int "every button" 12 (List.length buttons)
          | _ -> fail "no buttons");
         let before = change_count () in
-        let early = press ~headers:player "BTN_SOUTH" in
+        let first = revision layout in
+        let early = press ~headers:player ~revision:first "BTN_SOUTH" in
         check int "a button out of turn is refused" 400 (status_of early);
         check int "and the machine did not move" before (change_count ());
         dos_ok "pass" (Dos_lane.pass ~who:operator_actor ~to_:(Some "minsu") ~announce:ignore);
+        let from_pad fields =
+          Printf.sprintf {|{"expected_revision":%S,%s}|} first fields
+        in
         List.iter
           (fun (body, what) -> check int what 400 (status_of (call ~headers:player "POST" ~body)))
-          [ {|{"button":"BTN_Z","saves_name":"samguk3"}|}, "an unknown button is a 400"
-          ; {|{"button":"BTN_SOUTH","saves_name":"samguk3","keys":["x"]}|}, "an unknown field is a 400"
-          ; {|{"button":"BTN_SOUTH"}|}, "no saves name is a 400"
-          ; {|{"button":"BTN_SOUTH","saves_name":1}|}, "a saves name that is not a string is a 400"
-          ; {|{}|}, "no button is a 400"
+          [ from_pad {|"button":"BTN_Z","saves_name":"samguk3"|}, "an unknown button is a 400"
+          ; from_pad {|"button":"BTN_SOUTH","saves_name":"samguk3","keys":["x"]|}, "no client keys"
+          ; from_pad {|"button":"BTN_SOUTH"|}, "no saves name is a 400"
+          ; from_pad {|"button":"BTN_SOUTH","saves_name":1|}, "a saves name that is not a string is a 400"
+          ; from_pad {|"saves_name":"samguk3"|}, "no button is a 400"
+          ; {|{"button":"BTN_SOUTH","saves_name":"samguk3"}|}, "no revision"
+          ; from_pad {|"button":"BTN_SOUTH","saves_name":"samguk3","expected_revision":"other"|},
+            "a duplicate revision"
           ; {|not json|}, "not JSON is a 400"
           ];
         (* A pad read for another program: the server answers for the
            program loaded now instead of pressing that one's keys. *)
-        let stale = press ~saves_name:"zzt" ~headers:player "BTN_SOUTH" in
+        let stale = press ~revision:first ~saves_name:"zzt" ~headers:player "BTN_SOUTH" in
         check int "a pad read for another program is a conflict" 409 (status_of stale);
         check bool "naming the program loaded now" true
           (member "saves_name" (body_of stale) = Some (`String "samguk3"));
@@ -226,7 +236,7 @@ let test_the_pad () =
                 (status_of response);
               check bool (what ^ " " ^ meth ^ " names the layout failure") true
                 (member "code" (body_of response) = Some (`String "layout_invalid")))
-              ["GET",call ~headers:player "GET"; "POST",press ~headers:player "BTN_SOUTH"];
+              ["GET",call ~headers:player "GET"; "POST",press ~headers:player ~revision:first "BTN_SOUTH"];
             check int (what ^ " never presses builtin keys") before (change_count ());
             check bool (what ^ " preserves machine activity") true (newest_activity () = activity))
         in
@@ -251,14 +261,28 @@ let test_the_pad () =
           let layout = body_of layout in
           check bool "symlink content keeps workspace authority" true
             (member "source" layout = Some (`String "workspace"));
+          let before = change_count () in
+          let stale = press ~headers:player ~revision:first "BTN_SOUTH" in
+          check int "same program and key count, different keys" 409 (status_of stale);
+          check bool "refresh the pad before any key" true
+            (member "code" (body_of stale) = Some (`String "layout_changed"));
+          check int "the changed key did not reach the machine" before (change_count ());
+          (* Keep the game, layout source, button, label and count. Change
+             only the key under the player's finger. *)
+          Out_channel.with_open_bin target (fun oc ->
+            output_string oc "[BTN_SOUTH]\nkeys = [\"return\"]\nlabel = \"override\"\n");
+          let stale = press ~headers:player ~revision:(revision layout) "BTN_SOUTH" in
+          check int "same override with only a key changed" 409 (status_of stale);
+          check int "no stale button advanced the game" before (change_count ());
           match member "buttons" layout with
           | Some (`List [button]) -> check bool "symlink override keeps its actual machine keys" true
               (member "keys" button = Some (`List [`String "space"]))
           | _ -> fail "symlink override did not supply its single button");
         check int "true absence restores the readable builtin" 200
           (status_of (call ~headers:player "GET"));
-        let pressed = press ~headers:player "BTN_SOUTH" in
+        let pressed = press ~headers:player ~revision:first "BTN_SOUTH" in
         check int "the holder presses a bound button" 200 (status_of pressed);
+        check string "the response names the checked layout" first (revision (body_of pressed));
         let who, action = newest_activity () in
         check string "credited to the invite" "minsu" who;
         check string "as the machine key the button stands for" "press return" action;
@@ -270,7 +294,9 @@ let test_the_pad () =
         Out_channel.with_open_bin (Filename.concat pads "samguk3.toml") (fun oc ->
           output_string oc "[BTN_SOUTH]\nkeys = [\"return\"]\nlabel = \"결정\"\n");
         let moved = change_count () in
-        check int "an unbound button is a 400" 400 (status_of (press ~headers:player "BTN_TL"));
+        check int "an unbound button is a 400" 400
+          (status_of (press ~headers:player
+                        ~revision:(revision (body_of (call ~headers:player "GET"))) "BTN_TL"));
         check int "and the machine did not move" moved (change_count ()));
       with_machine ~who:operator_actor ~saves_name:"zzt" (fun () ->
         let none = call ~headers:admin_get "GET" in
@@ -289,7 +315,8 @@ let test_the_pad () =
         check int "a standalone program can have a workspace layout" 200 (status_of layout);
         check bool "the layout retains the full inventory name" true
           (member "saves_name" (body_of layout) = Some (`String "hello.com"));
-        let pressed = press ~saves_name:"hello.com" ~headers:admin_post "BTN_SOUTH" in
+        let pressed = press ~saves_name:"hello.com" ~revision:(revision (body_of layout))
+            ~headers:admin_post "BTN_SOUTH" in
         check int "the holder uses the standalone program's layout" 200 (status_of pressed);
         check (pair string string) "the layout presses the actual machine key"
           (operator_actor, "press return") (newest_activity ()));

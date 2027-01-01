@@ -19,7 +19,7 @@ import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupan
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
 import { clipboardPlaces, resolvePlace } from './clipboard-places.mjs'
-import { barTakes, isSameIn, takeKeys, takeNames } from './bar-takes.mjs'
+import { barTakes, takeKeys, takeNames } from './bar-takes.mjs'
 import { takeButtons } from './take-buttons.mjs'
 import { toolChoice } from './tool-choice.mjs'
 import { lengthSteps, lengthened, untilNextBeat } from './note-lengths.mjs'
@@ -352,7 +352,7 @@ export function mountStudio(host, bridge) {
       const next = inPlace({ startTick, endTick }, [{ t, notes }])
       // The bars from before stay as another version, to hear the two in turns.
       const bars = selectionSpan(timing, startTick, endTick - 1, Math.max(endTick, maxTick))
-      if (song.midi) checkedDraft(song, next)
+      if (song.midi) checkedDraft(song, next.draft)
       if (!takes && isOver(bars, { startTick, endTick })) startTakes(bars)
       const before = takes?.active(), after = isOver(takes?.range, { startTick, endTick }) && takes.free()
       if (after) takes.choose(after, draft, draft)
@@ -988,7 +988,8 @@ export function mountStudio(host, bridge) {
     },
     moveKey(semitones) {
       if (busy || !range || !semitones) return
-      replaceBars(inAnotherKey(draft, range, semitones, writableTrack, activeKeys(timing, draft.sheet?.sections ?? [])), range)
+      const changed = inAnotherKey(draft, range, semitones, writableTrack, activeKeys(timing, draft.sheet?.sections ?? []))
+      replaceBars({ draft: changed }, range)
     },
     setKey(key, toEnd) {
       if (busy || !range) return
@@ -1288,7 +1289,12 @@ export function mountStudio(host, bridge) {
     return kept === sections ? next : { ...next, sheet: { ...next.sheet, sections: kept } }
   }
   const settled = next => next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
-  function commit(next, edit) { takeStep(settled(next), stepHere(edit)) }
+  function preparedEdit(next) {
+    const state = settled(next)
+    takes?.checkShared(draft, state)
+    return state
+  }
+  function commit(next, edit) { takeStep(preparedEdit(next), stepHere(edit)) }
   function stepHere(edit) {
     const step = stepTo(draft, edit)
     return takes?.marks(step) ?? step
@@ -1920,8 +1926,9 @@ export function mountStudio(host, bridge) {
     }
     if (!range || sourceOnly()) return
     const bars = range, tracks = everyTrackChosen() ? all().filter(t => writableTrack(t)) : [track()]
+    const next = inPlace(bars, tracks.map(t => ({ t, notes: [] })))
     copySelection()
-    replaceBars(inPlace(bars, tracks.map(t => ({ t, notes: [] }))), bars)
+    replaceBars(next, bars)
     message(notices(barsOf(bars) + '마디를 잘라냈습니다. 마디는 쉼표로 남습니다.'))
   }
   function duplicateSelection() {
@@ -1957,12 +1964,17 @@ export function mountStudio(host, bridge) {
   // Notes for some tracks in the place of what sounds there between two ticks.
   // What a note held past them has left keeps its string.
   function inPlace({ startTick, endTick }, lanes, within = draft) {
-    const edits = new Map(), positions = new Map(), cutShort = []
+    if (within === draft) takes?.checkPlacement(startTick, endTick, lanes)
+    const edits = new Map(), positions = new Map(), cutShort = [], fragments = []
     for (const { t, notes, fingers = [] } of lanes) {
       const strings = stringsFor(within.sheet, t), joins = joinsFor(within.sheet, t), held = []
       const cleared = clearing(t, startTick, endTick).map(([before, after, source]) => {
-        if (!source) return [before, after]
+        if (!source) {
+          if (after) fragments.push([t.id, before.id])
+          return [before, after]
+        }
         const note = newNote(t, after, within)
+        fragments.push([t.id, note.id])
         // What is left of the note before these bars no longer leads to the next one.
         if (joins.has(source.id)) cutShort.push([t.id, source.id])
         if (strings.has(source.id)) held.push({ id: note.id, string: strings.get(source.id), join: joins.get(source.id) })
@@ -1975,20 +1987,23 @@ export function mountStudio(host, bridge) {
     const trackOf = id => [...next.tracks, ...next.parts].find(t => t.id === id)
     for (const [id, fingers] of positions) next = fingering(next, trackOf(id), fingers)
     for (const [id, note] of cutShort) next = withJoins(next, trackOf(id), [[note, undefined]])
-    return next
+    return { draft: next, fragments }
   }
   // One step that changes whole bars, which stay selected.
-  function replaceBars(changed, { startTick, endTick }, cursor = null, edit) {
+  function replaceBars({ draft: changed, fragments }, { startTick, endTick }, cursor = null, edit) {
     // Bars without a note after them, or without any, are still part of the song.
     const sheet = changed.sheet ?? emptySheet, isShort = writtenEnd(scoreSong(song, changed), changed) < endTick
     const next = keptNotation(isShort && !song.id.startsWith('native-') ? { ...changed, sheet: { ...sheet, endTick } } : changed)
     if (song.midi) checkedDraft(song, next)
+    if (fragments && takes && startTick >= takes.range.startTick && endTick <= takes.range.endTick)
+      takes.include(fragments)
+    const state = preparedEdit(next)
     notePlayer.stop()
     picked = []
     entry = cursor
     rangeAnchor = startTick
     rangeFocus = endTick - 1
-    commit(next, edit)
+    takeStep(state, stepHere(edit))
   }
   // Bars of one track go to the track that is chosen now, and bars of every track to their own.
   function pasteBars(insert = false) {
@@ -2039,6 +2054,11 @@ export function mountStudio(host, bridge) {
       if (keepStrings && playable(instrument, string, note.pitch)) positions.push({ id: note.id, string, join })
       return note
     })
+    if (takes && added.length) {
+      const start = added.reduce((min, note) => Math.min(min, note.tick), Infinity)
+      const end = added.reduce((max, note) => Math.max(max, note.tick + note.duration), 0)
+      takes.checkPlacement(start, end)
+    }
     if (editOverlaps(draft, t, added.map((n) => [undefined, n]))) {
       message('붙일 자리에 같은 높이의 음이 이미 있습니다. 그 음을 지우거나 다른 자리를 고르세요.')
       return
@@ -2844,14 +2864,14 @@ export function mountStudio(host, bridge) {
       return { reimported, changed: [] }
     }
     // The other versions do not have what somebody else has put in these bars, or have other bars there.
-    const isApart = takes && !(sameScoreValue(timing.meters, scoreSong(saved, next).meters) && isSameIn(takes.range, here, next))
+    const isApart = takes && !(sameScoreValue(timing.meters, scoreSong(saved, next).meters) && takes.same(here, next))
     const compared = isApart && takes.size() > 1
     if (isApart) takes = switched = null
     // A revision from outside this editor carries no insertion/deletion
     // history. Its bar numbers alone cannot prove the old addresses.
     places.clear()
     past.push(stepHere({ movesBars: !audio }))
-    changeSteps(steps => stepsOnTop(steps, saved, before, theirs), next)
+    changeSteps(steps => stepsOnTop(steps, saved, before, theirs, takes?.renamed), next)
     if (!audio) readProperties()
     refused = undefined
     song = saved
@@ -3310,7 +3330,7 @@ export function mountStudio(host, bridge) {
         baseline = initialDraft(result)
         draft = baseline
         refused = undefined
-        changeSteps(steps => stepsAfterSave(steps, song, before, baseline, here), draft)
+        changeSteps(steps => stepsAfterSave(steps, song, before, baseline, here, takes?.renamed), draft)
         render()
         remember()
         message('저장했습니다.')

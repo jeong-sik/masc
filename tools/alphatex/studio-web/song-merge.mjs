@@ -306,7 +306,7 @@ function known(now, before, put) {
 
 // Gives the notes of a state the IDs that they have in `saved`, where that has put in what is
 // here already: a note that was taken away there and came back, or one that both put in.
-function recognizing(file, saved) {
+function recognizing(file, saved, onRename) {
   if (file.audioEdit) return state => state
   const before = itemsOf(file), fresh = [...itemsOf(saved).values()].flatMap(({ id, notes }) => {
     const old = byId(before.get(id)?.notes ?? []), put = byId(notes.filter(note => !old.has(note.id)))
@@ -320,6 +320,7 @@ function recognizing(file, saved) {
   return state => {
     if (!fresh.length) return state
     const ids = idsOf(itemsOf(state.base ?? file), itemsOf(state))
+    onRename?.(ids)
     const named = ({ tracks, parts, sheet }) => ({ ...renamedSheet(sheet, ids), tracks: tracks.map(track => renamed(track, ids.get(track.id))), parts: parts.map(part => renamed(part, ids.get(part.id))) })
     return { ...state, ...named(state), ...(state.base && { base: named(state.base) }), ...(state.lacking && { lacking: named(state.lacking) }) }
   }
@@ -383,9 +384,9 @@ const changedSteps = (steps, change) => steps.map(step => historyStep(() => chan
 // Makes a state from before a save turned `file` into `saved` one to go to. A note that
 // the file no longer holds needs a fresh ID unless its original MIDI pair
 // is still available in the backing file.
-function restoring({ kind, midi }, file, saved) {
+function restoring({ kind, midi }, file, saved, onRename) {
   if (kind === 'audio') return state => settled(state, saved)
-  const recognize = recognizing(file, saved), there = itemsOf(saved)
+  const recognize = recognizing(file, saved, onRename), there = itemsOf(saved)
   const removed = midi && (kind === 'midi' || kind === 'dawproject') ? removedSourceNotes(midi) : null
   const source = byId(file.tracks)
   const lost = new Map([...itemsOf(file).values()].map(({ id, notes }) => {
@@ -394,6 +395,9 @@ function restoring({ kind, midi }, file, saved) {
     const missing = notes.filter(note => !kept.has(note.id) && !canRestore(note))
     return [id, new Map(missing.map(note => [note.id, 'new:' + crypto.randomUUID()]))]
   }))
+  // An inactive version can still own one of the removed notes. Carry
+  // its membership along with the same ID mapping as the undo steps.
+  onRename?.(lost)
   // Most states share most of their tracks.
   const done = new WeakMap()
   const restoredItem = item => {
@@ -410,9 +414,9 @@ function restoring({ kind, midi }, file, saved) {
 // The history after a save from elsewhere turned `file` into `saved`. A state that was undone
 // is put on top of it, as `takenIn` does. Where the two do not go together it stays in place
 // of the save, which it lacks then.
-export function stepsOnTop({ past, future }, song, file, saved) {
+export function stepsOnTop({ past, future }, song, file, saved, onRename) {
   const { id, kind } = song
-  const restored = restoring(song, file, saved), recognize = recognizing(file, saved)
+  const restored = restoring(song, file, saved, onRename), recognize = recognizing(file, saved, onRename)
   const leaving = state => {
     const { base = file, lacking = base, ...here } = recognize(state)
     return restored({ ...here, base, lacking: joined(file, lacking, saved, nothing) })
@@ -424,8 +428,8 @@ export function stepsOnTop({ past, future }, song, file, saved) {
 // The history after a save made here turned `file` into `saved`, which is what `mine` holds.
 // The edits in it are edits no more: an earlier state has no others, and a later one has them
 // in its `base`. What `mine` lacked is not in the file any more, and no state lacks it.
-export function stepsAfterSave({ past, future }, song, file, saved, mine) {
-  const restored = restoring(song, file, saved), from = mine.base ?? file, whole = mine.lacking ?? from
+export function stepsAfterSave({ past, future }, song, file, saved, mine, onRename) {
+  const restored = restoring(song, file, saved, onRename), from = mine.base ?? file, whole = mine.lacking ?? from
   return { past: changedSteps(past, ({ base, lacking, ...state }) => restored({ ...state, base: state,
     lacking: lacking && joined(whole, from, joined(base, state, lacking)) })),
   future: changedSteps(future, ({ base = file, lacking, ...state }) => restored({ ...state, base: joined(from, mine, base),

@@ -5,6 +5,7 @@ import { emptySheet, instrumentFor, joinsFor, playable, sameScoreValue, stringsF
 import { fields, fingering, keptNotation, notesIn, rewritten, withJoins } from './score-draft.mjs'
 import { joined } from './section-keys.mjs'
 import { isSameState } from './song-merge.mjs'
+import { noteById, noteCandidates, notesFor } from './note-index.mjs'
 
 export const takeNames = ['A', 'B', 'C']
 export const takeKeys = takeNames.map(name => name.toLowerCase())
@@ -13,8 +14,9 @@ const sameNote = (a, b) => a === b || fields.every(name => a[name] === b[name])
 
 // The notes that a track has in these bars in either state. A note that was moved over
 // the edge of them goes with its version from both sides.
-function laneOf(track, other, range) {
+function laneOf(track, other, range, fragments) {
   const ids = new Set([...notesIn(track, range), ...other ? notesIn(other, range) : []].map(note => note.id))
+  for (const id of fragments?.get(track.id) ?? []) ids.add(id)
   const among = lane => lane?.notes.filter(note => ids.has(note.id)) ?? []
   return { now: among(track), then: among(other) }
 }
@@ -26,12 +28,12 @@ const sectionsIn = (sheet, { startTick, endTick }) => joined((sheet ?? emptyShee
 
 // The song of `draft` with the notes, strings, keys and chords of these bars as they are
 // in `state`. It is the same object where that changes nothing.
-export function withBarsOf(draft, state, range) {
+export function withBarsOf(draft, state, range, fragments) {
   const there = new Map(lanes(state).map(track => [track.id, track])), edits = new Map(), strung = []
   for (const track of lanes(draft)) {
     const other = there.get(track.id)
     if (other === track && draft.sheet === state.sheet) continue
-    const { now, then } = laneOf(track, other, range), left = new Map(then.map(note => [note.id, note]))
+    const { now, then } = laneOf(track, other, range, fragments), left = new Map(then.map(note => [note.id, note]))
     const changes = now.flatMap(note => {
       const kept = left.get(note.id)
       left.delete(note.id)
@@ -60,11 +62,20 @@ export function withBarsOf(draft, state, range) {
 }
 
 // Whether these bars hold the same notes, strings, keys and chords in both states.
-const written = (state, range) => ({ sections: sectionsIn(state.sheet, range), notes: Object.fromEntries(lanes(state).flatMap(track => {
+const written = (state, range, fragments) => ({ sections: sectionsIn(state.sheet, range), notes: Object.fromEntries(lanes(state).flatMap(track => {
   const strings = stringsFor(state.sheet ?? emptySheet, track), joins = joinsFor(state.sheet ?? emptySheet, track)
-  return notesIn(track, range).map(note => [track.id + ' ' + note.id, [...fields.map(name => note[name]), strings.get(note.id), joins.get(note.id)]])
+  const notes = notesIn(track, range), ids = fragments?.get(track.id)
+  if (ids) notes.push(...notesFor(track.notes, ids))
+  return notes.map(note => [track.id + ' ' + note.id, [...fields.map(name => note[name]), strings.get(note.id), joins.get(note.id)]])
 })) })
-export const isSameIn = (range, a, b) => sameScoreValue(written(a, range), written(b, range))
+export const isSameIn = (range, a, b, fragments) => sameScoreValue(written(a, range, fragments), written(b, range, fragments))
+
+// Lazy undo steps may outlive the comparison. Keep only the IDs with them.
+const renameFragments = fragments => byTrack => {
+  for (const [track, ids] of fragments) {
+    for (const [id, next] of byTrack.get(track) ?? []) if (ids.has(id)) ids.add(next)
+  }
+}
 
 // `past` and `future` are how many steps lead away from here. Beyond them the song was
 // not compared yet, and could have had other bars. `loop` is what was repeated before.
@@ -73,9 +84,64 @@ export function barTakes(range, draft, { past, future, loop }) {
   // Which version was on at each step to undo. Two versions can be the same state.
   const on = new WeakMap()
   let active = takeNames[0]
-  const isIn = (name, state) => withBarsOf(state, left.get(name), range) === state
+  // A replacement can cut a sustained note in two, leaving both attacks
+  // outside the selection. Only those fragments travel with the take.
+  const fragments = new Map()
+  const isIn = (name, state) => withBarsOf(state, left.get(name), range, fragments) === state
+  // Edits within a take and changes to its cut notes do not add a shared
+  // attack. Only check other versions when a shared key or time changes.
+  function changesSharedNotes(track, before) {
+    if (track.notes === before?.notes) return false
+    const linked = fragments.get(track.id)
+    return track.notes.some((note, index) => {
+      if (note === before?.notes[index] || linked?.has(note.id) ||
+        note.tick >= range.startTick && note.tick < range.endTick) return false
+      const was = before && noteById(before.notes, note.id)
+      return !was || was.pitch !== note.pitch || was.tick !== note.tick || was.duration !== note.duration
+    })
+  }
   return {
     range, loop,
+    same: (a, b) => isSameIn(range, a, b, fragments),
+    include(parts) {
+      for (const [track, id] of parts) {
+        if (!fragments.has(track)) fragments.set(track, new Set())
+        fragments.get(track).add(id)
+      }
+    },
+    renamed: renameFragments(fragments),
+    // Use the switch itself to validate new notes, moves, resizes, chords
+    // and pasted notes alike. No history or active take is changed here.
+    checkShared(before, next) {
+      if (left.size < 2) return
+      const prior = new Map(lanes(before).map(track => [track.id, track]))
+      if (!lanes(next).some(track => changesSharedNotes(track, prior.get(track.id)))) return
+      for (const [name, version] of left) {
+        if (name === active) continue
+        try { withBarsOf(next, version, range, fragments) }
+        catch (error) { throw new Error(name + '안과 함께 쓸 수 없습니다. ' + error.message, { cause: error }) }
+      }
+    },
+    // Whole bars also erase what used to sound there, including the
+    // silent part of a pasted bar. Protect the other side of a cut.
+    checkPlacement(start, end, replacements = []) {
+      if (start >= range.startTick && end <= range.endTick) return
+      if (start < range.endTick && end > range.startTick)
+        throw new Error('비교 구간의 경계를 넘습니다. 구간 안에 맞추거나 비교를 끝내고 다시 시도하세요.')
+      for (const { t } of replacements) {
+        const linked = fragments.get(t.id)
+        for (const [name, version] of left) {
+          const track = name === active ? t : lanes(version).find(other => other.id === t.id)
+          if (!track) continue
+          for (const note of noteCandidates(track.notes, start, end)) {
+            const until = note.tick + note.duration
+            if (note.tick >= end || until <= start) continue
+            if (!linked?.has(note.id) && (note.tick >= range.endTick || until <= range.startTick)) continue
+            throw new Error(t.name + ' 트랙에서 비교하는 마디와 이어진 음이 있습니다. 비교를 끝내거나 이어진 마디를 함께 비교하세요.')
+          }
+        }
+      }
+    },
     active: () => active,
     has: name => left.has(name),
     free: () => takeNames.find(name => !left.has(name)),
@@ -84,7 +150,7 @@ export function barTakes(range, draft, { past, future, loop }) {
     // that was left is used again if it is the same, as it can be the one that is saved.
     from(name, state) {
       if (name === active || !left.has(name)) return state
-      const next = withBarsOf(state, left.get(name), range)
+      const next = withBarsOf(state, left.get(name), range, fragments)
       return next !== state && isSameState(left.get(name), next) ? left.get(name) : next
     },
     holds: state => [...left.values()].includes(state),

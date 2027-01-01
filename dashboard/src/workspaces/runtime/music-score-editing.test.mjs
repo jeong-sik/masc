@@ -72,7 +72,7 @@ it('picks the notes that a drag passes within one bar, and whole bars once it le
 })
 
 const press = (host, id) => {
-  host.querySelector('[data-el=paper] [data-note-id=' + id + '] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  host.querySelector('[data-el=paper] [data-note-id="' + id + '"] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
   host.querySelector('[data-el=paper]').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
 }
 
@@ -195,6 +195,146 @@ it('copies a bar of one track over a bar of another track, and undoes that in on
   expect((await saved()).notes).toEqual({
     Lead: [[0, 64, 480], [960, 67, 480]], Second: [[0, 52, 480], [1920, 64, 480], [2880, 67, 480]],
   })
+})
+
+it('rejoins held notes when returning to A and keeps both fragments with B across saves', async () => {
+  const { host, field, bar, choose, saved, command, edit } = await studio([
+    lead([note('long', 960, 64, 3840), note('short', 1440, 62, 1440), note('adjacent', 4080, 69)]),
+    second([note('borrowed', 2400, 60)]),
+  ])
+  choose('Second')
+  bar(2)
+  type(field, 'Control+c')
+  choose('Lead')
+  bar(2)
+  type(field, 'b', 'Control+v')
+  press(host, 'adjacent')
+  edit('up').click()
+  const write = async () => {
+    command.mockClear()
+    const result = await saved()
+    await vi.waitFor(() => expect(host.querySelector('[data-take=A]').disabled).toBe(false))
+    expect(result.notes.Second).toEqual([[2400, 60, 480]])
+    return result.notes.Lead
+  }
+  const split = [[960, 64, 960], [1440, 62, 480], [2400, 60, 480], [3840, 64, 960], [4080, 70, 480]]
+  const original = [[960, 64, 3840], [1440, 62, 1440], [4080, 70, 480]]
+  expect(await write()).toEqual(split)
+  type(field, 'a')
+  expect(await write()).toEqual(original)
+  type(field, 'b')
+  expect(await write()).toEqual(split)
+  type(field, 'a')
+  expect(await write()).toEqual(original)
+})
+
+it('refuses to overwrite a split tail, then lets the original ring across it after undo and redo', async () => {
+  const { field, bar, choose, saved } = await studio([
+    lead([note('through', 0, 64, 4800)]),
+    second([note('same', 1920, 64), note('end', 5760, 52)]),
+  ])
+  choose('Second')
+  bar(2)
+  type(field, 'Control+c')
+  choose('Lead')
+  bar(2)
+  type(field, 'b', 'Control+v')
+  bar(3)
+  type(field, 'Control+v')
+  expect(field('notice').classList.contains('is-error')).toBe(true)
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  // The same clip still works just past the note. That change is shared.
+  bar(4)
+  type(field, 'Control+v', 'a')
+  expect(field('takes').querySelector('[data-take=A]').getAttribute('aria-pressed')).toBe('true')
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 4800], [5760, 64, 480]])
+})
+
+it('checks a typed fret and its properties against the inactive sustain after moving the split tail', async () => {
+  const { host, field, bar, saved } = await studio([lead([note('through', 0, 64, 4800)])])
+  const frets = () => [...field('paper').querySelectorAll('[data-part=tab]')].map(node => node.dataset.noteId)
+  bar(2)
+  type(field, 'b', 'Control+x')
+  const tail = frets().find(id => id !== 'through')
+  press(host, tail)
+  type(field, 'ArrowUp')
+  bar(3)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  // B freed the open E string here. A still holds E into the third bar.
+  type(field, '0', 'Enter')
+  expect(field('notice').classList.contains('is-error')).toBe(true)
+  expect(new Set(frets())).toEqual(new Set(['through', tail]))
+  type(field, '2', 'Enter')
+  const added = frets().find(id => id !== 'through' && id !== tail)
+  press(host, added)
+  expect(field('pitch').value).toBe('66')
+  type(field, 'i')
+  field('pitch').value = '64'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  field('apply').click()
+  expect(field('notice').classList.contains('is-error')).toBe(true)
+  field('cancelProperties').click()
+  expect(field('pitch').value).toBe('66')
+  type(field, 'a')
+  expect(field('takes').querySelector('[data-take=A]').getAttribute('aria-pressed')).toBe('true')
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 4800], [3840, 66, 480]])
+})
+
+it('keeps a key free for an inactive longer take and allows other pitches at that beat', async () => {
+  const { host, field, bar, choose, saved } = await studio([
+    lead([note('held', 1920, 64, 2880)]),
+    second([note('same', 0, 64), note('other', 480, 67), note('end', 4800, 52)]),
+  ])
+  bar(2)
+  type(field, 'b')
+  press(host, 'held')
+  host.querySelector('[data-tool=palette] button[title="4분음표"]').click()
+  expect(Number(field('duration').value)).toBe(1)
+  for (const id of ['same', 'other']) {
+    choose('Second')
+    press(host, id)
+    type(field, 'Control+c')
+    choose('Lead')
+    bar(3)
+    type(field, 'Control+v')
+    expect(field('notice').classList.contains('is-error')).toBe(id === 'same')
+  }
+  type(field, 'a')
+  expect((await saved()).notes.Lead).toEqual([[1920, 64, 2880], [3840, 67, 480]])
+})
+
+it('keeps a two-bar clip intact if pasting would also overwrite a shared bar', async () => {
+  const { host, field, bar, saved } = await studio([lead([note('x', 0, 64), note('y', 1920, 67), note('z', 3840, 69)])])
+  bar(1)
+  type(field, 'Control+Shift+ArrowRight', 'Meta+c')
+  bar(2)
+  type(field, 'b', 'Meta+v')
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('paper').querySelector('[data-note-id=z]')).toBeTruthy()
+  host.querySelector('[data-t=end]').click()
+  type(field, 'Meta+v')
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 480], [1920, 64, 480], [3840, 67, 480]])
+})
+
+it('rejects a note paste or bar cut across a take boundary without losing the clipboard', async () => {
+  const { host, field, bar, choose, saved } = await studio([
+    lead([note('a', 0, 64), note('b', 2400, 67)]), second([note('c', 2880, 50)]),
+  ])
+  type(field, 'Meta+a', 'Meta+c')
+  choose('Second')
+  bar(1)
+  type(field, 'b', 'Meta+v')
+  expect(field('save').disabled).toBe(true)
+  type(field, 'Control+Shift+ArrowRight', 'Control+x')
+  expect(field('undo').disabled).toBe(true)
+  host.querySelector('[data-t=end]').click()
+  bar(1)
+  type(field, 'Meta+v')
+  expect((await saved()).notes.Second).toEqual([[0, 64, 480], [2400, 67, 480], [2880, 50, 480]])
 })
 
 it('copies what sounds in a bar, and leaves what sounds past the bar that it goes over', async () => {

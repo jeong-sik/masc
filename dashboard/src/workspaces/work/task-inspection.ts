@@ -168,7 +168,8 @@ export function TaskInspectionNotice(props: {
   /** What this reader's deletion of the task left behind, in the server's
    *  words. A copy of the backlog that could not be written is here and not in
    *  the deletion record. */
-  readonly unfinished: readonly string[]
+  readonly unfinished: readonly string[] | null
+  readonly cleanupUnconfirmed?: boolean
   /** Null for a reader who may not delete tasks. */
   readonly onFinishCleanup: (() => void) | null
   readonly busy: boolean
@@ -200,12 +201,15 @@ export function TaskInspectionNotice(props: {
         case 'archive':
           return null
         case 'deletion_recorded': {
-          const left = found.cleanup === 'required' || props.unfinished.length > 0
+          const left = found.cleanup === 'required' || Boolean(props.unfinished?.length)
+          const ledgerOnly = !left && props.unfinished === null
+          const detail = props.cleanupUnconfirmed ? '결과 미확인' : left ? '남음'
+            : ledgerOnly ? '원장 확인 · 이 조회에는 복구 사본 결과가 없습니다' : '끝남'
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-deletion-recorded">
               Task(${id})는 삭제되었습니다.
-              삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${left ? '남음' : '끝남'}${props.unfinished.map((reason) => ` · ${reason}`).join('')}
-              ${left && props.onFinishCleanup !== null && html`
+              삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${detail}${(props.unfinished ?? []).map((reason) => ` · ${reason}`).join('')}
+              ${(left || ledgerOnly || props.cleanupUnconfirmed) && props.onFinishCleanup !== null && html`
                 <button type="button" className="btn-ghost wk-btn-compact" disabled=${props.busy} onClick=${props.onFinishCleanup}>뒤처리 다시 하기</button>
               `}
             </div>

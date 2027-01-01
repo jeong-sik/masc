@@ -6,6 +6,13 @@
     - [/api/v1/dashboard/board/delete] — delete one board post
     - [/api/v1/dashboard/tasks/delete] — delete one task. The same request
       for a task that is already deleted finishes the cleanup it left behind.
+      The body accepts one [task_id] and optional [expected_workspace].
+      The server checks the workspace before looking up the task.
+      A mismatched workspace returns 409 and malformed fields return 400.
+      A successful response echoes the checked roots in [workspace] when
+      supplied. [task_deleted] records absence. Only [status = deleted]
+      means this request deleted the task. [cleanup_failed] reports the
+      remaining cleanup after a committed deletion.
     - [/api/v1/dashboard/agents/purge] — delete an exact agent or accept a
       durable Keeper purge operation. Its optional [expected_workspace] body
       field contains the canonical [base_path] and [masc_root]: a mismatch

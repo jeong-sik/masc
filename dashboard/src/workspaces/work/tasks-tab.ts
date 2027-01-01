@@ -462,8 +462,8 @@ export function TasksTab(props: TasksTabProps) {
   // list drops it before the answer, and the detail keeps showing this one.
   const [deletingTask, setDeletingTask] = useState<TaskItem | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
-  // What the last deletion could not finish, until its cleanup ends.
-  const [leftBehind, setLeftBehind] = useState<{ readonly taskId: string; readonly reasons: readonly string[] } | null>(null)
+  // Backlog copy failures appear only in the reply. Finishing one task cannot clear another's warning.
+  const [deletionReceipts, setDeletionReceipts] = useState<ReadonlyMap<string, readonly string[]>>(new Map())
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -473,6 +473,8 @@ export function TasksTab(props: TasksTabProps) {
     setBusyAction(null)
     setDeletingTask(null)
     setDeleteAskedFor(null)
+    setDeletionReceipts(new Map())
+    setFeedback(null)
   }, [epoch])
 
   useEffect(() => {
@@ -514,7 +516,7 @@ export function TasksTab(props: TasksTabProps) {
       const executionStart = resourceCache.readStartedAt(executionKey)
       if (planningStart !== null && executionStart !== null) {
         mutationOutbox.reconcileDomain('task', 'not_applied', {
-          actionKinds: ['task_create', 'task_claim', 'task_start', 'task_release', 'task_cancel', 'task_delete', 'task_link_goal'],
+          actionKinds: ['task_create', 'task_claim', 'task_start', 'task_release', 'task_cancel', 'task_link_goal'],
           readStartedAt: Math.min(planningStart, executionStart),
         })
       }
@@ -571,6 +573,15 @@ export function TasksTab(props: TasksTabProps) {
   const selectedTaskArchived = unlistedTaskId !== null
     && inspectionObs.kind === 'value' && inspectionObs.data.observation === 'archive'
 
+  const deletionTarget = useRef<{ id: string; operation: 'delete' | 'cleanup' } | null>(null)
+  const inspectedDeletion = inspectionObs.kind === 'value' && !inspectionObs.stale
+    && inspectionObs.data.observation === 'deletion_recorded' ? unlistedTaskId : null
+  deletionTarget.current = !canAdminTask || selectedTaskArchived ? null
+    : selectedTask ? { id: selectedTask.id, operation: 'delete' }
+    : inspectedDeletion !== null ? { id: inspectedDeletion, operation: 'cleanup' } : null
+  const cleanupUnconfirmed = mutationOutbox.entries.value.some(entry =>
+    (entry.state.kind === 'in_flight' || entry.state.kind === 'reconciling')
+    && entry.domain === 'task' && entry.actionKind === 'task_delete' && entry.targetId === unlistedTaskId)
   const selectedTaskKey = selectedTask?.id ?? null
   const visibleVerificationRead = taskVerificationRead?.taskId === selectedTaskKey
     && taskVerificationRead.epoch === epoch ? taskVerificationRead : null
@@ -911,17 +922,27 @@ export function TasksTab(props: TasksTabProps) {
   }
 
   // Deletes the task, or finishes the cleanup of one that is already deleted.
-  const handleDeleteTask = async (taskId: string, failure: string) => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
-    if (deleteBusyRef.current || actionBusyRef.current) return
+  const handleDeleteTask = async (taskId: string, operation: 'delete' | 'cleanup') => {
+    const workspaceId = activeWorkspaceId.peek()
     const startEpoch = currentSessionEpoch()
+    const current = () => mountedRef.current && isEpochCurrent(startEpoch) && workspaceId === activeWorkspaceId.peek()
+      && canManageWorkspaceContent(authSession.peek()) && deletionTarget.current?.id === taskId
+      && deletionTarget.current.operation === operation
+    if (!isEpochCurrent(epoch) || !current() || deleteBusyRef.current || actionBusyRef.current) return
     deleteBusyRef.current = true
     setBusyAction('delete')
     setDeletingTask(selectedTask)
     setFeedback(null)
     let res: Awaited<ReturnType<typeof deleteTask>>
     try {
-      res = await deleteTask(taskId, { confirmRetry: true })
+      const workspace = await readWorkspacePrecondition()
+      if (!current()) return
+      if (!workspace.ok) {
+        setFeedback({ kind: 'err', message: workspace.error.message })
+        setDeleteAskedFor(null)
+        return
+      }
+      res = await deleteTask(taskId, workspace.value, { confirmRetry: true })
     } finally {
       if (isEpochCurrent(startEpoch)) {
         deleteBusyRef.current = false
@@ -931,29 +952,37 @@ export function TasksTab(props: TasksTabProps) {
         }
       }
     }
-    if (!isEpochCurrent(startEpoch)) return
+    if (!isEpochCurrent(startEpoch) || workspaceId !== activeWorkspaceId.peek() || !canManageWorkspaceContent(authSession.peek())) return
     const active = deepestActiveElement()
     const dialog = deleteConfirmRef.current
     const shouldRestoreOnFail =
-      !res.ok
+      !res.ok && current()
       && dialog !== null
       && (
         (active !== null && dialog.contains(active))
         || canRestoreFocus(deleteButtonRef.current)
       )
     if (shouldRestoreOnFail) pendingDeleteFocusRef.current = taskId
-    setDeleteAskedFor(null)
+    if (mountedRef.current) setDeleteAskedFor(previous => previous === taskId ? null : previous)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `${failure}: ${res.error.message}` })
+      const what = operation === 'delete' ? '삭제' : '뒤처리'
+      const { message, reread } = taskWriteFailure(`Task ${taskId} ${what}`, res.error)
+      if (current()) setFeedback({ kind: 'err', message })
+      else pushShellToast(message, 'error')
+      if (reread) {
+        resourceCache.invalidateTopic('tasks')
+        await loadTaskSources('manual')
+      }
       return
     }
-    setFeedback(null)
-    const { unfinished } = res.value
-    if (unfinished.length === 0) {
-      setLeftBehind(null)
+    if (current()) setFeedback(null)
+    const { status, unfinished } = res.value
+    if (mountedRef.current) setDeletionReceipts(previous => new Map(previous).set(taskId, unfinished))
+    if (status === 'deleted') {
       pushShellToast(`Task ${taskId} 삭제 완료`, 'success')
+    } else if (status === 'already_absent') {
+      pushShellToast(`Task ${taskId}는 이미 없습니다. 뒤처리를 확인했습니다.`, 'info')
     } else {
-      setLeftBehind({ taskId, reasons: unfinished })
       pushShellToast(`Task ${taskId}는 지웠지만 뒤처리가 남았습니다 · ${unfinished.join(' · ')}`, 'error')
       // The list no longer holds the task, so its link is where the cleanup
       // that is left can be seen and asked for again. A reader who has opened
@@ -1425,7 +1454,7 @@ export function TasksTab(props: TasksTabProps) {
                         aria-busy=${busyAction === 'delete'}
                         onKeyDown=${preventRepeatedEnter}
                         onClick=${() => {
-                          void handleDeleteTask(selectedTask.id, 'Task 삭제 실패')
+                          void handleDeleteTask(selectedTask.id, 'delete')
                         }}
                       >
                         삭제 확인
@@ -1601,8 +1630,9 @@ export function TasksTab(props: TasksTabProps) {
                 taskId=${unlistedTaskId}
                 observation=${inspectionObs}
                 onRetry=${() => void loadTaskInspection(unlistedTaskId, 'manual')}
-                unfinished=${leftBehind?.taskId === unlistedTaskId ? leftBehind.reasons : []}
-                onFinishCleanup=${canAdminTask ? () => void handleDeleteTask(unlistedTaskId, '뒤처리를 다시 하지 못했습니다') : null}
+                unfinished=${canAdminTask ? deletionReceipts.get(unlistedTaskId) ?? null : null}
+                cleanupUnconfirmed=${canAdminTask && cleanupUnconfirmed}
+                onFinishCleanup=${canAdminTask && inspectedDeletion === unlistedTaskId ? () => void handleDeleteTask(unlistedTaskId, 'cleanup') : null}
                 busy=${busyAction !== null}
               />
             </div>

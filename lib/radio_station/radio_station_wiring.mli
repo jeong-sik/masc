@@ -47,6 +47,15 @@ val patch : t -> string
 val bindings : t -> string list
 (** Webhook identifiers in the order of their declarations. *)
 
+val previous :
+  policy:policy -> installation:string -> current:roster -> candidates:string list ->
+  private_outputs:string list -> (roster * t * bool, string) result
+(** For a package predating the roster record, reproduce every private
+    output, including its order and the presence of returns. A candidate
+    must be an explicit name from the station, a guest grant or a cable.
+    Refuse an unknown or ambiguous port. The caller must still compare
+    the complete webhooks to the reproduced plan before using it. *)
+
 val guest_bindings : t -> string list -> string list
 (** The invitations and returns allocated to the supplied panelists.
     Never includes a person's other roles. *)

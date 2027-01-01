@@ -167,6 +167,34 @@ let plan ~policy ~installation ~roster ~review_to ~steer =
   | Some id -> Table.error "Conflicting recipients for cable %s" id
   | None -> Ok t
 
+let previous ~policy ~installation ~current ~candidates ~private_outputs =
+  let names = distinct (current.hosts @ current.standby_hosts @ current.panelists @ current.newsroom @ candidates) in
+  let owners role =
+    let* pairs = Masc_result_list.map (fun name ->
+      let+ id = Text.port (prefix role) name in id, name) names in
+    let collect output =
+      match List.filter_map (fun (id, name) -> if String.equal output id then Some name else None) pairs with
+      | [] -> Ok None
+      | [ name ] -> Ok (Some name)
+      | _ -> Table.error "Ambiguous owner of the published output %s" output in
+    let+ owners = Masc_result_list.map collect private_outputs in
+    List.filter_map Fun.id owners in
+  let* hosts = owners Microphone in
+  let* panelists = owners Panel in
+  let* newsroom = owners Desk in
+  (* A legacy microphone does not distinguish hosts from substitutes.
+     Treat its listener route as pre-existing so a deliberate omission
+     cannot cause an automatic reconnection. *)
+  let roster = { current with hosts; standby_hosts = []; panelists; newsroom } in
+  let make steer = plan ~policy ~installation ~roster ~review_to:[] ~steer in
+  let matches plan = List.equal String.equal private_outputs (List.map (fun line -> line.cable.id) plan.lines) in
+  let* plain = make false in
+  if matches plain then Ok (roster, plain, false)
+  else
+    let* steered = make true in
+    if matches steered then Ok (roster, steered, true)
+    else Error "The published outputs cannot establish the previous roster. Publish the station once by hand."
+
 let quote = Otoml_strings.quote
 let render f values = String.concat "" (List.map f values)
 

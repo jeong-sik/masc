@@ -368,7 +368,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn("digest", self.upgrade(refused=True))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
 
-    def test_first_plan_requires_complete_evidence_even_for_a_familiar_roster(self):
+    def test_first_upgrade_reproduces_the_published_ports_before_changing_a_guest(self):
         source = (RADIO_DIR / "lane.toml").read_text()
         station = MULTI_CHANNEL_TOML
         old = station_plan(station, steer=True)
@@ -381,13 +381,41 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(adopted["added_cables"], [])
         self.assertEqual(adopted["removed_cables"], [])
         self.assertEqual(adopted["patch"], old["patch"])
-        with self.assertRaises(ValueError):
-            station_plan(station.replace("guest-c", "guest-d"), **request)
+        next_station = station.replace("guest-c", "guest-d")
+        updated = station_plan(next_station, **request)
+        expected = station_plan(next_station, steer=True)
+        self.assertEqual(tomllib.loads(updated["webhooks"]), tomllib.loads(expected["webhooks"]))
+        self.assertEqual(tomllib.loads(updated["ports"])["panelists"], ["host-b", "guest-d"])
+        self.assertEqual({c["id"] for c in updated["removed_cables"]}, {"panel-guest-c", "return-guest-c"})
+        self.assertEqual({c["id"] for c in updated["added_cables"]}, {"panel-guest-d", "return-guest-d"})
+        self.assertEqual({c["to"] for c in updated["added_cables"]}, {"keeper:guest-d.in.inbox"})
+        # A guest grant gives the original name even when there is no patch.
+        without_patch = {k: v for k, v in request.items() if k != "patch"}
+        updated = station_plan(next_station, **without_patch)
+        self.assertIsNone(updated["patch"])
+        self.assertEqual(updated["webhooks"], expected["webhooks"])
+        for edited in (
+            old["webhooks"].replace('guest = "guest-c"', 'guest = "another-guest"', 1),
+            old["webhooks"].replace('output_id = "panel-guest-c"', 'output_id = "panel-guest-d"'),
+            old["webhooks"].replace('secret_name = "signing"', 'secret_name = "mine"', 1),
+            station_plan(next_station, steer=True)["webhooks"],
+        ):
+            with self.subTest(edited=edited), self.assertRaises(ValueError):
+                station_plan(next_station, **{**request, "declaration": edited})
         with self.assertRaises(ValueError):
             station_plan(station, **{**request, "published_outputs": [p for p in outputs if p != "panel-guest-c"]})
+        # Without returns, a departing host can be identified by its
+        # actual patch destination. A missing destination is inconclusive.
+        plain = station_plan(station)
+        request.update(declaration=plain["webhooks"], patch=plain["patch"],
+                       published_outputs=list(tomllib.loads(source + plain["outputs"])["world"]["outputs"]))
+        replacement = station.replace("host-a", "host-z")
+        next_plan = station_plan(replacement, **request)
+        self.assertFalse(tomllib.loads(next_plan["ports"])["steer"])
+        self.assertEqual(next_plan["webhooks"], station_plan(replacement)["webhooks"])
+        del request["patch"]
         with self.assertRaises(ValueError):
-            station_plan(station, **{**request, "declaration": old["webhooks"].replace(
-                'guest = "guest-c"', 'guest = "another-guest"', 1)})
+            station_plan(replacement, **request)
 
     def test_guest_connections_keep_edits_and_only_grant_the_selected_panelists(self):
         station = self.multi_channel_station()

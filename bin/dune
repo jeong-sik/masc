@@ -411,7 +411,7 @@
   masc.vst_phrase_worker masc.music_studio_worker masc.design_studio_worker masc.theme_studio_worker
   masc.mac_apps_worker masc.madeof_worker masc.radio_station masc.radio_heard masc.radio_outside masc.http_client
   masc.addon_records masc.lane_worker_reply masc.page_text masc.radio_calls masc.radio_store masc.radio_worker
-  masc.patchbay masc.patchbay_stage masc.otoml_strings otoml digestif mcp_protocol yojson cmdliner unix eio eio_main))
+  masc.patchbay masc.patchbay_stage masc.otoml_strings masc.result_list otoml digestif mcp_protocol yojson cmdliner unix eio eio_main))
 
 (executable
  (name masc_native_addon_launcher)

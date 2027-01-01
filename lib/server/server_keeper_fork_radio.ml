@@ -3,6 +3,7 @@ module Store = Keeper_fork_store
 module Runner = Keeper_fork_runner
 module Radio = Keeper_fork_radio
 module Source = Lane_webhook_ingress_store
+module Binding = Lane_webhook_binding
 module Lane = Keeper_lane_addon_runtime
 module Export = Lane_addon_tool_export
 module Surface = Keeper_capability_surface
@@ -12,18 +13,29 @@ let check condition message = if condition then Ok () else Error message
 
 type delivery = { wire : Radio.wire; origin : Source.origin; event : string }
 
+let private_line ~config ~keeper ~event (origin : Source.origin) question =
+  let installation = origin.installation_id and output = origin.output_id in
+  let+ role = Binding.retained_fork ~config ~installation_id:installation ~binding_id:origin.binding_id
+      ~authority_revision:origin.authority_revision ~output_id:output in
+  match role with
+  | None -> None
+  | Some (Radio_panel {guest}) ->
+    Option.map (fun wire -> {wire;origin;event})
+      (Radio.wire ~keeper ~guest ~installation ~output ~event question)
+;;
+
 let delivery ~config ~keeper ~event =
   let* found = Eio_guard.run_in_systhread ~label:"keeper-fork-invitation" (fun () ->
     Source.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event)
     |> Result.map_error Source.body_unread_to_string in
   match found with
-  | Some ({source=Sender (Named _);origin;_}, body)
-    when origin.identity = Lane_webhook_config.Installation
-         && origin.protocol = Lane_webhook_config.Masc_v1
-         && String.equal origin.binding_id origin.output_id ->
-    Ok (Option.map (fun wire -> {wire;origin;event})
-          (Radio.wire ~keeper ~event ~installation:origin.installation_id
-             ~output:origin.output_id ~body))
+  | Some ({source=Sender (Named _);
+           origin=({identity=Installation;protocol=Masc_v1;_} as origin);_}, body) ->
+    (match Radio.question body with
+     | None -> Ok None
+     | Some question ->
+       private_line ~config ~keeper ~event origin question
+       |> Result.map_error Binding.error_to_string)
   | Some ({source=(Sender (Named _ | Unnamed) | Test_signal);_}, _) | None -> Ok None
 ;;
 

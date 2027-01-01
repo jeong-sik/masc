@@ -9,7 +9,8 @@ let require = function Ok v -> v | Error detail -> fail detail
 let stored result = require (Result.map_error S.describe result)
 let keeper = "panelist"
 let wire body =
-  Station.wire ~keeper ~event:"evt" ~installation:"studio" ~output:"panel-panelist" ~body
+  Option.bind (Station.question body)
+    (Station.wire ~keeper ~guest:keeper ~event:"evt" ~installation:"studio" ~output:"line-7")
 ;;
 let invitation = Option.get (wire {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","channel":"fm"}}|})
 
@@ -17,7 +18,7 @@ let coordinates =
   ["ask_id",`String "ask"; "channel",`String "fm"; "thread_id",`String "thread"; "guest",`String keeper]
 ;;
 let identity =
-  ["webhook_event_id",`String "evt"; "installation",`String "studio"; "output",`String "panel-panelist"]
+  ["webhook_event_id",`String "evt"; "installation",`String "studio"; "output",`String "line-7"]
   @ coordinates
 ;;
 
@@ -70,15 +71,19 @@ let admit db payload =
 let draft text : F.draft = {text;runtime="fixture";input_tokens=Some 100;output_tokens=Some 12}
 
 let test_binding () =
-  let body = {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask"}}|} in
-  let bound keeper output = Option.is_some
-      (Station.wire ~keeper ~event:"evt" ~installation:"fm-two" ~output ~body) in
-  check bool "shared cue remains ordinary" false (bound keeper "cue");
-  check bool "different guest" false (bound keeper "panel-reporter");
-  check bool "return guest" true (bound keeper "return-panelist");
-  check bool "folded handle" true (bound "Guest.Name" "panel-guest-name-fb961f483a");
-  check bool "truncated handle" true (bound (String.make 61 'a')
-      ("return-" ^ String.make 45 'a' ^ "-701a51e138"))
+  let notice = Station.question
+      {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask","guest":"panelist"}}|}
+      |> Option.get in
+  let bound ~keeper ~guest output =
+    Station.wire ~keeper ~guest ~event:"evt" ~installation:"studio" ~output notice in
+  check bool "neither the name nor a sender-supplied guest can override the actual line" true
+    (Option.is_none (bound ~keeper ~guest:"reporter" "panel-panelist"));
+  let rerouted = Option.get (bound ~keeper ~guest:keeper "a-different-line") in
+  check bool "a question from another output cannot satisfy the new line" true
+    (Result.is_error (Station.snapshot rerouted (current ())));
+  let current = rewrite (current ()) "output" (`String "a-different-line") in
+  let accepted = require (Station.snapshot rerouted current) in
+  check string "the accepted address stays opaque" "a-different-line" accepted.invitation.output
 ;;
 
 let test_address () =

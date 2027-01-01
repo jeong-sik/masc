@@ -22,11 +22,11 @@ max_reply_bytes=4194304
 all_lanes=true
 |}
 let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events")
-    ?deliver_when () =
+    ?(manifest_path="../packages/lane.toml") ?deliver_when ?(fork="") () =
   let condition = Option.fold ~none:"" ~some:(fun value -> "\ndeliver_when=" ^ value) deliver_when in
   Printf.sprintf {|id="installation"
 run_id="run"
-manifest_path="../packages/lane.toml"
+manifest_path=%S
 operator_authority=true
 [[webhooks]]
 id="receive"
@@ -35,6 +35,7 @@ protocol="masc_v1"
 identity=%s
 output_id="received"
 secret_name="signing"%s
+%s
 [[webhooks]]
 id="send"
 direction="outbound"
@@ -45,7 +46,7 @@ destination=%S
 secret_name="signing"
 [binding]
 sources=[]
-|} identity condition identity destination
+|} manifest_path identity condition fork identity destination
 let with_declaration fn =
   let base_path = Filename.temp_dir "webhook-binding-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
@@ -123,6 +124,58 @@ let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_pat
   ignore (input ~base_path ~owner:(Ok None) ~keeper_admitted:false ~read_secret:reader installation |> bound);
   check (list string) "installation credential has an independent namespace"
     [Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/lane-webhooks/installation/receive/signing"] !seen)
+let test_panel_line () = with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load d ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let config = Workspace.default_config base_path in
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let directory = Lane_addon_config.directory ~config_root:(Filename.concat root "config") in
+  Fs_compat.mkdir_p directory;
+  let path = Filename.concat directory "station.toml" in
+  let manifest_path = Filename.concat packages "lane.toml" in
+  let line ?(fork="") () = source ~manifest_path ~identity:"{kind=\"installation\"}" ~fork () in
+  let guest name = line ~fork:(Printf.sprintf {|fork = { kind = "radio_panel", guest = %S }|} name) () in
+  let secret_dir = List.fold_left (fun parent name ->
+    let dir = Filename.concat parent name in
+    if not (Sys.file_exists dir) then Unix.mkdir dir 0o700;
+    dir) root ["secrets"; "lane-webhooks"; "installation"; "receive"] in
+  let key = Filename.concat secret_dir "signing" in
+  write key "fixture-secret";
+  Unix.chmod key 0o600;
+  let installed = guest "Guest.Name" in
+  write path installed;
+  let original = load installed in
+  let webhooks = ok (C.parse (`List (List.map C.to_json original.webhooks))) in
+  let binding = input ~base_path ~owner:(Ok None) {original with webhooks} |> bound in
+  let authority_revision = (B.inbound_connection binding).authority_revision in
+  let lookup output_id = B.retained_fork ~config ~installation_id:"installation"
+      ~binding_id:"receive" ~authority_revision ~output_id in
+  check bool "a retained private line does not need a running worker" true
+    (bound (lookup "received") = Some (C.Radio_panel {guest="Guest.Name"}));
+  check bool "another output cannot claim it" true (lookup "unrelated" = Error B.Authority_changed);
+  write key "rotated-fixture-secret";
+  check bool "a replacement key cannot authorize the old line" true
+    (lookup "received" = Error B.Authority_changed);
+  write key "fixture-secret";
+  write path (guest "another");
+  check bool "another guest cannot reuse the grant" true
+    (lookup "received" = Error B.Authority_changed);
+  write path (line ());
+  check bool "the same output without an invitation stays ordinary" true
+    (lookup "received" = Ok None);
+  let raw item = C.to_json item |> Yojson.Safe.Util.to_assoc in
+  let with_role fields role = C.parse (`List [`Assoc (("fork",role) :: fields)]) in
+  let role = `Assoc ["kind",`String "radio_panel";"guest",`String "Guest.Name"] in
+  let named = raw (List.hd d.webhooks) in
+  let ordinary = load (line ()) in
+  let inbound = raw (List.hd ordinary.webhooks) in
+  let outbound = raw (List.nth ordinary.webhooks 1) in
+  List.iter (fun result -> check bool "invalid invitation rejected by the declaration" true (Result.is_error result))
+    [with_role named role; with_role outbound role;
+     with_role (("protocol",`String "github_v1") :: List.remove_assoc "protocol" inbound) role;
+     with_role inbound (`Assoc ["kind",`String "unknown"; "guest",`String "Guest.Name"]);
+     with_role inbound (`Assoc ["kind",`String "radio_panel"]);
+     with_role inbound (`Assoc ["kind",`String "radio_panel"; "guest",`String " "])])
+
 let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
   let module Condition = Lane_webhook_condition in
   let inbound_raw, outbound_raw = match List.map C.to_json d.webhooks with
@@ -1290,6 +1343,7 @@ let () = run "lane webhook binding" [
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
+  test_case "guest authority belongs to the declared inbound line" `Quick test_panel_line;
   test_case "only an explicit, scoped webhook can read public pull state" `Quick test_turn_context_policy;
   test_case "integer delivery thresholds preserve both types and boundaries" `Quick test_integer_condition;
   test_case "the declared fields name an event" `Quick test_event_key;

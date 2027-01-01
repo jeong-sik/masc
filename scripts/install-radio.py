@@ -966,6 +966,7 @@ def _render_outputs_and_cables(
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
     bindings: list[str] = ["cue", "requests", "script_review"]
+    panel_guests: dict[str, str] = {}
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
         source = f"addon:{installation}/{installation}.out.{output}"
@@ -975,8 +976,11 @@ def _render_outputs_and_cables(
         bindings.append(b)
         output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
 
-    def route(prefix: str, name: str, wake: str = "now") -> None:
+    def route(prefix: str, name: str, wake: str = "now", *, receives_questions: bool = False) -> None:
         b = binding_id(prefix, name)
+        if receives_questions:
+            if panel_guests.setdefault(b, name) != name:
+                raise ValueError(f"Two guests would share the private output {b}")
         if b in bindings:
             return
         output(b)
@@ -990,14 +994,15 @@ def _render_outputs_and_cables(
     for name in [*hosts, *standby_hosts, *newsroom]:
         route("script", name)
     for name in panelists:
-        route("panel", name)
+        route("panel", name, receives_questions=True)
     for name in newsroom:
         route("desk", name)
     if steer:
         # One return line per person across channels and roles. Invitations,
         # newsroom pitches, listener messages and idle notices stay separate.
+        guests = set(panelists)
         for name in [*hosts, *standby_hosts, *panelists]:
-            route("return", name, "steer")
+            route("return", name, "steer", receives_questions=name in guests)
 
     for h in hosts:
         req_cid = binding_id("requests", h)
@@ -1009,12 +1014,16 @@ def _render_outputs_and_cables(
         )
 
     for b in bindings:
+        guest = panel_guests.get(b)
+        fork = (f'fork = {{ kind = "radio_panel", guest = {_quote(guest)} }}\n'
+                if guest is not None else "")
         webhook_blocks.append(
             f'\n[[webhooks]]\nid = {_quote(b)}\n'
             'direction = "inbound"\nprotocol = "masc_v1"\n'
             'identity = { kind = "installation" }\n'
             f'output_id = {_quote(b)}\n'
             'secret_name = "signing"\n'
+            + fork
         )
 
     # A personal Keeper takes rows only from an operator patch. The operator

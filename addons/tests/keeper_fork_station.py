@@ -10,7 +10,9 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
+import tomllib
 import unittest
 
 from radio_script_desk_case import EDITOR, ScriptDeskCase
@@ -44,8 +46,14 @@ class Station(ScriptDeskCase):
                   {"decision": "accept", "text": "북소리가 잠깐 비는 순간이 달라요.", "consent": consent})
         if consent is None:
             del choice["consent"]
+        installer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/install-radio.py"))
+        _, declarations, _, _ = installer["_render_outputs_and_cables"](
+            "radio", self.cfg_live.station, steer=bool(source["return_binding"]),
+        )
+        binding, = (row for row in tomllib.loads(declarations)["webhooks"] if row["output_id"] == output)
         message = {
             "event": event, "output": output,
+            "binding": binding,
             "body": body,
             "lose_ack": lose_ack,
         }

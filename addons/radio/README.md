@@ -4065,6 +4065,15 @@ questions and guest answers air as a pair. Install `--prepare-panel`, the
 script review and presenter return outputs, and a direct `panel-<guest>`
 output to each guest. That same private line returns the editor's decisions.
 
+The installer records the guest on the webhook of each private panel
+line and that guest's optional return line. See
+[panel invitations](../../docs/guides/lane-webhooks.md#declare-a-panel-invitation).
+The station's shared cue, as well as any line with no declared guest,
+goes to the ordinary inbox. If an automatic upgrade reports changed
+webhooks, preview the station with its intended options and publish it
+once to enable the guest lines. Check that any custom cables still take
+each invitation to its guest.
+
 When reviews often need a rewrite, set `panel_review_seconds = 240` in
 `[station]` alongside the opening or follow-up buffer. The default is 0
 and the maximum is 900 seconds. A longer limit applies only to a single

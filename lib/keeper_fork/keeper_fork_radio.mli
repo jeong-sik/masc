@@ -1,11 +1,17 @@
 (** Protocol for one invited guest at one station. The host obtains the
     event under the current Keeper principal before calling this module.
     A question and an eventual acknowledgement come from the worker. *)
+type question
+val question : string -> question option
+(** Decode a panel question notice at the station boundary. This notice
+    can be shared. It grants no permission to read or answer a question. *)
+
 type wire
 val wire :
-  keeper:string -> installation:string -> output:string -> event:string ->
-  body:string -> wire option
-(** Only a panel question. The authenticated webhook contains no script. *)
+  keeper:string -> guest:string -> installation:string -> output:string ->
+  event:string -> question -> wire option
+(** [keeper] owns the receipt and [guest] comes from its private line.
+    [None] when they differ. The output is an opaque return address. *)
 
 val inbox : wire -> Yojson.Safe.t
 

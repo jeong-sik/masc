@@ -29,7 +29,9 @@ let is_dynamic_port_package id =
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
+type fork = Radio_panel of { guest : string }
 type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
+  fork : fork option;
   deliver_when : Lane_webhook_condition.t; turn_context : Lane_webhook_turn_context.t option;
   event_key : Lane_webhook_event_key.t option }
 
@@ -54,6 +56,19 @@ let identity_of_json json =
 let identity_to_json = function
   | Keeper keeper -> `Assoc ["kind",`String "keeper";"keeper",`String keeper]
   | Installation -> `Assoc ["kind",`String "installation"]
+
+let fork_of_json json =
+  let* f = Json_decode_fields.object_fields ~context:"webhook fork" ~required:["kind"; "guest"] json in
+  match List.assoc_opt "kind" f with
+  | Some (`String "radio_panel") ->
+    let* guest = string f "guest" in
+    let+ guest = component guest in
+    Radio_panel {guest}
+  | _ -> Error "unknown webhook fork kind"
+
+let fork_to_json = function
+  | Radio_panel {guest} -> `Assoc ["kind",`String "radio_panel"; "guest",`String guest]
+
 let destination value =
   match Url_text.read value with
   | None -> Error "invalid webhook destination"
@@ -66,7 +81,7 @@ let destination value =
     | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
 let parse_one json =
   let* f = Json_decode_fields.object_fields ~context:"webhook" ~required:["id";"identity";"direction";"secret_name";"protocol"]
-    ~optional:["output_id";"action_id";"destination";"timestamp_tolerance_seconds";"deliver_when";"event_key";"turn_context"] json in
+    ~optional:["output_id";"action_id";"destination";"timestamp_tolerance_seconds";"deliver_when";"event_key";"turn_context";"fork"] json in
   let* id = string f "id" in let* id = component id in
   let* secret_name = string f "secret_name" in let* secret_name = component secret_name in
   let* identity = identity_of_json (List.assoc "identity" f) in
@@ -80,6 +95,15 @@ let parse_one json =
     | _ -> Error "unknown or inconsistent webhook direction" in
   let* raw_protocol = string f "protocol" in
   let* protocol = protocol_of_string raw_protocol in
+  let* fork = match List.assoc_opt "fork" f with
+    | None -> Ok None
+    | Some raw ->
+      match direction,identity,protocol with
+      | Inbound _, Installation, Masc_v1 -> Result.map Option.some (fork_of_json raw)
+      | Outbound _, _, _ | Inbound _, Keeper _, _
+      | Inbound _, Installation, (Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+          | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 | Cloudevents_v1 | Cloudevents_hmac_v1) ->
+          Error "webhook fork requires an installation-owned inbound masc_v1 connection" in
   let tolerance = List.assoc_opt "timestamp_tolerance_seconds" f in
   let* timestamp_tolerance_seconds = match protocol,direction with
     | _, Outbound _ when inbound_only protocol ->
@@ -115,7 +139,7 @@ let parse_one json =
         let installation = match identity with Installation -> true | Keeper _ -> false in
         Lane_webhook_turn_context.parse ~protocol ~installation ~deliver_when raw
         |> Result.map Option.some in
-  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds;deliver_when;event_key;turn_context}
+  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds;deliver_when;event_key;turn_context;fork}
 let keeper_owner items =
   match List.sort_uniq Stdlib.compare (List.map (fun item -> item.identity) items) with
   | [] | [Installation] -> Ok None
@@ -144,7 +168,8 @@ let to_json t =
     else ["deliver_when",Lane_webhook_condition.to_json t.deliver_when] in
   let event_key = Option.fold ~none:[] ~some:(fun key -> ["event_key",Lane_webhook_event_key.to_json key]) t.event_key in
   let turn_context = Option.fold ~none:[] ~some:(fun v -> ["turn_context",Lane_webhook_turn_context.to_json v]) t.turn_context in
-  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance @ condition @ event_key @ turn_context)
+  let fork = Option.fold ~none:[] ~some:(fun v -> ["fork",fork_to_json v]) t.fork in
+  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance @ condition @ event_key @ turn_context @ fork)
 let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outputs ~action_ids items =
   let module Jack = Patchbay_first_class in
   let owner = Jack.Mod_addon {run_id;installation_id} in

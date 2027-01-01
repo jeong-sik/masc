@@ -75,8 +75,10 @@ forks. One check answers this for both the tool list and every new start.
 - A channel or station fork also needs the Keeper's own identity (its
   Keeper ID) and the reactive gate turned on. Without either, the message
   goes to the ordinary turn. Nothing is refused for this reason.
-- Any channel the Keeper answers in can fork. Any station panel invitation
-  addressed to the Keeper can fork. There is no channel or output list.
+- Any channel the Keeper answers in can fork. A station declares the
+  [guest for each private line](lane-webhooks.md#declare-a-panel-invitation).
+  The Keeper must also own the receipt and the station must confirm the
+  question. Renaming an output cannot confer a guest's rights.
 - Only an authenticated, single-event webhook with a `now` or `steer` wake
   can fork. Batched events, `at_tick` and `carry` stay on the ordinary
   path. A shared cue never grants an invitation.
@@ -145,6 +147,13 @@ of the broadcast.
 A Keeper that is busy with a long turn can answer a short message in a Slack
 thread or a Discord channel at the same time. Any channel the Keeper
 answers in can fork.
+
+The operation ID is a lookup key. Only the native connector can offer
+a new dialogue or acknowledge an existing fork. A caller presenting
+the same ID through ordinary chat cannot claim that fork. The Owner
+checks both stores before creating new work. If the fork journal exists
+but cannot be read, a new ID must wait for recovery. An ordinary caller
+can still read back an already committed turn with the same input.
 
 - A fork starts only while the Keeper is busy: its own turn runs or an
   operation waits in its queue. An idle Keeper answers in its own turn, as

@@ -349,7 +349,13 @@ let station ~base_path ~open_db ~child:_ =
   let field name = J.member name setup |> J.to_string in
   let installation = "radio" and event = field "event" and output = field "output" in
   let lose_ack = J.member "lose_ack" setup |> J.to_bool in
-  let wire = match Radio.wire ~keeper ~installation ~event ~output ~body:(field "body") with
+  let guest = match Masc.Lane_webhook_config.parse (`List [J.member "binding" setup]) with
+    | Ok [{fork=Some (Radio_panel {guest}); direction=Inbound {output_id};_}]
+      when String.equal output_id output -> guest
+    | Ok _ -> Alcotest.fail "no guest for this output"
+    | Error why -> Alcotest.fail why in
+  let wire = match Option.bind (Radio.question (field "body"))
+      (Radio.wire ~keeper ~guest ~installation ~event ~output) with
     | Some wire -> wire
     | None -> Alcotest.fail "the station sent an invalid panel envelope" in
   let inbox () = call "radio_inbox" (Radio.inbox wire) in

@@ -441,6 +441,9 @@ export type WebhookIdentity =
 
 export type { WebhookCondition } from './webhook-condition'
 
+/** Installed by the station and preserved when editing the same input. */
+export type WebhookFork = { readonly kind: 'radio_panel'; readonly guest: string }
+
 /** Editable `[[webhooks]]` connection fields matching `Lane_webhook_config.parse`. */
 export type WebhookSpec =
   | {
@@ -455,6 +458,7 @@ export type WebhookSpec =
       /** JSON Pointers, as `Lane_webhook_event_key` reads them. Absent when each delivery without an ID is a new event. */
       readonly eventKey?: readonly string[]
       readonly turnContext?: TurnContext
+      readonly fork?: WebhookFork
     }
   | {
       readonly direction: 'outbound'
@@ -555,6 +559,7 @@ function webhookFields(spec: WebhookSpec): Record<string, unknown> {
       ...(spec.deliverWhen !== undefined ? { deliver_when: conditionFields(spec.deliverWhen) } : {}),
       ...(spec.eventKey !== undefined ? { event_key: [...spec.eventKey] } : {}),
       ...(spec.turnContext !== undefined ? { turn_context: spec.turnContext } : {}),
+      ...(spec.fork !== undefined ? { fork: spec.fork } : {}),
     }
   }
   return {

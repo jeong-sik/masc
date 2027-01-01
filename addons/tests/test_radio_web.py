@@ -356,6 +356,16 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertEqual(active["declaration_path"], normal["declaration_path"])
             doc = tomllib.loads(Path(active["patch_path"]).read_text())
             manifest = tomllib.loads(Path(active["manifest_path"]).read_text())
+            hooks = tomllib.loads(Path(active["declaration_path"]).read_text())["webhooks"]
+            by_output = {row["output_id"]: row for row in hooks}
+            for guest in ("guest-c", "host-b"):
+                for output in (f"panel-{guest}", f"return-{guest}"):
+                    role = by_output[output]["fork"]
+                    self.assertEqual(role, {"kind": "radio_panel", "guest": guest})
+                    line, = (cable for cable in doc["cables"] if cable["id"] == output)
+                    self.assertEqual(line["to"], f"keeper:{role['guest']}.in.inbox")
+            for ordinary in ("cue", "requests", "mic-host-b", "script-host-b", "return-host-a"):
+                self.assertNotIn("fork", by_output[ordinary])
             cues = [c for c in doc["cables"] if c["wake"] == "steer"]
             people = ["host-a", "host-b", "guest-c"]
             self.assertCountEqual([c["id"] for c in cues], ["return-" + h for h in people])
@@ -431,6 +441,11 @@ class InstallerAndCliTests(unittest.TestCase):
             # Real install preserves venv symlink path AND produces valid dot-free lowercase bindings
             res = self.installer.install_radio(self._base_args(root, data_dir, python=str(venv_py)))
             manifest = tomllib.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
+            declaration = tomllib.loads(Path(res["declaration_path"]).read_text(encoding="utf-8"))
+            patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
+            guest_line, = (cable for cable in patch_doc["cables"] if cable["to"] == "keeper:Guest.Upper.in.inbox")
+            bound, = (item for item in declaration["webhooks"] if item["output_id"] == guest_line["id"])
+            self.assertEqual(bound["fork"], {"kind": "radio_panel", "guest": "Guest.Upper"})
             self.assertEqual(manifest["command"][0], str(venv_bin.resolve() / "python"))
             for wh in res["webhooks"]:
                 self.assertNotIn(".", wh)

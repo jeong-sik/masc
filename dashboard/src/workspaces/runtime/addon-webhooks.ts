@@ -28,6 +28,7 @@ import {
   type RootFieldChange,
   type WebhookChange,
   type WebhookCondition,
+  type WebhookFork,
   type WebhookIdentity,
   type WebhookProtocol,
   type WebhookSpec,
@@ -139,6 +140,7 @@ export interface WebhookBindingInventory {
   /** JSON Pointers. Empty when each delivery without an ID is a new event. */
   readonly eventKey: readonly string[]
   readonly turnContext?: TurnContext | null
+  readonly fork?: WebhookFork | null
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -1026,6 +1028,18 @@ function decodeIdentity(raw: unknown, context: string): WebhookIdentity {
   throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}"입니다.`)
 }
 
+function decodeFork(raw: unknown, context: string): WebhookFork | null {
+  if (raw === null || raw === undefined) return null
+  const fields = expectWireRecord(raw, context)
+  const kind = expectRequiredStringField(fields, 'kind', context)
+  const guest = expectRequiredStringField(fields, 'guest', context)
+  if (kind !== 'radio_panel' || !isSafeWebhookComponent(guest) ||
+      Object.keys(fields).some(key => key !== 'kind' && key !== 'guest')) {
+    throw new Error(`${context}의 패널 초대 설정을 읽을 수 없습니다.`)
+  }
+  return { kind, guest }
+}
+
 function decodeBindingInventory(raw: unknown, context: string): WebhookBindingInventory {
   const rec = expectWireRecord(raw, context)
   return {
@@ -1042,6 +1056,7 @@ function decodeBindingInventory(raw: unknown, context: string): WebhookBindingIn
     deliverWhen: decodeCondition(expectRequiredRecordField(rec, 'deliver_when', context), context),
     eventKey: decodeEventKey(rec, context),
     turnContext: decodeTurnContext(rec.turn_context, context),
+    fork: decodeFork(rec.fork, `${context}.fork`),
     credentialStatus: decodeCredentialStatus(expectRequiredStringField(rec, 'credential_status', context), context),
     canProvision: expectBooleanField(rec, 'can_provision', context),
   }
@@ -1577,8 +1592,14 @@ export function validateWebhookDraft(
   editingId: string | null,
 ): Result<{ readonly webhookId: string; readonly spec: WebhookSpec }, string> {
   const checked = checkWebhookDraft(draft, existingBindings, editingId)
-  if (!checked.ok || checked.value.spec.direction !== 'inbound') return checked
+  if (!checked.ok) return checked
   const held = existingBindings.find((b) => b.id === editingId)
+  const { spec, webhookId } = checked.value
+  if (held?.fork && (webhookId !== held.id || spec.direction !== 'inbound' ||
+      spec.outputId !== held.port || spec.identity.kind !== 'installation' || spec.protocol !== 'masc_v1')) {
+    return err('패널 초대 회선의 대상이나 수신 방식을 바꾸려면 방송국의 연결 설정에서 변경하세요.')
+  }
+  if (spec.direction !== 'inbound') return checked
   const delivery = draft.conditions === undefined
     ? ok(held?.deliverWhen ?? {})
     : readConditionRows(draft.conditions)
@@ -1592,7 +1613,8 @@ export function validateWebhookDraft(
   return ok({
     webhookId: checked.value.webhookId,
     spec: {
-      ...checked.value.spec,
+      ...spec,
+      ...(held?.fork ? { fork: held.fork } : {}),
       ...(Object.keys(deliverWhen).length > 0 ? { deliverWhen } : {}),
       ...(eventKey.value.length > 0 ? { eventKey: eventKey.value } : {}),
       ...(selected.value !== null ? { turnContext: selected.value } : {}),

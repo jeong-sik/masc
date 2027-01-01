@@ -541,6 +541,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps & { readonly epoch: number
                       <code className="mono rack-wh-code">${webhookConditionLabel(binding.deliverWhen)}</code>
                     </div>
                   `}
+                  ${binding.fork && html`
+                    <div className="rack-wh-meta-line">
+                      <span className="rack-wh-meta-k">라디오 패널 초대</span>
+                      <bdi className="mono rack-wh-code">${binding.fork.guest}</bdi>
+                    </div>
+                  `}
                   ${binding.turnContext && html`
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">Keeper에 전달할 정보</span>

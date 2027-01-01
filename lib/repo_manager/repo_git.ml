@@ -966,6 +966,22 @@ let worktree_is_hex value =
   let hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false in
   String.length value > 0 && String.for_all hex value
 
+(* The two lengths of an object id in full: SHA-1 and SHA-256. *)
+let object_id_lengths = [ 40; 64 ]
+
+(* A repository that keeps its refs in a reftable has this in [HEAD], for the
+   programs that read the file. No branch has a name that starts with a dot. *)
+let reftable_head_branch = ".invalid"
+
+let worktree_state_of_head_file head =
+  match worktree_value ~prefix:"ref: refs/heads/" head with
+  | Some branch when String.equal branch "" || String.equal branch reftable_head_branch -> None
+  | Some branch -> Some (Worktree_branch branch)
+  | None ->
+      if worktree_is_hex head && List.mem (String.length head) object_id_lengths then
+        Some Worktree_detached
+      else None
+
 let rec worktree_read_fields acc = function
   | [] -> Stdlib.Ok acc
   | field :: rest ->

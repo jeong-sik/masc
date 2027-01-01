@@ -1435,7 +1435,7 @@ let test_work_folders_are_the_clone_and_its_worktrees () =
     add [ "--detach"; gone ];
     Fs_compat.remove_tree gone;
     let folders () =
-      let answer = work_folders ~root [ "repo", 0 ] in
+      let answer = work_folders ~root [ "repo", 0, None ] in
       ( J.(member "folders" answer |> to_list)
         |> List.map (fun folder ->
           J.( member "path" folder |> to_string
@@ -1491,12 +1491,22 @@ let test_work_folders_ask_git_once_for_a_repository () =
       ( [ "beside", Some "beside"; "moved", None; "repo", Some "main"; "repo/inner", Some "main"
         ; "retaken", Some "new" ]
       , [ "beside"; "retaken" ] )
-      (found [ "beside", 0; "moved", 0; "repo", 0; "retaken", 1 ]);
+      (found [ "beside", 0, None; "moved", 0, None; "repo", 0, None; "retaken", 1, None ]);
     Alcotest.check folders_and_asked "the next checkout answers for one that went after the scan"
       ( [ "beside", Some "beside"; "gone", None; "repo", Some "main"; "repo/inner", Some "main"
         ; "retaken", Some "new" ]
       , [ "gone"; "repo"; "retaken" ] )
-      (found [ "gone", 0; "repo", 0; "beside", 0; "retaken", 1 ]))
+      (found [ "gone", 0, None; "repo", 0, None; "beside", 0, None; "retaken", 1, None ]);
+    (* A clone without worktrees now stands there, still listed by [repo]. *)
+    Fs_compat.remove_tree (at "retaken");
+    Fs_compat.remove_tree (at "repo/inner");
+    git_in root [ "clone"; "-q"; repo; at "retaken" ];
+    Alcotest.check folders_and_asked "a clone that says what it has is not asked"
+      ( [ "beside", Some "beside"; "moved", None; "repo", Some "main"; "retaken", Some "main" ]
+      , [ "beside" ] )
+      (found
+         [ "beside", 1, None; "moved", 1, None; "repo", 1, None
+         ; "retaken", 0, Some (Repo_git.Worktree_branch "main") ]))
 
 let test_work_folders_are_the_latest_worked_in_first () =
   let module J = Yojson.Safe.Util in
@@ -1512,7 +1522,7 @@ let test_work_folders_are_the_latest_worked_in_first () =
     worked_at 200. ".git/worktrees/beside";
     worked_at 300. ".git/worktrees/x";
     let folders last_worked =
-      work_folders ~root ~last_worked [ "repo", 0 ]
+      work_folders ~root ~last_worked [ "repo", 0, None ]
       |> J.member "folders" |> J.to_list
       |> List.map (fun folder ->
         J.(member "path" folder |> to_string, member "worked_at_ms" folder |> to_int_option))

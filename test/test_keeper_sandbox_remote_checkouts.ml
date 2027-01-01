@@ -460,6 +460,68 @@ let test_a_layout_tells_which_checkouts_share_a_repository () =
         [ "another"; "clone-gone"; "not-a-link" ])
 ;;
 
+(* Git is not asked about a clone whose files say what it has checked out, so
+   they have to say what Git would. *)
+let test_a_layout_says_what_git_would_of_a_lone_clone () =
+  let root = Filename.temp_dir "masc-layout-lone-" "" in
+  let tree = Filename.concat root "tree" in
+  let at = Filename.concat tree in
+  let git args =
+    let command =
+      Filename.quote_command "git" ([ "-c"; "user.name=t"; "-c"; "user.email=t@t"; "-C"; tree ] @ args)
+    in
+    if Sys.command command <> 0 then fail command
+  in
+  let git_says name =
+    match Repo_git.worktrees_at ~local_path:(at name) ~max_entries:10 () with
+    | Ok { wl_entries = [ entry ]; wl_truncated = _ } -> entry.wt_state
+    | Ok { wl_entries = [] | _ :: _ :: _; wl_truncated = _ } -> fail (name ^ " is not alone")
+    | Error detail -> fail detail
+  in
+  let set_head name text =
+    Out_channel.with_open_bin (at (name ^ "/.git/HEAD")) (fun ch -> output_string ch text)
+  in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
+    (fun () ->
+      Unix.mkdir tree 0o700;
+      git [ "init"; "-q"; "-b"; "feat/가지"; "branch" ];
+      git [ "-C"; "branch"; "commit"; "-q"; "--no-verify"; "--allow-empty"; "-m"; "first" ];
+      git [ "init"; "-q"; "-b"; "unborn"; "unborn" ];
+      git [ "clone"; "-q"; "branch"; "detached" ];
+      git [ "-C"; "detached"; "checkout"; "-q"; "--detach" ];
+      git [ "clone"; "-q"; "branch"; "shared" ];
+      git [ "-C"; "shared"; "worktree"; "add"; "-q"; "--detach"; at "linked" ];
+      List.iter
+        (fun (name, head) ->
+          git [ "clone"; "-q"; "branch"; name ];
+          set_head name head)
+        [ "reftable", "ref: refs/heads/.invalid\n"; "remote-ref", "ref: refs/remotes/origin/main\n"
+        ; "emptied", "" ];
+      let { R.found; entries = _; limit = _ } = layout_of tree in
+      let lone_state name =
+        match
+          List.find_opt
+            (fun (checkout : R.found_checkout) -> String.equal checkout.place.relative_path name)
+            found
+        with
+        | None -> fail (name ^ " was not found")
+        | Some checkout -> checkout.lone_state
+      in
+      let told = function
+        | None -> "Git is asked"
+        | Some (Repo_git.Worktree_branch branch) -> "on " ^ branch
+        | Some Repo_git.Worktree_detached -> "detached"
+        | Some Repo_git.Worktree_bare -> "bare"
+      in
+      List.iter
+        (fun name -> check string name (told (Some (git_says name))) (told (lone_state name)))
+        [ "branch"; "unborn"; "detached" ];
+      List.iter
+        (fun name -> check string name (told None) (told (lone_state name)))
+        [ "shared"; "linked"; "reftable"; "remote-ref"; "emptied" ])
+;;
+
 let test_a_layout_names_more_checkouts_than_an_inspection_reports () =
   let root = Filename.temp_dir "masc-layout-many-" "" in
   let tree = Filename.concat root "tree" in
@@ -718,6 +780,8 @@ let () =
         test_layout_probe_observes_paths_without_git
       ; test_case "a layout tells which checkouts share a repository" `Quick
           test_a_layout_tells_which_checkouts_share_a_repository
+      ; test_case "a layout says what git would of a lone clone" `Quick
+          test_a_layout_says_what_git_would_of_a_lone_clone
       ; test_case "a layout names more checkouts than an inspection reports" `Quick
           test_a_layout_names_more_checkouts_than_an_inspection_reports ] )
     ; ( "docker"

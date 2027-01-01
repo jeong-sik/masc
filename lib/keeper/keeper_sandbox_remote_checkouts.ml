@@ -59,6 +59,7 @@ type inspected_checkout =
 type found_checkout =
   { place : Keeper_playground_checkouts.checkout
   ; repository : int
+  ; lone_state : Repo_git.worktree_state option
   }
 
 type layout =
@@ -68,7 +69,7 @@ type layout =
   }
 
 let layout_discovery { entries = _; found; limit } : Keeper_playground_checkouts.discovery =
-  let found = List.map (fun { place; repository = _ } -> place) found in
+  let found = List.map (fun { place; repository = _; lone_state = _ } -> place) found in
   match limit with
   | None -> Keeper_playground_checkouts.Complete found
   | Some limit -> Keeper_playground_checkouts.Partial { found; limit }
@@ -278,7 +279,9 @@ let parse_layout_json ~root raw_json =
           let* place = parse_checkout_path ~root row in
           let* fields = object_fields "checkout" row in
           let* repository = int_field "repository" fields in
-          Ok ({ place; repository } :: found)) (Ok []) rows |> Result.map List.rev
+          let* lone_head = optional_string_field "lone_head" fields in
+          let lone_state = Option.bind lone_head Repo_git.worktree_state_of_head_file in
+          Ok ({ place; repository; lone_state } :: found)) (Ok []) rows |> Result.map List.rev
       | other -> wrong_shape "checkouts" "a list" other
     in
     (* Missing [limit] must not be read as a complete scan. *)

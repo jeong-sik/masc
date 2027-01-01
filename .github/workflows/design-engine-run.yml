@@ -24,8 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: code-of }
-          - { os: ubuntu-24.04, what: code-of-was }
+          - { os: ubuntu-24.04, what: qt-again }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

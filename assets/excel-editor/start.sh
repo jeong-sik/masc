@@ -16,6 +16,11 @@ if [[ -d $sockets ]]; then
   rm -f "$sockets/editor.sock" # one left by a stop: nginx does not open over it
 fi
 
+# A container keeps /run when it stops. The image does not start its service
+# manager while the number in an old pid file belongs to any program, and then
+# there is no editor.
+rm -f /run/*.pid
+
 documentserver-generate-allfonts true # true: no server runs yet that has to restart
 export GENERATE_FONTS=false
 exec /app/ds/run-document-server.sh

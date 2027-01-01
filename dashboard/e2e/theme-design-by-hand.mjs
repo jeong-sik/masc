@@ -81,7 +81,9 @@ async function openEngine(browser, files) {
       await showPage(page, SHEET)
       await page.evaluate(() => document.fonts.ready.then(() => undefined))
       const facts = await page.evaluate(change, { changes, names: NAMES })
-      const bytes = await page.locator('main').screenshot({ scale: 'css' })
+      // The sheet is the whole page. A picture of an element waits for animation frames, and Firefox gives none to a window
+      // that lies behind another of the same size.
+      const bytes = await page.screenshot({ fullPage: true, scale: 'css' })
       const picture = await sha256(bytes)
       files.set(picture, { type: 'image/png', bytes })
       drawn.set(picture, facts)

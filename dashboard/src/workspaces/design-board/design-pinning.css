@@ -321,6 +321,8 @@
     overflow-x: auto;
     /* For the ring of the focus. */
     padding: var(--sp-1);
+    /* One that lies over the row takes the lower edge of the words. */
+    scrollbar-width: none;
   }
 }
 

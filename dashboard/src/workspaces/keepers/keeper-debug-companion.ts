@@ -44,7 +44,7 @@ import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-t
 import type { Result } from '../../lib/result'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { captureReading } from './prompt-cache-reading'
+import { captureReading, preparationUsage, selectPromptRecord } from './prompt-cache-reading'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
@@ -596,11 +596,16 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     return [...map.values()].sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.absoluteTurn - a.absoluteTurn))
   }, [promptIndex, turnRecords, retainedTurn])
-  const selectedTurnRecord = turnRecords.find(r => r.turn_ref === effectiveTurnRef) ?? retainedTurn
   const showSelectedTurnPlaceholder = selectedTurnRef !== null
     && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
   const selectedIndex = canAdminDebug ? promptIndex?.find(e => e.turn_ref === effectiveTurnRef) : undefined
+  const recent = turns?.entries.filter(({ record }) => record.turn_ref === effectiveTurnRef) ?? []
+  const selection = selectPromptRecord(
+    selectedIndex,
+    recent.length || !retainedTurn ? recent : [{ record: retainedTurn, diff_vs_prev: null }],
+  )
+  const selectedTurnRecord = selection.row?.record ?? null
   const detail = selectedIndex && promptResult?.ok ? promptResult.value : null
   const changed = selectedIndex && detail && !matchesCapture(selectedIndex, detail)
   const visiblePrompt = changed ? null : detail
@@ -608,8 +613,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   // Using just the index here would restore the stale turn's numbers.
   const selectedCache = captureReading(selectedIndex, detail)
   const unmatched = selectedCache?.state === 'capture_unmatched'
-  const awaitingNewRecord = selectedTurnRecord && selectedIndex
-    && selectedTurnRecord.ts < selectedIndex.captured_at
+  const selectedUsage = preparationUsage(selectedTurnRecord, selection.link, selectedCache)
   // Until the index is read nobody knows which turns have a capture, and an older index does not know a newer turn.
   const indexUnread = promptIndex === null || contextUnread === 'loading' ? contextUnread : null
   // The capture of the chosen turn is read after the index.
@@ -929,8 +933,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
                 ${unmatched
                   ? html`<div className="kp-empty" role="status">선택한 준비본과 사용량 기록을 연결할 수 없습니다.</div>`
-                  : awaitingNewRecord
-                  ? html`<div className="kp-empty" role="status">다시 준비한 프롬프트의 턴 기록을 기다리고 있습니다.</div>`
                   : selectedTurnRecord
                   ? html`
                       <div className="kp-card">
@@ -938,9 +940,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                           <h3>입력 토큰 · #${selectedTurnRecord.absolute_turn}</h3>
                           <span className="kp-roster-sub">출력 ${selectedTurnRecord.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
                         </div>
-                        <${TurnCachePanel} record=${selectedTurnRecord} reading=${selectedCache} />
+                        <${TurnCachePanel} turnRef=${selectedTurnRecord.turn_ref} cache=${selectedUsage} />
                       </div>
                     `
+                  : effectiveTurnRef !== null && (selectedUsage.main || selection.link === 'unlinked' || selection.link === 'ambiguous')
+                  ? html`<${TurnCachePanel} turnRef=${effectiveTurnRef} cache=${selectedUsage} />`
+                  : selection.link === 'earlier'
+                  ? html`<div className="kp-empty" role="status">다시 준비한 프롬프트의 턴 기록을 기다리고 있습니다.</div>`
                   : effectiveTurnRef !== null && html`<div className="kp-empty" role="status">${exactStatus}</div>`}
               `}
 

@@ -232,6 +232,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     let preparedAgain = false
     let staleBody = false
     let staleProvider = false
+    let recordId: string | undefined
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const captured = windowFailed ? 11 : 9
@@ -249,7 +250,11 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (tr) {
         lookups.push(tr.turnRef)
         return tr.turnRef === 'trace-cmp#9'
-          ? jsonResponse(turnRecordRelayData('albini', tr.turnRef, row(9, 35).record))
+          ? jsonResponse(turnRecordRelayData('albini', tr.turnRef, {
+              ...row(9, 35).record,
+              prompt_capture_id: url.searchParams.get('keeperInputPreparation') === 'promptCaptureId'
+                ? recordId : undefined,
+            }))
           : jsonResponse(turnRecordRelayNotFound('albini', tr.turnRef, 'absent'))
       }
       if (url.pathname.endsWith('/prompt-captures')) {
@@ -317,6 +322,20 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     await waitFor(() => expect(lookups).toContain('trace-cmp#11'))
     expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
     expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
+
+    // Same turn, same time and same counters. Only the handoff receipt differs.
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    preparedAgain = false
+    windowFailed = false
+    recordId = SHA_B
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await view.findByText(/개별 요청 수치를 제외/)
+    expect(view.getByTestId('keeper-cache-panel').querySelector('[role="meter"]')).toBeNull()
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    recordId = SHA_A
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await waitFor(() => expect(view.getByTestId('keeper-cache-panel')
+      .querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('35'))
     view.unmount()
   })
 

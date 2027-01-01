@@ -33,7 +33,7 @@ import { asCount, asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce
 
 export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60, signal?: AbortSignal): Promise<Result<TurnRecordsResponse, ApiError>> {
   return apiGet<TurnRecordsResponse>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/turn-records?limit=${limit}`,
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/turn-records?keeperInputPreparation=promptCaptureId&limit=${limit}`,
     {
       signal,
       // The turn inspector's decoder: one reading of the record the server

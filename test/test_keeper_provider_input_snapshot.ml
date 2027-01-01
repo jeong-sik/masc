@@ -603,12 +603,16 @@ let test_native_response_capture () =
         ~existing_extra_system_context:None ~blocks:[]
       |> Keeper_context_assembly.with_system_observations ~base_text:"base" ~observations:[]
     in
-    let begin_attempt () =
-      Requests.begin_attempt requests
-        { routing_run_id = "route"; runtime_id; lane_attempt_index = 1
-        ; checkpoint_owner = Masc_agent_core; supports_request_only_context = true
-        ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
-        ; tool_surface_enabled = false; usage_report = Each_agent_core_response }
+    let attempt : Keeper_turn_driver.runtime_attempt =
+      { routing_run_id = "route"; runtime_id; lane_attempt_index = 1
+      ; checkpoint_owner = Masc_agent_core; supports_request_only_context = true
+      ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
+      ; tool_surface_enabled = false; usage_report = Each_agent_core_response }
+    in
+    let begin_attempt () = Requests.begin_attempt requests attempt in
+    let check_link ?(profile = runtime_id) label expected =
+      check bool label true
+        (Requests.prompt_link requests ~runtime_profile:profile = expected)
     in
     let sent projected_messages =
       Requests.note_sent requests ~runtime_id ~body_bytes:wire.body_bytes
@@ -690,6 +694,8 @@ let test_native_response_capture () =
       ~projected_messages:(Some [ Agent_core.Types.text_message User "final input" ]);
     (* A later preparation cannot rebind the already serialized request. *)
     acc.issued_prompt_id <- Some (Agent_core_sha256.digest_string "a different preparation");
+    check_link "the turn follows the serialized input" (Prompt_capture_link.Prompt_receipt issued);
+    check_link ~profile:"other" "cannot bind a different runtime" Prompt_capture_link.No_prompt_receipt;
     let final_response =
       (* Same compatibility counts, no wire-reported cache fields. *)
       { response with id = "final-response"; stop_reason = EndTurn
@@ -803,7 +809,19 @@ let test_native_response_capture () =
     absent "unavailable input cannot leave the prior capture behind" (reserve 0);
     prepare ();
     Acc.record_assembly acc ~prompt_blocks:[] assembly;
-    absent "a new assembly clears the previous serialization" (reserve 0))
+    absent "a new assembly clears the previous serialization" (reserve 0);
+    check_link "a prior attempt cannot supply the turn" Prompt_capture_link.No_prompt_receipt;
+    Requests.begin_attempt requests
+      { attempt with checkpoint_owner = Official_client; usage_report = Client_usage_stream };
+    acc.issued_prompt_id <- Some issued;
+    check_link "a draft is not a handoff" Prompt_capture_link.No_prompt_receipt;
+    Requests.note_handed_to_client requests ~runtime_id ~tools:[]
+      ~transmitted:Keeper_official_client_host.Held_by_client_session;
+    acc.issued_prompt_id <- None;
+    check_link "the client handoff freezes its preparation" (Prompt_capture_link.Prompt_receipt issued);
+    Requests.note_handed_to_client requests ~runtime_id ~tools:[]
+      ~transmitted:Keeper_official_client_host.Held_by_client_session;
+    check_link "an unsaved preparation cannot inherit one" Prompt_capture_link.No_prompt_receipt)
 ;;
 
 let test_reply_capture_selects_the_original_append () =

@@ -73,6 +73,52 @@ export function describeCachePoint(p: CachePoint): string {
   return `${p.label} · ${formatSharePercent(p.hitPct)} · 읽기 ${p.cacheRead.toLocaleString('ko-KR')} / 입력 ${p.inputTokens.toLocaleString('ko-KR')} tok`
 }
 
+export type RecordLink = 'standalone' | 'exact' | 'turn' | 'earlier' | 'unlinked' | 'ambiguous' | 'missing'
+
+// A retry can reuse the turn, clock and block digests. Only the handoff
+// receipt selects a request. A legacy timestamp can rule a row out but
+// never promote it from turn-level history to an exact match.
+export function selectPromptRecord<T extends { readonly record: TurnRecordEntry }>(
+  entry: PromptCaptureIndexEntry | null | undefined, rows: readonly T[],
+): { row: T | null; link: RecordLink } {
+  if (!rows.length) return { row: null, link: 'missing' }
+  if (!entry) return { row: rows[rows.length - 1]!, link: 'standalone' }
+  const candidates = rows.filter(({ record }) => record.turn_ref === entry.turn_ref)
+  const exact = entry.capture_id === undefined ? [] : candidates.filter(
+    ({ record }) => record.prompt_capture_id === entry.capture_id,
+  )
+  if (exact.length === 1) return { row: exact[0]!, link: 'exact' }
+  if (exact.length > 1) return { row: null, link: 'ambiguous' }
+  if (candidates.some(({ record }) => record.prompt_capture_id !== undefined)) {
+    return { row: null, link: 'unlinked' }
+  }
+  if (candidates.length !== 1) return { row: null, link: 'ambiguous' }
+  const legacy = candidates[0]!
+  return legacy.record.ts < entry.captured_at
+    ? { row: null, link: 'earlier' }
+    : { row: legacy, link: 'turn' }
+}
+
+export function preparationUsage(
+  record: TurnRecordEntry | null, link: RecordLink, reading: PromptCacheReading,
+) {
+  const cache = promptCacheReading(record, reading)
+  if (cache.range === 'unmatched') return cache
+  const explanation = link === 'ambiguous'
+    ? '같은 준비본의 턴 기록을 하나로 특정할 수 없어 개별 요청 수치를 제외했습니다.'
+    : link === 'unlinked'
+      ? '이 준비본에 해당하는 턴 기록을 확인할 수 없어 개별 요청 수치를 제외했습니다.'
+      : link === 'turn' && cache.record && cache.main
+        ? '이전 형식의 요청 기록입니다. 턴 번호만 일치하며 준비본 ID는 없습니다.'
+        : null
+  if (!explanation) return cache
+  const note = [explanation, cache.note].filter(Boolean).join(' ')
+  if (!cache.main && !cache.record && (link === 'unlinked' || link === 'ambiguous')) {
+    return { ...cache, range: 'unmatched' as const, note }
+  }
+  return { ...cache, note }
+}
+
 /** Both the card and the open panel use this choice. A settled capture
  * supplies its own denominator. Its turn record may be on a different
  * page, or the request that reads records may have finished earlier. */

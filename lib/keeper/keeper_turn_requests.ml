@@ -506,10 +506,7 @@ let save_input t visible_reply =
     let reservation = Acc.take_response_capture t.accumulator in
     let saved =
       in_scope wire_schema_observation_scope (fun () ->
-        let prompt_link = match wire_prompt_id with
-          | Some id -> Keeper_provider_input_snapshot.Prompt_receipt id
-          | None -> Keeper_provider_input_snapshot.No_prompt_receipt
-        in
+        let prompt_link = Prompt_capture_link.of_receipt wire_prompt_id in
         Keeper_provider_input_snapshot.write_with_reservation ~prompt_link reservation
           ~config:t.config
           ~keeper:t.keeper_name

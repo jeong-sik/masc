@@ -383,7 +383,11 @@ let test_populated_unified_read_and_no_response_cache () =
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
   let turn_ref_str = Ids.Turn_ref.to_string turn_ref in
   seed_persisted_keeper ~base_path ~config keeper;
-  let record = make_turn_record ~keeper ~trace_id ~absolute_turn () in
+  let receipt = Agent_core_sha256.digest_string "prompt preparation" in
+  let record =
+    { (make_turn_record ~keeper ~trace_id ~absolute_turn ()) with
+      prompt_link = Prompt_capture_link.Prompt_receipt receipt }
+  in
   Dated_jsonl.append
     (Keeper_types_support.keeper_turn_record_store config keeper)
     (Turn_record.to_json record);
@@ -411,7 +415,6 @@ let test_populated_unified_read_and_no_response_cache () =
           ; _meta = None
           })
   in
-  let receipt = Agent_core_sha256.digest_string "prompt preparation" in
   ignore
     (Snapshot.write_with_reservation ~prompt_link:(Snapshot.Prompt_receipt receipt) None
        ~config ~keeper ~trace_id ~absolute_turn
@@ -507,10 +510,31 @@ let test_populated_unified_read_and_no_response_cache () =
     let response = Graphql_api.handle_query_http ~config ~caller ~sources
         ~allow_mutations:false ~variables_json:vars ~query:full_diagnostics_query ()
       |> Masc_test_graphql.response_of_http in
-    Yojson.Safe.from_string response.body |> member "data" |> member "keeperTurnDiagnostics"
-    |> member "providerInputManifest" |> member "manifestJson" |> to_string
+    let diagnostics = Yojson.Safe.from_string response.body
+        |> member "data" |> member "keeperTurnDiagnostics" in
+    let record_json = diagnostics |> member "turnRecord" |> member "recordJson"
+        |> to_string |> Yojson.Safe.from_string in
+    if sources.include_input_prompt_link then
+      Alcotest.(check string) "turn and provider use the same preparation"
+        (Agent_core_sha256.to_hex receipt)
+        (record_json |> member "prompt_capture_id" |> to_string)
+    else
+      Alcotest.(check bool) "old clients keep the closed turn record" false
+        (List.mem_assoc "prompt_capture_id" (to_assoc record_json));
+    diagnostics |> member "providerInputManifest" |> member "manifestJson" |> to_string
     |> Yojson.Safe.from_string
   in
+  let exact_record suffix =
+    let path = "/turn-records?turn_ref=" ^ Uri.pct_encode turn_ref_str ^ suffix in
+    match Server_dashboard_http_keeper_turn_reads.keeper_turn_record_lookup_response
+            ~config ~keeper_name:keeper (Httpun.Request.create `GET path) with
+    | Some (`OK, page) -> page |> member "entries" |> index 0 |> member "record"
+    | _ -> Alcotest.fail "an exact request must read the stored turn"
+  in
+  Alcotest.(check bool) "REST legacy shape" false
+    (List.mem_assoc "prompt_capture_id" (to_assoc (exact_record "")));
+  Alcotest.(check string) "REST preparation" (Agent_core_sha256.to_hex receipt)
+    (exact_record "&keeperInputPreparation=promptCaptureId" |> member "prompt_capture_id" |> to_string);
   let opted = manifest_at "/graphql?keeperInputPreparation=promptCaptureId" in
   Alcotest.(check string) "preparation from the archive" (Agent_core_sha256.to_hex receipt)
     (opted |> member "prompt_capture_id" |> to_string);

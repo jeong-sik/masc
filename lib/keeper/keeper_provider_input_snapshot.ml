@@ -75,7 +75,7 @@ let world_use_token = function
   | For_comparison -> "comparison"
 ;;
 
-type prompt_link =
+type prompt_link = Prompt_capture_link.t =
   | Legacy_prompt_link
   | No_prompt_receipt
   | Prompt_receipt of Agent_core_sha256.t
@@ -254,12 +254,6 @@ let save_reply_message_rows ~config ~keeper ~capture ~captured_at ~messages
   | None | Some _ -> ()
 ;;
 
-let prompt_link_fields = function
-  | Legacy_prompt_link -> []
-  | No_prompt_receipt -> [ "prompt_capture_id", `Null ]
-  | Prompt_receipt id -> [ "prompt_capture_id", `String (Agent_core_sha256.to_hex id) ]
-;;
-
 let to_json snapshot =
   let ordinary =
     match snapshot.automatic_memory_digest with
@@ -286,7 +280,7 @@ let to_json snapshot =
     match snapshot.prompt_link with
     | Legacy_prompt_link -> schema, automatic
     | (Prompt_receipt _ | No_prompt_receipt) as link ->
-      "masc.provider-input-snapshot.v6", prompt_link_fields link @ automatic
+      "masc.provider-input-snapshot.v6", Prompt_capture_link.fields link @ automatic
   in
   `Assoc
     ([ "schema", `String schema
@@ -529,16 +523,6 @@ let world_recall_of_json json =
   | _ -> Error "World recall must carry at least one fact"
 ;;
 
-let prompt_link_of_json = function
-  | `Null -> Ok No_prompt_receipt
-  | `String raw ->
-    (match Agent_core_sha256.of_hex raw with
-     | Ok id when String.equal (Agent_core_sha256.to_hex id) raw -> Ok (Prompt_receipt id)
-     | Ok _ | Error _ -> Error "invalid prompt capture id")
-  | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-    Error "prompt capture id must be null or a SHA-256 digest"
-;;
-
 let of_json = function
   | `Assoc fields ->
     let* schema_json = field "schema" fields in
@@ -558,7 +542,7 @@ let of_json = function
     let* prompt_link =
       if v6 then
         let* json = field "prompt_capture_id" fields in
-        prompt_link_of_json json
+        Prompt_capture_link.of_json json
       else Ok Legacy_prompt_link
     in
     let* reply_capture_id, fields, schema =
@@ -1290,7 +1274,7 @@ let manifest_to_json
      ; "wire", public_wire_to_json snapshot.wire
      ; "parts", `List (List.map (part_to_json ~include_message_origin) manifest.mf_parts)
      ]
-     @ (if include_prompt_link then prompt_link_fields snapshot.prompt_link else [])
+     @ (if include_prompt_link then Prompt_capture_link.fields snapshot.prompt_link else [])
      @ reply_request
      @ wire_message_rows
      @ automatic

@@ -291,7 +291,7 @@ function turnNotices() {
 }
 
 const INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
-const RECORDS = '/api/v1/keepers/albini/turn-records?limit=60'
+const RECORDS = '/api/v1/keepers/albini/turn-records?keeperInputPreparation=promptCaptureId&limit=60'
 const resolvedTurn = {
   state: 'measured', scope: 'conversation_delta', position: 'fresh', runtime_id: 'runtime-a',
   turn_boundary: 'aligned', input_tokens: 668_816, cache_read_input_tokens: 547_559, cache_creation_input_tokens: 0,
@@ -411,6 +411,62 @@ describe('Keeper → Prompt Time-Machine', () => {
     fireEvent.click(el!)
   }
   const textOf = (testid: string) => container.querySelector(`[data-testid="${testid}"]`)?.textContent ?? ''
+
+  it.each([
+    { label: 'one match', ids: ['a'], linked: true },
+    { label: 'the match before a later retry', ids: ['a', 'b'], linked: true },
+    { label: 'the match after an earlier retry', ids: ['b', 'a'], linked: true },
+    { label: 'another attempt', ids: ['b'], linked: false },
+    { label: 'failed capture', ids: [null], linked: false },
+    { label: 'two conflicting claims', ids: ['a', 'a'], linked: false },
+  ])('keeps the settled sum and selects individual readings by receipt for $label', async ({ ids, linked }) => {
+    const capture_id = 'a'.repeat(64)
+    const page = settledIndex()
+    const turns = settledRecords()
+    const selected = turns.entries[0]!
+    const entries = ids.map((id, index) => ({
+      ...selected,
+      record: {
+        ...selected.record, prompt_capture_id: id?.repeat(64) ?? null,
+        request_latency_ms: id === 'a' ? 1234 : 5678,
+        cache_read_input_tokens: selected.record.cache_read_input_tokens - index,
+      },
+    }))
+    const server = serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(row =>
+        row.absolute_turn === 7 ? { ...row, capture_id } : row) }),
+      turnRecords: () => jsonResponse({ ...turns, count: entries.length, entries }),
+      capture7: () => jsonResponse(capture7({ capture_id })),
+    })
+    mount()
+    const chip = () => container.querySelector('[data-turn-ref="trace-one#7"]')?.textContent
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('547559'))
+    expect(server.count(RECORDS)).toBe(1)
+    expect(chip()).not.toContain('5678ms')
+    expect(chip()?.includes('1234ms')).toBe(linked)
+    expect(Boolean(container.querySelector('[data-request="last"]'))).toBe(linked)
+    expect(Boolean(container.querySelector('[role="progressbar"]'))).toBe(linked)
+    if (!linked) expect(textOf('keeper-cache-panel')).toContain('개별 요청 수치를 제외')
+  })
+
+  it('does not revive a completed request from another preparation while the new one is pending', async () => {
+    const capture_id = 'a'.repeat(64)
+    const page = indexTwoTurns()
+    const turns = measuredTurns()
+    Object.assign(turns.entries[0]!.record, { prompt_capture_id: 'b'.repeat(64), request_latency_ms: 5678 })
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(row =>
+        row.absolute_turn === 7 ? { ...row, capture_id, client_cache: { state: 'unreported' } } : row) }),
+      capture7: () => jsonResponse(capture7({ capture_id })),
+      turnRecords: () => jsonResponse(turns),
+    })
+    mount()
+    await waitFor(() => expect(textOf('keeper-cache-panel')).toContain('개별 요청 수치를 제외'))
+    const chip = container.querySelector('[data-turn-ref="trace-one#7"]')
+    expect(chip?.textContent).not.toContain('5678ms')
+    expect(chip?.querySelector('[data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    expect(container.querySelector('[role="meter"]')).toBeNull()
+  })
 
   it.each(['unreported', 'unreadable'])('recovers the same preparation’s measured total after an %s index read', async state => {
     let sendIndex!: (value: Response) => void

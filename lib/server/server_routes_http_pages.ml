@@ -695,12 +695,7 @@ let accepts_addon_start_wait request =
   | Ok (Some "addonStartWait") -> true
   | Ok (None | Some _) | Error (`Duplicate _) -> false
 
-(* Older readers decode the manifest JSON with an exact field set.
-   The opt-in only changes representation, never permissions. *)
-let accepts_input_prompt_link request =
-  match Server_utils.single_query_param request "keeperInputPreparation" with
-  | Ok (Some "promptCaptureId") -> true
-  | Ok (None | Some _) | Error (`Duplicate _) -> false
+let accepts_input_prompt_link = Server_utils.accepts_input_prompt_link
 
 let with_graphql_caller state request reqd f =
   match Server_auth_context.current () with

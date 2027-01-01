@@ -125,6 +125,22 @@ let test_dashboard_writer_fixture_roundtrip () =
           check bool "writer fixture keeps its exact JSON shape" true
             (Yojson.Safe.equal json (Turn_record.to_json record));
           let fields = Yojson.Safe.Util.to_assoc json in
+          let receipt = Agent_core_sha256.digest_string "request preparation" in
+          let roundtrip prompt_link =
+            let current = { record with prompt_link } in
+            let decoded = Result.get_ok (Turn_record.of_json (Turn_record.to_json current)) in
+            check bool "preparation survives storage" true (decoded.prompt_link = prompt_link);
+            check bool "compatible reader retains the turn and its usage" true
+              (Yojson.Safe.equal json (Turn_record.to_client_json ~include_prompt_link:false decoded))
+          in
+          roundtrip Prompt_capture_link.No_prompt_receipt;
+          roundtrip (Prompt_capture_link.Prompt_receipt receipt);
+          let bad extra =
+            check bool "bad link cannot be interpreted as a legacy turn" true
+              (Result.is_error (Turn_record.of_json (`Assoc (extra @ fields))))
+          in
+          bad [ "prompt_capture_id", `String "not-an-id" ];
+          bad [ "prompt_capture_id", `Null; "prompt_capture_id", `Null ];
           let read_negative name =
             let invalid = `Assoc ((name, `Int (-1)) :: List.remove_assoc name fields) in
             match Turn_record.of_json invalid with

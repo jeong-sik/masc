@@ -132,6 +132,8 @@ export type TurnRecordEntry = {
   trace_id: string
   absolute_turn: number
   turn_ref: string
+  /** Absent on earlier records. Null means no capture receipt was issued. */
+  prompt_capture_id?: string | null
   blocks: TurnBlock[]
   // null means the producer reached no exact composition observation; an
   // observed empty input remains [].
@@ -595,6 +597,7 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     'trace_id',
     'absolute_turn',
     'turn_ref',
+    'prompt_capture_id',
     'blocks',
     'input_components',
     'tool_surface_ref',
@@ -646,6 +649,9 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
   const request_observations = decodeRequestObservations(raw.request_observations)
   const absolute_turn = asNumber(raw.absolute_turn)
   const turn_ref = decodeExactNonEmptyString(raw.turn_ref)
+  const prompt_capture_id = raw.prompt_capture_id
+  if (Object.hasOwn(raw, 'prompt_capture_id') && prompt_capture_id !== null
+    && (typeof prompt_capture_id !== 'string' || !/^[0-9a-f]{64}$/.test(prompt_capture_id))) return null
   const runtime_profile = decodeExactNonEmptyString(raw.runtime_profile)
   const ts = asNumber(raw.ts)
   const blocks = decodeTurnBlockList(raw.blocks)
@@ -765,6 +771,7 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     trace_id,
     absolute_turn,
     turn_ref,
+    ...(prompt_capture_id === null || typeof prompt_capture_id === 'string' ? { prompt_capture_id } : {}),
     blocks,
     input_components,
     tool_surface_ref,

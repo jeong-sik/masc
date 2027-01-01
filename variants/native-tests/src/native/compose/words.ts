@@ -51,8 +51,8 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
     const all = among === undefined ? undefined : chosen.get(among)
     if (all !== undefined) return { before: [], now: `${all} == ${quoted(text)}`, change: `{ ${all} = ${quoted(text)} }` }
     const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : of === 'choice' ? 'chosen' : 'field'))
-    if (isHeard(of)) return { before: remember([`var ${now} by remember { mutableStateOf(${isTick(of) ? on : quoted(text)}) }`]), now, change: `{ ${now} = it }` }
-    // What stands in a field goes into the saved state of the app, and a password does not.
+    if (isHeard(of)) return { before: remember([`var ${now} by rememberSaveable { mutableStateOf(${isTick(of) ? on : quoted(text)}) }`]), now, change: `{ ${now} = it }` }
+    // All that somebody does goes into the saved state of the app, which Android makes its screen of again when the phone is turned. A password does not.
     return { before: remember([`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : of === 'password' ? `remember { TextFieldState(${text ? quoted(text) : ''}) }` : `rememberTextFieldState(${text ? quoted(text) : ''})`}`]), now }
   }
   const field = (node: Field, box: Links = []): Draw => {

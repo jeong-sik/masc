@@ -2,7 +2,7 @@
 import type { Hex } from '../../colour.ts'
 import { capped, type Code, naming, number } from '../code.ts'
 import type { Type } from '../screen.ts'
-import { faceKey, type Typeface } from '../typeface.ts'
+import { faceKey, roomOf, type Typeface } from '../typeface.ts'
 import { made, nameFor, quoted } from './code.ts'
 
 /** The name or the value of a colour in Kotlin. */
@@ -39,7 +39,7 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     // The code has to know whether its lines are lower than its letters before Android asks the font.
     ...(used.size ? ['/** The fonts of this design, and how far each of them reaches above and below the line that its letters stand on. */'] : []),
     ...(used.size ? made('object Faces', [], [
-      ...[...used.values()].map(({ name, face: { file, weight, above, below } }) => `val ${name} = Face(${quoted(file)}, ${weight}, above = ${thousandths(above)}, below = ${thousandths(below)})`),
+      ...[...used.values()].map(({ name, face: one }) => { const { above, below } = roomOf(one.font) ?? { above: one.tall, below: 0 }; return `val ${name} = Face(${quoted(one.file)}, ${one.weight}, above = ${thousandths(above)}, below = ${thousandths(below)})` }),
       ...[...joints].map(([made, name]) => `val ${name} = ${made}`),
     ]) : []),
   ]

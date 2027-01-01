@@ -69,7 +69,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const keeping: Writing['keeping'] = groups => groups.filter(among => !chosen.has(among)).map(among => {
     const name = once(nameFor(among) ?? 'choice')
     chosen.set(among, name)
-    return `var ${name} by remember { mutableStateOf(${quoted(choices.first(among))}) }`
+    return `var ${name} by rememberSaveable { mutableStateOf(${quoted(choices.first(among))}) }`
   })
   /** A piece of a component would not know what that is given, one of a group not which of them is on, and one of what closes not what is remembered before that. */
   const isHere = (one: Node | undefined): boolean => own !== undefined || (one !== undefined && (choices.isTorn(one) || choices.isClosable(one)))
@@ -233,7 +233,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     const bare = bareOf(node), opened = isOpening(node) && isStack(node) ? { name: once(openedAs(nameFor(node.called ?? ''))), first: node.folds === 'open' } : undefined
     const free = (all: readonly Free[]) => all.flatMap(one => (one.opens && opened ? shownWhile(opened.name, freeOf(one, look.edges)) : freeOf(one, look.edges)))
     const write = () => { const inner = isEmpty(node) ? [] : isWritten(bare) ? field(bare, inside)([], 'Modifier') : drawOf(bare, opened?.name)(inside, 'Modifier'); return { inner, held: [...free(below), ...inner, ...free(above)] } }
-    const [before, { inner, held }] = opened ? closable(write, [`var ${opened.name} by remember { mutableStateOf(${opened.first}) }`]) : [[], write()] as const
+    const [before, { inner, held }] = opened ? closable(write, [`var ${opened.name} by rememberSaveable { mutableStateOf(${opened.first}) }`]) : [[], write()] as const
     return (links, on) => [...before, ...made('Box', [worn([...links, ...own, ...(inner.length ? [] : inside)], on, ''), inner.length > 0 && 'propagateMinConstraints = true'], held)]
   }
   /** What a box holds that neither says nor shows anything, and holds that alone. */

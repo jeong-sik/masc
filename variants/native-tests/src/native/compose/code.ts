@@ -46,6 +46,7 @@ const FROM: Readonly<Record<string, string>> = {
   'androidx.compose.foundation.text.input': 'TextFieldState rememberTextFieldState',
   'androidx.compose.material3': 'Slider SliderDefaults SliderState rememberSliderState',
   'androidx.compose.runtime': 'Composable mutableStateOf remember',
+  'androidx.compose.runtime.saveable': 'rememberSaveable',
   'androidx.compose.ui': 'Alignment Modifier zIndex',
   'androidx.compose.ui.draw': 'alpha clip dropShadow innerShadow',
   'androidx.compose.ui.geometry': 'Offset',
@@ -66,7 +67,7 @@ const SET = /\b(?:contentDescription|progressBarRangeInfo)\b/g
 export function importsOf(code: Code): string[] {
   const said = code.join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\/\*\*[^]*?\*\//g, '').replace(/\b(?:Colors|Drawings|Faces)\.\w+/g, ''), used = new Set([...said.match(/\b[A-Za-z_]\w*\b(?! =)/g) ?? [], ...said.match(SET) ?? []])
   // A value that is kept `by` something is read and written through these.
-  const kept = / by remember\b/.test(said) ? ['getValue', 'setValue'].map(name => `import androidx.compose.runtime.${name}`) : []
+  const kept = / by rememberSaveable\b/.test(said) ? ['getValue', 'setValue'].map(name => `import androidx.compose.runtime.${name}`) : []
   return [...[...PLACES].flatMap(([name, place]) => (used.has(name) ? [`import ${place}`] : [])), ...kept].toSorted()
 }
 

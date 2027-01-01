@@ -41,6 +41,26 @@ type wire_message =
 
 val parse_wire_line : string -> (wire_message, Runtime_codex_error.error) result
 
+(** The app-server repeats inline images in user message notifications. *)
+module Reader : sig
+  type t
+  type line
+
+  val of_flow : max_size:int -> _ Eio.Flow.source -> t
+  (** The bound includes the end of a line. *)
+
+  val after_turn_start : t -> thread_id:string -> image_urls:string list -> t
+  (** Switch once, after the complete turn request was written. Use only the
+      returned reader from then on. Its extra space covers one copy of each
+      submitted URL in order, only in this thread's user message. *)
+
+  val next : t -> line
+  (** Read within the caller's deadline, retaining any following lines. *)
+
+  val decode : line -> (wire_message, Runtime_codex_error.error) result
+  (** Parse and check the image echo outside the read deadline. *)
+end
+
 type context_request = Start_thread | Resume_thread | Inject_items | Start_turn
 
 val context_request_method : context_request -> context_submission_method
@@ -65,7 +85,9 @@ type io =
           a failure before it wrote nothing, and after it the delivery is
           unknown. *)
   ; receive : unit -> (wire_message, Runtime_codex_error.error) result
-  ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
+  ; turn_dispatched : thread_id:string -> image_urls:string list -> unit
+      (** Ends the admission deadline and registers the inline URLs from
+          the completed write for the two user message notifications. *)
   }
 
 val send_control_request : io -> id:int -> method_:string -> params:Yojson.Safe.t -> unit

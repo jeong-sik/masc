@@ -139,6 +139,92 @@ let test_image_reaches_the_turn_input () =
                  (Yojson.Safe.Util.to_string (Yojson.Safe.Util.member "url" item)))))
 ;;
 
+let user_message ?(thread = "thread-1") ?(text = "ask") method_ urls =
+  let images = List.map (fun url ->
+    `Assoc [ "type", `String "image"; "url", `String url ]) urls in
+  let content = images @ [ `Assoc [ "type", `String "text"; "text", `String text; "text_elements", `List [] ] ] in
+  let item =
+    `Assoc [ "type", `String "userMessage"; "id", `String "u"; "clientId", `Null; "content", `List content ]
+  in
+  let params =
+    `Assoc [ "threadId", `String thread; "turnId", `String "turn-1"; "item", item ]
+  in
+  Yojson.Safe.to_string (`Assoc [ "method", `String method_; "params", params ])
+;;
+
+let test_large_image_echo_reaches_answer () =
+  (* Each image fits by itself. Together their Base64 alone fills the old
+     reader before the end of the item. Keep the large data off argv. *)
+  let image c =
+    { Runtime_codex_turn.media_type = "image/png"
+    ; base64_data = String.make (4 * 1024 * 1024) c
+    }
+  in
+  let images = [ image 'A'; image 'B' ] in
+  let urls = List.map (fun i -> "data:image/png;base64," ^ i.Runtime_codex_turn.base64_data) images in
+  with_fixture ~await_dynamic_tools:false
+    [ init_result; account_chatgpt; thread_result; turn_result
+    ; user_message "item/started" urls; user_message "item/completed" urls
+    ; item_completed; turn_completed ]
+    (fun path ->
+      let sent = ref 0 in
+      match run_fixture ~images ~prompt:"ask" ~admission_timeout_s:45.
+              ~on_prompt_sent:(fun () -> incr sent) path with
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
+      | Ok result ->
+        check int "one request" 1 !sent;
+        check string "the answer following both echoes" "MASC_SUBSCRIPTION_OK" result.text;
+        check int "no generated image" 0 (List.length result.media_outputs))
+;;
+
+let test_image_echo_bounds () =
+  let module Reader = Runtime_codex_wire.Reader in
+  let a = "data:image/png;base64," ^ String.make 400 'A' in
+  let b = "data:image/png;base64," ^ String.make 400 'B' in
+  let urls = [a; b] in
+  let echo = user_message "item/completed" urls in
+  let read reader = Reader.decode (Reader.next reader) in
+  let before input = Reader.of_flow ~max_size:512 (Eio.Flow.string_source input) in
+  let after input =
+    Reader.after_turn_start (before input) ~thread_id:"thread-1" ~image_urls:urls
+  in
+  let refused reason reader =
+    match read reader with
+    | exception Eio.Buf_read.Buffer_limit_exceeded -> ()
+    | Error (Runtime_codex_error.Protocol_error _) -> ()
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
+    | Ok _ -> fail reason
+  in
+  refused "before dispatch" (before (echo ^ "\n"));
+  refused "turn without images"
+    (Reader.after_turn_start (before (echo ^ "\n")) ~thread_id:"thread-1" ~image_urls:[]);
+  refused "wrong thread" (after (user_message ~thread:"thread-2" "item/completed" urls ^ "\n"));
+  refused "changed bytes" (after (user_message "item/completed" [a; a] ^ "\n"));
+  refused "no credit for an omitted image" (after (user_message "item/completed" [a] ^ "\n"));
+  refused "wrong notification" (after (user_message "other" urls ^ "\n"));
+  let request = user_message "item/tool/call" urls in
+  refused "server tool request with the same images"
+    (after ({|{"id":5,|} ^ String.sub request 1 (String.length request - 1) ^ "\n"));
+  refused "duplicate JSON keys in an echo"
+    (after ({|{"method":"item/completed",|} ^ String.sub echo 1 (String.length echo - 1) ^ "\n"));
+  refused "text outside the ordinary limit"
+    (after (user_message ~text:(String.make 512 'x') "item/started" urls ^ "\n"));
+  refused "oversized reply" (after ({|{"id":4,"result":"|} ^ String.make 512 'x' ^ "\"}\n"));
+  let initial = before (thread_result ^ "\n" ^ echo ^ "\r\n" ^ item_completed ^ "\n") in
+  (match read initial with
+   | Ok (Runtime_codex_wire.Response { id = 3; _ }) -> ()
+   | _ -> fail "first response");
+  let reader = Reader.after_turn_start initial ~thread_id:"thread-1" ~image_urls:urls in
+  let take () =
+    match read reader with
+    | Ok (Runtime_codex_wire.Notification { method_ = "item/completed"; params }) ->
+      Yojson.Safe.Util.(params |> member "item" |> member "type" |> to_string)
+    | _ -> fail "lost or refused a buffered notification"
+  in
+  check string "buffered image" "userMessage" (take ());
+  check string "following notification" "agentMessage" (take ())
+;;
+
 (* A media type the item cannot carry is rejected before the process boundary,
    so the caller learns which image is wrong instead of reading a turn rejection
    attributed to the thread. *)
@@ -893,6 +979,10 @@ let suites =
   ; ( "images"
     , [ test_case "image reaches the turn input" `Quick
             test_image_reaches_the_turn_input
+      ; test_case "two large user images leave the next answer intact" `Quick
+            test_large_image_echo_reaches_answer
+      ; test_case "only the submitted user images extend the line limit" `Quick
+            test_image_echo_bounds
       ; test_case "unsupported media type is rejected" `Quick
             (fun () -> test_unsupported_image_media_type_is_rejected ())
       ; test_case "malformed Base64 image is rejected before client dispatch" `Quick

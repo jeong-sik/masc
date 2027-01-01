@@ -118,9 +118,11 @@ let invalid_settings state =
       let binding = (option_key, value) :: W.binding_json in
       ignore (W.refused worker "lane_observe"
                 (`Assoc ["context", W.context; "binding", `Assoc binding; "sources", `List []]));
-      ignore (W.refused worker "lane_act"
-                (`Assoc ["context", W.context; "request_id", `String "refused";
-                         "action", `Assoc ["kind", `String "compose"; "questions", `Int 1]]));
+      let answer = W.compose worker "refused" in
+      check "the worker drops the old binding and issues no request" true
+        (get "status" answer = `String "failed_before_effect"
+         && get "request_id" (get "result" answer) = `String "refused"
+         && get "output" answer = `Null && W.requests worker = []);
       check "the flow also refuses this value before opening" true
         (Result.is_error (Flow.compose quiz.flow ~action_request_id:"bad" ~questions:1 ~binding ~opened_at:1.)))
     [`String "first"; `Null; `Bool true];

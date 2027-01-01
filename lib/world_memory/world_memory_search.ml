@@ -251,8 +251,8 @@ let reader_scores documents expression =
 ;;
 
 let rank plan terms (documents, raw, excluded) =
-  (* Hidden documents can neither suppress a fallback nor choose the
-     scorer. Only inspect already authorized trigram candidates. *)
+  (* Only inspect already authorized trigram candidates. Hidden documents
+     cannot choose the scorer or supply related words. *)
   let probe term =
     let inspect = Fts5_query.probe_field ~term in
     Ok (Hashtbl.fold (fun key _ seen ->
@@ -261,7 +261,7 @@ let rank plan terms (documents, raw, excluded) =
       raw String_util.Memory_term.Absent)
   in
   let module Vocabulary = Fts5_query.Vocabulary in
-  let* words =
+  let* rankings =
     if not (Vocabulary.needed plan) || Hashtbl.length documents = 0 then
       Fts5_query.for_corpus plan ~related:(fun _ -> Ok []) ~probe
     else
@@ -271,14 +271,12 @@ let rank plan terms (documents, raw, excluded) =
         let texts = Hashtbl.to_seq_values documents
           |> Seq.concat_map (fun (row, _) -> List.to_seq [row.title; row.body; row.facets]) in
         let available result = Result.map_error (fun detail -> World_memory_db.Db_unavailable detail) result in
-        let prepare = lazy (Sql.transaction db Sqlite_statement.Write (fun () ->
-          available (Vocabulary.replace db texts))) in
-        let related term =
-          let* () = Lazy.force prepare in
-          available (Vocabulary.related db term)
-        in
+        let* () = Sql.transaction db Sqlite_statement.Write (fun () ->
+          available (Vocabulary.replace db texts)) in
+        let related term = available (Vocabulary.related db term) in
         Fts5_query.for_corpus plan ~related ~probe)
   in
+  let words = rankings.literal in
   let+ scores =
     match Fts5_query.matching words with
     | None -> Hashtbl.clear raw; Ok raw
@@ -287,16 +285,17 @@ let rank plan terms (documents, raw, excluded) =
       reader_scores documents expression
     | Some _ -> Ok raw
   in
-  let scan = Fts5_query.scan words in
+  let scan = Fts5_query.scan rankings in
   Hashtbl.iter (fun key (row, subject) ->
     let full_text = Hashtbl.find_opt scores key in
-    if Option.is_some full_text || words.counted <> [] then (
+    if Option.is_some full_text || words.counted <> [] || Option.is_some rankings.related then (
       Fts5_query.observe scan ~full_text ~columns:[row.title; row.body; row.facets] (fun () ->
         let text = searchable row in
         let complete = List.for_all (String_util.Memory_term.contains_ci text) terms in
         fun ~score -> { row; subject; score; complete })))
     documents;
   Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score)
+    ~key:(fun hit -> hit.row.kind, hit.row.id) ~compare:compare_hits
 ;;
 
 type page =
@@ -326,8 +325,7 @@ let find ~reads_keeper ~base_path ~query ~limit =
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let+ hits = rank words terms corpus in
         let complete = List.fold_left (fun n row -> if row.complete then n + 1 else n) 0 hits in
-        let ranked = List.sort compare_hits hits in
-        let selected = List.take (Int.max 0 (Int.min max_limit limit)) ranked in
+        let selected = List.take (Int.max 0 (Int.min max_limit limit)) hits in
         { terms = query
         ; hits = List.map (project query) selected
         ; total_matches = List.length hits

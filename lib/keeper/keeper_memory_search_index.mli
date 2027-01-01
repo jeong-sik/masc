@@ -4,8 +4,9 @@
     supplied texts, asks it for every text holding any whitespace-separated term of
     the query, and drops the table. SQLite supplies trigram candidates and
     BM25 scores. {!String_util.Memory_term} defines the lexical boundaries.
-    For an indexed ASCII alphabetic word absent from this corpus, SQLite's
-    Porter tokenizer retrieves related forms. Literal evidence never includes a word solely
+    For indexed ASCII alphabetic words, SQLite's Porter tokenizer
+    retrieves additional hits after the literal ranking. A literal
+    hit keeps its original score and position. Evidence never includes a word solely
     because its stem matched. Per-Keeper cached
     ranking checks the supplied facts against the stored content digest.
 
@@ -46,8 +47,9 @@ end
 
 val rank : query:string -> string list -> ((int * float) list, error) result
 (** [rank ~query texts] is the positions in [texts] of the texts holding any
-    term of [query], best first, each with its BM25 score (lower is better;
-    ties keep input order). A query with no term ranks nothing. *)
+    term of [query], followed by additional stem matches. Each list has
+    its own BM25 scores (lower is better within a list, ties keep input
+    order). A query with no term ranks nothing. *)
 
 val rank_by : query:string -> claim_of:('a -> string) -> 'a list -> ((int * float) list, error) result
 (** Rank immutable rows as {!rank} would rank their claims. For a nonempty
@@ -166,7 +168,7 @@ val sync_snapshot
   -> (int, error) result
 
 (** Query the persistent per-Keeper SQLite WAL FTS5 index directly off-domain.
-    Returns matching facts ordered by BM25 score (best first). *)
+    Returns matching facts in the same order as {!rank}. *)
 val search_persistent
   :  keepers_dir:string
   -> keeper_id:string

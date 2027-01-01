@@ -54,10 +54,11 @@ val find
   -> query:string
   -> limit:int
   -> (page, World_memory_db.error) result
-(** Rank one list by BM25. Literal term coverage is evidence only.
+(** Literal BM25 hits, followed by additional stem hits ranked separately.
+    The number of literal terms covered is evidence only.
     ASCII alphanumeric endpoints obey {!String_util.Memory_term} in
     every searchable field. A Porter vocabulary of visible fields supplies
-    related English forms only when the word is absent in those fields.
+    related English forms without affecting the first ranking.
     SQLite FTS5 trigrams and terms counted on
     the original text use the same distinct visible indexed documents, including
     non-matches. The best [limit]

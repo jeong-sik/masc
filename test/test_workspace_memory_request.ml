@@ -421,6 +421,31 @@ let test_a_common_word_does_not_take_the_one_neighbor () =
   Alcotest.(check int) "a search hit cannot manufacture an existing group" 0
     (List.length (Request.claim_ids batch))
 
+let test_inflected_neighbors () =
+  let run subject peers depth =
+    let pending = [subject] in
+    let batch = get (Request.prepare ~search:(originals depth pending) ~render
+        ~ledger:Ledger.empty ~current:(subject :: peers) ~pending
+        ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame
+        ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+    match batch.rows with
+    | [row] -> row.neighbors, Option.map (fun (d : Request.search_depth) -> d.has_more) row.search_depth
+    | _ -> Alcotest.fail "expected the question about the single pending fact"
+  in
+  let subject = pending "writer" "deploy blocked" in
+  let inflected = pending "operator" "nightly deploys stalled" in
+  let own = pending "writer" "deploys" in
+  let interior = pending "third" "redeploy" in
+  let literal = pending "auditor" "deploy requires a signed approval on the remote site" in
+  Alcotest.(check bool) "the subject and its owner's other claims cannot hide a stem peer" true
+    (run subject [own; interior; inflected] 1 = ([inflected], Some false));
+  Alcotest.(check bool) "the plural also retrieves the singular" true
+    (run inflected [subject] 1 = ([subject], Some false));
+  Alcotest.(check bool) "a literal peer takes the first slot and reports the extra peer" true
+    (run subject [inflected; literal] 1 = ([literal], Some true));
+  Alcotest.(check bool) "a wider page retains both sources in retrieval order" true
+    (run subject [literal; inflected] 2 = ([literal; inflected], Some false))
+
 (* At depth one a tie would send the first source to the model and hide
    the other. Change input order while keeping the actual sources fixed. *)
 let test_short_term_neighbors () =
@@ -846,6 +871,8 @@ let () =
                          test_selected_do_not_consume_search_depth
                        ; Alcotest.test_case "one available neighbor carries the distinctive evidence" `Quick
                          test_a_common_word_does_not_take_the_one_neighbor
+                       ; Alcotest.test_case "inflections reach the classifier across owner exclusions" `Quick
+                         test_inflected_neighbors
                        ; Alcotest.test_case "short queries select evidence in either input order" `Quick
                            test_short_term_neighbors
                        ; Alcotest.test_case "search depth follows eligible matches across frame cuts" `Quick

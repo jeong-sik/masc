@@ -58,14 +58,26 @@ module Vocabulary = struct
   ;;
 end
 
+type plan = { literal : words; related : words option }
+
 (* SQLite records every trigram occurrence. A term with an interior
    occurrence needs a new document frequency, even if the offending row
-   will never be shown. Do not also keep its uncorrected SQLite score. *)
+   will never be shown. Porter can also equate different words, such
+   as operator and operation. Keep its scores out of the first ranking. *)
 let for_corpus words ~related ~probe =
   let module Terms = Set_util.StringMap in
   let open Result.Syntax in
   let rec loop seen indexed counted forms = function
-    | [] -> Ok { indexed = List.rev indexed; counted; forms }
+    | [] ->
+      let literal = { words with indexed = List.rev indexed; counted } in
+      let related =
+        if Terms.is_empty forms then None
+        else
+          let counted = List.filter (fun term -> Terms.mem (String.lowercase_ascii term) forms)
+              words.indexed in
+          Some { indexed = []; counted; forms }
+      in
+      Ok { literal; related }
     | term :: rest when not (String_util.Memory_term.needs_boundaries term) ->
       loop seen (term :: indexed) counted forms rest
     | term :: rest ->
@@ -76,14 +88,8 @@ let for_corpus words ~related ~probe =
         | None ->
           let* occurrences = probe key in
           let open String_util.Memory_term in
-          (* Porter can give different words, e.g. operator and operation,
-             the same stem. Never let a fallback compete with the spelling
-             the caller gave us, even if another spelling is more frequent. *)
-          let+ variants = match occurrences with
-            | (Absent | Interior_only) when Vocabulary.alphabetic key -> related key
-            | Absent | Interior_only | Aligned_only | Both -> Ok []
-          in
-          let verify = occurrences = Both || occurrences = Interior_only || variants <> [] in
+          let+ variants = if Vocabulary.alphabetic key then related key else Ok [] in
+          let verify = occurrences = Both || occurrences = Interior_only in
           let forms = if variants = [] then forms else Terms.add key variants forms in
           verify, Terms.add key verify seen, forms
       in
@@ -91,6 +97,19 @@ let for_corpus words ~related ~probe =
       else loop seen (term :: indexed) counted forms rest
   in
   loop Terms.empty [] words.counted words.forms words.indexed
+;;
+
+(* The scores from two queries cannot be compared. Only the identity
+   crosses this boundary, never a score bonus or a combined frequency. *)
+let ordered ~key ~compare literal related =
+  let primary = List.sort compare literal in
+  match related with
+  | [] -> primary
+  | _ :: _ ->
+    let seen = Hashtbl.create (List.length primary) in
+    List.iter (fun hit -> Hashtbl.replace seen (key hit) ()) primary;
+    let additional = List.filter (fun hit -> not (Hashtbl.mem seen (key hit))) related in
+    primary @ List.sort compare additional
 ;;
 
 (* SQLite's trigram tokenizer also folds non-ASCII letters. Preserve
@@ -136,7 +155,7 @@ let occurrences words ~term =
     indexed String_util.Memory_term.frequency_ci ~term
   | None -> String_util.Memory_term.frequency_ci ~term
   | Some variants ->
-    let forms = Set_util.StringSet.of_list (term :: variants) in
+    let forms = Set_util.StringSet.of_list variants in
     fun text ->
       let hits = ref 0 in
       String_util.Memory_term.iter_words
@@ -262,14 +281,14 @@ type counted_term =
   ; mutable holding : int
   }
 
-type 'a scan =
+type 'a tally =
   { terms : counted_term array
   ; mutable documents : int
   ; mutable total : int
   ; mutable hits : 'a hit list
   }
 
-let scan words =
+let tally words =
   let counter (term, copies) =
     { count = occurrences words ~term; copies; holding = 0 }
   in
@@ -282,7 +301,7 @@ let rec count_columns count total = function
   | field :: rest -> count_columns count (total + count field) rest
 ;;
 
-let observe scan ~full_text ~columns row =
+let add_row scan ~full_text ~columns row =
   let save size occurrences =
     if Option.is_some full_text || occurrences <> [] then
       let hit = { row = row (); initial = Option.value ~default:0. full_text; size; occurrences } in
@@ -304,7 +323,7 @@ let observe scan ~full_text ~columns row =
     save size !held)
 ;;
 
-let scored scan ~make =
+let scores scan ~make =
   let weights =
     Array.map (fun term ->
       term_weight ~documents:scan.documents ~holding:term.holding ~copies:term.copies) scan.terms
@@ -317,4 +336,20 @@ let scored scan ~make =
          score -. contribution ~weight:weights.(i) ~factor frequency) initial occurrences in
        make row ~score)
     scan.hits
+;;
+
+type 'a scan = 'a tally * 'a tally option
+
+let scan plan = tally plan.literal, Option.map tally plan.related
+
+let observe (primary, secondary) ~full_text ~columns row =
+  add_row primary ~full_text ~columns row;
+  match secondary with
+  | None -> ()
+  | Some facts -> add_row facts ~full_text:None ~columns row
+;;
+
+let scored (primary, secondary) ~make ~key ~compare =
+  let extra = match secondary with None -> [] | Some facts -> scores facts ~make in
+  ordered ~key ~compare (scores primary ~make) extra
 ;;

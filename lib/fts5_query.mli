@@ -31,16 +31,27 @@ module Vocabulary : sig
   val needed : words -> bool
 end
 
+type plan = private
+  { literal : words
+  ; related : words option
+  }
+
 val for_corpus :
   words -> related:(string -> (string list, 'error) result) ->
   probe:(string -> (String_util.Memory_term.occurrences, 'error) result) ->
-  (words, 'error) result
-(** Probe each distinct spelling before exclusions and limits. Request
-    related English words only for terms with no aligned occurrence
-    in this corpus. Count a fallback family as one document frequency. *)
+  (plan, 'error) result
+(** Rank the actual query independently from English stem relatives.
+    The latter share a document frequency per query term. Even when the
+    only literal occurrence belongs to the excluded author, the second
+    ranking can surface a different author's evidence. *)
+
+val ordered :
+  key:('a -> 'key) -> compare:('a -> 'a -> int) -> 'a list -> 'a list -> 'a list
+(** Sort each ranking separately. Each literal hit keeps its own score
+    and position. Append only additional identities, before any limit. *)
 
 val occurrences : words -> term:string -> string -> int
-(** Count aligned starts of a term or its forms. The original query
+(** Count aligned starts for the specified ranking. The original query
     remains the sole input to literal evidence. *)
 
 val probe_field :
@@ -57,7 +68,8 @@ val scored_documents : table:string -> select:string -> words -> string * Sqlite
 (** One statement and its bindings. Supply static SQL for [table] and
     [select] (SELECT through the last column, qualifying rowid). Each
     document appears once in unspecified order with a final bm25 score or
-    NULL. A query with neither trigram hits nor short terms returns no rows.
+    NULL. When there are no trigram hits, short terms or possible stem
+    matches it returns no rows.
     Search terms are bound separately. *)
 
 val full_text_score : Sqlite3.stmt -> int -> (float option, string) result
@@ -83,13 +95,15 @@ val add_counted_scores :
     lengths are equal and the frequency factor uses neutral length. *)
 
 type 'a scan
-val scan : words -> 'a scan
+val scan : plan -> 'a scan
 val observe : 'a scan -> full_text:float option -> columns:string list -> (unit -> 'a) -> unit
 (** Supply one row of the search corpus, including non-matches when
-    short words are present. Supply the searchable columns separately:
+    counted terms or related forms are present. Supply the searchable columns separately:
     neither occurrences nor trigrams bridge a column boundary. The callback
     extracts a match while the SQLite statement still points at the row. *)
 
-val scored : 'a scan -> make:('a -> score:float -> 'b) -> 'b list
-(** Finish the scan using the same weights as {!add_counted_scores}.
-    Hits are returned in input order. *)
+val scored :
+  'a scan -> make:('a -> score:float -> 'b) ->
+  key:('b -> 'key) -> compare:('b -> 'b -> int) -> 'b list
+(** Finish both rankings with the weights from {!add_counted_scores} and
+    return them in the order of {!ordered}. *)

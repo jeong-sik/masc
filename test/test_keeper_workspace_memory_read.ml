@@ -248,13 +248,17 @@ let test_spelling_before_stemming () =
   check int "the related words can fill a page" Search.default_limit (List.length fallback);
   let exact = publish base_path "writer" 7.
       "The operator responsible for the long distance passenger line is named in the agreement." in
-  check (list string) "a short stem sibling cannot displace the requested word"
-    [exact] (List.map fst (lookup (Fun.const true)));
+  check string "a short stem sibling cannot displace the requested word"
+    exact (fst (List.hd (lookup (Fun.const true))));
   check (list (pair string (float 0.))) "an unreadable exact spelling cannot suppress or reorder the fallback"
     fallback (lookup reader);
   let page = read base_path (`Assoc ["query", `String "operator"]) in
-  check (list string) "the literal record remains on the Keeper's first page"
-    [exact] (List.map (field "target_id") (items "matches" page));
+  let shown = items "matches" page in
+  check string "the literal record leads the Keeper's first page"
+    exact (field "target_id" (List.hd shown));
+  check bool "other records are retained as additional hits without literal evidence" true
+    (Json.member "truncated" page = `Bool true &&
+     List.for_all (fun row -> Json.member "matched_terms" row = `List []) (List.tl shown));
   check (list int) "its displayed position is backed by the literal word"
     [0] (List.map Json.to_int (items "all_terms_positions" page))
 ;;
@@ -839,7 +843,7 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "visible term coverage" `Quick test_term_coverage_and_privacy
-      ; test_case "a visible exact spelling suppresses only its own fallback" `Quick
+      ; test_case "visible literal evidence ranks independently of stem relatives" `Quick
           test_spelling_before_stemming
       ; test_case "term coverage follows ranked hits across a page" `Quick test_coverage_does_not_override_rank
       ; test_case "a reply keeps the words searched at the time" `Quick test_recorded_search_words

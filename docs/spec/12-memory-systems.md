@@ -373,12 +373,13 @@ end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes
 a commit or the complete label for `v0.96.0`. Korean search remains literal
 within a word. For indexed English words made entirely of letters the
 [SQLite Porter tokenizer](https://www.sqlite.org/fts5.html#porter_tokenizer)
-retrieves whole words with the same stem only if the requested word
-has no aligned occurrence in the indexed corpus. This is per term.
-It can find `deploys` for `deploy` even in a query containing other known
-words. When `operator` occurs, `operation` cannot displace it. When only
-`operation` occurs, this spelling fallback can return it despite the
-difference in meaning. To search a specific variation, enter that form.
+retrieves whole words with the same stem in a second BM25 ranking.
+The original query keeps its scores and order. Append additional identities
+from the second ranking before pagination. For example, `deploy` retrieves
+`deploys` even when the only source using `deploy` belongs to the Keeper
+whose facts the Curator is excluding. Stems can also group words with
+different meanings. Searching for `operator` can return `operation` after
+the records about an operator. To locate a particular form, enter it.
 The same index is used for Discord recall after restricting personal claims
 to the sender and conversation. A shared vocabulary is built only from the
 documents this reader can read.
@@ -1405,7 +1406,9 @@ or repeated and a visible trigram hit needs a score, the reader replays
 the distinct verified rows into the same FTS5 schema in memory. The read
 transaction ends before this step. The table belongs to one request and
 is discarded afterwards. A failure cannot fall back to a broader score.
-Short-only queries and queries without a visible trigram hit need no copy.
+Short-only queries and queries without a visible trigram hit need no copy
+of the trigram table. An indexed English word also needs a request-local
+vocabulary, constructed from the distinct visible fields.
 
 The Curator index refresh, queued at server startup and after each saved
 Wiki page, reconciles the FTS
@@ -1483,7 +1486,7 @@ without positions used a prefix for the complete hits. On World Memory this can
 include matches on titles and facets. A World query exceeding 2,048 bytes or
 16 distinct terms sets `query_truncated` and leaves `all_terms_count` null.
 A narrower query can recover the missing distinction. Curator search
-follows score order and can fall back to all-term literal hits when
+follows both rankings and can fall back to all-term literal hits when
 its index fails, with `ranking_unavailable=true`. A search match alone
 cannot establish applicability.
 

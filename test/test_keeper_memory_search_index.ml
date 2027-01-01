@@ -490,7 +490,7 @@ let test_transient_ranks_like_the_persistent_index () =
     ; "redeploys on tuesday"
     ; "CAFÉ by the lake"
     ; "xcafé"
-    ; "The operator is responsible for the local ferry terminal."
+    ; "The operator is responsible for the local ferry terminal and its operation."
     ; "operation"
     ; "suboperator"
     ; "new"
@@ -526,10 +526,12 @@ let test_transient_ranks_like_the_persistent_index () =
       "operator deploy"; "OPERATOR operator deployed" ];
   Alcotest.(check (list string)) "stem siblings never crowd an existing word out of a page"
     [List.nth claims 17] (List.map fst (persistent ~limit:1 "operator"));
-  Alcotest.(check (list string)) "an ordinary word cannot hide a longer word with the same stem"
-    ["daily news"] (List.map fst (persistent "news"));
-  Alcotest.(check (list string)) "fallback is per word, also when the query has an exact match"
-    (List.sort String.compare [List.nth claims 17; "gamma deploys on friday"])
+  Alcotest.(check (list string)) "each channel keeps its own matches, the spelling comes first"
+    ["daily news"; "new"] (List.map fst (persistent "news"));
+  Alcotest.(check (list string)) "a direct hit shared with the other ranking consumes one slot"
+    [List.nth claims 17; "operation"] (List.map fst (persistent ~limit:2 "operator"));
+  Alcotest.(check (list string)) "either word can supply an additional hit"
+    (List.sort String.compare [List.nth claims 17; "operation"; "gamma deploys on friday"])
     (List.sort String.compare (List.map fst (persistent "operator deploy")));
   Alcotest.(check (list string)) "a related form without a trigram match still answers"
     ["gamma deploys on friday"] (List.map fst (persistent "deployed"));

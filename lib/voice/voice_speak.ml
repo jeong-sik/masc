@@ -60,9 +60,14 @@ let synthesize_http
       ~output_file
   in
   (match spoken with
-   | Error (Voice_bridge_transport.Provider (Http_rejected code), _) when code = unauthorized ->
-     Voice_endpoint_key.refused_by_service endpoint
-   | Ok _ | Error _ -> ());
+   | Error (Voice_bridge_transport.Provider (Http_rejected code), _) ->
+     if code = unauthorized then Voice_endpoint_key.refused_by_service endpoint
+   | Ok _
+   | Error
+       ( ( Voice_bridge_transport.Provider (Timed_out | Invalid_audio | Request_failed)
+         | Voice_bridge_transport.Request_not_sent
+         | Voice_bridge_transport.Clip_unavailable )
+       , _ ) -> ());
   spoken
 ;;
 

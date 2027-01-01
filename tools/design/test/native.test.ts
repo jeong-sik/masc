@@ -92,6 +92,11 @@ const PAGE = `<style>
   .reel { overflow: hidden }
   .reel p { flex: 0 0 100% }
   :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
+  .group { border: 1px solid #b06c34; background: #fff }
+  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
+  .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
+  .sums { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px }
+  .sums b { text-align: right }
 </style>
 <main>
   <header><h1>밤새 부푼 빵을 아침 여덟 시에 엽니다</h1><p>오늘은 식빵 마흔 개와 바게트 스무 개를 구웠습니다. 남은 빵은 저녁에 반값으로 팝니다.</p></header>
@@ -128,6 +133,8 @@ const PAGE = `<style>
   <textarea class="write" rows="3"></textarea>
   <div class="halves"><p>식빵</p><p>바게트</p></div>
   <div class="reel"><p>오늘</p><p>내일</p></div>
+  <section class="group"><ul><li>월요일</li><li>화요일</li></ul></section>
+  <div class="sums"><span>호밀빵 반죽</span><b>62%</b><i>오늘 밤</i><span>식빵 반죽</span><b>8%</b><i>내일</i></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
 const withoutGrids = (screen: Screen): Screen => {
@@ -146,6 +153,15 @@ test('what was read on one phone lies on every other as the page does there', { 
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)
     assert.deepEqual(awayFrom(was, is), [], `${what}, on ${width}`)
   }
+})
+
+test('words in a column that is as wide as they are stay on their line on a phone with larger letters', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), SIZE = 16, LARGER = 1.3
+  t.after(() => eyes.close())
+  const page = `<style>* { box-sizing: border-box; margin: 0 } body { font: ${SIZE}px/1.5 sans-serif } main { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 20px } b { text-align: right; justify-self: stretch } i { justify-self: center }</style><main><span>빵</span><b>모두 62%</b><span>빵</span><i>내일 밤</i></main>`
+  const { screen } = screenOf(await hand.layout(jobOf(page), frame), { frame, pictureAt: () => undefined }), larger = (node: Node): Node => withEach(node.is === 'words' ? { ...node, runs: node.runs.map(run => ({ ...run, type: { ...run.type, size: run.type.size * LARGER, lead: run.type.lead * LARGER } })) } : node, larger)
+  const tree = turned(withoutGrids(screen), larger), is = areas(await hand.layout(jobOf(laidAgain(tree, false)), frame), box => box.attributes[AT])
+  assert.deepEqual(nodesOf(tree).flatMap(node => (node.is === 'words' ? [Math.round(is.get(`the words of ${node.mark}`)!.h / (SIZE * 1.5 * LARGER))] : [])), [1, 1, 1, 1])
 })
 
 test('a title is told of that changes when its part opens, and no other', { ...drawing, timeout: 60_000 }, async t => {
@@ -397,15 +413,19 @@ const GROUNDS = `<style>
   .own::-webkit-progress-bar { background: #dca }
   .own::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
   .ring { border-radius: 30px; outline: 5px solid #b06c34; outline-offset: -20px; background: #faf3e6 }
+  .wide { display: flex; align-items: center }
+  .wide::before, .wide::after { content: ""; flex: 1; block-size: 40px; border-inline-start: 6px solid #2b1a10; background: linear-gradient(#b06c34, #b06c34) center / 100% 4px no-repeat }
+  .under { position: relative; background: #dca }
+  .under::after { content: ""; position: absolute; inset: auto 30px 10px auto; inline-size: 90px; block-size: 20px; background: #2b1a10 }
   li { height: 72px; margin-left: 150px; font: 84px/72px sans-serif; color: #dca }
   li::marker { color: #2b1a10 }
   .in { margin: 0; list-style-position: inside }
-</style><main>${'band cloth paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress><i class="ring"></i>${['disc', 'circle; padding-left: 20px', 'disclosure-closed', 'decimal', 'decimal; padding-left: 20px'].map(kind => `<li style="list-style-type: ${kind}">a</li>`).join('')}${['square', 'disclosure-open', 'upper-alpha'].map(kind => `<li class="in" style="list-style-type: ${kind}">a</li>`).join('')}</main>`
+</style><main>${'band cloth paper dots marks light strip wide under'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress><i class="ring"></i>${['disc', 'circle; padding-left: 20px', 'disclosure-closed', 'decimal', 'decimal; padding-left: 20px'].map(kind => `<li style="list-style-type: ${kind}">a</li>`).join('')}${['square', 'disclosure-open', 'upper-alpha'].map(kind => `<li class="in" style="list-style-type: ${kind}">a</li>`).join('')}</main>`
 
 test('what lies behind things and beside them is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
-  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 20, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 22, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
   assert.deepEqual(lost, [])
   const pointsOf = async (html: string, width: number): Promise<Pixels> => {
     const drawn = await draw(eyes, html)

@@ -1,15 +1,18 @@
 // Grids as rows and columns, for toolkits that have no grid. A grid comes apart
 // at every line that runs all the way through it and through none of its cells.
 // Columns that are as wide as what stands in them stay as wide as they came out,
-// because rows of their own would not know of each other.
+// because rows of their own would not know of each other. Only words that need
+// more than that, with other letters or larger ones, get it in their row.
 import { tenth } from './areas.ts'
-import { type Along, type Cell, type End, FILLS, FILLS_FROM_CONTENT, type Free, type Grid, type Node, NOWHERE, PLAINLY, type Placed, type Row, type Size, type Stack, type Track } from './screen.ts'
+import { isBroken } from './rows.ts'
+import { type Along, type Cell, type End, FILLS, FILLS_FROM_CONTENT, type Free, type Grid, HUGS, isStack, type Node, NOWHERE, PLAINLY, type Placed, type Row, type Size, type Stack, type Track } from './screen.ts'
 
 /** Something that comes out a little different from the page. */
 export type Say = (what: string, say: string) => void
 
 const sum = (all: readonly number[]) => all.reduce((a, b) => a + b, 0)
 const isShare = (track: Track): boolean => track.is === 'fill' && track.share > 0
+const isLoose = (track: Track): boolean => track.is === 'hug' || (track.is === 'fill' && !track.share)
 
 /** The cells in groups that lie beside each other, from the first on. None reaches out of its group. */
 function groupsOf(cells: readonly Cell[], from: 'column' | 'row', many: 'across' | 'down'): readonly (readonly Cell[])[] {
@@ -27,9 +30,8 @@ function groupsOf(cells: readonly Cell[], from: 'column' | 'row', many: 'across'
 function settled({ columns, came, cells }: Grid, say: Say): readonly Track[] {
   const isOneRow = new Set(cells.map(cell => cell.row)).size < 2, hasShares = columns.some(isShare)
   if (isOneRow) return columns.map(track => (track.is !== 'fill' || track.share ? track : hasShares ? { is: 'hug' } : FILLS_FROM_CONTENT))
-  const isLoose = (track: Track) => track.is === 'hug' || (track.is === 'fill' && !track.share)
   // One alone has all the room there is.
-  if (columns.some(track => isLoose(track) && (track.is === 'hug' || columns.length > 1))) say('columns that are as wide as what stands in them', 'They stay as wide as they came out on this frame.')
+  if (columns.some(track => isLoose(track) && (track.is === 'hug' || columns.length > 1))) say('columns that are as wide as what stands in them', 'They stay as wide as they came out on this frame, and get wider only in a row whose words need that.')
   return columns.map((track, i) => (!isLoose(track) ? track : track.is === 'fill' && !hasShares ? { is: 'fill', share: came[i] ?? 1 } : { is: 'fixed', px: came[i] ?? 0 }))
 }
 
@@ -63,6 +65,10 @@ function placedIn(cell: Cell, width: Size): Node {
   const { self, ...rest } = node
   return { ...rest, width, ...(y === 'stretch' ? {} : { self: y }) } as Node
 }
+/** How wide it gets by itself is known: it has words on one line, or things of a size of their own. */
+const isOwnWide = (node: Node): boolean => node.width.is === 'fixed' || (node.width.is !== 'part' && !node.look.cuts && (node.is === 'words' ? !isBroken(node) : isStack(node) && !node.scrolls && node.wraps === undefined && node.kids.every(isOwnWide)))
+/** Never narrower than that. */
+const atLeast = (node: Node, px: number): Node => ({ ...node, ...(node.at ? { at: { ...node.at, w: Math.max(node.at.w, px) } } : {}), least: { ...node.least, width: Math.max(node.least.width ?? 0, px) } })
 const blank = (width: Size): Node => ({ ...PLAINLY, is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, width, height: { is: 'hug' }, kids: [] })
 
 /** Things in the same cells lie over each other. The highest of them says how high the cell is. */
@@ -81,7 +87,13 @@ function pinned(cells: readonly Cell[]): Cell {
 }
 
 type Own = Omit<Stack, keyof Placed>
-interface Rows extends Pick<Grid, 'gapX' | 'gapY'> { readonly rows: readonly Row[]; /** How high the ones that share came out, for a share of one. */ readonly unit: number }
+interface Rows extends Pick<Grid, 'gapX' | 'gapY'> {
+  readonly rows: readonly Row[]
+  /** How high the ones that share came out, for a share of one. */
+  readonly unit: number
+  /** Columns that stay as wide as they came out because of what stands in them. */
+  readonly settled: ReadonlySet<number>
+}
 /** How high some rows above each other are together, with the room between them. `isHigh` says that there is a height to give to them: to those that share it, or else to all that hug. */
 function heightOf(rows: readonly Row[], { rows: all, gapY, unit }: Rows, isHigh: boolean): Pick<Placed, 'height' | 'least'> {
   const px = tenth(gapY * (rows.length - 1) + sum(rows.map(row => (row.is === 'fixed' ? row.px : row.is === 'fill' && !isHigh ? Math.max(row.share * unit, row.least ?? 0) : row.least ?? 0)))), share = sum(rows.map(row => (row.is === 'fill' ? row.share : 0)))
@@ -99,7 +111,7 @@ function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[],
       upTo(from)
       at = to
       const [only, second] = some as readonly [Cell, ...Cell[]]
-      if (!second) kids.push(placedIn(only, width))
+      if (!second) kids.push(width.is === 'fixed' && here.length === 1 && grid.settled.has(from) && isOwnWide(only.node) ? atLeast(placedIn(only, HUGS), width.px) : placedIn(only, width))
       else if (some.length < cells.length) kids.push({ ...PLAINLY, width, height: FILLS, ...rowsOf(some, from, here, widths, grid, true, say) })
       else {
         const isSame = some.every(c => c.column === only.column && c.row === only.row && c.across === only.across && c.down === only.down)
@@ -130,5 +142,6 @@ export function ungridded(grid: Grid, say: Say): Stack {
   // The highest thing in a row that shares says how high each of them came out.
   const unit = Math.max(0, ...cells.map(({ row, down, node: { at } }) => { const one = rows[row]; return down === 1 && at && one?.is === 'fill' && one.share ? at.h / one.share : 0 }))
   if (unit && !isHigh) say('rows that are as high as the highest of them', 'They stay as high as they came out on this frame, or get higher one by one.')
-  return { ...placed, ...rowsOf(cells, 0, settled(grid, say), came, { gapX, gapY, rows, unit }, isHigh, say) }
+  const tracks = settled(grid, say), own = new Set(columns.flatMap((track, i) => (isLoose(track) && tracks[i]!.is === 'fixed' ? [i] : [])))
+  return { ...placed, ...rowsOf(cells, 0, tracks, came, { gapX, gapY, rows, unit, settled: own }, isHigh, say) }
 }

@@ -18,7 +18,7 @@ let apply_settings requested =
     Error
       (Printf.sprintf
          "%s is not a workspace: it holds no .masc/config. Check the path, or leave out \
-          --base-path to build with the shipped settings."
+          --base-path to use the workspace of the current folder or the recorded one."
          workspace.Workspace_root.root)
   | Error (Workspace_root.No_workspace _) -> Ok ()
   | Error (Workspace_root.Not_created _ | Workspace_root.Unanchored _ as error) ->

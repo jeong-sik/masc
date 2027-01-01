@@ -435,10 +435,15 @@ let dedup_reqs reqs =
   in
   loop [] [] reqs
 
+let prompt_index_request ~keeper ks =
+  Cmd.Get_keeper_prompt_captures
+    { keeper; limit = Memory_turns.limit Memory_turns.Hundred;
+      generation = Keeper_context_store.next_prompt_generation ks Prompt_index }
+
 let memory_capture_requests ~force ~keeper (m : Model.t) =
   let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-  if (force || not (ks.prompt_capture_auth_denied || ks.prompt_captures_absent)) && needs_fetch ~force ks.prompt_captures
-  then [Cmd.Get_keeper_prompt_captures { keeper; limit = Memory_turns.limit Memory_turns.Hundred }]
+  if (force || not (ks.prompt_capture_auth_denied || ks.prompt_captures_absent)) && needs_read ~force m ks.prompt_captures
+  then [prompt_index_request ~keeper ks]
   else []
 
 let turn_records_request name =
@@ -469,8 +474,8 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
           && (force
               || (not ks.prompt_capture_auth_denied
                   && not ks.prompt_captures_absent))
-          && needs_fetch ~force ks.prompt_captures)
-         (Cmd.Get_keeper_prompt_captures { keeper = name; limit = Memory_turns.limit Memory_turns.Hundred })
+          && needs_read ~force m ks.prompt_captures)
+         (prompt_index_request ~keeper:name ks)
     |> add_if
          ((force || (not ks.checkpoints_auth_denied && not ks.checkpoints_absent))
           && needs_fetch ~force ks.checkpoints)
@@ -526,17 +531,6 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
         match (pair, opt) with
         | (f, t), Some (af, at) -> String.equal f af && String.equal t at
         | (_, _), None -> false
-      in
-      let matches_diff_pair (f, t) obs =
-        match obs with
-        | Observed.Value { data = sf, st, _; freshness = Observed.Fresh; _ } ->
-            String.equal sf f && String.equal st t && not force
-        | Observed.Loading _
-        | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Absent
-        | Observed.Unreported
-        | Observed.Failed _ ->
-            false
       in
       let exec_ids =
         List.map Ids.Execution_id.to_string entry.record.execution_ids
@@ -601,24 +595,27 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
       |> add_if
            (want_prompt_blocks
             && (force || not ks.prompt_capture_auth_denied)
-            && (not (blocked_by_failure ks.prompt_capture))
-            && (not (is_absent_ref ks.absent_prompt_capture_ref))
-            && not (matches_ref ks.prompt_capture))
-           (Cmd.Get_keeper_prompt_capture { keeper = name; turn_ref })
+            && not (is_absent_ref ks.absent_prompt_capture_ref)
+            && needs_read ~force m ks.prompt_capture)
+           (Cmd.Get_keeper_prompt_capture
+              { keeper = name; turn_ref;
+                generation = Keeper_context_store.next_prompt_generation ks
+                    (Prompt_detail turn_ref) })
       |> fun acc ->
       if
         want_prompt_blocks
         && Keeper_context_store.equal_prompt_blocks_mode ks.prompt_blocks_mode
              Keeper_context_store.Prompt_mode_block_diff
         && (force || not ks.prompt_capture_auth_denied)
-        && not (blocked_by_failure ks.prompt_diff)
+        && needs_read ~force m ks.prompt_diff
       then
         match Keeper_context_store.effective_compare_turn_ref ks with
         | Some from_ref
-          when (not (is_absent_pair (from_ref, turn_ref) ks.absent_prompt_diff_pair))
-               && not (matches_diff_pair (from_ref, turn_ref) ks.prompt_diff) ->
+          when not (is_absent_pair (from_ref, turn_ref) ks.absent_prompt_diff_pair) ->
             Cmd.Get_keeper_prompt_diff
-              { keeper = name; from_ref; to_ref = turn_ref }
+              { keeper = name; from_ref; to_ref = turn_ref;
+                generation = Keeper_context_store.next_prompt_generation ks
+                    (Prompt_comparison (from_ref, turn_ref)) }
             :: acc
         | Some _ | None -> acc
       else acc

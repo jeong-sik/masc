@@ -404,15 +404,18 @@ type http_reply =
     }
   | Reply_keeper_prompt_captures of {
       keeper : string;
+      generation : int;
       result : (Wire_prompt_capture.prompt_capture_index, http_error) result;
     }
   | Reply_keeper_prompt_capture of {
       keeper : string;
+      generation : int;
       turn_ref : string;
       result : (Wire_prompt_capture.prompt_capture, http_error) result;
     }
   | Reply_keeper_prompt_diff of {
       keeper : string;
+      generation : int;
       from_ref : string;
       to_ref : string;
       result : (Wire_prompt_capture.prompt_diff, http_error) result;

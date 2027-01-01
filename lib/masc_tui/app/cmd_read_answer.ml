@@ -515,7 +515,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = Wire_turn_forecast.decode_next_request_forecast
         |> about asked ~otherwise:"next request belongs to another Keeper" |> read in
       reply (Reply_keeper_next_request { keeper; result })
-  | Get_keeper_prompt_captures { keeper; _ } ->
+  | Get_keeper_prompt_captures { keeper; generation; _ } ->
       let asked (index : Wire_prompt_capture.prompt_capture_index) =
         String.equal index.pci_keeper keeper
       in
@@ -524,20 +524,20 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
         |> about asked ~otherwise:"prompt capture index owner differs from request"
         |> read
       in
-      reply (Reply_keeper_prompt_captures { keeper; result })
-  | Get_keeper_prompt_capture { keeper; turn_ref } ->
+      reply (Reply_keeper_prompt_captures { keeper; generation; result })
+  | Get_keeper_prompt_capture { keeper; turn_ref; generation } ->
       let asked (capture : Wire_prompt_capture.prompt_capture) =
         String.equal capture.pc_keeper keeper && String.equal capture.pc_turn_ref turn_ref in
       let result = Wire_prompt_capture.decode_prompt_capture
         |> about asked ~otherwise:"prompt capture differs from request" |> read in
-      reply (Reply_keeper_prompt_capture { keeper; turn_ref; result })
-  | Get_keeper_prompt_diff { keeper; from_ref; to_ref } ->
+      reply (Reply_keeper_prompt_capture { keeper; turn_ref; generation; result })
+  | Get_keeper_prompt_diff { keeper; from_ref; to_ref; generation } ->
       let asked (diff : Wire_prompt_capture.prompt_diff) =
         String.equal diff.pd_keeper keeper && String.equal diff.pd_from_turn_ref from_ref
         && String.equal diff.pd_to_turn_ref to_ref in
       let result = Wire_prompt_capture.decode_prompt_diff
         |> about asked ~otherwise:"prompt comparison differs from request" |> read in
-      reply (Reply_keeper_prompt_diff { keeper; from_ref; to_ref; result })
+      reply (Reply_keeper_prompt_diff { keeper; from_ref; to_ref; generation; result })
   | Get_keeper_turn_transcript { keeper; turn_ref } ->
       let result =
         Result.bind

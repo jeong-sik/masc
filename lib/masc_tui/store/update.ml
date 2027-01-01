@@ -1339,6 +1339,11 @@ let reserve_first_reads ~now (m : Model.t) cmds =
      | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch -> (
          let read = Cmd.read_of_get ~epoch ~now req in
          let wait slot set = set (Observed.reserve read slot) in
+         let prompt ~keeper ~generation kind =
+           { m with keeper_context =
+               Keeper_context_store.reserve_prompt_read ~keeper ~generation ~read
+                 kind m.keeper_context }
+         in
          (* A notice for a Keeper can arrive after the user switched to a
             different Keeper or window. Reserve the slot the reply will fill
             so the notice survives even when no value has arrived yet. *)
@@ -1354,6 +1359,12 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          | Cmd.Get_patchbay_runs ->
              wait m.runtime.patchbay_runs (fun patchbay_runs ->
                  { m with runtime = { m.runtime with patchbay_runs } })
+         | Cmd.Get_keeper_prompt_captures { keeper; generation; _ } ->
+             prompt ~keeper ~generation Prompt_index
+         | Cmd.Get_keeper_prompt_capture { keeper; turn_ref; generation } ->
+             prompt ~keeper ~generation (Prompt_detail turn_ref)
+         | Cmd.Get_keeper_prompt_diff { keeper; from_ref; to_ref; generation } ->
+             prompt ~keeper ~generation (Prompt_comparison (from_ref, to_ref))
          | Cmd.Get_keeper_git_checkouts { keeper; generation } ->
              {
                m with

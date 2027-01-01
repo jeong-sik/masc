@@ -754,6 +754,100 @@ let sample_tool_call_entry exec_id : Wire_keeper_tool_calls.tool_call_entry =
     file_target = None;
   }
 
+let exercise_capture_reads ~keeper ~from_ref ~to_ref ~original ~replacement
+    ~exact ~legacy ~comparison =
+  let module S = Keeper_context_store in
+  let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
+  let roster : Wire_keepers_roster.keepers_roster =
+    { keepers = [sample_keeper keeper]; unreadable = []; declared = [] } in
+  let model keeper_context =
+    { base with nav = {base.nav with workspace = Nav.Keepers; pane_index = 1; zoomed = true};
+      fleet = Fleet_roster.apply_roster ~observed_at:t0 roster base.fleet
+              |> Fleet_roster.select_keeper keeper
+              |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
+      keeper_context = keeper_context
+              |> S.set_trace_section ~keeper Trace_context
+              |> S.set_subtab ~keeper Ctx_prompt_blocks
+              |> S.set_prompt_blocks_mode ~keeper Prompt_mode_block_diff }
+  in
+  let slot (m : Model.t) = S.get_keeper ~keeper m.keeper_context in
+  let refresh m = Update.step ~now:t1 m (Msg.Key_event (char_key "r")) in
+  let reply (m : Model.t) reply =
+    Update.step ~now:t2 m (Msg.Http_reply {epoch = m.epoch; reply}) in
+  let index generation result = Msg.Reply_keeper_prompt_captures {keeper; generation; result}
+  and body generation result =
+    Msg.Reply_keeper_prompt_capture {keeper; turn_ref = to_ref; generation; result}
+  and diff generation result =
+    Msg.Reply_keeper_prompt_diff {keeper; from_ref; to_ref; generation; result} in
+  let latest m = S.prompt_capture_for_selected_turn (slot m) in
+  let requested kind (m, cmds) =
+    let find cmd =
+      match kind, cmd with
+      | S.Prompt_index, Cmd.Http_get {req = Get_keeper_prompt_captures {generation; _}; _} ->
+          Some generation
+      | S.Prompt_detail tr, Cmd.Http_get {req = Get_keeper_prompt_capture {generation; turn_ref; _}; _}
+          when String.equal tr turn_ref -> Some generation
+      | S.Prompt_comparison (a,b),
+        Cmd.Http_get {req = Get_keeper_prompt_diff {generation; from_ref; to_ref; _}; _}
+          when String.equal a from_ref && String.equal b to_ref -> Some generation
+      | _ -> None in
+    match List.find_map find cmds with
+    | Some generation when S.prompt_read_current ~keeper ~generation kind m.Model.keeper_context ->
+        generation
+    | Some _ -> Alcotest.fail "the projected read was not reserved"
+    | None -> Alcotest.fail "missing prompt read" in
+  let detail_read = requested (S.Prompt_detail to_ref) in
+  let compare_read = requested (S.Prompt_comparison (from_ref, to_ref)) in
+  let first = refresh (model original) in
+  let a = detail_read first in
+  let next = reply (fst first) (index (requested Prompt_index first) (Ok replacement)) in
+  let b = detail_read next in
+  let before, _ = reply (fst next) (body a (Ok legacy)) in
+  Alcotest.(check bool) "late unlinked body cannot fill the replacement's empty slot"
+    true (Option.is_none (latest before));
+  let settled, _ = reply before (body b (Ok exact)) in
+  let retained label m =
+    let ks = slot m in
+    Alcotest.(check bool) label true
+      (is_fresh_idle ks.prompt_capture && Option.is_none ks.absent_prompt_capture_ref
+       && not ks.prompt_capture_auth_denied && Option.is_some (latest m)) in
+  List.iter (fun err ->
+      retained "stale failure preserves a newer success"
+        (fst (reply settled (body a (Error err)))))
+    [err_404; err_transport; err_403; err_500];
+  let mismatch, _ = reply settled (body a (Error err_ws_mismatch)) in
+  Alcotest.(check bool) "workspace mismatches survive the stale read guard" false
+    (Epoch.equal mismatch.epoch settled.epoch);
+  let back = refresh (fst next) in
+  let old_index = Option.get (Observed.to_option (S.get_keeper ~keeper original).prompt_captures) in
+  let again = reply (fst back) (index (requested Prompt_index back) (Ok old_index)) in
+  let c = detail_read again in
+  let returned, _ = reply (fst again) (body a (Error err_404)) in
+  Alcotest.(check bool) "the original read cannot settle A after A-B-A" true
+    (S.prompt_read_current ~keeper ~generation:c (Prompt_detail to_ref) returned.keeper_context);
+  let absent, _ = reply returned (body c (Error err_404)) in
+  Alcotest.(check (option string)) "the current 404 records absence"
+    (Some to_ref) (slot absent).absent_prompt_capture_ref;
+  let retry = refresh absent in
+  let accepted, _ = reply (fst retry) (body (detail_read retry) (Ok legacy)) in
+  retained "an explicitly retried legacy capture still works" accepted;
+  let one = refresh (model comparison) in
+  let two = refresh (fst one) in
+  let current_diff = Option.get (S.prompt_diff_for_selected_turn (slot (fst two))) in
+  let current_index = Option.get (Observed.to_option (slot (fst two)).prompt_captures) in
+  let m, _ = reply (fst two) (index (requested Prompt_index two) (Ok current_index)) in
+  let m, _ = reply m (diff (compare_read two) (Ok current_diff)) in
+  let m, _ = reply m (diff (compare_read one) (Error err_404)) in
+  let m, _ = reply m (index (requested Prompt_index one) (Ok replacement)) in
+  Alcotest.(check bool) "a repeated refresh preserves the latest index and comparison"
+    true (is_fresh_idle (slot m).prompt_diff && is_fresh_idle (slot m).prompt_captures
+          && Option.is_none (slot m).absent_prompt_diff_pair);
+  let denied, _ = reply (fst two) (body (detail_read two) (Error err_403)) in
+  let denied, _ = reply denied (index (requested Prompt_index two) (Ok current_index)) in
+  Alcotest.(check bool) "a pending sibling reply cannot undo a current denial"
+    true ((slot denied).prompt_capture_auth_denied && Option.is_none (latest denied)
+          && Option.is_none (S.prompt_diff_for_selected_turn (slot denied)))
+
 let test_reissued_capture () =
   let module S = Keeper_context_store in
   let module W = Wire_prompt_capture in
@@ -849,6 +943,9 @@ let test_reissued_capture () =
   let old = reissued |> with_system "old" |> receive legacy in
   expect "older servers have no detail id" (Some "one") false old;
   expect "a changed index invalidates a legacy body" None false (old |> with_system "new");
+  let replacement = Option.get (Observed.to_option (S.get_keeper ~keeper next).prompt_captures) in
+  exercise_capture_reads ~keeper ~from_ref ~to_ref ~original ~replacement ~exact ~legacy
+    ~comparison:reissued;
   match next |> receive exact |> receive legacy |> receive (detail "old") |> current with
   | Some c ->
       Alcotest.(check bool) "late legacy and stale ids cannot displace a linked detail" true

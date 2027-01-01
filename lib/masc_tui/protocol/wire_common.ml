@@ -77,6 +77,25 @@ let required_nonnegative_float json key =
     Error (Printf.sprintf "field %S must be non-negative" key)
   else Ok value
 
+let max_authz_id_length = 255
+
+let is_authz_id_char = function
+  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | ':' | '-' -> true
+  | _ -> false
+
+let authz_id ~field raw =
+  let len = String.length raw in
+  if len = 0 then Error (Printf.sprintf "%s is required" field)
+  else if String.equal raw "." || String.equal raw ".." then
+    Error (Printf.sprintf "%s cannot be '.' or '..'" field)
+  else if len > max_authz_id_length then
+    Error
+      (Printf.sprintf "%s length %d exceeds maximum %d bytes" field len
+         max_authz_id_length)
+  else if not (String.for_all is_authz_id_char raw) then
+    Error (Printf.sprintf "%s may only contain [A-Za-z0-9._:-]" field)
+  else Ok raw
+
 let required_nonblank_string json key =
   let* raw = required_string_field json key in
   let trimmed = String.trim raw in

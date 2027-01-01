@@ -168,16 +168,24 @@ let auth_integrations ~now
         ~source:(Health.Source_runtime "integrations")
         ~ko:"연동 목록 조회" ~en:"Integrations fetch" err m
 
+let refresh_accounts (m : Model.t) =
+  [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
+    Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
+
+(* A call may already have changed the key, started a purge or recorded
+   a runtime before losing its answer. Only observe, never send it again. *)
+let unconfirmed = function
+  | Msg.Transport _ | Msg.Decode_error _ -> true
+  | Msg.Http_error { status; _ } -> status = 408 || status >= 500
+  | Msg.Workspace_mismatch _ -> false
+
 let setup_account_verify ~now ~(request : Account_store.verification_request)
     (result : (Wire_account.account_verify_response, Msg.http_error) result) (m : Model.t) =
   (
   let account, decision =
     Account_store.finish_verification request (Result.to_option result) m.account in
   let m = if account == m.account then m else { m with account } in
-  let refresh () =
-    [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
-  in
+
   match decision with
   | Account_store.Ignore ->
       (match result with
@@ -189,7 +197,7 @@ let setup_account_verify ~now ~(request : Account_store.verification_request)
             ~ko:("계정 검증: " ^ provider_account_id)
             ~en:("Check account: " ^ provider_account_id)
             err m)
-  | Account_store.Refresh -> m, refresh ()
+  | Account_store.Refresh -> m, refresh_accounts m
   | Account_store.Present ->
     let provider_account_id = request.subject.provider_account_id in
     match result with
@@ -210,7 +218,7 @@ let setup_account_verify ~now ~(request : Account_store.verification_request)
                   ~ko:(Printf.sprintf "%s 검증 실패 · %s (%s)" provider_account_id reason code)
                   ~en:(Printf.sprintf "Check failed for %s · %s (%s)" provider_account_id reason code) )
         in
-        Model.with_toast ~now ~level toast m, refresh ()
+        Model.with_toast ~now ~level toast m, refresh_accounts m
     | Error (Msg.Http_error { status = 403; _ } as err) ->
         handle_ma_own_provider_forbidden ~now
           ~source:(Health.Source_runtime "provider_verify")
@@ -235,7 +243,40 @@ let setup_account_verify ~now ~(request : Account_store.verification_request)
         | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
             ( Model.with_toast ~now ~level:Model.Toast_error
                 (Msg.http_error_summary err) next
-            , cmds )))
+            , if unconfirmed err then cmds @ refresh_accounts next else cmds )))
+
+let key_failure ~now ~context ~target err (m : Model.t) =
+  let source = Health.Source_runtime "provider_key" in
+  match err with
+  | Msg.Http_error { status = 403; _ } ->
+      handle_ma_own_provider_forbidden ~now ~source ~context
+        ~toast:(Some (Model.Toast_error, Msg.http_error_summary err)) err m
+  | Msg.Workspace_mismatch _ | Msg.Http_error { status = 401; _ } ->
+      Update_incident.record_http_incident ~now ~source ~context err m
+  | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+      let next, cmds = Update_incident.record_http_incident ~now ~source ~context err m in
+      let uncertain = unconfirmed err in
+      let next =
+        match target with
+        | Some provider_account_id when uncertain ->
+            let account = Account_store.invalidate_verification ~provider_account_id next.account in
+            { next with account }
+        | None | Some _ -> next
+      in
+      let detail = Msg.http_error_summary err in
+      let message =
+        if not uncertain then detail
+        else
+          Say.concat ~sep:" · "
+            [ context; detail;
+              Say.make
+                ~ko:"처리 결과를 확인하지 못했습니다. 다시 시도하기 전에 계정 목록을 확인하세요."
+                ~en:"Outcome unknown. Check the accounts before trying again." ]
+      in
+      (* A refusal may name an absent account or one blocked by a purge.
+         It does not void an in-flight check on a busy account. *)
+      Model.with_toast ~now ~level:Model.Toast_error message next,
+      cmds @ refresh_accounts next
 
 let ma_setup_account_key_register ~now ~integration_id
     (result : (Wire_account.key_register_response, Msg.http_error) result) (m : Model.t) =
@@ -252,38 +293,13 @@ let ma_setup_account_key_register ~now ~integration_id
                   resp.provider_account_id))
           m
       in
-      ( next
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-        ] )
-  | Error (Msg.Http_error { status = 403; _ } as err) ->
-      handle_ma_own_provider_forbidden ~now
-        ~source:(Health.Source_runtime "provider_key")
-        ~context:
-          (Say.make
-             ~ko:("API 키 등록: " ^ integration_id)
-             ~en:("Register API key: " ^ integration_id))
-        ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
+      next, refresh_accounts next
+  | Error err ->
+      key_failure ~now ~target:None
+        ~context:(Say.make
+           ~ko:("API 키 등록: " ^ integration_id)
+           ~en:("Register API key: " ^ integration_id))
         err m
-  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "provider_key")
-          ~context:
-            (Say.make
-               ~ko:("API 키 등록: " ^ integration_id)
-               ~en:("Register API key: " ^ integration_id))
-          err m
-      in
-      let refresh_cmds =
-        match err with
-        | Msg.Decode_error _ ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account } ]
-        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds @ refresh_cmds )
 
 let ma_setup_account_key_replace ~now ~provider_account_id
     (result : (Wire_account.key_replace_response, Msg.http_error) result) (m : Model.t) =
@@ -303,38 +319,14 @@ let ma_setup_account_key_replace ~now ~provider_account_id
         if resp.old_keys_removed then Model.Toast_success else Model.Toast_warning
       in
       let account = Account_store.invalidate_verification ~provider_account_id m.account in
-      ( Model.with_toast ~now ~level toast { m with account }
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-        ] )
-  | Error (Msg.Http_error { status = 403; _ } as err) ->
-      handle_ma_own_provider_forbidden ~now
-        ~source:(Health.Source_runtime "provider_key")
-        ~context:
-          (Say.make
-             ~ko:("API 키 교체: " ^ provider_account_id)
-             ~en:("Rotate API key: " ^ provider_account_id))
-        ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
+      let next = Model.with_toast ~now ~level toast { m with account } in
+      next, refresh_accounts next
+  | Error err ->
+      key_failure ~now ~target:(Some provider_account_id)
+        ~context:(Say.make
+           ~ko:("API 키 교체: " ^ provider_account_id)
+           ~en:("Rotate API key: " ^ provider_account_id))
         err m
-  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "provider_key")
-          ~context:
-            (Say.make
-               ~ko:("API 키 교체: " ^ provider_account_id)
-               ~en:("Rotate API key: " ^ provider_account_id))
-          err m
-      in
-      let refresh_cmds =
-        match err with
-        | Msg.Decode_error _ ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account } ]
-        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds @ refresh_cmds )
 
 let ma_setup_account_key_remove ~now ~provider_account_id
     (result : (Wire_account.key_remove_response, Msg.http_error) result) (m : Model.t) =
@@ -348,38 +340,13 @@ let ma_setup_account_key_remove ~now ~provider_account_id
              ~en:("Key account removed: " ^ resp.provider_account_id))
           { m with account }
       in
-      ( next
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-        ] )
-  | Error (Msg.Http_error { status = 403; _ } as err) ->
-      handle_ma_own_provider_forbidden ~now
-        ~source:(Health.Source_runtime "provider_key")
-        ~context:
-          (Say.make
-             ~ko:("API 키 삭제: " ^ provider_account_id)
-             ~en:("Remove API key: " ^ provider_account_id))
-        ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
+      next, refresh_accounts next
+  | Error err ->
+      key_failure ~now ~target:(Some provider_account_id)
+        ~context:(Say.make
+           ~ko:("API 키 삭제: " ^ provider_account_id)
+           ~en:("Remove API key: " ^ provider_account_id))
         err m
-  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "provider_key")
-          ~context:
-            (Say.make
-               ~ko:("API 키 삭제: " ^ provider_account_id)
-               ~en:("Remove API key: " ^ provider_account_id))
-          err m
-      in
-      let refresh_cmds =
-        match err with
-        | Msg.Decode_error _ ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account } ]
-        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds @ refresh_cmds )
 
 let current_login ~login_id (m : Model.t) =
   Option.equal String.equal (Some login_id) (Runtime_accounts_store.active_setup_login_id m.runtime)

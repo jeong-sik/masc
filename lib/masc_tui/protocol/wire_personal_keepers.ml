@@ -31,37 +31,11 @@ let conversation_read_path ~keeper_id ?conversation_id () =
 let conversation_delete_path ~conversation_id =
   conversation_path ^ "/" ^ percent_encode (String.trim conversation_id)
 
-let max_authz_id_length = 255
 let max_message_bytes = 4096
 (* Server vendor conversation purge uses vendor_timeout_s = 60.0; give headroom. *)
 let delete_timeout_sec = 70.0
 
-let is_authz_id_char = function
-  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | ':' | '-' -> true
-  | _ -> false
-
-let all_chars_satisfy pred s =
-  let len = String.length s in
-  let rec loop i =
-    if i >= len then true
-    else if pred s.[i] then loop (i + 1)
-    else false
-  in
-  loop 0
-
-let validate_authz_id ~field raw =
-  let trimmed = String.trim raw in
-  let len = String.length trimmed in
-  if len = 0 then Error (Printf.sprintf "%s is required" field)
-  else if String.equal trimmed "." || String.equal trimmed ".." then
-    Error (Printf.sprintf "%s cannot be '.' or '..'" field)
-  else if len > max_authz_id_length then
-    Error
-      (Printf.sprintf "%s length %d exceeds maximum %d bytes" field len
-         max_authz_id_length)
-  else if not (all_chars_satisfy is_authz_id_char trimmed) then
-    Error (Printf.sprintf "%s may only contain [A-Za-z0-9._:-]" field)
-  else Ok trimmed
+let validate_authz_id ~field raw = authz_id ~field (String.trim raw)
 
 type turn_message_error =
   | Message_blank

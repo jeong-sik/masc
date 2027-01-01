@@ -44,6 +44,10 @@ val has_field : Yojson.Safe.t -> string -> bool
 val required_finite_float : Yojson.Safe.t -> string -> (float, string) result
 val optional_finite_float : Yojson.Safe.t -> string -> (float option, string) result
 val required_nonnegative_float : Yojson.Safe.t -> string -> (float, string) result
+(** An identifier exactly as sent by the server, using the Authz_id alphabet
+    and path rules. User input can be trimmed before calling this. *)
+val authz_id : field:string -> string -> (string, string) result
+
 val required_nonblank_string : Yojson.Safe.t -> string -> (string, string) result
 val optional_nonblank_string : Yojson.Safe.t -> string -> (string option, string) result
 val required_string_list : Yojson.Safe.t -> string -> (string list, string) result

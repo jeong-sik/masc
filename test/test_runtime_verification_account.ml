@@ -98,10 +98,28 @@ let test_failure () =
 ;;
 
 let test_key_changes () =
-  let remove = Account.decode_key_remove_response ~provider_account_id:"mine" in
-  let replace = Account.decode_key_replace_response ~provider_account_id:"mine" in
+  let remove = Account.decode_key_remove_response ~provider_account_id:"mine" ~status:200 in
+  let replace = Account.decode_key_replace_response ~provider_account_id:"mine" ~status:200 in
   let account id = "provider_account_id", `String id in
   let changed id = `Assoc [account id; "old_keys_removed", `Bool false] in
+  let added = `Assoc [account "new"; "kind", `String "key"] in
+  let register = Account.decode_key_register_response ~status:200 in
+  check bool "new account" true (Result.is_ok (register added));
+  List.iter (fun body ->
+      check bool "no registration receipt" true (Result.is_error (register (`Assoc body))))
+    [ [account "new"; "kind", `String "key"; "error", `String "not stored"];
+      [account "new"; account "new"; "kind", `String "key"];
+      [account "new"; "kind", `String " key"];
+      [account " new"; "kind", `String "key"] ];
+  check bool "accepted registration" true
+    (Result.is_error (Account.decode_key_register_response ~status:202 added));
+  check bool "accepted replacement" true
+    (Result.is_error (Account.decode_key_replace_response ~provider_account_id:"mine"
+       ~status:202 (changed "mine")));
+  check bool "accepted removal" true
+    (Result.is_error (Account.decode_key_remove_response ~provider_account_id:"mine"
+       ~status:202 (`Assoc [account "mine"])));
+  check bool "padded receipt" true (Result.is_error (remove (`Assoc [account "mine "])));
   check bool "removed account" true (Result.is_ok (remove (`Assoc [account "mine"])));
   check bool "another removal" true (Result.is_error (remove (`Assoc [account "theirs"])));
   check bool "ambiguous receipt" true

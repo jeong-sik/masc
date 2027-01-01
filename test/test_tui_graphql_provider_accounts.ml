@@ -233,6 +233,18 @@ let test_every_enum_value_decodes () =
             unread_values)
 
 (* A value the TUI does not know fails the whole read. *)
+let test_account_ids () =
+  let row id = account ~id ~kind:"KEY_READABLE" ~blocked:`Null in
+  let accepts accounts =
+    Result.is_ok (Wire_account.decode_provider_accounts_snapshot (answer ~accounts ~runtimes:[])) in
+  List.iter (fun id ->
+      Alcotest.(check bool) "same ID rule as the service"
+        (Result.is_ok (Authz_types.Provider_account_id.of_string id))
+        (accepts [row id]))
+    ["a:b.c_1-2"; "."; ".."; "a/b"; ""; " a"; "a "; String.make 255 'a'; String.make 256 'a'];
+  Alcotest.(check bool) "one removal target" false
+    (accepts [row "mine"; account ~id:"mine" ~kind:"LOGIN" ~blocked:`Null])
+
 let test_unknown_value_is_rejected () =
   let decode ~kind =
     Wire_account.decode_provider_accounts_snapshot
@@ -259,6 +271,7 @@ let () =
             `Quick test_live_roundtrip_via_atdgen
         ; test_case "every schema enum value decodes to its overlay label"
             `Quick test_every_enum_value_decodes
+        ; test_case "account rows are unambiguous server IDs" `Quick test_account_ids
         ; test_case "an unknown kind is rejected" `Quick
             test_unknown_value_is_rejected
         ] )

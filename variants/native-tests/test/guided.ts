@@ -1,6 +1,6 @@
 // Where DESIGN.md sends somebody who has the files for one kind of code alone.
 import assert from 'node:assert/strict'
-import { OTHER, WHOLE } from '../src/carry/begin.ts'
+import { WHOLE } from '../src/carry/begin.ts'
 import type { Start } from '../src/carry/starts.ts'
 
 /** Whether this names one of the files, or a folder that some of them are in. */
@@ -15,7 +15,7 @@ const SITES: ReadonlySet<Start['kit']> = new Set(['web', 'react'])
 export function missedIn(guide: string, begin: readonly Start[], all: readonly string[]): readonly string[] {
   const sections = guide.split(/^(?=##+ )/m), called = (heading: string) => sections.filter(section => section.startsWith(`${heading}\n`))
   const missed = begin.flatMap(({ kit, writes, takes }) => {
-    const own = kit === 'other' ? called(OTHER) : sections.filter(section => writes.length > 0 && writes.every(({ code }) => section.includes(`\n${code}\n`)))
+    const own = sections.filter(section => writes.length > 0 && writes.every(({ code }) => section.includes(`\n${code}\n`)))
     const named = [...called('## How to begin'), ...own, ...called('### In another framework'), ...(SITES.has(kit) ? called('## Components') : [])].flatMap(section => namedIn(section, all))
     assert.ok(own.length === 1 && named.length > 0, `the guide says nothing for ${kit}`)
     return named.filter(name => !isIn(takes, name)).map(name => `${name} for ${kit}`)

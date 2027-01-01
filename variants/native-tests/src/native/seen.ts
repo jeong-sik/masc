@@ -6,10 +6,6 @@ export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => siz
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 export const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
 export const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
-/** Some of its words lead somewhere, or all of them. */
-export const isLinked = (node: Node): node is Words => node.is === 'words' && node.runs.some(run => run.to !== undefined)
-/** Somebody can go somewhere by pressing it, or some of its words. */
-export const leads = (node: Node): boolean => node.means.link !== undefined || isLinked(node)
 /** A list that opens where somebody touches it, and shows what they chose. */
 export type Choice = Field & { readonly kind: 'choice' }
 export const isChoice = (node: Node): node is Choice => node.is === 'field' && node.kind === 'choice'

@@ -22,7 +22,7 @@ import { lettingThrough } from './touches.ts'
 import { goingWithWidth } from './widths.ts'
 import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Kid, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
-export const SCREEN_JSON = 'screen.json', SCREEN_TYPES = 'screen.d.ts'
+export const SCREEN_JSON = 'screen.json'
 /** `others` is the same page at other widths, and `uses` are the parts that stand in it, by the marks of the elements that name them. */
 export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt; readonly others?: readonly LayoutBox[]; readonly uses?: ReadonlyMap<string, string> }
 
@@ -47,8 +47,8 @@ const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (is
 const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined) || kids.some(kid => !isWords(kid) && kid.tag === '::marker' && isFree(kid))
 /** Whether a touch goes through it to what lies behind it, and through all that it holds as well. */
 const isPassing = ({ style }: LayoutBox): boolean => style['pointer-events'] === 'none', isAllPassing = (box: LayoutBox): boolean => isPassing(box) && (box.tag === 'progress' || box.kids.every(kid => isWords(kid) || isAllPassing(kid)))
-/** What says how the things in an element are laid out, and how words that stand among them look. */
-const LAYS = /^(display|flex-(direction|wrap)|(justify|align)-(content|items)|(row|column)-gap|grid-.*|overflow-x|color|direction|font-.*|line-height|letter-spacing|word-.*|text-.*|-webkit-text-fill-color)$/
+/** What says how the things in an element are laid out, how words that stand among them look, and whether a touch goes through. */
+const LAYS = /^(display|pointer-events|flex-(direction|wrap)|(justify|align)-(content|items)|(row|column)-gap|grid-.*|overflow-x|color|direction|font-.*|line-height|letter-spacing|word-.*|text-.*|-webkit-text-fill-color)$/
 /** A browser balances no more lines than these. */
 const MOST_BALANCED = 6
 
@@ -254,7 +254,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
       ...(mark === undefined ? {} : { mark }), ...(part === undefined ? {} : { use: { part, at: mark! } }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
       ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
       pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
-      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: roomIn(box), means, under: pieces, ...(isPassing(box) ? { through: isAllPassing(box) ? 'all' : 'itself' } : {}),
+      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: roomIn(box), means, under: pieces, through: !isPassing(box) ? 'nothing' : isAllPassing(box) ? 'all' : 'itself',
     }
   }
   /** What somebody has to open lies as it does then, and only the title of it was seen. */
@@ -324,7 +324,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   // What stays on the screen behind the page shows through it, down to its end.
   const hung = hungOf(page), whole = around([root, body].flatMap(({ at }) => (at ? [at] : []))), ends = whole && !hung.under.length ? endOf(top, whole) : undefined
   for (const { box, what } of goingWithWidth(root, others)) unsay(what, box, `Here it is as on a screen ${frame.width} wide.`, 'approximated')
-  const read: Screen = { frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', fonts: [], ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung, components: [] }
+  const read: Screen = { frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung, components: [] }
   const inColumns = columned(read, grid => unsay('rows that share the height of a part', { tag: 'grid', ...grid }, 'They stand at the top of it, so that it is one component at all of its places.', 'approximated'))
   const chosen = choosing(folded(inColumns), one => unsay('one of several to choose from', { tag: 'input', ...one }, 'It stays on the screen while the page moves, and does not go off when one that stands elsewhere goes on.', 'approximated'))
   for (const [what, { marks, say, outcome }] of unsaid) lost.set(what, { in: SCREEN_JSON, what: `${few([...marks])}: ${what}`, outcome, say })

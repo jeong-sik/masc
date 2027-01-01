@@ -17,8 +17,7 @@ import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { piecesOf } from '../src/native/compose/pieces.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { heldBy, type Node, nodesOf, turned, withEach } from '../src/native/screen.ts'
-import { isLinked } from '../src/native/seen.ts'
+import { type Node, turned, withEach } from '../src/native/screen.ts'
 import { lettingThrough } from '../src/native/touches.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { displayOf, isWords } from '../src/native/words.ts'
@@ -155,57 +154,29 @@ function reached(points: readonly (readonly [x: number, y: number])[], attribute
 test('a touch that goes through something of a page reaches the same in an app, wherever that stands there', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390')
   t.after(() => eyes.close())
-  // What lies over the first two buttons is in something that has no box of its own, and what lies over all of them in something that lies there too. A line goes around the field. One button is sold out, and one is covered by what takes the touch. What holds a button itself lies over the last one, with words and a colour that do not.
-  const html = `<style>* { box-sizing: border-box; margin: 0 } body { font: 16px/24px sans-serif } main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px } section { position: relative } button, input { display: block; width: 160px; height: 44px } input { outline: 2px solid #b06c34; outline-offset: 2px } i { position: absolute; inset: 0 }
+  // What lies over the first two buttons is in something that has no box of its own, and what lies over all of them in something that lies there too. A line goes around what holds the field. One button is sold out, and one is covered by what takes the touch. What holds a button itself lies over the next one, with words and a colour that do not. Over those below lie a cover that only the styles write and that takes the touch, a list with its points, and a group of fields. The last thing is a link, and the one block in it does not take the touch.
+  const html = `<style>* { box-sizing: border-box; margin: 0 } body { font: 16px/24px sans-serif } main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px } section { position: relative } button, input { display: block; width: 160px; height: 44px } .lined { outline: 2px solid #b06c34; outline-offset: 2px } i { position: absolute; inset: 0 }
       .veil, .mist, .haze, .tray, .shelf, .sold { pointer-events: none } .mist { display: contents } .haze, .haze i { position: fixed; inset: 0 } .haze i { background: #b06c3410 } .tray, .shelf, nav { position: fixed; right: 0; left: 0 } :is(.tray, .shelf) button { pointer-events: auto }
-      .tray { top: 300px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: linear-gradient(90deg, #dca, #faf3e6) 0 0 / 120px 100% no-repeat } .shelf { top: 420px; background: #faf3e6 } nav { bottom: 0; background: #faf3e6 }</style>
-    <main><section><button aria-label="담기"></button><span class="veil"><i></i></span></section><section><button aria-label="빼기"></button><div class="mist"><i></i></div></section><input aria-label="이름"><section class="sold"><button aria-label="품절"></button></section><section><button aria-label="가려진 것"></button><i></i></section><button aria-label="아래 것"></button></main>
+      .tray { top: 300px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: linear-gradient(90deg, #dca, #faf3e6) 0 0 / 120px 100% no-repeat } .shelf { top: 620px; background: #faf3e6 } nav { bottom: 0; background: #faf3e6 }
+      .sheet, .points, .group { position: absolute; inset: 0; border: 0; padding: 0; pointer-events: none } .sheet::before { content: ''; position: absolute; inset: 0; background: #0008; pointer-events: auto } .group { display: flex } .row { display: block } .row p { pointer-events: none }</style>
+    <main><section><button aria-label="담기"></button><span class="veil"><i></i></span></section><section><button aria-label="빼기"></button><div class="mist"><i></i></div></section><section class="lined"><input aria-label="이름"></section><section class="sold"><button aria-label="품절"></button></section><section><button aria-label="가려진 것"></button><i></i></section><button aria-label="아래 것"></button>
+      <section><button aria-label="덮인 것"></button><span class="sheet"></span></section><section><button aria-label="목록 뒤"></button><ul class="points"><li>굽는 중</li></ul></section><section><button aria-label="칸 뒤"></button><fieldset class="group"><legend>받는 곳</legend><p>가게</p></fieldset></section><section><a class="row" href="/rye" aria-label="호밀빵"><p aria-label="호밀빵">호밀빵</p></a></section></main>
     <div class="haze"><i></i></div><div class="tray"><p>오늘 구웠어요</p><button aria-label="주문"></button></div><div class="shelf">내일도 구워요<button aria-label="더 보기"></button></div><nav>모두 세 개</nav>`
   const job = { html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame), all = boxesIn(layout)
   // None of them is on the edge of something, which can be a pixel away.
-  const points = Array.from({ length: 22 }, (_, i) => Array.from({ length: 41 }, (_, j) => [6 + 18 * i, 6 + 12 * j] as const)).flat()
+  const points = Array.from({ length: 22 }, (_, i) => Array.from({ length: 58 }, (_, j) => [6 + 18 * i, 6 + 12 * j] as const)).flat()
   const on = async (page: string, attribute: string, nameOf: (box: LayoutBox) => string | undefined) => {
     const drawn = await draw(eyes, page)
     try { await drawn.wants(frame); return await drawn.run(reached, points, attribute, Object.fromEntries(all.flatMap(box => { const name = nameOf(box), label = box.attributes['aria-label']; return name === undefined || label === undefined ? [] : [[name, label]] }))) } finally { await drawn.close() }
   }
   const was = await on(compose({ ...job, css: '' }).leaving(''), 'aria-label', box => box.attributes['aria-label']), { screen } = screenOf(layout, { frame, pictureAt: () => undefined })
-  assert.deepEqual(new Set(was), new Set([null, '담기', '빼기', '이름', '아래 것', '주문', '더 보기']))
+  assert.deepEqual(new Set(was), new Set([null, '담기', '빼기', '이름', '아래 것', '주문', '목록 뒤', '칸 뒤', '호밀빵', '더 보기']))
   const inRows = (node: Node): Node => withEach(node.is === 'grid' ? lettingThrough(ungridded(node, () => undefined)) : node, inRows)
   for (const tree of [screen, turned(screen, inRows)]) assert.deepEqual(await on(laidAgain(tree, false), AT, box => box.mark), was)
-  // Compose gives a touch to what lies behind a colour. So only what takes it there is told to, and that is none of these but the bar.
+  // Compose gives a touch to what lies behind a colour. So only what takes it there is told to, and that is none of these but the bar and what the styles write over a button.
   const { files, lost } = await codeOf(html, [], layout), called = new Map(all.map(box => [box.mark, box.attributes['class']]))
-  assert.equal(String(files.get('compose/SlowBreadScreen.kt')).split('.pointerInput(Unit) {}').length, 2)
+  assert.equal(String(files.get('compose/SlowBreadScreen.kt')).split('.pointerInput(Unit) {}').length, 3)
   assert.deepEqual(lost.filter(({ what }) => what.endsWith('lets a touch through')).map(one => `${one.in.split('/')[0]}: ${called.get(one.what.split(':')[0]!)}`).toSorted(), ['compose: sold', 'lib: shelf', 'swift: shelf'])
-})
-
-test('a link among words can be pressed in every kind of code, and one that is off or is no link cannot', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-linked-'))
-  t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
-  // Two stand in a sentence, which goes on in another line within one of them. Some are all that stands on their line, one is in a component, and one leads back to the top. One takes a touch in words that let it through. One line is no link, and has a colour behind all of it.
-  const parts = [{ name: 'day-note', html: '<p>{day}은 쉬어요. <a href="{to}">다른 날 보기</a></p>' }]
-  const html = `<style>* { margin: 0 } body { font: 16px/24px sans-serif } .pale { pointer-events: none } .pale a { pointer-events: auto }</style>
-    <p>담기를 누르면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보를 어떻게 모으고 쓰고 지우는지 적은 글</a>에 동의해요.</p>
-    <ul><li><a href="#today">오늘의 빵</a></li><li><a href="#week">이번 주의 빵</a></li></ul><p><a href="">맨 위로</a></p><p><mark>오늘은 일찍 닫아요</mark></p>
-    <day-note day="월요일" to="/tuesday"></day-note><div class="pale">저녁에는 <a href="/back">뒷문</a>으로 오세요.</div>
-    <p>자세한 것은 <a href="#more" aria-disabled="true">여기</a>에 있고, <a>이름</a>은 그냥 글이에요.</p>`
-  const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame), { files } = await codeOf(html, parts, layout)
-  const page = await draw(eyes, compose({ ...job, css: '' }).leaving('')), all = (await runningFrom(folder, files))(), links = all.filter(({ role }) => role === 'link')
-  await page.wants(frame)
-  assert.deepEqual(links.map(({ children }) => wordsIn(children)), await page.run(() => [...document.querySelectorAll('a[href]:not([aria-disabled])')].map(e => e.textContent)))
-  // React Native tells a screen reader of no link inside of a text that says nothing else, so that text has to be the link.
-  const kidsOf = ({ children }: Props): readonly (Made | null)[] => [children].flat() as (Made | null)[], texts = all.flatMap(kidsOf).filter(one => one?.type === 'Text').map(one => one!.props)
-  assert.deepEqual(texts.filter(text => kidsOf(text).some(one => one?.props?.['role'] === 'link' && wordsIn(one) === wordsIn(text['children']))), [])
-  assert.deepEqual(texts.filter(({ style }) => (style as Props | undefined)?.['backgroundColor'] !== undefined).map(({ children }) => wordsIn(children)), ['오늘은 일찍 닫아요'])
-  // The code of every toolkit is another one where one of them leads nowhere.
-  const nowhere = (box: LayoutBox, one: LayoutBox): LayoutBox => { const { href, ...others } = box.attributes; return { ...box, attributes: box === one ? others : box.attributes, kids: box.kids.map(kid => (isWords(kid) ? kid : nowhere(kid, one))) } }
-  const ofKit = (all: typeof files, kit: string) => [...all].filter(([file]) => file.startsWith(kit) && /\.(?:swift|kt|tsx|dart)$/.test(file)), leading = boxesIn(layout).filter(box => box.attributes['href'] !== undefined && box.attributes['disabled'] === undefined)
-  assert.equal(leading.length, links.length)
-  for (const one of leading) {
-    const { files: others } = await codeOf(html, parts, nowhere(layout, one))
-    for (const kit of ['swift/', 'compose/', 'react-native/', 'lib/']) assert.notDeepEqual(ofKit(others, kit), ofKit(files, kit), `${kit}: ${one.attributes['href']}`)
-  }
-  const { screen } = screenOf(layout, { frame, pictureAt: () => undefined }), touchedIn = (node: Node): readonly Node[] => (node.through === 'all' ? [] : [node, ...heldBy(node).flatMap(touchedIn)])
-  assert.equal([screen.body, ...[...screen.under, ...screen.over].map(one => one.node)].flatMap(touchedIn).filter(isLinked).length, nodesOf(screen).filter(isLinked).length)
 })
 
 /** The lines that a line of code stands in, from the nearest. What a call ends with leads on to where that begins. */

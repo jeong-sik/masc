@@ -5,7 +5,6 @@ import { write } from '../cross.ts'
 import type { Part } from '../expand.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
-import { nameOf } from '../frames.ts'
 import type { Loss } from '../loss.ts'
 import { PACKAGE, packageFile } from '../native/swift/package.ts'
 import { SCREEN_JSON } from '../native/tree.ts'
@@ -125,9 +124,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   if (isPage && !native) lost.push({ in: SCREEN_JSON, what: 'the page as code for apps', outcome: 'dropped', say: 'It has a size of its own, as a poster, a card or a slide has, and no app shows that as its screen.' })
   for (const [file, data] of native?.files ?? []) add(file, data)
   for (const [kit, all] of native?.takes ?? []) taking(kit, all)
-  // Whoever builds the page for another toolkit has it before them as it looks on the phone that it is told for.
-  const phone = release.phone && nameOf(release.phone.frame)
-  for (const { frame, picture } of release.drawings) add(`drawings/${inPath(frame)}.webp`, picture, ...(frame === phone ? ['other' as const] : []))
+  for (const { frame, picture } of release.drawings) add(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) add('story.txt', `${story.join('\n')}\n`)
 
   lost.push(...lossesOf(opens.stilled, SHEET))
@@ -138,7 +135,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   if (native) add(PACKAGE, packageFile({ design: name, code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
   // Whoever takes one kind of code has the guide to it as well, and what that opens first.
   for (const kit of [...takes.keys()]) taking(kit, [GUIDE, drawn])
-  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, isLinked: native?.isLinked ?? false, files: new Set([...files.keys(), list]), takes, address: from(`${name}/pictures/`) }, starts = startsOf(begins)
+  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), takes, address: from(`${name}/pictures/`) }, starts = startsOf(begins)
   add(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))

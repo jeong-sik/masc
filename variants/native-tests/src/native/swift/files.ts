@@ -5,7 +5,7 @@ import type { Loss } from '../../loss.ts'
 import { block, type Code, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Component, type Node, nodesIn, nodesOf } from '../screen.ts'
-import { isWritten, leads } from '../seen.ts'
+import { isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { changed, nameFor, quoted } from './code.ts'
@@ -29,7 +29,7 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
   /** Every way that a part looks is in the file of the first one. */
   const fileOf = ({ part }: Component): string => `${screen.components.find(one => one.part === part)!.name}.swift`
   const missAt = ({ mark, is }: Node, own?: Component): Miss => (what, say, outcome = 'dropped') => { const one = { in: own ? fileOf(own) : file, what: `${mark || own?.part || is}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
-  if (nodesOf(screen).some(leads)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
+  if (nodesOf(screen).some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each is a button that does nothing yet. screen.json has their addresses.' })
   const mixed = nodesOf(screen).flatMap(node => (node.is === 'words' && node.byWord && !node.straight && node.rows > 1 ? MIXED.exec(node.runs.map(run => run.text).join(''))?.[0] ?? [] : []))
   if (mixed.length) lost.set('mixed', { in: file, what: 'lines that end only between words', outcome: 'approximated', say: `SwiftUI keeps Korean words whole, and can still end a line between a digit or a Latin letter and a Korean one, as in "${mixed[0]}".` })
   // A catalog draws an SVG at any size, and takes neither WebP nor AVIF.

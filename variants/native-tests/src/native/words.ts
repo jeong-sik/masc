@@ -116,8 +116,8 @@ export function tidied(runs: readonly Run[]): Run[] {
     if (last && text.startsWith('\n')) all[all.length - 1] = { ...last, text: last.text.replace(/ +$/, '') }
     if (!text) continue
     const end = all.at(-1)
-    // A space or a break looks the same in any type, but for what is drawn along it or behind it. Beside a link it is none.
-    if (end && (alike(end, run) || (!text.trim() && end.to === run.to && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
+    // A space or a break looks the same in any type, but for what is drawn along it or behind it.
+    if (end && (alike(end, run) || (!text.trim() && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
     else all.push({ ...run, text })
   }
   const last = all.at(-1)

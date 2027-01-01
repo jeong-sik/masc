@@ -8,7 +8,7 @@ import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
 import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
-import { tellPressed } from '../touches.ts'
+import { isThrough, tellPressed } from '../touches.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
 import { ACROSS_COLUMN, ACROSS_FLEX, ACROSS_ROW, ALONG, cornerOf, placedBy, spaced } from './ends.ts'
@@ -165,12 +165,10 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     told('width')
     told('height')
     const own = (limits: Node['least']): Node['least'] => ({ ...(width.is !== 'fixed' && limits.width !== undefined ? { width: limits.width } : {}), ...(height.is !== 'fixed' && limits.height !== undefined ? { height: limits.height } : {}) })
-    const at = areaOf(node), whole: Node = { ...node, ...(at ? { at } : {}), width: width.is === 'hug' ? width : FILLS, height: height.is === 'hug' ? height : FILLS, least: own(least), most: own(most) }
+    const at = areaOf(node), whole: Node = { ...node, ...(at ? { at } : {}), width: width.is === 'hug' ? width : FILLS, height: height.is === 'hug' ? height : FILLS, least: own(least), most: own(most), ...(opens || isBar ? { through: 'nothing' as const } : {}) }
     // Something that has a limit takes no more than that of the room it is given.
     const isLimited = (['width', 'height'] as const).some(name => node[name].is !== 'hug' && (whole.least[name] ?? whole.most[name]) !== undefined), corner = cornerOf(pushedBy(pushes.left, pushes.right, from.left ? 'start' : 'end'), pushedBy(pushes.top, pushes.bottom, from.top ? 'start' : 'end'))
-    // A finger on a place in it that does nothing would reach what it lies over.
-    const stops: Links = opens || isBar ? ['.pointerInput(Unit) {}'] : []
-    const held = isLimited ? made('Box', [corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`], viewOf(whole, { in: 'box', across: 'start', hugs: height.is === 'hug' }, false, stops)) : viewOf(whole, { in: 'free', across: 'start', hugs: false }, false, stops)
+    const held = isLimited ? made('Box', [corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`], viewOf(whole, { in: 'box', across: 'start', hugs: height.is === 'hug' })) : viewOf(whole, { in: 'free', across: 'start', hugs: false })
     return made('Pinned', [...given, parts.length > 0 && `parts = Parts(${parts.join(', ')})`, worn(isPart ? paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') }) : [])], held)
   }
 
@@ -268,7 +266,9 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   function viewOf(whole: Node, place: Place, isSoft = false, outside: Links = []): Code {
     // What it is given has a room of its own at each of its places.
     if (whole.is === 'slot') { const { room, ...its } = place; slots.set(whole.takes, its) }
-    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole, missAt) : whole, outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart)]
+    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole, missAt) : whole, isStop = node.through === 'nothing' && (!isPressed(node) || node.means.disabled)
+    // A finger on a place in it that does nothing would reach what it lies over.
+    const outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart), ...(isStop ? ['.pointerInput(Unit) {}'] : [])]
     const alone = isUse || outer.length || node.over.length || node.under.length || Object.values(wearsOf(node, place)).some(all => all.length) || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
     if (alone) return viewOf(alone, place)
     const kept = remember(keeping(choices.begunIn(whole))), draw = rootOf(node, place), code = [...kept, ...draw(outer, 'Modifier')]
@@ -297,7 +297,7 @@ export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, o
   }
   const { keeping, rootOf, freeOf, parts } = writing({ names, choices, wide: frame.width, componentAt, missAt, taken: [...taken, ...components.map(one => one.name)] })
   const kept = keeping([...choices.across([body, ...[...under, ...over].flatMap(one => (one.held ? [] : [one.node]))]), ...choices.begunIn(body)])
-  const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one, {}, isHeld && all === over && !one.node.through)), behind = free(under, false), above = free(over, false)
+  const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one, {}, isHeld && all === over && !isThrough(one.node))), behind = free(under, false), above = free(over, false)
   const root = body, { pushes, apart } = root, main = rootOf(root, { in: 'box', across: 'start', hugs: true })
   // On a wider screen a page that is only so wide stands where its margins send it.
   const isNarrow = root.most.width !== undefined || root.width.is === 'fixed', corner = cornerOf(pushedBy(pushes.left, pushes.right, 'start'), 'start')

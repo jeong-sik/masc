@@ -4,7 +4,7 @@ import { type Choices, choicesOf } from '../choices.ts'
 import { block, call, type Code, fine, indented, naming, number, openedAs } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
 import { type Across, BARE, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, nodesOf, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
-import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHeldWritten, isHighSeen, isLettered, isLinked, isOpening, isWritten, kidsOf, leastOf, liftOf } from '../seen.ts'
+import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHeldWritten, isHighSeen, isLettered, isOpening, isWritten, kidsOf, leastOf, liftOf } from '../seen.ts'
 import { canBreak, spillOf } from '../rows.ts'
 import type { Miss } from '../styles.ts'
 import { tellWorn } from '../touches.ts'
@@ -73,16 +73,15 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
 
   // -- Words --
   /** Words as they are. In a string alone SwiftUI reads marks, so that 4*6*8 loses its stars. */
-  const textOf = (words: string, made?: Made): string => `Text(verbatim: ${say(words, made)})`
-  /** A link has the colour of the system, but where its words say their own. One that leads nowhere would be none. */
-  const saidBy = ({ text, made, ground, to, type }: Run): string => (to !== undefined ? call('Text', [say(text, made), `to: ${quoted(to || '#')}`, `ink: ${ink(type.ink)}`, ground && `on: ${ink(ground)}`]) : ground ? `Text(${say(text, made)}, on: ${ink(ground)})` : textOf(text, made))
+  const textOf = (words: string, made?: Made): string => `Text(verbatim: ${say(words, made)})`, saidBy = ({ text, made, ground }: Run): string => (ground ? `Text(${say(text, made)}, on: ${ink(ground)})` : textOf(text, made))
   const faceOf = ({ type, also = [] }: Run): string => [face(type), ...also.map(other => `or(${face(other)})`)].join('.')
   const styled = (run: Run): string[] => { const { type } = run; return [`${faceOf(run)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined.is}(${type.lined.ink ? ink(type.lined.ink) : ''})`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])] }
   const runOf = (run: Run): string => `${saidBy(run)}.run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
   const wordsOf = (node: Words): Code => {
     const { runs, align, straight, balanced, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}${balanced ? ', balanced: true' : ''}`
+    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
     const set = runs.length === 1 && !first.raised ? changed([saidBy(first)], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${faceOf(first)}, ${number(first.type.size)}, ${line})`]
-    return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : []), ...(isLinked(node) ? ['.onLink { to in }'] : [])])
+    return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : [])])
   }
 
   // -- Rows, columns and grids --

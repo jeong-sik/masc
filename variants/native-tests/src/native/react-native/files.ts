@@ -5,7 +5,7 @@ import type { Loss } from '../../loss.ts'
 import { type Code, indented, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
-import { isHeldWritten, isWritten, leads } from '../seen.ts'
+import { isHeldWritten, isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { CHOICES } from './choice.ts'
@@ -84,7 +84,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
 
   const sheets = [sheet, ...groups.map(one => one.sheet)], uses = (word: string) => sheets.some(one => one.uses.has(word)), drawings = all.all()
   if (uses('Words')) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS, and on Android from React Native 0.89 and Android 14 on, where Korean is the language of the phone. Elsewhere a line can end inside a word.' })
-  if (nodes.some(leads)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
+  if (nodes.some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodes.some(node => node.is === 'words' && node.balanced)) lost.set('balanced', { in: file, what: 'lines about as long as each other', outcome: 'approximated', say: 'They are on Android. On iOS a line of theirs ends where there is no more room.' })
   files.set('theme.tsx', written(theme.code([...themed])))
   if (uses('Choice')) files.set('choice.tsx', CHOICES)

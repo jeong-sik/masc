@@ -30,14 +30,15 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
   /** Some of the words among others: what they have that those have not. */
   const appended = (run: Run, main: Run): string => {
     // How far something is raised is told by its own size.
-    const { text, made, type, ground, raised, to } = run, around = { face: raised ? '' : faceOf(main), size: raised ? '' : sp(main.type.size), ...letters(main.type) }, more = [...apart({ face: faceOf(run), size: sp(type.size), ...letters(type) }, around), ...(ground === undefined ? [] : [`ground = ${ink(ground)}`]), ...(raised ? [`raised = ${sp(raised)}`] : []), ...(to === undefined ? [] : ['onClick = {}'])]
+    const { text, made, type, ground, raised } = run, around = { face: raised ? '' : faceOf(main), size: raised ? '' : sp(main.type.size), ...letters(main.type) }, more = [...apart({ face: faceOf(run), size: sp(type.size), ...letters(type) }, around), ...(ground === undefined ? [] : [`ground = ${ink(ground)}`]), ...(raised ? [`raised = ${sp(raised)}`] : [])]
     return `append(${[says(text, made), ...more].join(', ')})`
   }
   const words = (node: Words): Draw => {
     const { runs, align, straight, balanced, mostRows, byWord, rows, width } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), [first] = runs, isMade = runs.some(run => run.made !== undefined), all = runs.map(run => run.text).join('')
+    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
     if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
     if (runs.some(run => run.type.lined?.ink)) missAt(node)('a line in a colour of its own', 'It has the colour of its words.', 'approximated')
-    const isPlain = runs.length === 1 && !first!.raised && first!.ground === undefined && first!.to === undefined, text: Given = isPlain ? says(all, first!.made) : { head: 'buildAnnotatedString', held: runs.map(run => appended(run, main)) }
+    const isPlain = runs.length === 1 && !first!.raised && first!.ground === undefined, text: Given = isPlain ? says(all, first!.made) : { head: 'buildAnnotatedString', held: runs.map(run => appended(run, main)) }
     const isShort = straight && rows === 1 && width.is === 'hug'
     return (links, on) => made('Words', [
       text, faceOf(main), sp(main.type.size), `line = ${sp(leadOf(runs))}`, ...apart(letters(main.type), PLAIN), !isShort && ALIGNED[align] && `align = ${ALIGNED[align]}`, mostRows !== undefined && `rows = ${mostRows}`, straight && mostRows === undefined && 'straight = true',

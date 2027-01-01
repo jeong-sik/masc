@@ -2065,6 +2065,43 @@ let an_accepted_insertion_is_not_typed_twice () =
       check int "one write" 1 !writes;
       check int "no second try with the keyboard" 0 (List.length (S.keys ()))) [ false; true ]
 
+let an_ignored_input_is_not_submitted () =
+  let module S = Scene () in
+  let told = S.look 1 in
+  let send = click [ on (number_of told "button \"New\"") ] in
+  S.Mac.put_caret S.body;
+  let writes = ref 0 in
+  S.body.keeps <- Some (fun name value ->
+      if name = "AXSelectedText" then incr writes else set S.body name value);
+  let ran = S.run [ write " rises"; press "Enter"; send ] in
+  stops_at 1 ran;
+  check bool "the attempt remains in the receipt" true
+    (member "kind" (member "doubt" (List.hd (rows "completed" ran))) = `String "insertion_unsaid");
+  check string "the app left the previous text in place" "Slow bread" (held S.body);
+  check int "one attempt" 1 !writes;
+  S.nothing_is_sent ();
+  let ran = S.run [ write " rises"; wait 20; screenshot; send ] in
+  stops_at 3 ran;
+  check int "only the second run tried again" 2 !writes;
+  S.nothing_is_sent ();
+  went_well (S.run [ send ]);
+  check (list string) "a new run can act on the caller's decision" [ "New" ] !S.pressed
+
+let an_empty_hidden_field_is_not_submitted () =
+  let module S = Scene () in
+  let view = element ~takes:[ "AXValue" ] "AXTextField"
+      (("AXSubrole", Text "AXSecureTextField") :: ("AXValue", Text "") :: at 720. 250. 100. 20.) in
+  let writes = ref 0 in
+  view.keeps <- Some (fun _ _ -> incr writes);
+  add S.window view;
+  let n = number_of (S.look 1) "secure text field" in
+  let ran = S.run [ step "fill" [ on n; "text", `String "Rye" ]; press "Enter" ] in
+  stops_at 1 ran;
+  check int "one write was accepted" 1 !writes;
+  check bool "reports only the empty state" true
+    (member "doubt" (List.hd (rows "completed" ran)) = `Assoc [ "kind", `String "hidden_empty" ]);
+  S.nothing_is_sent ()
+
 let a_fill_says_what_was_confirmed () =
   let run after =
     let module S = Scene () in
@@ -4138,6 +4175,8 @@ let () =
       case "after a choice it goes to the box" what_is_typed_after_a_choice_goes_to_its_box;
       case "a prefix is not the whole selection" a_partial_selection_is_not_replaced;
       case "an accepted insertion is not typed twice" an_accepted_insertion_is_not_typed_twice;
+      case "an ignored input is not submitted" an_ignored_input_is_not_submitted;
+      case "an empty hidden field is not submitted" an_empty_hidden_field_is_not_submitted;
       case "a fill says what was confirmed" a_fill_says_what_was_confirmed;
       case "fill replaces what is there" fill_replaces_what_is_there;
       case "a page sends what was written" a_page_sends_what_was_written;

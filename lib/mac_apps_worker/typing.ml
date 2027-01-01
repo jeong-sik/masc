@@ -304,8 +304,11 @@ module Make (Mac : S) = struct
      which case compare what it selected with the full text it reports. *)
   let selected_all_text element =
     match Mac.read element [ "AXSelectedText"; "AXValue" ] with
-    | Ok [ Text chosen; Text whole ] when chosen <> "" && Tree_of.is_in_a_page element ->
-      is_the_text element chosen whole
+    | Ok [ selected; value ] ->
+      (match Value.text selected, Value.text value with
+       | Some chosen, Some whole when chosen <> "" && Tree_of.is_in_a_page element ->
+         Words.same_text chosen whole || Words.same_text (chosen ^ "\n") whole
+       | (Some _ | None), _ -> false)
     | Ok _ | Error _ -> false
 
   let select_all run element =
@@ -396,9 +399,10 @@ module Make (Mac : S) = struct
         (* Somebody can have brought up another app before the first key. *)
         let why = Result.fold (Aim_of.still_in_front run) ~ok:(Fun.const refused) ~error:(fun why -> ": " ^ why) in
         Error (called ^ why)
-      | Took _ when item.hides -> filled (Some Doubt.Value_hidden)
       | Took doubt ->
         (match held item.element with
+         | Some "" when item.hides && wanted <> "" -> filled (Some Doubt.Hidden_empty)
+         | (Some _ | None) when item.hides -> filled (Some Doubt.Value_hidden)
          | None -> filled (Some Doubt.Value_unsaid)
          | Some now when is_the_text item.element wanted now ->
            (* A complete value is stronger evidence than the caret. *)

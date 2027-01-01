@@ -6,6 +6,7 @@ type t =
   | Insertion_unsaid
   | Value_unsaid
   | Value_hidden
+  | Hidden_empty
   | Holds of string
   | Open_before
   | File_unsaid
@@ -24,6 +25,7 @@ let words = function
   | Insertion_unsaid -> "the app accepted the input but did not confirm the insertion. Check before typing again"
   | Value_unsaid -> "the resulting value could not be read. Check the field before repeating the input"
   | Value_hidden -> "the field hides its value. The text could not be verified"
+  | Hidden_empty -> "the hidden field still reports an empty value. Check it before continuing"
   | Holds now -> "it now holds " ^ Words.name now
   | Open_before -> "a window of this name was open before, and the app does not say which file is in it"
   | File_unsaid -> "the app does not say whether the file is in it"

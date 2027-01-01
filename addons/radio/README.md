@@ -3368,8 +3368,12 @@ The plan covers only the next station day. Supplying a different start
 returns `no_programme`. Channel arguments use the station's channel ID.
 For each `missing` row, its `suggested_call` opens `brief` with the channel
 ID and **the show's** start. This read rechecks access and the current show.
-Leave `prepared` and `withdrawn` rows alone. File a text-only `prepare` with
+Leave `prepared` and `withdrawn` rows alone. File `prepare` with
 that row's `edition`, channel, show start, fresh `brief_revision` and body.
+Only a missing solo row offers `story_after_songs_max`. For that row the
+editor may also send `story_after_songs` up to the advertised limit. This
+saves a private story prompt with the first draft. Omit it for music-led
+shows. The prompt is off by default. Read back `preparation` after saving.
 Reopen the plan on a stale response. This path checks the assignment, date
 and specific programme before filling a gap. Nothing goes to air, books a
 track or confirms a guest. Use the normal production tools for later editing.

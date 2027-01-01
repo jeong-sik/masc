@@ -165,10 +165,13 @@ class ProgrammeBriefs:
             left, right = programme_window(midnight, show.start_hour, show.end_hour)
             if left >= right or not (slot := occurrence(self.air, st, ch, left)):
                 continue
+            entry = self._plan_entry(slot, day)
+            if entry["status"] == "missing" and not slot.panel:
+                entry["story_after_songs_max"] = HOST_LINE_WINDOW
             yield {"slot_start": slot.start, "slot_end": slot.end, "programme": slot.title, "host": slot.host,
                    "topic": show.topic, "aim": show.aim, "concept": show.concept, "audience": show.audience,
                    "direction": show.direction, "sound": show.sound, "lens": show.lens,
-                   **self._plan_entry(slot, day)}
+                   **entry}
 
     def _day_plan(self, actor, args):
         fields(args, ("action", "channel"), ("slot_start",))
@@ -515,8 +518,9 @@ class ProgrammeBriefs:
         if action == "brief":
             optional = ("years_ago",)
         elif action == "prepare" and "edition" in args:
-            # The grouped request can fill an empty slot with text only.
-            optional = ("edition",)
+            # A private cue belongs to the same first revision as the brief.
+            # Song choices, sources and excerpts still need their own edit.
+            optional = ("edition", "story_after_songs")
         elif action == "prepare":
             optional = ("story_after_songs", "music_sources", "music_check", "years_ago", "excerpt")
             if "music_check" in args and not args.get("music_sources"):
@@ -563,6 +567,8 @@ class ProgrammeBriefs:
                         or (actor is not None and actor != ch.brief_editor)
                         or self.store.mode() != PlaybackMode.LIVE or self._plan_entry(slot, day).get("edition") != edition):
                     raise Refusal("stale_brief", "Check the next day's missing slots and assigned editor again")
+                if slot.panel and "story_after_songs" in args:
+                    raise Refusal("invalid_input", "Only a solo show offers a story cue in the day plan")
             if body is None and note is None and "music_editor" not in current:
                 raise Refusal("no_brief", "This programme has no copy to withdraw")
             # A copy edit keeps the running order. Withdrawal and a roster

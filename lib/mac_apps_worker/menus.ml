@@ -1,7 +1,11 @@
 open Mac_apps.Mac_port
 open Result.Syntax
 
-type shortcut = No_shortcut | Chord of string | Unknown of string option
+type shortcut =
+  | No_shortcut
+  | Chord of string
+  | With_fn of string
+  | Unknown of string option
 
 type 'element entry = {
   element : 'element;
@@ -19,9 +23,12 @@ let with_option = 2
 let with_control = 4
 let without_command = 8
 
-(* As a keyboard.press step takes it. *)
+(* The Globe (fn) bit is also reported by AppKit, for example in
+   Emoji & Symbols (0x18). Keys cannot request a Globe shortcut. *)
+let with_fn = 0x10
+
 let chord key bits =
-  let known = with_shift lor with_option lor with_control lor without_command in
+  let known = with_shift lor with_option lor with_control lor without_command lor with_fn in
   match Value.number bits with
   | Some bits when Float.is_integer bits && bits >= 0. && bits <= Float.of_int known ->
     let held = Float.to_int bits in
@@ -29,19 +36,15 @@ let chord key bits =
     let chord =
       bit with_control "Control" ^ bit with_option "Alt" ^ bit with_shift "Shift"
       ^ (if held land without_command = 0 then "Meta+" else "") ^ key in
-    if key <> "" && Result.is_ok (Keys.read chord) then Some chord else None
-  | None | Some _ -> None
-
-let shortcut key held =
-  match key with
-  | Text "" | Nothing -> No_shortcut
-  | Text key ->
-      (match chord key held with Some chord -> Chord chord | None -> Unknown (Some key))
-  | Unread | Number _ | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> Unknown None
+    if held land with_fn <> 0 then With_fn chord
+    else if Result.is_ok (Keys.read chord) then Chord chord
+    else Unknown (Some key)
+  | None | Some _ -> Unknown (Some key)
 
 let shortcut_words = function
   | No_shortcut -> ""
   | Chord chord -> ", " ^ chord
+  | With_fn chord -> ", fn+" ^ chord
   | Unknown _ -> ", shortcut unknown"
 
 (* People write three dots where a title has one sign, and do not mind capitals. *)
@@ -109,6 +112,26 @@ module Make (Mac : S) = struct
     | Text title -> Ok (Some title)
     | Unread | Element _ | Number _ | Flag _ | Many _ | Place _ | Extent _ | Span _ -> Error unread
 
+  (* A bulk read can omit an attribute even when a single read supplies
+     it. Only a single read confirming no value takes AppKit's default
+     Command modifier. A failed read is never a default. *)
+  let shortcut element key held =
+    match key with
+    | Text "" | Nothing -> No_shortcut
+    | Text key ->
+        (match held with
+         | Nothing ->
+             (match Mac.read element [ "AXMenuItemCmdModifiers" ] with
+              | Ok [ value ] ->
+                  (match value with
+                   | Nothing -> chord key (Number 0.)
+                   | Number _ | Text _ | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ ->
+                       chord key value)
+              | Ok _ | Error _ -> Unknown (Some key))
+         | Number _ | Text _ | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ ->
+             chord key held)
+    | Unread | Number _ | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> Unknown None
+
   let inspect menu =
     let* items = children menu in
     let rec read seen issue = function
@@ -130,7 +153,7 @@ module Make (Mac : S) = struct
                    | Unread | Many _ | Number _ | Text _ | Flag _ | Place _ | Extent _ | Span _ -> None in
                  let entry =
                    { element; title; enabled = Value.flag enabled; marked = Tree.text mark <> "";
-                     shortcut = shortcut key held; primary; opens } in
+                     shortcut = shortcut element key held; primary; opens } in
                  read (entry :: seen) issue others))
          | Ok _ | Error (Gone | Not_offered | Code _) -> read seen (Some unread) others) in
     Ok (read [] None items)
@@ -208,12 +231,14 @@ module Make (Mac : S) = struct
         down below ~above:(Words.name title) further in
     down menu ~above path
 
+  type availability = Enabled | Disabled_at of Mac.element | Unconfirmed
+
   type match_so_far =
     | Missing
-    | Disabled
+    | Disabled of (Mac.element * Mac.element * string list) list
     | Found of string list * Mac.element entry
 
-  let with_shortcut menu (key : Keys.t) =
+  let with_shortcut ?wait_until menu (key : Keys.t) =
     let is_it chord = Result.fold (Keys.read chord) ~ok:(Keys.same key) ~error:(Fun.const false) in
     let same_key letter =
       match Keys.read letter with
@@ -221,21 +246,23 @@ module Make (Mac : S) = struct
       | Error _ -> false in
     let available parent item =
       match parent, item.enabled with
-      | Some false, _ | _, Some false -> Some false
-      | Some true, Some true -> Some true
-      | None, _ | _, None -> None in
+      | Disabled_at _, _ -> parent
+      | (Enabled | Unconfirmed), Some false -> Disabled_at item.element
+      | Enabled, Some true -> Enabled
+      | Unconfirmed, (None | Some true) | Enabled, None -> Unconfirmed in
     let command found allowed route entry =
       match entry.shortcut with
       | Unknown letter when Option.fold letter ~none:true ~some:same_key ->
           Error ("the shortcut of " ^ Words.name entry.title ^ " is unknown")
       | Chord chord when is_it chord ->
           (match allowed, found with
-           | Some true, (Missing | Disabled) -> Ok (Found (List.rev route, entry))
-           | Some false, (Missing | Disabled) -> Ok Disabled
-           | Some false, Found _ -> Ok found
-           | None, _ -> Error ("the availability of " ^ Words.name entry.title ^ " is unknown")
-           | Some true, Found _ -> Error "more than one enabled item shows the shortcut")
-      | No_shortcut | Unknown _ | Chord _ -> Ok found in
+           | Enabled, (Missing | Disabled _) -> Ok (Found (List.rev route, entry))
+           | Disabled_at at, Missing -> Ok (Disabled [ entry.element, at, route ])
+           | Disabled_at at, Disabled earlier -> Ok (Disabled ((entry.element, at, route) :: earlier))
+           | Disabled_at _, Found _ -> Ok found
+           | Unconfirmed, _ -> Error ("the availability of " ^ Words.name entry.title ^ " is unknown")
+           | Enabled, Found _ -> Error "more than one enabled item shows the shortcut")
+      | No_shortcut | With_fn _ | Unknown _ | Chord _ -> Ok found in
     let rec scan parents path parent found menu =
       let* () = if List.exists (Mac.same menu) parents then Error unread else Ok () in
       let* items = entries menu in
@@ -249,9 +276,28 @@ module Make (Mac : S) = struct
               | None -> command found allowed route entry in
             visit found rest in
       visit found items in
-    let* found = scan [] [] (Some true) Missing menu in
+    let resolve () = scan [] [] Enabled Missing menu in
+    let* found = resolve () in
     match found with
     | Missing -> Ok None
-    | Disabled -> Error "the shortcut is disabled"
     | Found (path, entry) -> Ok (Some (path, entry))
+    | Disabled pending ->
+        (* Command has just gone down. Wait on AXEnabled alone, then
+           verify the shortcut and the identity of the command once. *)
+        let changed (_, at, _) =
+          match Mac.read at [ "AXEnabled" ] with
+          | Ok [ value ] -> Value.flag value <> Some false
+          | Ok _ | Error _ -> true in
+        let disabled = Error "the shortcut is disabled" in
+        if Option.fold wait_until ~none:false ~some:(fun wait ->
+            wait (fun () -> List.exists changed pending)) then
+          let* again = resolve () in
+          (match again with
+           | Found (path, entry) when
+               List.exists (fun (old, _, route) ->
+                   Mac.same old entry.element && List.equal String.equal (List.rev route) path) pending ->
+               Ok (Some (path, entry))
+           | Found _ | Missing -> Error "the shortcut changed while the menu was updating"
+           | Disabled _ -> disabled)
+        else disabled
 end

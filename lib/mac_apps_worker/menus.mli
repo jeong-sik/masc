@@ -35,8 +35,11 @@ module Make (Mac : S) : sig
       the exact title and accept a spelling variant only if unambiguous. *)
 
   val with_shortcut :
+    ?wait_until:((unit -> bool) -> bool) ->
     Mac.element -> Keys.t -> ((string list * Mac.element entry) option, string) result
   (** The one enabled item showing this shortcut and its path. Incomplete
       readings and ambiguous shortcuts are errors. Only [Ok None] reports
-      that the menu does not offer this shortcut. *)
+      that the menu does not offer this shortcut. [wait_until] can poll
+      the disabled item while the app updates it. Before using an item
+      that became enabled, check the whole menu for conflicts again. *)
 end

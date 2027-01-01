@@ -271,12 +271,15 @@ module Make (Mac : S) = struct
     let* () = run.in_time () in
     choose entry path ~doubt
 
-  (* A page at rest may ignore an injected shortcut. A single menu scan
-     distinguishes absence from an unreadable or ambiguous substitute. *)
+  (* A page at rest may ignore an injected shortcut. Only a complete
+     reading with no matching item permits the unconfirmed key path. *)
   let by_shortcut run key =
     let resolve () =
       let* bar, doubt = prepare_menu_bar run in
-      let* item = Menus_of.with_shortcut bar key in
+      let wait_until = Aim_of.until run ~most:longest_for_an_item in
+      let* item =
+        Menus_of.with_shortcut ~wait_until bar key
+        |> Result.map_error (fun why -> why ^ ": set front to true to send the key in the foreground") in
       let* () = run.in_time () in
       Ok (Option.map (fun (path, entry) -> choose entry path ~doubt) item) in
     match resolve () with Ok chosen -> chosen | Error why -> Some (Error why)
@@ -300,22 +303,26 @@ module Make (Mac : S) = struct
           let* spot = Aim_of.at_item run item in
           let+ (_ : Doubt.t option) = press run spot { button = Right; count = 1; held = [] } in
           () in
+      let new_menu () =
+        let+ from_app = Menus_of.menu_of (Aim_of.app run) in
+        Option.bind from_app (fun menu ->
+            if Option.fold before ~none:false ~some:(Mac.same menu) then None else Some menu) in
       let opened () =
         let* attached = Menus_of.menu_of item.element in
-        match attached with
-        | Some _ -> Ok attached
-        | None ->
-            let+ from_app = Menus_of.menu_of (Aim_of.app run) in
-            Option.bind from_app (fun menu ->
-                if Option.fold before ~none:false ~some:(Mac.same menu) then None else Some menu) in
+        match attached with Some _ -> Ok attached | None -> new_menu () in
       let seen = ref (Ok None) in
       let has_opened () =
         seen := opened ();
         match !seen with Ok (Some _) -> true | Ok None | Error _ -> false in
       let (_ : bool) = Aim_of.until run ~most:longest_for_a_menu has_opened in
-      let* menu = !seen in
-      Option.fold menu ~none:(Error "it was pressed for its menu, and none has opened")
-        ~some:(fun menu -> Ok (menu, doubt))
+      match !seen with
+      | Ok (Some menu) -> Ok (menu, doubt)
+      | Ok None -> Error "it was pressed for its menu, and none has opened"
+      | Error why ->
+          (* The control may now be unreadable even though the app
+             reports the new menu. Never cancel a pre-existing menu. *)
+          (match new_menu () with Ok (Some menu) -> close menu | Ok None | Error _ -> ());
+          Error why
 
   let menu run path = function
     | None -> of_the_menu_bar run path

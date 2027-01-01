@@ -30,6 +30,11 @@ val task_failure :
   Masc_domain.masc_error ->
   Tool_result.tool_failure_class * Tool_result.failure_effect_disposition
 
+(** A request refused before anything was written: a [Workflow_rejection]
+    that says so, with the message as its data. *)
+val invalid_request :
+  tool_name:string -> start_time:Tool_timing.started -> string -> Tool_result.result
+
 val result_to_response :
   tool_name:string ->
   start_time:Tool_timing.started ->

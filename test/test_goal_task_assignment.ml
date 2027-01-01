@@ -1002,6 +1002,108 @@ let test_creation_tools_reject_closed_goal_without_writes () =
     check (option string) "tool refusals leave links unchanged" before_links (file_bytes links_path))
 ;;
 
+(* A caller repeats or reports a failed call by what it says about the write.
+   A refusal comes before any write and says so. A failed save may have written
+   and does not claim otherwise. *)
+let test_task_tools_say_whether_a_failure_came_before_the_write () =
+  with_test_env (fun config ->
+    List.iter (fun id -> make_goal config ~id) [ "goal-a"; "goal-b"; "goal-closed"; "goal-twice" ];
+    replace_goal_rows config (List.concat_map (fun (goal : Goal_store.goal) ->
+      match goal.id with
+      | "goal-closed" -> [ { goal with phase = Goal_phase.Completed } ]
+      | "goal-twice" -> [ goal; goal ]
+      | _ -> [ goal ]));
+    let add title = (Masc_test_deps.add_task config ~title ~priority:3 ~description:"").task_id in
+    let open_task = add "open" in
+    let linked = add "linked" in
+    let finished = add "finished" in
+    let twice = add "twice" in
+    (match Goal_assignment.set_task_goal config ~task_id:linked ~goal_id:"goal-a" with
+     | Ok () -> ()
+     | Error error -> fail (err_to_string error));
+    set_task_status config ~task_id:finished
+      (Done { assignee = "claude"; completed_at = "2026-09-01T00:00:00Z"; notes = None });
+    let backlog = Workspace_backlog.read_backlog_r config |> Result.get_ok in
+    Workspace_backlog.write_backlog config
+      { backlog with
+        tasks =
+          List.concat_map
+            (fun (t : task) -> if String.equal t.id twice then [ t; t ] else [ t ])
+            backlog.tasks
+      };
+    let ctx = { Task.Tool.config; agent_name = "claude"; sw = None } in
+    let failure label name fields =
+      match
+        Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+          ctx ~name ~args:(`Assoc fields)
+      with
+      | Some (Tool_result.Failed { class_; effect_disposition; message; _ }) ->
+        class_, effect_disposition, message
+      | Some (Tool_result.Completed _ | Tool_result.Deferred _) -> failf "%s: the call succeeded" label
+      | None -> failf "%s: %s was not dispatched" label name
+    in
+    let create = "masc_add_task" and assign = "masc_task_set_goal" in
+    let elsewhere =
+      "expected_workspace", `Assoc [ "base_path", `String "/elsewhere"; "masc_root", `String "/elsewhere/.masc" ]
+    in
+    let text key value = key, `String value in
+    let titled fields = text "title" "refused" :: fields in
+    let pair task_id goal_id = [ text "task_id" task_id; text "goal_id" goal_id ] in
+    let backlog_path = Workspace.backlog_path config in
+    let links_path = Workspace_goal_index.goal_task_links_path config in
+    let before_backlog = file_bytes backlog_path in
+    let before_links = file_bytes links_path in
+    List.iter
+      (fun (label, name, fields, reason) ->
+         let class_, effect_disposition, message = failure label name fields in
+         check bool (label ^ ": " ^ message) true (contains ~affix:reason message);
+         check bool (label ^ ": refused") true (class_ = Tool_result.Workflow_rejection);
+         check bool (label ^ ": before the write") true
+           (effect_disposition = Tool_result.Proven_pre_effect))
+      [ "create elsewhere", create, titled [ elsewhere ], "workspace precondition failed"
+      ; "create with an unknown argument", create, titled [ text "owner" "x" ], "Unknown argument"
+      ; "create without a title", create, [ text "title" " " ], "title cannot be empty"
+      ; "create with a bad priority", create, titled [ "priority", `Int 9 ], "Priority must be"
+      ; "create with a bad contract", create, titled [ text "contract" "x" ], "Invalid contract"
+      ; ( "create with a bad request id", create, titled [ "creation_request_id", `Int 3 ]
+        , "creation_request_id" )
+      ; "create under no Goal", create, titled [ text "goal_id" "goal-none" ], "Unknown goal_id"
+      ; "create under two rows", create, titled [ text "goal_id" "goal-twice" ], "ambiguous ID"
+      ; "create under a closed Goal", create, titled [ text "goal_id" "goal-closed" ], "completed or dropped"
+      ; ( "create after no Task", create, titled [ text "predecessor_task_id" "task-999" ]
+        , "Unknown predecessor_task_id" )
+      ; ( "create after an open Task", create, titled [ text "predecessor_task_id" open_task ]
+        , "requires a terminal" )
+      ; "create after two rows", create, titled [ text "predecessor_task_id" twice ], twice
+      ; "assign elsewhere", assign, elsewhere :: pair open_task "goal-a", "workspace precondition failed"
+      ; "assign with an unknown argument", assign, text "owner" "x" :: pair open_task "goal-a", "Unknown argument"
+      ; "assign no Task id", assign, pair " " "goal-a", "task_id is required"
+      ; "assign no Goal id", assign, pair open_task " ", "goal_id is required"
+      ; "assign a missing Task", assign, pair "task-999" "goal-a", "unknown task"
+      ; "assign two rows", assign, pair twice "goal-a", "ambiguous ID"
+      ; "assign to no Goal", assign, pair open_task "goal-none", "unknown goal"
+      ; "assign to two rows", assign, pair open_task "goal-twice", "ambiguous ID"
+      ; "assign to a closed Goal", assign, pair open_task "goal-closed", "new work cannot be linked"
+      ; "assign a finished Task", assign, pair finished "goal-a", "finished task"
+      ; "assign a linked Task", assign, pair linked "goal-b", "already assigned"
+      ];
+    check (option string) "refusals leave the backlog unchanged" before_backlog (file_bytes backlog_path);
+    check (option string) "refusals leave the links unchanged" before_links (file_bytes links_path);
+    let unknown label name fields reason =
+      let class_, effect_disposition, message = failure label name fields in
+      check bool (label ^ ": " ^ message) true (contains ~affix:reason message);
+      check bool (label ^ ": a failure") true (class_ = Tool_result.Runtime_failure);
+      check bool (label ^ ": the write is not ruled out") true
+        (effect_disposition = Tool_result.Effect_outcome_unknown)
+    in
+    let backlog = Workspace_backlog.read_backlog_r config |> Result.get_ok in
+    Workspace_utils.write_json config backlog_path (backlog_to_yojson { backlog with version = max_int });
+    unknown "create without a revision left" create (titled []) "Error writing backlog";
+    make_primary_goal_task_links_path_unwritable config;
+    unknown "create without a link file" create (titled [ text "goal_id" "goal-a" ]) "Error linking task to goal";
+    unknown "assign without a link file" assign (pair open_task "goal-a") "failed to persist task goal link")
+;;
+
 (* Exercise the authority primitive with a real dependent backlog/link write.
    The delete is submitted while membership is held; its completion must follow
    the dependent commit. Promises determine order without sleep-based races. *)
@@ -1106,6 +1208,8 @@ let () =
         ; test_case "a Task created under a Goal is announced after its locks" `Quick
             test_creation_is_announced_after_its_locks
         ; test_case "Task creation tools reject closed Goals" `Quick test_creation_tools_reject_closed_goal_without_writes
+        ; test_case "a refused Task call says nothing was written, a failed save does not" `Quick
+            test_task_tools_say_whether_a_failure_came_before_the_write
         ; test_case "delete and binding share membership lock" `Quick test_delete_and_binding_share_membership_lock
         ; test_case "unknown task is rejected" `Quick test_unknown_task
         ; test_case "unknown goal is rejected" `Quick test_unknown_goal

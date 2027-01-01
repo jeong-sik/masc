@@ -43,6 +43,32 @@ let raw_path = "/api/v1/runtime/config/raw"
 let voice_setup_path = "/api/v1/voice/setup"
 let voice_transcribe_path = "/api/v1/voice/transcribe"
 
+let missing_session =
+  "The workspace server is running, and this command goes through it. No local operator session is available for this workspace."
+
+let contact ~clock ~unavailable ~no_session owner =
+  let base_path = Upgrade.listener_base_path owner in
+  let origin = Host_address.loopback_origin ~port:(Upgrade.listener_port owner) in
+  let connected cookie =
+    Ok { owner; origin; headers = Masc_cli_owner_upgrade.session_headers ~origin cookie }
+  in
+  let confirm send =
+    match Upgrade.confirm owner with
+    | Error departure -> Error (unavailable (Upgrade.departure_sentence owner departure))
+    | Ok () -> send ()
+  in
+  confirm (fun () ->
+    match Authz_local_operator.read_session ~base_path with
+    | Ok cookie -> connected cookie
+    | Error _ ->
+      confirm (fun () ->
+        match Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path with
+        | Ok cookie -> connected cookie
+        | Error _ -> Error no_session))
+
+let of_ready_server ~clock owner =
+  contact ~clock ~unavailable:Fun.id ~no_session:missing_session owner
+
 (* Which process gets the local-operator session cookie, and whether
    the command may write runtime.toml itself, is what the kernel says of the
    lease of [base_path]. Only the workspace server that the kernel
@@ -74,27 +100,7 @@ let find_owner ~unavailable ~no_session ~follow_port ~clock ~base_path ~port =
          ~url:(origin ^ Server_health_paths.readiness) ~headers:[] ()
      with
      | Ok (200, (_ : string)) ->
-       (match Authz_local_operator.read_session ~base_path with
-        | Ok cookie ->
-          Ok
-            (Running_server
-               { owner
-               ; origin
-               ; headers = Masc_cli_owner_upgrade.session_headers ~origin cookie
-               })
-        | Error _ ->
-          (match Upgrade.confirm owner with
-           | Error departure -> refused (Upgrade.departure_sentence owner departure)
-           | Ok () ->
-             (match Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path with
-              | Ok cookie ->
-                Ok
-                  (Running_server
-                     { owner
-                     ; origin
-                     ; headers = Masc_cli_owner_upgrade.session_headers ~origin cookie
-                     })
-              | Error _ -> Error no_session)))
+       Result.map (fun server -> Running_server server) (contact ~clock ~unavailable ~no_session owner)
      | Ok ((_ : int), (_ : string)) -> refused "The workspace server is starting. Run this again when it is ready."
      | Error (_ : string) ->
        refused
@@ -109,7 +115,7 @@ let find_owner ~unavailable ~no_session ~follow_port ~clock ~base_path ~port =
 
 let find ~clock ~base_path ~port =
   find_owner ~unavailable:Fun.id
-    ~no_session:"The workspace server is running, and this command goes through it. No local operator session is available for this workspace."
+    ~no_session:missing_session
     ~follow_port:false ~clock ~base_path ~port
 
 let find_to_save ~clock ~base_path ~port =

@@ -4,8 +4,8 @@
     writes the file itself only when nothing holds the lease. *)
 
 type server
-(** A server that {!find} named through the kernel. Only {!find} makes one,
-    and every request below asks the kernel again right before it sends the
+(** A workspace server named through the kernel. Every request below
+    asks the kernel again right before it sends the
     local-operator session cookie. *)
 
 type target =
@@ -15,6 +15,12 @@ type target =
 type saved =
   | Unchanged
   | Saved of { path : string }
+
+val of_ready_server :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  Server_upgrade_preparation.server_listener -> (server, string) result
+(** Setup has waited for this listener to become ready. Confirm the same
+    workspace owner before acquiring its session. A departure is an error. *)
 
 val find :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

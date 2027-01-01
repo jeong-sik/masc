@@ -422,7 +422,7 @@ let tell answer =
    that can work is enough. A server that runs the workspace asks for an order,
    as the model screens have it ask: Keepers use its keys, and this process can
    have others. *)
-let one_can_work ~clock ~base_path ~port ~expected_revision (config : Schema.config) runtimes lanes =
+let one_can_work ~clock ~base_path ~target ~expected_revision (config : Schema.config) runtimes lanes =
   let asking ~label ~model = Printf.printf "Model connection: %s / %s\n%!" label model in
   let failed why =
     prerr_endline why;
@@ -466,45 +466,59 @@ let one_can_work ~clock ~base_path ~port ~expected_revision (config : Schema.con
         | Ok { step = _; outcome = (Ok _ | Error _) } | Error _ ->
           failed "The local check did not confirm this account.")
   in
-  match Option.bind config.default_runtime_id (order_called config) with
-  | None -> Ok (here ())
-  | Some order ->
-    (match Remote.find ~clock ~base_path ~port with
-     | Ok (Remote.Running_server server) -> through server order
-     (* Nothing is written, so whoever holds the workspace does not matter. *)
-     | Ok No_server | Error (_ : string) -> Ok (here ()))
+  (* Even a check that writes no settings asks a model. Only an unowned
+     workspace may use this process's accounts and client environment. *)
+  match (target : Remote.target) with
+  | No_server -> Ok (here ())
+  | Running_server server ->
+    (match Option.bind config.default_runtime_id (order_called config) with
+     | Some order -> through server order
+     | None -> Error "The workspace server needs a default model order to check. Connect a model with masc setup.")
 ;;
 
-let last_check ~base_path ~port =
-  let works =
-    let* (start : Runtime_config_load.as_server) =
-      Runtime_model_catalog_boot.load_standalone_as_server
-        ~config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-      |> Result.map_error (fun detail ->
-        Server_runtime_bootstrap.config_load_failure_diagnostic ~detail)
-    in
-    Option.iter prerr_endline (Runtime_config_load.goes_past_text start);
-    let { source_config; runtimes; lanes; _ } : Runtime_config_load.materialized_config =
-      start.loaded
-    in
-    let* works =
-      Remote.with_client (fun ~clock ->
-        one_can_work ~clock ~base_path ~port ~expected_revision:start.source_revision
-          source_config runtimes lanes)
-    in
-    if works then Ok ()
-    else Error "No model Keepers would call answered. Run masc setup to connect another."
+type check_mode = Setup | Command
+
+let check_models mode ~base_path ~port =
+  let open Masc_cli_setup in
+  let* (start : Runtime_config_load.as_server) =
+    Runtime_model_catalog_boot.load_standalone_as_server
+      ~config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+    |> Result.map_error (fun detail ->
+      No_working_model (Server_runtime_bootstrap.config_load_failure_diagnostic ~detail))
   in
-  match works with
-  | Ok () -> 0
-  | Error why ->
-    prerr_endline why;
-    1
+  Option.iter prerr_endline (Runtime_config_load.goes_past_text start);
+  let { source_config; runtimes; lanes; _ } : Runtime_config_load.materialized_config = start.loaded in
+  let* works =
+    Remote.with_client (fun ~clock ->
+      let* target =
+        match mode with
+        | Command -> Remote.find ~clock ~base_path ~port
+        | Setup ->
+          let* existing = server_for_model_check ~clock ~base_path ~port in
+          (match existing with
+           | None -> Ok Remote.No_server
+           | Some owner ->
+             let+ server = Remote.of_ready_server ~clock owner in
+             Remote.Running_server server)
+      in
+      one_can_work ~clock ~base_path ~target ~expected_revision:start.source_revision
+        source_config runtimes lanes)
+    |> Result.map_error (fun why -> Check_unavailable why)
+  in
+  if works then Ok ()
+  else Error (No_working_model "No model Keepers would call answered. Run masc setup to connect another.")
 ;;
+
+let last_check = check_models Setup
 
 let check_default workspace port =
   match workspace with
-  | Ok base_path -> last_check ~base_path ~port
+  | Ok base_path ->
+    (match check_models Command ~base_path ~port with
+     | Ok () -> 0
+     | Error (Masc_cli_setup.No_working_model why | Masc_cli_setup.Check_unavailable why) ->
+       prerr_endline why;
+       1)
   | Error why ->
     prerr_endline why;
     1

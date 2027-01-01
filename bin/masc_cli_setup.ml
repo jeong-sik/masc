@@ -196,6 +196,147 @@ type awaited =
    or carries a heavy load can miss a single request. *)
 let silent_server_wait_s = 60.0
 
+let read_owner root ~base_path ~port ~unread =
+  match Upgrade.owner_without_making root ~base_path ~port with
+  | Error error -> fail (unread error)
+  | Ok owner -> owner
+
+let existing_owner root ~base_path ~port =
+  match read_owner root ~base_path ~port ~unread:(owner_unread_message ~base_path) with
+  | Upgrade.Server_here server -> Some server
+  | Upgrade.Unowned -> None
+  | (Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner ->
+    let lease_dir = Upgrade.lease_directory root ~base_path in
+    fail (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner
+          ^ " No server was started or signed in to.")
+
+(* A reused server has the same startup and departure semantics before
+   the model check and before sign-in. Never start a server at this step. *)
+let wait_for_server ~clock ~base_path ~port ~owned awaited =
+  let root = (Host_config.host ()).base_path_lease_root in
+  let lease_dir = Upgrade.lease_directory root ~base_path in
+  let read_owner = read_owner root ~base_path ~port in
+  let expected =
+    match awaited with
+    | Reused server -> Upgrade.listener_pid server
+    | Started { pid } -> pid
+  in
+  let not_signed_in = " Nothing was signed in to; run setup again." in
+  let unread_while_waiting unread =
+    match awaited with
+    | Reused (_ : Upgrade.server_listener) -> owner_unread_message ~base_path unread
+    | Started { pid } ->
+      Printf.sprintf "The owner of %s could not be checked (%s) after setup started its \
+                      server (pid %d). Nothing was signed in to."
+        base_path (Server_startup_takeover.owner_capture_error_to_string unread) pid
+  in
+  let another_holds pid =
+    match awaited with
+    | Reused server ->
+      Printf.sprintf "pid %d, not the server that held %s when setup read it (pid %d), now \
+                      holds it.%s"
+        pid base_path (Upgrade.listener_pid server) not_signed_in
+    | Started { pid = started } ->
+      Printf.sprintf "pid %d, not the server setup started (pid %d), now holds %s.%s"
+        pid started base_path not_signed_in
+  in
+  (* No limit of its own: a boot that stops making progress ends itself,
+     and that is read from the exit of a server started here and from the
+     lease of any other. A boot whose main fiber is blocked does not end,
+     and Ctrl+C leaves it. Nothing ends a server that has booted, so one
+     that was already running is given up once it has answered nothing
+     for [silent_server_wait_s]. The boot announces its port after it
+     binds, so until the kernel names it the server is still
+     starting. *)
+  let rec wait ~told ~silent_since =
+    (match Option.bind owned Masc_server_lifecycle.exit_report with
+     | Some report -> fail (server_exit_message report)
+     | None -> ());
+    let again ?silent_since () =
+      if not told then
+        Printf.printf "Waiting for the server of %s (pid %d) to become ready%s.\n%!"
+          base_path expected
+          (match owned with
+           | Some server ->
+             "; " ^ Masc_server_lifecycle.describe_output
+                      (Masc_server_lifecycle.startup_output server)
+           | None -> "");
+      Eio.Time.sleep clock 0.2;
+      wait ~told:true ~silent_since
+    in
+    match read_owner ~unread:unread_while_waiting with
+    | Upgrade.Server_here server
+      when Upgrade.listener_pid server = expected ->
+      (match Masc_http_client.get_response_sync ~clock
+               ~timeout_sec:Masc_http_client.default_request_timeout_sec ~headers:[]
+               ~url:(Host_address.loopback_origin ~port
+                     ^ Server_health_paths.readiness) () with
+       | Ok { Masc_http_client.status = 200; _ } -> server
+       | Error (_ : string) ->
+         (match awaited with
+          | Started { pid = (_ : int) } -> again ()
+          | Reused (_ : Upgrade.server_listener) ->
+            (* No clock correction moves this count. A sleep of the
+               computer does count. *)
+            let silent_since =
+              match silent_since with
+              | Some since -> since
+              | None -> Monotonic_deadline.start ()
+            in
+            let silent_s = Monotonic_deadline.elapsed_seconds silent_since in
+            if silent_s < silent_server_wait_s
+            then again ~silent_since ()
+            else
+              fail (Printf.sprintf "The server of %s (pid %d) announces port %d and has not \
+                                    answered there for %.0f s. If it is starting or shutting \
+                                    down, run setup again once it settles. If it is stuck, \
+                                    stop it with kill %d and run setup again."
+                      base_path expected port silent_s expected))
+       | Ok { Masc_http_client.status = 503; headers; _ } ->
+         (* Only a server that still boots names a time to ask again. *)
+         if List.exists (fun (name, (_ : string)) ->
+              String.equal (String.lowercase_ascii name) "retry-after") headers
+         then again ()
+         else
+           fail
+             (match awaited with
+              | Reused (_ : Upgrade.server_listener) ->
+                Printf.sprintf "The server of %s (pid %d) runs, but it cannot become \
+                                ready until it is restarted (masc restart).%s"
+                  base_path expected not_signed_in
+              | Started { pid } ->
+                Printf.sprintf "The server setup started (pid %d) cannot become ready.%s"
+                  pid not_signed_in)
+       | Ok { Masc_http_client.status; _ } ->
+         fail (Printf.sprintf "Server readiness returned HTTP %d." status))
+    | Upgrade.Unowned ->
+      (match awaited with
+       | Started { pid = (_ : int) } -> again ()
+       | Reused server ->
+         fail (Upgrade.departure_sentence server (Upgrade.Owner_now Upgrade.Unowned)
+               ^ not_signed_in))
+    | Upgrade.Owner_unannounced { pid } when pid = expected ->
+      (match awaited with
+       | Started { pid = (_ : int) } -> again ()
+       | Reused server ->
+         fail (Upgrade.departure_sentence server (Upgrade.Announcement_withdrawn { pid })
+               ^ not_signed_in))
+    | Upgrade.Server_here server ->
+      fail (another_holds (Upgrade.listener_pid server))
+    | Upgrade.Owner_unannounced { pid } -> fail (another_holds pid)
+    | Upgrade.Server_elsewhere _ as owner ->
+      fail (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner ^ not_signed_in)
+  in
+  wait ~told:false ~silent_since:None
+
+let server_for_model_check ~clock ~base_path ~port =
+  let root = (Host_config.host ()).base_path_lease_root in
+  try
+    match existing_owner root ~base_path ~port with
+    | None -> Ok None
+    | Some owner -> Ok (Some (wait_for_server ~clock ~base_path ~port ~owned:None (Reused owner)))
+  with Setup_error why -> Error why
+
 (* Setup signs a local operator in and sends its session cookie
    only to the server this returns, which the kernel named as lease owner of
    [base_path] and announcer of [port]: the one that held it already, or the
@@ -212,15 +353,10 @@ let prepare_server ~base_path ~port ~owned =
         let clock = Eio.Stdenv.clock env in
         let root = (Host_config.host ()).base_path_lease_root in
         let lease_dir = Upgrade.lease_directory root ~base_path in
-        let read_owner ~unread =
-          match Upgrade.owner_without_making root ~base_path ~port with
-          | Error error -> fail (unread error)
-          | Ok owner -> owner
-        in
         let awaited =
-          match read_owner ~unread:(owner_unread_message ~base_path) with
-          | Upgrade.Server_here server -> Reused server
-          | Upgrade.Unowned ->
+          match existing_owner root ~base_path ~port with
+          | Some server -> Reused server
+          | None ->
             let run_dir =
               match Server_startup_takeover.lease_run_dir root ~base_path with
               | Ok run_dir -> run_dir
@@ -257,122 +393,8 @@ let prepare_server ~base_path ~port ~owned =
                      | Upgrade.Already_requested | Upgrade.Closed) ->
                fail (Printf.sprintf "The owner of %s and port %d could not be checked. No server \
                                      was started or signed in to." base_path port))
-          | (Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner ->
-            fail (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner
-                  ^ " No server was started or signed in to.")
         in
-        let expected =
-          match awaited with
-          | Reused server -> Upgrade.listener_pid server
-          | Started { pid } -> pid
-        in
-        let not_signed_in = " Nothing was signed in to; run setup again." in
-        let unread_while_waiting unread =
-          match awaited with
-          | Reused (_ : Upgrade.server_listener) -> owner_unread_message ~base_path unread
-          | Started { pid } ->
-            Printf.sprintf "The owner of %s could not be checked (%s) after setup started its \
-                            server (pid %d). Nothing was signed in to."
-              base_path (Server_startup_takeover.owner_capture_error_to_string unread) pid
-        in
-        let another_holds pid =
-          match awaited with
-          | Reused server ->
-            Printf.sprintf "pid %d, not the server that held %s when setup read it (pid %d), now \
-                            holds it.%s"
-              pid base_path (Upgrade.listener_pid server) not_signed_in
-          | Started { pid = started } ->
-            Printf.sprintf "pid %d, not the server setup started (pid %d), now holds %s.%s"
-              pid started base_path not_signed_in
-        in
-        (* No limit of its own: a boot that stops making progress ends itself,
-           and that is read from the exit of a server started here and from the
-           lease of any other. A boot whose main fiber is blocked does not end,
-           and Ctrl+C leaves it. Nothing ends a server that has booted, so one
-           that was already running is given up once it has answered nothing
-           for [silent_server_wait_s]. The boot announces its port after it
-           binds, so until the kernel names it the server is still
-           starting. *)
-        let rec wait ~told ~silent_since =
-          (match Option.bind !owned Masc_server_lifecycle.exit_report with
-           | Some report -> fail (server_exit_message report)
-           | None -> ());
-          let again ?silent_since () =
-            if not told then
-              Printf.printf "Waiting for the server of %s (pid %d) to become ready%s.\n%!"
-                base_path expected
-                (match !owned with
-                 | Some server ->
-                   "; " ^ Masc_server_lifecycle.describe_output
-                            (Masc_server_lifecycle.startup_output server)
-                 | None -> "");
-            Eio.Time.sleep clock 0.2;
-            wait ~told:true ~silent_since
-          in
-          match read_owner ~unread:unread_while_waiting with
-          | Upgrade.Server_here server
-            when Upgrade.listener_pid server = expected ->
-            (match Masc_http_client.get_response_sync ~clock
-                     ~timeout_sec:Masc_http_client.default_request_timeout_sec ~headers:[]
-                     ~url:(Host_address.loopback_origin ~port
-                           ^ Server_health_paths.readiness) () with
-             | Ok { Masc_http_client.status = 200; _ } -> server
-             | Error (_ : string) ->
-               (match awaited with
-                | Started { pid = (_ : int) } -> again ()
-                | Reused (_ : Upgrade.server_listener) ->
-                  (* No clock correction moves this count. A sleep of the
-                     computer does count. *)
-                  let silent_since =
-                    match silent_since with
-                    | Some since -> since
-                    | None -> Monotonic_deadline.start ()
-                  in
-                  let silent_s = Monotonic_deadline.elapsed_seconds silent_since in
-                  if silent_s < silent_server_wait_s
-                  then again ~silent_since ()
-                  else
-                    fail (Printf.sprintf "The server of %s (pid %d) announces port %d and has not \
-                                          answered there for %.0f s. If it is starting or shutting \
-                                          down, run setup again once it settles. If it is stuck, \
-                                          stop it with kill %d and run setup again."
-                            base_path expected port silent_s expected))
-             | Ok { Masc_http_client.status = 503; headers; _ } ->
-               (* Only a server that still boots names a time to ask again. *)
-               if List.exists (fun (name, (_ : string)) ->
-                    String.equal (String.lowercase_ascii name) "retry-after") headers
-               then again ()
-               else
-                 fail
-                   (match awaited with
-                    | Reused (_ : Upgrade.server_listener) ->
-                      Printf.sprintf "The server of %s (pid %d) runs, but it cannot become \
-                                      ready until it is restarted (masc restart).%s"
-                        base_path expected not_signed_in
-                    | Started { pid } ->
-                      Printf.sprintf "The server setup started (pid %d) cannot become ready.%s"
-                        pid not_signed_in)
-             | Ok { Masc_http_client.status; _ } ->
-               fail (Printf.sprintf "Server readiness returned HTTP %d." status))
-          | Upgrade.Unowned ->
-            (match awaited with
-             | Started { pid = (_ : int) } -> again ()
-             | Reused server ->
-               fail (Upgrade.departure_sentence server (Upgrade.Owner_now Upgrade.Unowned)
-                     ^ not_signed_in))
-          | Upgrade.Owner_unannounced { pid } when pid = expected ->
-            (match awaited with
-             | Started { pid = (_ : int) } -> again ()
-             | Reused server ->
-               fail (Upgrade.departure_sentence server (Upgrade.Announcement_withdrawn { pid })
-                     ^ not_signed_in))
-          | Upgrade.Server_here server ->
-            fail (another_holds (Upgrade.listener_pid server))
-          | Upgrade.Owner_unannounced { pid } -> fail (another_holds pid)
-          | Upgrade.Server_elsewhere _ as owner ->
-            fail (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner ^ not_signed_in)
-        in
-        let server = wait ~told:false ~silent_since:None in
+        let server = wait_for_server ~clock ~base_path ~port ~owned:!owned awaited in
         (match Workspace_connection.port port with
          | Error error -> fail (Workspace_connection.error_message error)
          | Ok port -> (match Workspace_connection.save ~base_path ~port with
@@ -440,16 +462,18 @@ let prepare_sandbox ~config_root ~prepare_image sandbox =
        | Sandbox.Needs_configuration _) as state ->
        fail (Sandbox.backend_id backend ^ ": " ^ Sandbox.state_message state))
 
-(* What setup does about a model. [Asked] asks the saved ones, by a check whose
-   exit status it gives. [Connected_later] leaves them to the Models screen, so
+type check_failure = No_working_model of string | Check_unavailable of string
+
+(* What setup does about a model. [Asked] checks the saved accounts.
+   [Connected_later] leaves them to the Models screen, so
    that somebody with no login or key yet still gets to the dashboard. *)
 type models =
-  | Asked of (unit -> int)
+  | Asked of (unit -> (unit, check_failure) result)
   | Connected_later
 
 (* The page setup ends on, and what is done there. *)
 let ends_on = function
-  | Asked (_ : unit -> int) ->
+  | Asked _ ->
     Dashboard_page.Patchbay, "Next, create your first Keeper in Patchbay."
   | Connected_later -> Dashboard_page.Models, "Next, connect a model on the Models screen."
 
@@ -478,14 +502,18 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~models ~logi
           Config_dir_resolver.base_path_config_root ~cwd:(Sys.getcwd ()) base_path
         in
         (match models with
-         | Asked check -> if check () <> 0 then raise Model_check_failed
+         | Asked check ->
+           (match check () with
+            | Ok () -> ()
+            | Error (No_working_model why) -> prerr_endline why; raise Model_check_failed
+            | Error (Check_unavailable why) -> fail why)
          | Connected_later -> print_endline "Models: skipped. Keepers answer once one is connected.");
         prepare_sandbox ~config_root ~prepare_image sandbox;
         let server = prepare_server ~base_path ~port ~owned in
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;
         (match models with
-         | Asked (_ : unit -> int) ->
+         | Asked _ ->
            require_ok "Loading the saved model settings" (fun () -> load_models ~config_root)
          | Connected_later ->
            (* It printed why the server refused them. The Models screen corrects them. *)

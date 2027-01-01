@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   flush, mount, receiver, voice, song, track, declaredVideo, spotify, apple, soundCloud, original,
-  withOriginal, ordinary, withPromos,
+  withOriginal, ordinary, withPromos, spotifyCards,
 } = require("./fixture.cjs");
 
 function spotifySetup() {
@@ -1752,4 +1752,87 @@ test("report return distinguishes a paused Spotify widget from a buffering widge
     await flush();
     assert.deepEqual(r.audio.plays, [4]);
   }
+});
+
+test("the mini player keeps Spotify playing behind other windows and gives the card back when it closes", async t => {
+  const { card, report, played } = spotifyCards();
+  const closing = {};
+  let heardInMini = 0;
+  const stands = extra => ({ ...mount(), appendedTo(parent) { this.parentElement = parent; }, ...extra });
+  const pipDoc = {
+    visibilityState: "visible", head: mount(), body: mount(), addEventListener() {},
+    createElement: () => ({ ...mount(), addEventListener() {}, getContext: () => null }),
+  };
+  const below = {};
+  const column = { insertBefore(element, next) { Object.assign(element, { parentElement: column, next }); } };
+  const stage = stands({ parentElement: column, nextElementSibling: below });
+  const standsIn = () => stage.parentElement === column ? r.browser.document : pipDoc;
+  Object.defineProperty(stage, "ownerDocument", { get: standsIn });
+  const r = receiver({
+    SpotifyCard: card,
+    documentPictureInPicture: { requestWindow: async () => pipWin },
+  }, { display: {
+    "spotify-stage": stage, "video-booth": stands(), "video-booth-slot": mount(),
+    "spotify-player": Object.defineProperty(mount(), "ownerDocument", { get: standsIn }),
+  } });
+  const pipWin = {
+    document: pipDoc, closed: false, focus() {}, close() {}, removeEventListener() {},
+    addEventListener(name, fn) {
+      if (name === "pagehide") closing.now = fn;
+      if (name !== "message") return;
+      heardInMini += 1;
+      r.heard.add(fn);
+    },
+  };
+  pipDoc.defaultView = pipWin;
+  t.after(() => r.radio.stop());
+  const uri = id => "spotify:track:" + id.repeat(22);
+  const entry = id => {
+    const data = spotify(id);
+    data.playing.track.alternatives = [{ source: "local", audio_url: "/track/local:abcdefgh" }];
+    return data;
+  };
+  r.listening.select("spotify");
+  r.radio.sync(entry("A"));
+  await flush();
+  report({ position: 2000 });
+  assert.equal(heardInMini, 0);
+  await r.radio.openMiniPlayer("main");
+  await flush();
+  // Moving the card reloads it, and it answers the window that it stands in.
+  assert.notEqual(stage.parentElement, column);
+  assert.deepEqual(played, [uri("A"), uri("A")]);
+  assert.equal(heardInMini, 1);
+  r.browser.document.visibilityState = "hidden";
+  r.radio.sync(entry("B"));
+  await flush();
+  assert.equal(r.radio.listeningState().source, "spotify");
+  assert.equal(played.at(-1), uri("B"));
+  // Back in a page that nobody can see, the card would be silent.
+  closing.now();
+  await flush();
+  assert.equal(stage.parentElement, column);
+  assert.equal(stage.next, below);
+  assert.equal(r.spotifyFrame.children.length, 0);
+  assert.equal(r.radio.listeningState().source, "local");
+});
+
+test("a paused Spotify song stays paused when the mini player opens", async t => {
+  const { card, report, played } = spotifyCards();
+  const r = receiver({ SpotifyCard: card }, { display: {
+    "video-booth": mount(), "video-booth-slot": mount(),
+  } });
+  t.after(() => r.radio.stop());
+  const el = () => ({ ...mount(), addEventListener() {}, getContext: () => null });
+  const pipDoc = { visibilityState: "visible", head: mount(), body: mount(), addEventListener() {}, createElement: el };
+  r.browser.documentPictureInPicture = { requestWindow: async () => ({
+    document: pipDoc, closed: false, addEventListener() {}, focus() {}, close() {},
+  }) };
+  r.radio.sync(spotify("A"));
+  await flush();
+  report({ position: 2000 });
+  report({ position: 3000, isPaused: true });
+  await r.radio.openMiniPlayer("main");
+  await flush();
+  assert.equal(played.length, 1);
 });

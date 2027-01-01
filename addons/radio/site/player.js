@@ -113,6 +113,7 @@
     || (!booth && ytStage ? ytStage : null);
   const mini = window.RadioMini({
     booth, slot: boothSlot, dockBar, stage: ytStage, stageDoc,
+    songCard: document.getElementById("spotify-stage"),
     now: () => ({
       tuned, muted, silent: outputSilent(), level: meter.level(), source: activeSource,
       segmentId: activeSegId, channelId: activeChannelId, onAir: lastSyncOnAir,
@@ -121,7 +122,10 @@
     toggleTune: () => (onToggleTuneCb || window.RadioPlayer.toggleTune)(),
     toggleMute: () => window.RadioPlayer.toggleMute(),
     viewChanged: refreshVideoView,
-    moved: moveVideo,
+    moved(win) {
+      moveVideo(win);
+      moveSpotify();
+    },
     leave() {
       tuned = false;
       stopAll();
@@ -1801,6 +1805,14 @@
     if (tuned) youtube.moveTo(targetWin);
   }
 
+  // Moving a card reloads it, so the song joins the station again there. A
+  // song that the listener paused waits for their press on the card.
+  function moveSpotify() {
+    if (!tuned || activeSource !== "spotify" || spotify.onDesktop() || widgetHold.isPaused()) return;
+    if (awaitingFirstSnapshot) resumeProvider = true;
+    else syncAgain();
+  }
+
   function videoVisible() {
     if (stageDoc().visibilityState === "hidden") return false;
     if (!ytStage?.getBoundingClientRect) return true;
@@ -2624,7 +2636,7 @@
       const route = listening?.choose(effectiveSeg, {
         channel: activeChannelId,
         videoVisible,
-        pageVisible: () => document.visibilityState !== "hidden",
+        cardVisible: provider => provider === "spotify" ? spotify.isVisible() : document.visibilityState !== "hidden",
         deferredVideo: retry?.deferred,
         idleBackup: retry?.idleBackup,
         continuity: onAir.continuity === true,

@@ -778,6 +778,10 @@
   aspect-ratio: auto;
 }
 
+.pip-shell .embed-stage {
+  margin-top: 0;
+}
+
 .pip-actions {
   display: flex;
   gap: 8px;

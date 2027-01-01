@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const {
   flush, mount, receiver, song, track, declaredVideo, spotify, apple, viewReceiver, onScreenSong,
   introducedAt, songAt, original, withOriginal, checkingSong, announcedSong, timedReceiver, ordinary, withPromos,
+  spotifyCards,
 } = require("./fixture.cjs");
 
 async function appleReceiver(kit) {
@@ -1755,27 +1756,6 @@ test("coming back to the tab tries a failed Apple Music song again", async t => 
   await flush(); await flush(); await flush();
   assert.equal(attempts, 2);
 });
-
-// Spotify's card in the page. `report` is what the latest card says it plays.
-function spotifyCards() {
-  let tell;
-  return {
-    card: {
-      createController(_mount, { uri }, done) {
-        done({
-          play() {}, pause() {}, seek() {},
-          addListener(event, fn) {
-            if (event === "ready") fn();
-            if (event === "playback_update") {
-              tell = state => fn({ data: { playingURI: uri, isPaused: false, duration: 180000, ...state } });
-            }
-          },
-        });
-      },
-    },
-    report: state => tell(state),
-  };
-}
 
 const onBoth = (id, elapsed, appleSong, seconds = 180) => {
   const data = track(id, {

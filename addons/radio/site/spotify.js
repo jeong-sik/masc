@@ -23,7 +23,9 @@
   // music is silent. `desktopAllowed()` says whether this page may ask the
   // station's machine to play. `changed()` draws the song's card again.
   function player({ hold, providers, desktopAllowed, now, changed }) {
+    // The mini player can take the stage to its own window.
     const stage = document.getElementById("spotify-stage");
+    const mount = document.getElementById("spotify-player");
     const syncButton = document.getElementById("spotify-sync-btn");
     let playing = false;
     // The song waits in this page for the listener to press play.
@@ -156,7 +158,6 @@
         cleared.card?.pause();
         cleared.card?.remove();
       }
-      const mount = document.getElementById("spotify-player");
       if (mount) mount.textContent = "";
       if (endedSegment !== null || manual) {
         endedSegment = null;
@@ -180,7 +181,6 @@
     // A card that this page does not control. It plays only when the listener
     // presses play on it.
     function mountPage(id) {
-      const mount = document.getElementById("spotify-player");
       if (!mount) return;
       mount.textContent = "";
       mount.appendChild(window.RadioEmbeds.spotifyPage(id, "generator"));
@@ -216,7 +216,7 @@
     function connect(own, id, uri) {
       return providers.ready(new Promise(resolve => {
         own.cancel = resolve;
-        own.card = window.RadioEmbeds.spotifyCard(document.getElementById("spotify-player"), id, (type, state) => {
+        own.card = window.RadioEmbeds.spotifyCard(mount, id, (type, state) => {
           if (type === "ready") resolve();
           else if (type === "playback_started" || type === "playback_update") {
             observeFrame(own, uri, state, type === "playback_started");
@@ -302,6 +302,7 @@
       // Stays true when the recording ends before its slot does.
       hasSounded: () => Boolean(request?.sounded),
       onDesktop: () => desktop !== null,
+      isVisible: () => (stage?.ownerDocument || document).visibilityState !== "hidden",
       isUncertain: () => Boolean(desktop?.uncertain),
       // A machine that may be playing keeps its recording while it is on air.
       keepsDesktop: () => Boolean(desktop?.uncertain) && now().channel === desktop.channel && desktop.current(),

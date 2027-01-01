@@ -1,5 +1,6 @@
 /* The receiver made small. Its video docks to a corner when the page scrolls
- * it away. The stage can also move to a picture-in-picture window, become a
+ * it away. The stage can also move to a picture-in-picture window, where
+ * Spotify's card goes too and plays while other windows cover the page, become a
  * drawn card where the browser floats only a video, or open in a popup. This
  * file shows what the player says is on. It chooses and starts no song. */
 (function () {
@@ -64,16 +65,18 @@
 
   /* `now()` tells what is on: tuned, muted, silent, level, source, segmentId,
    * channelId and onAir. `position(part)` is how far that part has played.
-   * `moved(win)` hears that the stage is in another window, and `leave()` that
-   * a popup takes over from this page. */
+   * `songCard` is Spotify's stage. `moved(win)` hears that the stages are in
+   * another window, and `leave()` that a popup takes over from this page. */
   window.RadioMini = function ({
-    booth, slot, dockBar, stage, stageDoc, now, position, toggleTune, toggleMute, viewChanged, moved, leave,
+    booth, slot, dockBar, stage, stageDoc, songCard, now, position, toggleTune, toggleMute, viewChanged, moved, leave,
   }) {
     const listening = window.RadioListening;
     const say = (english, korean) => listening?.isKorean ? korean : english;
 
     // The picture-in-picture window and the parts in it that change.
     let floating = null;
+    // Where Spotify's stage stands in the page while that window has it.
+    let cardHome = null;
     // The drawn card: a video that plays a canvas.
     let canvas = null;
     let video = null;
@@ -299,6 +302,8 @@
       window.clearInterval(floating.timer);
       floating = null;
       if (booth && slot && booth.parentElement !== slot) slot.appendChild(booth);
+      cardHome?.parent.insertBefore(songCard, cardHome.next);
+      cardHome = null;
       syncDock();
       syncButton();
       moved(window);
@@ -325,6 +330,10 @@
       const title = add(head, "p", "pip-title");
       const status = add(head, "p", "pip-status");
       shell.appendChild(booth);
+      if (songCard) {
+        cardHome = { parent: songCard.parentElement, next: songCard.nextElementSibling };
+        shell.appendChild(songCard);
+      }
       const meter = add(shell, "canvas", "pip-vu");
       meter.width = 320;
       meter.height = 72;

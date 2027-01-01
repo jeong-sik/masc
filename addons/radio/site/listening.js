@@ -336,11 +336,11 @@
     return preferred !== "youtube" && !ready.pausedRoute && ready.videoVisible?.() === false;
   }
 
-  // A browser loads no sound for another service's card that opens in a page
-  // nobody can see. The card stays silent until the page shows again. One that
-  // already sounded for this song plays on.
+  // A browser loads no sound for another service's card that opens in a window
+  // nobody can see. The card stays silent until the window shows again. One
+  // that already sounded for this song plays on.
   function isHeldBack(item, ready) {
-    return item?.connected === false && ready.pageVisible?.() === false
+    return item?.connected === false && ready.cardVisible?.(item.provider) === false
       && ![ready.playingRoute, ready.pausedRoute, ready.heardRoute].includes(item.key);
   }
 

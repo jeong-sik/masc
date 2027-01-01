@@ -92,10 +92,12 @@ let restore_exn bytes =
 (* A click is in the ledger as "mouse(x,y,buttons)" and is not a key: the
    lane splits its run in two by what it saw, which the ledger does not say.
    A segment with one is refused. *)
-let key_word name =
-  match Dos_machine.key_of_string name with
-  | Ok word -> word
-  | Error message -> failwith message
+let key_word = function
+  | "\n" -> 0x1C0A (* Older ledgers stored Ctrl+Enter as literal LF. *)
+  | name ->
+    (match Dos_machine.key_of_string name with
+     | Ok word -> word
+     | Error message -> failwith message)
 ;;
 
 (* The lane takes the sound a run made after every call (Dos_lane.record_sound),

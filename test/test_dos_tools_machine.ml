@@ -289,6 +289,19 @@ let test_type_treats_line_endings_as_enter () =
     check int "one key per line ending" 7 (int_field "keys_pressed" result);
     check (list string) "the ledger records unambiguous Enter keys"
       [ "a"; "enter"; "b"; "enter"; "c"; "enter"; "d" ]
+      (List.map (fun entry -> entry.Dos_lane.key_name) (Dos_lane.ledger ()));
+    let result =
+      dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "\n" ]) ]
+    in
+    check bool "press accepts literal LF" true (is_completed result);
+    let expected_name =
+      match Dos_machine.key_of_string "\n" with
+      | Ok 0x1C0D -> "enter"
+      | Ok 0x1C0A -> "\n"
+      | _ -> fail "literal LF must resolve to Enter or Ctrl+Enter"
+    in
+    check (list string) "literal LF keeps its resolved meaning in the ledger"
+      [ "a"; "enter"; "b"; "enter"; "c"; "enter"; "d"; expected_name ]
       (List.map (fun entry -> entry.Dos_lane.key_name) (Dos_lane.ledger ())))
 ;;
 

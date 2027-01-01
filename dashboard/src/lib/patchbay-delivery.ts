@@ -8,26 +8,10 @@
  */
 
 import type { PatchbayUndeliveredReason } from '../__generated__/PatchbayCablePassagesQuery.graphql'
+import type { NotDeliveredReason } from './patchbay-passage-reasons'
 import { err, ok, type Result } from './result'
 
-export type CableUndeliveredReason =
-  | 'receiver_refused'
-  | 'keeper_absent'
-  | 'operator_patch_required'
-  | 'owner_mismatch'
-  | 'patch_owner_inactive'
-  | 'addon_not_live'
-  | 'addon_ambiguous'
-  | 'goal_links_unread'
-  | 'no_group_member'
-  | 'self_running_loop'
-  | 'no_pointer'
-  | 'group_members_unread'
-  | 'keeper_owner_unread'
-  | 'quorum_short'
-  | 'gate_unread'
-  | 'gate_shut'
-  | 'writer_filtered'
+export type CableUndeliveredReason = 'receiver_refused' | NotDeliveredReason
 
 /** The server's reason as this screen names it. A value the screen has no words for is an error. */
 export function decodeUndeliveredReason(raw: PatchbayUndeliveredReason): Result<CableUndeliveredReason, string> {

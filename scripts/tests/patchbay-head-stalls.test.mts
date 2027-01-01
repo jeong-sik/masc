@@ -15,8 +15,8 @@ const other = { ...keeper, name: 'other' }
 const refused = { kind: 'refused', detail: 'busy' }
 const delivered = { kind: 'delivered', row_id: null }
 function line(at: number, event_id: string, receiver: object, outcome: object = delivered,
-              patch_id = 'alpha', source = 'goal:fixture') {
-  return JSON.stringify({ at: start + at, patch_id, cable_id: 'inbox', event: { source, event_id }, receiver, outcome })
+              patch_id = 'alpha', source = 'goal:fixture', cable_id = 'inbox') {
+  return JSON.stringify({ at: start + at, patch_id, cable_id, event: { source, event_id }, receiver, outcome })
 }
 function arrival(event_id: string, offset: number) {
   return JSON.stringify({ event_id, ts: new Date((start + offset) * 1000).toISOString() })
@@ -94,7 +94,7 @@ test('only structured outcomes count, and the same ID in the Task outbox never j
     line(10, 'event', keeper, refused, 'alpha', 'domain:tasks'),
     line(191, 'event', keeper, refused, 'alpha', 'domain:verifier'),
     line(15, 'event', keeper), line(196, 'event', keeper),
-    line(15, 'other', keeper, { kind: 'not_delivered', reason: 'refused' }),
+    line(15, 'other', keeper, { kind: 'not_delivered', reason: 'gate_shut' }),
     line(195, 'other', keeper, refused),
     line(220, 'board', keeper, delivered, 'alpha', 'board:goal:fixture'),
   ], [arrival('event', 0), arrival('other', 1)])
@@ -105,6 +105,38 @@ test('only structured outcomes count, and the same ID in the Task outbox never j
   const lowered = await w.read('--stall-seconds', '179')
   assert.deepEqual(lowered.heads.map(h => h.event.id), ['event', 'other'])
   assert.equal(lowered.heads[1].refusals[0].rounds.size, 1)
+})
+
+for (const receiver of [{ kind: 'walk', walk_id: 'review' }, { kind: 'panel', preset: 'review' }]) {
+  test(`a ${receiver.kind} belongs to its patch, irrespective of which cable supplied it`, async t => {
+    const w = workspace(t, [
+      line(1, 'head', receiver, refused), line(250, 'head', receiver),
+      line(251, 'local', receiver, delivered, 'alpha', 'goal:fixture', 'alternate'),
+      line(252, 'remote', receiver, delivered, 'beta'),
+    ], [arrival('head', 0), arrival('local', 5), arrival('remote', 6)])
+    const report = await w.read()
+    assert.equal(report.partial, false)
+    const { behind } = report.heads[0]
+    assert(Array.isArray(behind))
+    assert.deepEqual(behind.map(item => item.event.id), ['remote'])
+  })
+}
+
+test('a missing delivery row or an unknown reason never proves receipt', async t => {
+  const w = workspace(t, [
+    line(5, 'head', keeper, refused), line(250, 'head', keeper),
+    line(251, 'missing', other, { kind: 'already_held' }),
+    line(252, 'blank', other, { kind: 'delivered', row_id: '  ' }),
+    line(253, 'invalid', other, { kind: 'not_delivered', reason: 'refused' }),
+    line(254, 'held', other, { kind: 'already_held', row_id: 'row-1' }),
+  ], ['head', 'missing', 'blank', 'invalid', 'held'].map(arrival))
+  const report = await w.read()
+  assert.equal(report.partial, true)
+  assert.equal(report.unread.length, 3)
+  const { behind } = report.heads[0]
+  assert(Array.isArray(behind))
+  assert.deepEqual(behind.map(item => item.event.id), ['held'])
+  assert.equal(w.exit(), 1)
 })
 
 test('webhook row order, held receivers and pending sequence come from the same read-only store', async t => {

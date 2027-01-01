@@ -4,6 +4,7 @@
 import { open, readdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { notDeliveredReasons } from '../dashboard/src/lib/patchbay-passage-reasons.ts'
 
 const usage = `node scripts/measure-patchbay-head-stalls.mts --base DIRECTORY
   [--since DAY|ZONED_TIME] [--until DAY|ZONED_TIME] [--stall-seconds SECONDS]
@@ -33,21 +34,25 @@ function object(value: unknown): value is Source {
 }
 
 function text(value: unknown): string {
-  if (typeof value !== 'string') throw new Error('missing text field')
+  if (typeof value !== 'string' || !value.trim()) throw new Error('missing non-blank text field')
   return value
 }
 
 // The stored identities from Patchbay_passage.receiver_to_yojson. The tuple
 // is the key. Spaces in the label must never join two different Add-on runs.
-function receiver(row: Source): Receiver {
+function receiver(row: Source, patch: string | undefined): Receiver {
   const kind = text(row.kind)
   let ids: string[]
   switch (kind) {
-    case 'keeper': ids = [text(row.name)]; break
+    case 'keeper':
+      if (!['steer', 'now', 'at_tick', 'carry'].includes(text(row.wake))) throw new Error('unknown wake mode')
+      ids = [text(row.name)]
+      break
     case 'addon_refresh': ids = [text(row.run_id), text(row.installation_id)]; break
     case 'addon_act': ids = [text(row.run_id), text(row.installation_id), text(row.action_id)]; break
-    case 'panel': ids = [text(row.preset)]; break
-    case 'walk': ids = [text(row.walk_id)]; break
+    // A panel or walk belongs to a patch. Multiple cables may target it.
+    case 'panel': ids = [text(patch), text(row.preset)]; break
+    case 'walk': ids = [text(patch), text(row.walk_id)]; break
     case 'connector_turn':
     case 'connector_reply':
     case 'tool_run': ids = [text(row.keeper)]; break
@@ -57,12 +62,19 @@ function receiver(row: Source): Receiver {
   return { key: JSON.stringify([kind, ...ids]), label: [kind, ...ids].join(' '), jack: kind === 'cable_end' }
 }
 
+const reasons = new Set<string>(notDeliveredReasons)
 function outcome(row: Source) {
   switch (row.kind) {
     case 'delivered':
-    case 'already_held': return { kind: 'held' } as const
-    case 'refused': return { kind: 'refused', detail: text(row.detail) } as const
-    case 'not_delivered': return { kind: 'not_delivered', reason: text(row.reason) } as const
+    case 'already_held':
+      if (row.kind === 'already_held' || row.row_id !== null) text(row.row_id)
+      return { kind: 'held' } as const
+    case 'refused':
+      if (typeof row.detail !== 'string') throw new Error('missing refusal detail')
+      return { kind: 'refused', detail: row.detail } as const
+    case 'not_delivered':
+      if (!reasons.has(text(row.reason))) throw new Error('unknown non-delivery reason')
+      return { kind: 'not_delivered' } as const
     default: throw new Error('unknown outcome')
   }
 }
@@ -87,7 +99,7 @@ function passage(raw: string) {
   const store = storeOf(id, text(row.event.source))
   const patch = row.patch_id === undefined ? undefined : text(row.patch_id)
   return { at: row.at, store, id, patch, cable: text(row.cable_id),
-    target: receiver(row.receiver), result: outcome(row.outcome) }
+    target: receiver(row.receiver, patch), result: outcome(row.outcome) }
 }
 
 function addLine(events: Map<string, Event>, store: Store, line: ReturnType<typeof passage>) {

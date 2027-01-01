@@ -1940,6 +1940,62 @@ when = "any"
     | Plan.Same | Plan.Change _ | Plan.Add -> Alcotest.fail "the second active path was missed")
 ;;
 
+let test_workflow_checks_the_whole_patch () =
+  with_workflow_wake (fun place config _before _read_current ->
+    let source = {|
+[patch]
+name = "Morning"
+enabled = true
+[[utilities]]
+id = "sort"
+kind = "switch"
+branches = ["inbox=any"]
+[[cables]]
+id = "into-switch"
+from = "schedule:daily.out.tick"
+to = "utility:sort.in.trigger"
+wake = "now"
+when = "any"
+|} in
+    let behind = {|
+[[cables]]
+id = "other-side"
+from = "utility:sort.out.branch:inbox"
+to = "keeper:alpha.in.inbox"
+wake = "now"
+when = "any"
+|} in
+    let direct = {|
+[[cables]]
+id = "direct"
+from = "schedule:daily.out.tick"
+to = "keeper:alpha.in.inbox"
+wake = "now"
+when = "any"
+|} in
+    let edit body = workflow_file ("version = 1\n[patches]\nclock = '''\n" ^ body ^ "'''\n") in
+    let schedule = workflow_file (schedule_file ()) in
+    let judge file item =
+      let row = find_row (workflow_preview config file) item in
+      standing_word row
+    in
+    (* The engine checks the tick's intended inbox before following a
+       utility. A graph that looks connected need not take this event. *)
+    put place.config_root "patches/clock.toml" (source ^ behind);
+    Alcotest.(check string) "a Switch does not stand in for the named inbox"
+      "refused" (judge schedule Item.Schedules);
+    put place.config_root "patches/clock.toml" (source ^ behind ^ direct);
+    let saved = workflow_apply config schedule (workflow_preview config schedule) in
+    Alcotest.(check (list string)) "the direct cable takes the tick" ["written"] (List.map outcome_word saved);
+    let only_downstream = edit (source ^ direct) in
+    Alcotest.(check string) "removing just the downstream cable retains the direct path"
+      "change" (judge only_downstream Item.Patches);
+    let result = workflow_apply config only_downstream (workflow_preview config only_downstream) in
+    Alcotest.(check (list string)) "the saved route is still live" ["written"] (List.map outcome_word result);
+    Alcotest.(check string) "cannot leave a tick to the Switch"
+      "refused" (judge (edit (source ^ behind)) Item.Patches))
+;;
+
 let test_workflow_preserves_a_live_path () =
   with_workflow_wake (fun place config before read_current ->
     let apply file = workflow_apply config file (workflow_preview config file) in
@@ -2060,6 +2116,7 @@ let () =
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
         ; Alcotest.test_case "generate an editable draft without writing" `Quick test_workflow_draft
         ; Alcotest.test_case "a route uses the reviewed cable" `Quick test_workflow_rechecks_saved_cable
+        ; Alcotest.test_case "a Switch and a direct tick" `Quick test_workflow_checks_the_whole_patch
         ; Alcotest.test_case "neither direction can strand a tick" `Quick test_workflow_preserves_a_live_path
         ; Alcotest.test_case "reroute and restore a recurring Keeper wake" `Quick test_workflow_change_delivery
         ] )

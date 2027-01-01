@@ -225,21 +225,20 @@ let check_draft ~config ~keeper_caller routes patch =
     Result.map_error (fun error -> route.id ^ " · " ^ error) eligible) routes
 ;;
 
-(* Only a change to an existing schedule cable needs this read. If the
-   schedule still uses Patchbay, retain each way its occurrence can reach
-   the Keeper, including a waking path for a reply. A peer patch may have
-   taken over already. *)
+(* Check every schedule source of the stored patch. A cable at its
+   source cannot tell us the effect of the whole edit. Only the engine
+   knows which paths can actually carry a tick, including a waking path
+   for a reply. A peer patch may have taken over already. *)
 let preserve ~rows ~patches ~(existing : Patch.patch_doc) ~(candidate : Patch.patch_doc) =
-  let changed =
+  let sources =
     if not existing.enabled then [] else
     List.filter_map (fun (c : Patchbay_signal.cable) ->
-      if candidate.enabled && candidate.authority = existing.authority && List.mem c candidate.cables
-      then None else FC.schedule_id_of_module_addr c.from_jack.owner) existing.cables
+      FC.schedule_id_of_module_addr c.from_jack.owner) existing.cables
   in
-  if changed = [] then Ok () else
+  if sources = [] then Ok () else
   let* current = Lazy.force rows in
   let affected = List.filter (fun row ->
-      row.route.delivery = W.Patchbay && List.mem row.route.id changed) current in
+      row.route.delivery = W.Patchbay && List.mem row.route.id sources) current in
   if affected = [] then Ok () else
   let* before = Lazy.force patches in
   let after = candidate :: List.filter (fun (p : Patch.patch_doc) ->

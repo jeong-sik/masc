@@ -70,7 +70,7 @@ let write staging (name, text) =
   Result.map_error Fs_compat.atomic_replace_failure_to_string
     (Fs_compat.create_file_atomic_staged (staging / name) text)
 
-let stage ~staging ~options ~root ~previous ~declaration ~patch ~replacing =
+let stage ~staging ~options ~root ~previous ~declaration:installed ~patch ~replacing =
   let* source = Source.stage ~root ~staging in
   let* () = match previous with
     | None -> Ok ()
@@ -80,8 +80,11 @@ let stage ~staging ~options ~root ~previous ~declaration ~patch ~replacing =
       else Table.error "The installed radio has changes that this checkout lacks (%s)." (String.sub prior.commit 0 11) in
   let* programs = Programs.stage ~source:(Source.source source) ~staging ~options in
   let* plan = Programs.with_checked programs (fun () ->
-    Plan.make ~options ~staging ~source:(Source.manifest source) ~previous ~declaration ~patch ~replacing) in
-  let documents = [ "lane.toml", plan.manifest; "radio-ports.toml", plan.ports ] in
+    Plan.make ~options ~staging ~source:(Source.manifest source) ~previous ~declaration:installed ~patch ~replacing) in
+  let documents = [
+    "lane.toml", plan.manifest;
+    "radio-ports.toml", plan.ports;
+    Publish.retention_record ~declaration:(declaration options.location) ] in
   let* () = Masc_result_list.iter (write staging) documents in
   let generated = Programs.names programs @ List.map fst documents in
   let+ digest = Source.stamp source ~generated in

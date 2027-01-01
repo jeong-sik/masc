@@ -118,6 +118,15 @@ let releases_name installation = "." ^ installation ^ ".published"
 
 type layout = { releases : string; public : string option }
 
+let declaration_scope declaration = Digestif.SHA256.(to_hex (digest_string declaration))
+
+(* An earlier installer could publish the same digest for declarations
+   anywhere on disk. Include ownership in the immutable package itself.
+   Changing the owner now changes the digest, even for identical options. *)
+let retention_record ~declaration =
+  "radio-retention.toml",
+  Printf.sprintf "version = 1\ndeclaration_path_sha256 = \"%s\"\n" (declaration_scope declaration)
+
 let layout ~workspace ~installation ~declaration =
   let packages = workspace / "packages" in
   let name = releases_name installation in
@@ -125,7 +134,7 @@ let layout ~workspace ~installation ~declaration =
   if String.equal declaration primary then
     { releases = packages / name; public = Some (packages / installation) }
   else
-    let scope = Digestif.SHA256.(to_hex (digest_string declaration)) in
+    let scope = declaration_scope declaration in
     { releases = packages / (name ^ "." ^ scope); public = None }
 
 let pending_adoption archive =

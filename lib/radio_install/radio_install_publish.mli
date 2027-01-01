@@ -35,6 +35,10 @@ val keep_clock_owner :
 
 type layout = private { releases : string; public : string option }
 
+val retention_record : declaration:string -> string * string
+(** The name and canonical bytes of this declaration's ownership record.
+    Include both in the package digest. Never add a record to a prior release. *)
+
 val layout : workspace:string -> installation:string -> declaration:string -> layout
 (** Only the workspace's default declaration owns the legacy public link.
     A different configuration has a separate store and retention policy. *)

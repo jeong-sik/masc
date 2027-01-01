@@ -14,7 +14,10 @@ val prune_after_promotion :
   active_digest:string -> data_dir:string option -> keep_releases:int -> Yojson.Safe.t
 (** Call only after a manual publication, while still holding the lock.
     Keep the current digest, declared and symlinked versions, and the
-    [keep_releases] newest eligible directories per release store. Only
+    [keep_releases] newest eligible directories per release store. A station
+    release is eligible only for the declaration named in its immutable
+    retention record. Recompute its digest before removal. Old unscoped
+    packages stay readable by any former configuration. Only
     the default declaration manages public receivers and the previous
     archive. Retire it only after the public link points to [releases].
     Return [pruned_releases], [previous_archive_removed] and [errors].

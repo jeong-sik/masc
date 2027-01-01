@@ -86,10 +86,14 @@ let scan store (dir : Cleanup.directory) =
       Some (if Filename.is_relative link then dir.path / link else link) in
   names, List.filter_map target names
 
-let protected store ~active_digest ~active_manifest ~scan_root =
+type collection = Station of string | Receiver
+
+let protected store ~active_digest ~active_manifest ~collection =
   let* names, here = scan store store.releases in
   let* _, parent = scan store store.parent in
-  let* _, extra = if scan_root then scan store store.root else Ok ([], []) in
+  let* _, extra = match collection with
+    | Station _ -> Ok ([], [])
+    | Receiver -> scan store store.root in
   let pin held target =
     List.fold_left (fun set name -> Names.add name set) held
       (release_names ~releases:store.releases.path ~target) in
@@ -113,13 +117,42 @@ let candidate store name =
     let+ folder = directory (store.releases.path / name) in
     { name; folder; modified = directory_mtime folder.path }
 
-let prune store ~keep ~active_digest ~active_manifest ~scan_root =
-  let* names, held = protected store ~active_digest ~active_manifest ~scan_root in
-  let older = List.filter_map (candidate store) names |> List.sort newest_first |> List.drop keep in
+(* Before a package recorded its owner, a --config-dir anywhere on the
+   machine could still reference it. Never count an unowned package among
+   this declaration's recent releases and never infer ownership from age. *)
+let belongs collection item =
+  match collection with
+  | Receiver -> Ok true
+  | Station declaration ->
+    let name, expected = Publish.retention_record ~declaration in
+    let+ actual = Publish.installed_text (item.folder.path / name) in
+    actual = Some expected
+
+let verify_removal collection item =
+  match collection with
+  | Receiver -> Ok ()
+  | Station _ ->
+    (* Only hash obsolete, unpinned candidates. A copied record cannot
+       confer ownership of an old digest, even if the record is valid. *)
+    let* actual = Radio_install_source.digest item.folder.path in
+    let* owned = belongs collection item in
+    if owned && String.equal actual item.name then Ok ()
+    else Error "Package digest or declaration ownership changed"
+
+let prune store ~keep ~active_digest ~active_manifest ~collection =
+  let* names, held = protected store ~active_digest ~active_manifest ~collection in
+  let eligible item =
+    let+ owned = belongs collection item in
+    if owned then Some item else None in
+  let* owned = Masc_result_list.map eligible (List.filter_map (candidate store) names) in
+  let older = List.filter_map Fun.id owned |> List.sort newest_first |> List.drop keep in
+  let reclaim item =
+    let* () = verify_removal collection item in
+    Cleanup.remove_observed [store.root; store.parent; store.releases; item.folder] in
   let remove (removed, errors) item =
     if Names.mem item.name held then removed, errors
     else
-      match Cleanup.remove_observed [store.root; store.parent; store.releases; item.folder] with
+      match reclaim item with
       | Ok Cleanup.Removed -> item.name :: removed, errors
       | Ok Cleanup.Already_absent -> removed, errors
       | Error why -> removed, ("Failed to prune " ^ item.folder.path ^ ": " ^ why) :: errors in
@@ -163,22 +196,22 @@ let prune_after_promotion ~workspace ~installation ~releases ~declaration ~activ
   else match io (fun () -> Publish.active_manifest_path declaration) with
     | Error _ -> skip ("could not parse " ^ declaration)
     | Ok active_manifest ->
-      let collect (removed, errors) (root, releases, scan_root) =
+      let collect (removed, errors) (root, releases, collection) =
         match io (fun () ->
           match store ~root ~releases with
           | None -> Ok ([], [])
-          | Some store -> prune store ~keep:keep_releases ~active_digest ~active_manifest ~scan_root)
+          | Some store -> prune store ~keep:keep_releases ~active_digest ~active_manifest ~collection)
         with
         | Error why -> removed, ("Skipped GC for " ^ releases ^ ": " ^ why) :: errors
         | Ok (names, failures) ->
           let removed = if names = [] then removed else (releases, strings names) :: removed in
           removed, List.rev_append failures errors in
-      let receiver root = root, root / "public-receiver" / "releases", true in
+      let receiver root = root, root / "public-receiver" / "releases", Receiver in
       let receivers = match layout.public, data_dir with
         | None, _ -> []
         | Some _, Some root when not (String.equal workspace root) -> [receiver root; receiver workspace]
         | Some _, _ -> [receiver workspace] in
-      let pruned, errors = List.fold_left collect ([], []) ((workspace, releases, false) :: receivers) in
+      let pruned, errors = List.fold_left collect ([], []) ((workspace, releases, Station declaration) :: receivers) in
       let previous, errors = match io (fun () ->
         match layout.public, store ~root:workspace ~releases with
         | Some _, Some store -> cleanup_archive store ~installation ~declaration

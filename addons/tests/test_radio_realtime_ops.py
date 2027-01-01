@@ -4893,11 +4893,14 @@ panelists = ["guest-d"]
                 self.assertEqual(self.store.pending_signals_count(), 0)
 
     async def test_installer_wires_newsroom_desk_and_standby_outputs(self):
+        from radio_fixture import publication_companion
+
         ws = self.root / "ws"
         (ws / ".masc").mkdir(parents=True, mode=0o700)
         proc = subprocess.run(
             [
                 sys.executable, str(INSTALL_SCRIPT),
+                "--patchbay-worker", publication_companion(self.root),
                 "--base-path", str(ws),
                 "--masc-port", "8935",
                 "--data-dir", str(self.data_dir),
@@ -4905,10 +4908,7 @@ panelists = ["guest-d"]
             ],
             capture_output=True, text=True, check=True,
         )
-        out = proc.stdout
-        self.assertIn("desk-news-cal", out)
-        self.assertIn("desk-news-ed", out)
-        self.assertIn("mic-relief-e", out)
+        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(json.loads(proc.stdout)["webhooks"]))
 
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed")

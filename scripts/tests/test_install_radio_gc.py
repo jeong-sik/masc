@@ -245,6 +245,9 @@ class ReleaseGcTests(unittest.TestCase):
         self.assertTrue((pub_releases / _digest(105)).is_dir())
 
     def test_cli_dry_run_does_not_prune_and_publish_prunes(self):
+        with patch.object(sys, "path", [str(ROOT / "addons/tests"), *sys.path]):
+            from radio_fixture import publication_companion
+
         repo = self.base / "source"
         (repo / "scripts/lib").mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/install-radio.py", repo / "scripts/install-radio.py")
@@ -286,6 +289,7 @@ class ReleaseGcTests(unittest.TestCase):
 
         cmd = [
             sys.executable, "-B", str(repo / "scripts/install-radio.py"),
+            "--patchbay-worker", publication_companion(self.base),
             "--base-path", str(self.base), "--masc-port", "8935",
             "--data-dir", str(data_dir), "--keep-releases", "2",
         ]

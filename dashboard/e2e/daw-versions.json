@@ -1,0 +1,30 @@
+{
+  "base": "57344fa88b200e68b03763ebbc18cf585f0a0121",
+  "head": "84c44bfb677d7e8d10068d833db34e6836818333",
+  "files": {
+    "studio-web/piano-roll.mjs": {
+      "base": "0ac71f05302c1af6b7cd86cd080a3d92e7b0e0a9",
+      "change": "d73de9aac0514a943ef1730a3a424af560cb28fe",
+      "table": [
+        [
+          292,
+          1,
+          "    let low = 127,",
+          "      high = 0,",
+          "      start = Infinity,",
+          "      end = 0",
+          "    for (let j = 0; j < points.length; j += valuesPerNote) {",
+          "      low = Math.min(low, points[j])",
+          "      high = Math.max(high, points[j])",
+          "      start = Math.min(start, points[j + 1])",
+          "      end = Math.max(end, points[j + 1] + points[j + 2])",
+          "    }"
+        ],
+        [
+          192,
+          15
+        ]
+      ]
+    }
+  }
+}

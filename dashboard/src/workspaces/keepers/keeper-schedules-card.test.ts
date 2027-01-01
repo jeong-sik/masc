@@ -285,6 +285,41 @@ describe('Keeper schedules card', () => {
     expect(fireEvent.keyDown(create, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
   })
 
+  it('lets the operator correct only the Keeper spelling after a refusal before storage', async () => {
+    answerPage(listing([]))
+    const view = renderCard()
+    await waitFor(() => expect(pagesAsked()).toHaveLength(1))
+    fireEvent.click(button(view.container, '새 예약'))
+    fireEvent.change(field('keeper'), { target: { value: 'Porter' } })
+    fireEvent.change(field('message'), { target: { value: 'Do not lose this prompt' } })
+    fireEvent.change(document.querySelector('.wk-schedule-form input[type="date"]')!, { target: { value: '2030-01-02' } })
+    fireEvent.change(field('when'), { target: { value: '03:04' } })
+    vi.mocked(apiMutate).mockImplementation(async (_method, _url, input) => {
+      const data = registered(input)
+      if (isRecord(input) && input.keeper_name === 'Porter') {
+        return err({ kind: 'validation', status: 400, code: null, message: 'Invalid Keeper name', retryable: false,
+          body: { ok: false, data: { status: 'error', message: 'Invalid Keeper name' },
+            schedule_creation: { schedule_id: data.schedule_id, tool_name: 'masc_schedule_create',
+              effect_disposition: 'proven_pre_effect' } } }) as never
+      }
+      return ok({ ok: true, data }) as never
+    })
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form [role="alert"]')).not.toBeNull())
+    expect(field('message').value).toBe('Do not lose this prompt')
+    expect(field('keeper').matches(':disabled')).toBe(false)
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    fireEvent.change(field('keeper'), { target: { value: KEEPER } })
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    const calls = vi.mocked(apiMutate).mock.calls
+    expect(calls).toHaveLength(2)
+    const first = calls[0]![2]
+    expect(first).toMatchObject({ keeper_name: 'Porter', message: 'Do not lose this prompt' })
+    if (!isRecord(first)) throw new Error('Expected a creation request')
+    expect(calls[1]![2]).toEqual({ ...first, keeper_name: KEEPER })
+  })
+
   it('keeps the id and the message when a success lacks a row, then recognizes the earlier creation', async () => {
     answerPage(listing([]))
     const view = renderCard()

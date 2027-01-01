@@ -68,9 +68,16 @@ let schedule_write_tool_name = function
 (* A 400 covers invalid input and failures while publishing the ledger.
    Only the producer can certify that a particular create never began. *)
 let schedule_write_reply tool args (result : Tool_result.result) =
+  let data =
+    match Tool_result.data result with
+    | `Null when not (Tool_result.is_success result)
+                && (tool = Schedule_create || tool = Schedule_lane_act_create) ->
+      Tool_args.error_assoc [ "message", `String (Tool_result.message result) ]
+    | data -> data
+  in
   let fields =
     activity_result_fields ~ok:(Tool_result.is_success result)
-      ~message:(Tool_result.message result) ~data:(Tool_result.data result)
+      ~message:(Tool_result.message result) ~data
   in
   match tool, result with
   | (Schedule_create | Schedule_lane_act_create), Tool_result.Failed failure ->
@@ -150,15 +157,18 @@ let handle_schedule_write_request
     let ( let* ) r f =
       match r with
       | Ok value -> f value
-      | Error (Bad_request_detail message) ->
+      | Error (raw_args, message) ->
+        let refusal =
+          Tool_result.make_err ~tool_name ~start_time
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect message
+        in
         let body =
           match schedule_tool with
-          | Schedule_note_add ->
-            activity_result_json_with_tool_result
-              (Tool_result.make_err ~tool_name ~start_time
-                 ~class_:Tool_result.Workflow_rejection
-                 ~effect_disposition:Tool_result.Proven_pre_effect message)
-          | Schedule_create | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update ->
+          | Schedule_note_add -> activity_result_json_with_tool_result refusal
+          | Schedule_create | Schedule_lane_act_create ->
+            schedule_write_reply schedule_tool raw_args refusal
+          | Schedule_update | Schedule_lane_act_update ->
             activity_result_json ~ok:false ~message
         in
         respond_json_value_with_cors ~status:`Bad_request request reqd body
@@ -166,11 +176,11 @@ let handle_schedule_write_request
     let* raw_args =
       try Ok (Yojson.Safe.from_string body_str) with
       | Yojson.Json_error message ->
-        Error (Bad_request_detail ("Invalid JSON: " ^ message))
+        Error (`Null, "Invalid JSON: " ^ message)
     in
     let* args =
       validate_tool_args ~tool_name raw_args
-      |> Result.map_error (fun message -> Bad_request_detail message)
+      |> Result.map_error (fun message -> raw_args, message)
     in
     let config = Mcp_server.workspace_config state in
     let keeper_refusal =
@@ -188,10 +198,9 @@ let handle_schedule_write_request
     in
     match keeper_refusal with
     | Some refusal ->
-      let message = Tool_result.message refusal in
       let status = schedule_failure_status refusal in
       respond_json_value_with_cors ~status request reqd
-        (activity_result_json_with_data ~ok:false ~message ~data:(Tool_result.data refusal))
+        (schedule_write_reply schedule_tool raw_args refusal)
     | None ->
     let context : Tool_schedule.context =
       { config

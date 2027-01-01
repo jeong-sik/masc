@@ -897,6 +897,13 @@ let test_a_call_gives_exactly_one_due_input () =
    tick, and what the call gave; the smallest one is created. The tick is the
    one the production runner sleeps on, read from the same value the tool
    reads. *)
+let check_pre_effect label result =
+  check bool (label ^ " stops before storage") true
+    (match result with
+     | Tool_result.Failed { effect_disposition = Tool_result.Proven_pre_effect; _ } -> true
+     | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ -> false)
+;;
+
 let check_smallest_interval action ~ticks_per_run args =
   with_config
   @@ fun config ->
@@ -912,6 +919,7 @@ let check_smallest_interval action ~ticks_per_run args =
   in
   let below = minimum - 1 in
   let refused = create below in
+  check_pre_effect "interval too short" refused;
   check_refusal "interval below the smallest one"
     Schedule_contract_values.Refusal_argument_out_of_range refused;
   let open Yojson.Safe.Util in
@@ -959,6 +967,7 @@ let test_create_and_update_refuse_expiry_before_reachable_due () =
          ())
   in
   let check_expiry_refusal label result =
+    check_pre_effect label result;
     check_refusal label Schedule_contract_values.Refusal_argument_out_of_range result;
     let open Yojson.Safe.Util in
     let data = Tool_result.data result in

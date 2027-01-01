@@ -4,7 +4,8 @@ import { asNonEmptyString } from '../../lib/json-coerce'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WEEK_DAYS } from './schedule-calendar'
-import { parseActorKind, readDefinition, readRepeat, type ScheduleRepeat, type ScheduleRow } from './schedule-observation'
+import { parseActorKind, readDefinition, readRepeat, scheduleStatus, type ScheduleRepeat, type ScheduleRow } from './schedule-observation'
+import { parseScheduleStatus } from './schedule-status'
 import { nextRuns } from './schedule-when'
 import { calendarZone } from './schedule-zone'
 
@@ -155,7 +156,12 @@ export function observedSchedule(args: Fields, data: unknown, author: ScheduleAu
   if (!text(id) || !isRecord(data)
     || 'error' in data || 'error_code' in data || ('ok' in data && data.ok !== true)
     || ('success' in data && data.success !== true)) return unknown
-  return savedSchedule('create', null, args, id, data, true, unknown, author)
+  const matched = savedSchedule('create', null, args, id, data, true, unknown, author)
+  if (matched.ok || data.schedule_id !== id || !text(data.schedule_instance_id)
+    || !byActor(data.scheduled_by, author) || !byActor(data.requested_by, author)) return matched
+  const status = parseScheduleStatus(data.status)
+  if (typeof status !== 'string') return unknown
+  return err(`같은 번호와 작성자의 현재 예약 상태는 ${scheduleStatus(status)[0]}입니다. 최초 요청과 일치하는지는 확인하지 못했습니다. 예약 이력을 확인하세요.`)
 }
 
 function savedSchedule(

@@ -1607,7 +1607,13 @@ let handle_write
       match error with
       | Schedule_service.Invalid_request _
       | Schedule_service.Creation_rejected _
-      | Schedule_service.Due_already_past _ -> Tool_result.Proven_pre_effect
+      | Schedule_service.Due_already_past _
+      (* These checks precede write_state, under the store lock. Keep
+         duplicate IDs and persistence failures open for reconciliation. *)
+      | Schedule_service.Store_error
+          (Schedule_store.Invalid_initial_status _ | Schedule_store.Invalid_timing _
+           | Schedule_store.Interval_below_runner_tick _
+           | Schedule_store.Expiry_before_reachable_due _) -> Tool_result.Proven_pre_effect
       | Schedule_service.Store_error _ -> Tool_result.Effect_outcome_unknown
     in
     refusal_result ~effect_disposition ~tool_name ~start_time

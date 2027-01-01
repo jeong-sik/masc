@@ -119,7 +119,8 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
 }) {
   const row = 'row' in dialog ? dialog.row : null
   const definition = row?.definition
-  // A lost write can be checked long after its first due time has passed.
+  // Recheck the original body even after its first due time. A later run
+  // may tell us where to look without proving which draft created it.
   const [creationId] = useState(() => dialog.kind === 'create' ? randomUuid() : null)
   const sent = useRef<Record<string, unknown> | null>(null)
   const checking = pendingScheduleCreation(creationId)

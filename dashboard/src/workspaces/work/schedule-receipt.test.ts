@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from 'vitest'
-import { duplicateSchedule, scheduleReceipt } from './schedule-receipt'
+import { duplicateSchedule, observedSchedule, scheduleReceipt } from './schedule-receipt'
+import { scheduleStatus } from './schedule-observation'
 import { scheduleWriteTone } from './schedule-write'
 
 const time = '2030-01-02T03:04:05.987Z'
@@ -119,6 +120,20 @@ describe('schedule replies', () => {
     expect(recovered?.ok && scheduleWriteTone(recovered.value)).toBe('info')
     expect(duplicateSchedule({ ...create, message: 'new' }, reply, actor)?.ok).toBe(false)
     expect(duplicateSchedule({ ...create, schedule_id: 'other' }, reply, actor)).toBeNull()
+  })
+
+  it('reports a later state of the same author and ID without accepting it as a creation receipt', () => {
+    const completed = { ...stored, status: 'succeeded' }
+    const read = (data: unknown) => observedSchedule(create, data, actor)
+    const evidence = read(completed)
+    expect(evidence.ok).toBe(false)
+    if (!evidence.ok) expect(evidence.error).toContain(scheduleStatus('succeeded')[0])
+    for (const unrelated of [{ schedule_id: 'other' }, { scheduled_by: { ...actor, id: 'other' } },
+      { requested_by: { ...actor, kind: 'automated_actor' } }, { status: 'invented' }, { error: 'lost' }]) {
+      const other = read({ ...completed, ...unrelated })
+      expect(other.ok).toBe(false)
+      if (!other.ok) expect(other.error).not.toContain(scheduleStatus('succeeded')[0])
+    }
   })
 
   it('only recovers an existing operator request with a verified initial occurrence', () => {

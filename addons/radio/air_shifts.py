@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 import math
 import secrets
 import time
@@ -560,8 +561,19 @@ class AirShiftsMixin:
             raise ValueError("The inviting host's programme has ended")
         return origin
 
+    def live_panel_questions(self, channel: str, now: float) -> Iterator[dict]:
+        """Apply the deadline and duty checks before any display limit."""
+        if self.store.mode() != PlaybackMode.LIVE:
+            return
+        for ask in self.store.inbox_panel_asks(
+            channel=channel, guest=None, cutoff_ts=now - self.config.station.panel_ask_timeout_seconds,
+            aired_only=True,
+        ):
+            if self.question_live(ask, now):
+                yield ask
+
     def _has_live_question(self, channel: str, now: float) -> bool:
-        return any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=channel, limit=100))
+        return next(self.live_panel_questions(channel, now), None) is not None
 
     async def wait_for_turnover(self, channel: str, now: float) -> bool:
         """Let the clock retire an expired row before answering a listener.

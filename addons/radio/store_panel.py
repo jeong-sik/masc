@@ -285,6 +285,7 @@ class PanelStoreMixin(StoreSession):
 
     def inbox_panel_asks(
         self, *, channel: str | None, guest: str | None, cutoff_ts: float, ask_id: str | None = None,
+        aired_only: bool = False,
     ) -> Iterator[dict]:
         """Offer live questions first. The guest can only page through eligible rows."""
         rows = self.db.execute(
@@ -292,8 +293,9 @@ class PanelStoreMixin(StoreSession):
                AND (:channel IS NULL OR a.channel=:channel)
                AND (:guest IS NULL OR a.guest=:guest)
                AND (:ask_id IS NULL OR a.id=:ask_id)
+               AND (NOT :aired_only OR q.status IN ('playing','finished'))
                ORDER BY q.status='queued', a.created_at, a.rowid""",
-            {"channel": channel, "guest": guest, "cutoff": cutoff_ts, "ask_id": ask_id},
+            {"channel": channel, "guest": guest, "cutoff": cutoff_ts, "ask_id": ask_id, "aired_only": aired_only},
         )
         for row in rows:
             yield dict(row)
@@ -320,6 +322,31 @@ class PanelStoreMixin(StoreSession):
             params["host"] = host
         rows = self.db.execute(query + " ORDER BY a.created_at ASC LIMIT :limit", params)
         return [dict(r) for r in rows]
+
+    def panel_asks_for_review(self, channel: str) -> Iterator[dict]:
+        """Include broken links, even when a whole page ahead of them remains valid.
+
+        Finish reading each page before its caller withdraws any asks.
+        An offset into the open rows would skip a row on every withdrawal.
+        """
+        cid = slug(channel, "channel")
+        page_size = 100
+        after = None
+        while True:
+            query = """SELECT rowid AS position, * FROM panel_asks INDEXED BY idx_asks_open_guest
+                       WHERE state = 'open' AND channel = ?"""
+            if after is not None:
+                query += " AND (created_at, rowid) > (?, ?)"
+            rows = self.db.execute(
+                query + " ORDER BY created_at, rowid LIMIT ?", (cid, *(after or ()), page_size),
+            ).fetchall()
+            if not rows:
+                return
+            after = rows[-1]["created_at"], rows[-1]["position"]
+            for row in rows:
+                yield dict(row)
+            if len(rows) < page_size:
+                return
 
     def panel_reply_allowed(self, ask_id: str, question_id: str, cutoff_ts: float) -> bool:
         return self.db.execute(

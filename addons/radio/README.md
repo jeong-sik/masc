@@ -214,7 +214,10 @@ participating Keepers through Patchbay cables.
   the exact recorded line, even when reading without history. The optional
   `question` is a private prompt and defaults to that line. Listeners
   hear only `text`. The prompt in `open_panel_asks` is visible to its host,
-  guest and the operator. Assigned editors can also read submitted copy.
+  guest and the operator. Both status views list the first 20 questions
+  still awaiting a live answer and set `more_open_panel_asks` when more
+  remain. Queued invitations and guests no longer on duty take no space
+  in this list. Assigned editors can also read submitted copy.
   A panelist accepting a private cue may set `share_for_review=true` on
   `radio_panel_reply` to share that answer with the assigned editor of a
   follow-up to the same guest in that thread. Broadcast consent alone leaves

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from itertools import islice
 
 from air import THREAD_HISTORY_TURNS, AirEngine
 from editorial import desk_binding
@@ -18,6 +19,9 @@ from search import AutomaticFiles
 from shift_log import aired_dialogue, on_air_today, previous_shift_id
 from song_choices import song_choices
 from station_breaks import StationService
+
+
+PANEL_QUESTION_PREVIEW = 20
 
 
 def _timed_notice(air: AirEngine, st: StationConfig, ch: ChannelConfig, cut: float, end: int) -> dict | None:
@@ -155,8 +159,9 @@ class PresenterClock:
         self.shift = air.active_shift(actor, now)
         self.pending = (air.scripts.pending_host_script(self.shift["channel"], actor, now)
                         if actor and self.shift else None)
-        asks = air.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
-        self.open_asks = [ask for ask in asks if air.question_live(ask, now)]
+        asks = air.live_panel_questions(ch.id, now)
+        self.open_asks = list(islice(asks, PANEL_QUESTION_PREVIEW))
+        self.more_open_asks = next(asks, None) is not None
 
     def track_timing(self, *, recorded_discussion: bool = False) -> dict:
         """Keep the programme cut visible even when no campaign is booked."""
@@ -526,6 +531,7 @@ def status_payload(
             "queued_count": count,
             "next_queue_offset": next_offset if next_offset < count else None,
             "recent": [keeper_segment(s) for s in air.store.recent_segments(ch.id, limit=8)],
+            "more_open_panel_asks": clock.more_open_asks,
             "open_panel_asks": [
                 {
                     "ask_id": a["id"],
@@ -576,7 +582,7 @@ def status_payload(
     # queue entries just because the caller requested the shorter view.
     focus = {k: status["channel"][k] for k in (
         "id", "active_host", "show", "today", "available_panelists", "panel_opening", "panel_recap",
-        "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
+        "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks", "more_open_panel_asks",
         "script_delivery", "station_music", "prefer_auto_sources", "review_repeated_questions", "explicit_panel_turns",
         "review_prepared_replies", "next_break", "pending_request_count", "now_playing",
         "require_station_music_choice",

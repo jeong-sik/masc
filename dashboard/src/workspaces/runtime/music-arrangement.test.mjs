@@ -1,6 +1,38 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { arrangementView } from '../../../../tools/alphatex/studio-web/piano-roll.mjs'
 
+it('keeps the ruler in time as bars are appended and the editor changes width', () => {
+  let resize
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(notify) { resize = notify }
+    observe() {}
+    disconnect() {}
+  })
+  onTestFinished(() => vi.unstubAllGlobals())
+  const ruler = document.createElement('div'), seek = vi.fn()
+  const view = arrangementView(document.createElement('div'), ruler, () => ({}), { seek })
+  onTestFinished(view.close)
+  const canvas = ruler.querySelector('canvas')
+  let width = 200, grid
+  vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 24))
+  vi.spyOn(canvas, 'getContext').mockReturnValue({
+    setTransform() {}, clearRect() {}, fillText() {}, fillRect(x) { grid = Math.floor(x) },
+  })
+  const draw = length => view.draw({ tracks: [], length, ppq: 100, marks: () => [{ tick: 400, bar: 2 }] })
+  const check = x => {
+    expect(grid).toBe(x)
+    canvas.onpointerdown({ button: 0, clientX: grid })
+    expect(seek).toHaveBeenLastCalledWith(400)
+  }
+  draw(800)
+  check(100)
+  draw(1600)
+  check(50)
+  width = 320
+  resize()
+  check(80)
+})
+
 // A tick maps to a tenth of a pixel. Record the note marks separately
 // from the background, the heading and the grid.
 function lane() {

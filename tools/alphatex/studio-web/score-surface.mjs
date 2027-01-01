@@ -110,7 +110,7 @@ export function scoreSurface(host, actions, inspector) {
   }
   function edgeChanged() {
     if (view) view.readable = undefined
-    if (trackingNote()) readableHeight(view)
+    if (view && !host.hidden && !drag) readableHeight(view)
   }
   function onScroll(event) {
     // A native scroll can arrive after layout but before ResizeObserver.
@@ -240,6 +240,9 @@ export function scoreSurface(host, actions, inspector) {
     showHead()
   }
   function showEntry(note) {
+    // Whole-bar navigation remembers a string, but its last fret is
+    // not the note at the beginning of the destination measure.
+    if (note?.bar && note.tick < state.songEnd) note = null
     const current = note ?? lead(), finger = current && page.tab && fingerOf(current)
     const name = current && page.written(current).name
     const fret = finger ? fretAt(state.instrument, finger, current.pitch) : null
@@ -248,7 +251,7 @@ export function scoreSurface(host, actions, inspector) {
     drawing.showEntry(note, finger)
   }
   function needsSpace(entry) {
-    if (!entry || !page.staff) return false
+    if (!entry || entry.bar || !page.staff) return false
     const place = locate(entry.tick)
     if (!place) return false
     const y = staffY(place.row, page.written(entry).degree)
@@ -322,6 +325,9 @@ export function scoreSurface(host, actions, inspector) {
     const before = view
     view = undefined
     if (width !== look().width) return
+    // The next arrow can open a blank bar from a whole-bar selection.
+    // Measure the available height here, with layout already up to date.
+    if (inspector && !host.hidden && !drag) readableHeight(view)
     showPages()
     // A pane that gets lower must not close over the note that is worked on.
     const note = before && state && !drag ? lead() ?? state.entry : null
@@ -711,7 +717,7 @@ export function scoreSurface(host, actions, inspector) {
       e.preventDefault()
       const cell = typed && !typed.invalid ? typed : null, note = lead()
       if (!finishNumber()) return
-      cancel()
+      if (cell) cancel()
       if (command) actions.command(command)
       else if (!cell || e.shiftKey) arrow(...direction, e.shiftKey)
       // Putting a note in goes one step to the right. The other ways start from the note.

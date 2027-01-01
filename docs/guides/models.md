@@ -119,7 +119,7 @@ An account that did not answer is remembered, for all Keepers:
 
 | What happened | When it is called again |
 | --- | --- |
-| Its limit is used up, and the service said until when | Not before that time |
+| Its limit is used up, and the service said until when | At that time, or as soon as the account is seen to work again |
 | It refused for its limit or the payment and gave no time | Last, until a time MASC sets: at most `rate_limit_backoff_cap_sec` of `[heartbeat]`, 900 seconds as shipped. When nothing else is left it is called at once |
 | A server error, no room, a lost connection or no answer in time | After the accounts that did answer, until it answers. The Keeper that saw it fail tries it in its place on the next turn |
 | The login or the key is refused, or the key file cannot be read | In its place on every turn, and the next one answers. It needs you: sign in again or replace the key |
@@ -127,6 +127,18 @@ An account that did not answer is remembered, for all Keepers:
 
 When every account waits for a time its service gave, the Keeper waits for the
 earliest of them. A change to its order ends the wait.
+
+A service can open a limit before the time it gave. MASC sees that in two ways:
+
+- **The usage of the account has room again.** MASC reads the usage of a waiting
+  Codex, Antigravity or Muse Code account every `resting_usage_read_interval_sec`
+  of `[heartbeat]`, 900 seconds as shipped, and that of an account with
+  `usage-read` every `refresh-s`. No model is called for it. Every limit that can
+  refuse a call has to have room, in an answer newer than the refusal. Room does
+  not end a wait for a payment.
+- **A call sent after the refusal is answered.** Claude Code gives its usage only
+  during a turn, so nothing reads it while the account waits. Test the account on
+  the Models screen, or with `masc models check`: an answer ends the wait.
 
 One thing ends a turn before its last step: **the model has used a tool.** The turn
 is not run again on another account, because the tool could run twice. The Keeper's

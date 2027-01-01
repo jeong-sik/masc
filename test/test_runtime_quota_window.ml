@@ -214,6 +214,77 @@ let test_a_stated_window_outranks_an_observation () =
     (Q.is_exhausted ~scope ~now:(resets_at +. 0.1))
 ;;
 
+(* A provider can open a window before the reset it stated. Only what is newer
+   than the last time the account was said to be spent ends the rest, and only
+   what answers the same question: room in the usage windows says nothing of a
+   payment. Each case reads the account right after its steps. *)
+let test_what_ends_a_stated_window_early () =
+  let scope = provider_scope "opens-early" in
+  let noted = 1_000. and resets_at = 500_000. in
+  let after = noted +. 10. in
+  let refused source at = Q.note_exhausted_at ~now:at ~scope ~source ~resets_at in
+  let quota = refused Q.Provider_quota_refused and payment = refused Q.Payment_refused in
+  let read_spent at = Q.note_read_spent_until_at ~now:at ~scope ~resets_at in
+  let room at = Q.note_read_room_left_at ~now:at ~scope in
+  let answer ~sent at = Q.note_answered_at ~started_at:sent ~answered_at:at ~scope in
+  List.iter
+    (fun (label, steps, rests) ->
+      reset ();
+      steps ();
+      Alcotest.(check bool) label rests (Q.is_exhausted ~scope ~now:after))
+    [ "room read after a spent read", (fun () -> read_spent noted; room after), false
+    ; "room read after a refusal for the limit", (fun () -> quota noted; room after), false
+    ; "room read before the spent read", (fun () -> read_spent noted; room (noted -. 1.)), true
+    ; "room read after a payment refusal", (fun () -> payment noted; room after), true
+    ; ( "room read before the account was refused once more"
+      , (fun () -> quota noted; quota (noted +. 5.); room (noted +. 4.))
+      , true )
+    ; ( "room read before a refusal that stated a nearer reset"
+      , (fun () ->
+          quota noted;
+          Q.note_exhausted_at ~now:(noted +. 5.) ~scope ~source:Q.Provider_quota_refused
+            ~resets_at:(noted +. 100.);
+          room (noted +. 4.))
+      , true )
+    ; "an answer to a call sent later", (fun () -> quota noted; answer ~sent:(noted +. 1.) after), false
+    ; ( "an answer to a call sent later, after a payment refusal"
+      , (fun () -> payment noted; answer ~sent:(noted +. 1.) after)
+      , false )
+    ; ( "an answer to a call that was under way"
+      , (fun () -> quota noted; answer ~sent:(noted -. 1.) after)
+      , true )
+    ]
+;;
+
+(* A stated reset turns away undated refusals until its time. Once the account
+   has opened early, a refusal counts again, or an account that was spent a
+   second time would be called on every turn until the old reset. *)
+let test_a_refusal_counts_after_an_early_opening () =
+  let noted = 1_000. and resets_at = 500_000. in
+  let opened = noted +. 10. in
+  List.iter
+    (fun (label, open_early) ->
+      List.iter
+        (fun (when_, at, rests) ->
+          reset ();
+          let scope = provider_scope "spent-twice" in
+          Q.note_read_spent_until_at ~now:noted ~scope ~resets_at;
+          open_early scope;
+          Q.note_observed_exhausted_at ~now:at ~scope ~source:Q.Provider_quota_refused;
+          Alcotest.(check bool) (label ^ ": " ^ when_) rests
+            (Q.is_exhausted ~scope ~now:(opened +. 1.));
+          Alcotest.(check int) (label ^ ": " ^ when_ ^ ", as a view shows it")
+            (if rests then 1 else 0)
+            (List.length (Q.read ~scope ~now:(opened +. 1.)).Q.unanswered))
+        [ "a refusal after it", opened +. 1., true
+        ; "a refusal before it that arrived late", opened -. 1., false
+        ])
+    [ "room", (fun scope -> Q.note_read_room_left_at ~now:opened ~scope)
+    ; ( "answer"
+      , fun scope -> Q.note_answered_at ~started_at:(noted +. 1.) ~answered_at:opened ~scope )
+    ]
+;;
+
 (* A stated window that has passed names no rest. A refusal without a reset
    after it must still rest the scope: were the passed window kept in its
    place, the refusal would leave nothing (a failed usage read then rests
@@ -341,8 +412,6 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
       , (fun () ->
           read_spent noted;
           read_room (noted +. 1.);
-          Alcotest.(check bool) "room leaves the walk's rest alone" true
-            (Q.is_exhausted ~scope ~now:(noted +. 1.));
           refuse (noted +. 2.))
       , [ payment ] )
     ]
@@ -508,6 +577,10 @@ let () =
             "a stated window outranks an observation"
             `Quick
             test_a_stated_window_outranks_an_observation
+        ; Alcotest.test_case "what ends a stated window early" `Quick
+            test_what_ends_a_stated_window_early
+        ; Alcotest.test_case "a refusal counts after an early opening" `Quick
+            test_a_refusal_counts_after_an_early_opening
         ; Alcotest.test_case
             "a passed window gives way to a later observation"
             `Quick

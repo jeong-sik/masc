@@ -434,16 +434,23 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     reset, [Spent_without_reset] as an observation no success has cleared.
     This is how a provider that never reports a typed refusal (Antigravity
     answers a spent quota as turn text) still orders behind its siblings once
-    its usage read says the quota is gone. [Room_left] ends no rest: a window
-    the table already holds stands until its own reset. It takes an earlier
-    spent report without a reset, and the refusals that report explained, off
-    the account's standing ({!Runtime_quota_window.note_read_room_left_at}).
-    A source with no {!gate_coverage} never says a scope has room.
+    its usage read says the quota is gone. [Room_left] ends a rest recorded
+    before the report because a usage window was spent, also one whose stated
+    reset is still ahead: a provider can open a window early. It takes an
+    earlier spent report without a reset, and the refusals that report
+    explained, off the account's standing
+    ({!Runtime_quota_window.note_read_room_left_at}). Of the sources with no
+    {!gate_coverage}, only a Codex read says a scope has room, when its answer
+    lists every limit of the account and none is spent.
 
     No-op for a person's scope ({!is_person_scope}, RFC
     a-persons-keeper-runs-on-the-engine §6.5): person usage is never added to
     the operator quota window table or durable usage history. The operator's
     own scopes record whether or not the process serves several accounts. *)
+
+val waits_for_room : scope:Runtime_quota_window.scope -> now:float -> bool
+(** Whether [scope], or one of its Antigravity model groups, rests at [now]
+    because a usage window is spent. Newer usage that shows room ends it. *)
 
 val is_person_scope : Runtime_quota_window.scope -> bool
 (** Whether [scope]'s quota belongs to a person: a person's API key, or a

@@ -26,9 +26,11 @@
     {!Runtime_candidate_backpressure}; the table is shared across keepers on
     purpose because provider quota windows are account-scoped.
 
-    A window with a stated reset expires at that time. Every read is given
-    the time it asks about and changes nothing, so a view may ask about a
-    later one.  A provider that stated no reset gets no
+    A window with a stated reset expires at that time, or sooner when newer
+    evidence says the account serves: room in every usage window
+    ({!note_read_room_left_at}) or an answer to a call sent after the
+    statement ({!note_answered_at}). Every read is given the time it asks
+    about and changes nothing, so a view may ask about a later one.  A provider that stated no reset gets no
     invented one: {!note_observed_exhausted} records the observation, and it
     rests the scope for the hard-quota fallback the operator declared
     ([Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec], the same
@@ -61,11 +63,19 @@ val note_exhausted : scope:scope -> source:refusal -> resets_at:float -> unit
     [resets_at] (Unix epoch seconds).  A later [resets_at] for the same
     scope extends the window and takes its cause; an earlier one is ignored
     so a stale retry hint cannot shorten a window a fresher response already
-    established. *)
+    established. The window ends before [resets_at] when something newer says
+    the account serves: {!note_read_room_left_at} or {!note_answered_at}. *)
+
+val note_exhausted_at : now:float -> scope:scope -> source:refusal -> resets_at:float -> unit
+(** {!note_exhausted} with the moment of the refusal given as [now] instead of
+    read from the wall clock. *)
 
 val note_read_spent_until : scope:scope -> resets_at:float -> unit
 (** {!note_exhausted} for a usage read that found [scope]'s gating window
     spent until [resets_at]. *)
+
+val note_read_spent_until_at : now:float -> scope:scope -> resets_at:float -> unit
+(** {!note_read_spent_until} with the moment the provider answered. *)
 
 val note_observed_exhausted : scope:scope -> source:refusal -> unit
 (** Remember that [scope] answered a hard quota rejection of kind [source]
@@ -89,13 +99,23 @@ val note_read_without_reset_at : now:float -> scope:scope -> unit
     publish a later answer before this rest reaches the store. *)
 
 val note_read_room_left_at : now:float -> scope:scope -> unit
-(** A usage read found room at [now]. If an earlier read found the window
-    spent, that read no longer holds. It also explained every call refused
-    before its rest ended, even one refused before the read itself, so all of
-    them leave [unanswered] in {!read}. A call refused after that rest stays,
-    because this read may be the one it prompted. When no spent read is held,
-    every refusal stays: an account out of credits can have room in every
-    usage window. The rest keeps its end, so no walk order changes. *)
+(** A usage read found room at [now] in every window that can refuse a call.
+
+    A rest that was recorded before [now] because a usage window was spent
+    ends here: a stated reset of {!note_exhausted} for
+    [Provider_quota_refused] or of {!note_read_spent_until}, and a
+    {!note_read_without_reset}. A provider can open a window before the reset
+    it stated. A payment refusal, and a refusal that stated no reset, keep
+    their rest: an account out of credits can have room in every usage window.
+
+    If an earlier read found the window spent, that read no longer holds. It
+    also explained every call refused before its rest ended, even one refused
+    before the read itself, so all of them leave [unanswered] in {!read}. A
+    call refused after that rest stays, because this read may be the one it
+    prompted. *)
+
+val rests_on_usage : scope:scope -> now:float -> bool
+(** Whether [scope] rests at [now] in a way {!note_read_room_left_at} ends. *)
 
 val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> unit
 (** {!note_observed_exhausted} with the moment of observation given as [now]
@@ -113,15 +133,19 @@ val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> u
 val note_succeeded : scope:scope -> unit
 (** A call on [scope] got through, so an observation recorded by
     {!note_observed_exhausted} no longer holds and is dropped.  A stated
-    window is left alone: one call succeeding inside it does not make the
-    provider's answer about a time untrue. The success can belong to a call
-    sent before the time was stated: Claude Code and Codex report their
-    windows during a turn. *)
+    window is left alone, because this success does not say when its call was
+    sent, and it can be older than the statement: Claude Code and Codex
+    report their windows during a turn. {!note_answered_at} says when. *)
 
 val note_succeeded_at : answered_at:float -> scope:scope -> unit
 (** As {!note_succeeded}, preserving any observation newer than the answer.
     A finite answer fences delayed undated refusals through its time across
     all live rows sharing the same scope. A stated reset still applies. *)
+
+val note_answered_at : started_at:float -> answered_at:float -> scope:scope -> unit
+(** {!note_succeeded_at} for a call sent at [started_at]. It also ends a
+    stated window, of any cause, that was recorded before the call was sent:
+    the account served a call after it was said to be spent. *)
 
 type payment_observation
 

@@ -62,6 +62,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'turn.stall_retry_max': ['멈춘 턴을 처음부터 다시 돌리는 횟수', '0이면 대화는 실패로 끝나고, 스스로 깨어난 턴은 다음에 깨어날 때 다시 돕니다.'],
   'turn.stall_retry_interval_sec': ['멈춘 턴을 다시 돌리기 전에 기다리는 시간'],
   'heartbeat.rate_limit_backoff_cap_sec': ['모델 한도에 걸린 뒤 쉬는 시간', '언제 풀리는지 알 수 없을 때 최대 이만큼 쉽니다. 서비스가 때를 알려 주면 그때까지 쉽니다.'],
+  'heartbeat.resting_usage_read_interval_sec': ['쉬는 계정의 사용량을 다시 보는 간격', 'Codex, Antigravity, Muse Code 계정이 한도에 걸려 쉬는 동안 이만큼마다 사용량을 읽습니다. 한도가 일찍 풀렸으면 바로 다시 부릅니다.'],
   'turn.admission_max_events': ['한 턴에 받는 일의 수', '쌓인 일이 더 많으면 나머지는 다음 턴에 받습니다.'],
   'turn.batch_limit': ['한 번에 살피는 Keeper 대기열의 수', '서버가 밀린 전달을 정리할 때 한 번에 살피는 수입니다. 한 턴의 크기는 바뀌지 않습니다.'],
   'turn.compaction_anchor_max_bytes': ['압축한 뒤에도 남기는 대화', '최근 대화를 이 크기까지 그대로 보냅니다. 모델 창의 4분의 1이 더 작으면 그만큼만 보냅니다.'],

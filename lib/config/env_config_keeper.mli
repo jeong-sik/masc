@@ -404,6 +404,20 @@ module KeeperKeepalive : sig
       the default is in the runtime.toml this build carries
       ({!Shipped_runtime_toml}). A keeper waits for a rest only when the path
       it would send next is resting. *)
+
+  val resting_usage_read_interval_sec_env : string
+  val resting_usage_read_interval_sec_toml_key : string
+  val resting_usage_read_interval_min_sec : float
+  val resting_usage_read_interval_max_sec : float
+
+  val resting_usage_read_interval_sec : unit -> float
+  (** Seconds between two usage reads of an account that rests because a usage
+      window is spent and that its own client reads without a turn
+      ({!Runtime_provider_usage_read.watch_readables}). Clamped to
+      [{!resting_usage_read_interval_min_sec},
+      {!resting_usage_read_interval_max_sec}]; the default is in the
+      runtime.toml this build carries. *)
+
   val stream_idle_failsafe_floor_sec : float
   (** Resolved runtime fallback used only when the explicit idle timeout is
       absent. Kept here so runtime execution and operator projection share one

@@ -2304,6 +2304,7 @@ let test_catalogue_publication_wakes_usage_reads () =
     ; how = Codex codex_exec } in
   Eio.Fiber.first
     (fun () -> Read.watch_readables ~clock ~codex ~antigravity:no_antigravity ~muse:no_muse ~fetch
+      ~resting_period_s:(fun () -> second_account_period_s)
       ~catalogue:(fun () -> !current) ~revision:(fun () -> !revision) ~await_change)
     (fun () ->
       Eio.Fiber.yield ();
@@ -2319,6 +2320,52 @@ let test_catalogue_publication_wakes_usage_reads () =
       publish [http];
       await_count http_count 3;
       check int "restored account gets an immediate read" 3 !http_count)
+;;
+
+(* A resting account gets no turn, so nothing else would say that its limit
+   opened before the stated reset. An account that does not rest is not read
+   again, and neither is the resting one once it has room. *)
+let test_a_resting_account_is_read_until_it_has_room () =
+  let module Q = Runtime_quota_window in
+  Q.reset_for_testing ();
+  Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+  Eio_mock.Backend.run_full @@ fun env ->
+  let clock = env#clock in
+  let account provider_id =
+    { Read.scope = Q.scope_of_credential ~provider_id None; how = Codex codex_exec } in
+  let resting = account "usage_resting_codex" and serving = account "usage_serving_codex" in
+  let reset = 432_000 in
+  Q.note_read_spent_until_at ~now:(Eio.Time.now clock) ~scope:resting.scope
+    ~resets_at:(float_of_int reset);
+  let window utilization =
+    { Usage.limit_id = Some "codex"; model_group = None; kind = Usage.Seven_day
+    ; role = Usage.Gates_model_calls; utilization; resets_at = Some reset } in
+  let opens_at = 2.5 *. second_account_period_s in
+  let reads = ref [] in
+  let codex ~scope (_ : Runtime_execution.codex_app_server) =
+    let now = Eio.Time.now clock in
+    reads := (Q.scope_equal scope resting.scope, now) :: !reads;
+    let used = if now < opens_at && Q.scope_equal scope resting.scope then 100 else 0 in
+    Usage.record ~scope ~observed_at:now
+      { Usage.source = Usage.Codex_account_rate_limits_read; windows = [ window (Usage.Percent used) ] };
+    Ok () in
+  let fetch ~api_key:_ _ = fail "no HTTP account was declared" in
+  Eio.Fiber.first
+    (fun () ->
+      Read.watch_readables ~clock ~codex ~antigravity:no_antigravity ~muse:no_muse ~fetch
+        ~resting_period_s:(fun () -> second_account_period_s)
+        ~catalogue:(fun () -> [ resting; serving ]) ~revision:(fun () -> 0)
+        ~await_change:(fun ~after:_ -> Eio.Fiber.await_cancel ()))
+    (fun () -> Eio.Time.sleep clock (5.5 *. second_account_period_s));
+  check (list (pair bool (float 0.))) "both at the start, then the resting one until it has room"
+    [ true, 0.; false, 0.
+    ; true, second_account_period_s
+    ; true, 2. *. second_account_period_s
+    ; true, 3. *. second_account_period_s
+    ]
+    (List.rev !reads);
+  check bool "the account is called again" false
+    (Q.is_exhausted ~scope:resting.scope ~now:(Eio.Time.now clock))
 ;;
 
 let test_runtime_publication_is_visible_before_wait () =
@@ -3166,6 +3213,39 @@ let test_record_without_a_reset_rests_until_a_success () =
       (Runtime_quota_window.is_exhausted ~scope ~now:room_now))
 ;;
 
+(* Only an answer that lists every limit of the account can say that none of
+   them refuses a call. *)
+let test_codex_read_with_room_ends_a_stated_rest () =
+  let module Q = Runtime_quota_window in
+  let weekly = gating ~limit_id:(Some "codex") in
+  let other = gating ~limit_id:(Some "premium") in
+  let reset = int_of_float room_now + 432_000 in
+  List.iter
+    (fun (label, source, windows, rests) ->
+      Q.reset_for_testing ();
+      Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+      let scope = fresh_scope ("codex-room " ^ label) in
+      Q.note_read_spent_until_at ~now:room_now ~scope ~resets_at:(float_of_int reset);
+      let read_at = room_now +. 900. in
+      Usage.record ~scope ~observed_at:read_at (report_of source windows);
+      check bool label rests (Q.is_exhausted ~scope ~now:read_at);
+      check bool (label ^ ", so it waits for room") rests
+        (Usage.waits_for_room ~scope ~now:read_at))
+    [ ( "a read with room in every limit"
+      , Usage.Codex_account_rate_limits_read, [ weekly open_; other open_ ], false )
+    ; ( "a read with one limit still spent"
+      , Usage.Codex_account_rate_limits_read
+      , [ weekly open_; other ~resets_at:reset spent ]
+      , true )
+    ; ( "a read that lists no limit on calls"
+      , Usage.Codex_account_rate_limits_read
+      , [ gating ~role:Usage.Counts_other_use open_ ]
+      , true )
+    ; ( "a turn that reports one limit"
+      , Usage.Codex_account_rate_limits_updated, [ weekly open_ ], true )
+    ]
+;;
+
 let test_record_with_room_settles_a_spent_report () =
   let module Q = Runtime_quota_window in
   Q.reset_for_testing ();
@@ -3180,7 +3260,7 @@ let test_record_with_room_settles_a_spent_report () =
     (read ~observed_at:room_now spent = [ Q.Usage_read, room_now ]);
   let refilled = room_now +. 1. in
   check bool "a refilled balance takes it back" true (read ~observed_at:refilled open_ = []);
-  check bool "the rest keeps its end" true (Q.is_exhausted ~scope ~now:refilled);
+  check bool "and ends the rest" false (Q.is_exhausted ~scope ~now:refilled);
   let scope = fresh_scope "scope-room-group-left-out" in
   let group index =
     { (gating ~limit_id:(Some (string_of_int index)) spent) with
@@ -3303,6 +3383,8 @@ let () =
             test_late_report_keeps_its_observation_time
         ; test_case "a spent window with no reset rests until a success" `Quick
             test_record_without_a_reset_rests_until_a_success
+        ; test_case "a Codex read with room ends a stated rest" `Quick
+            test_codex_read_with_room_ends_a_stated_rest
         ; test_case "a report with room settles a spent one" `Quick
             test_record_with_room_settles_a_spent_report
         ; test_case "sparse sources are left to their refusals" `Quick
@@ -3349,6 +3431,8 @@ let () =
     ; ( "repeating a read"
       , [ test_case "new and restored catalogue accounts start reading" `Quick
             test_catalogue_publication_wakes_usage_reads
+        ; test_case "a resting account is read until it has room" `Quick
+            test_a_resting_account_is_read_until_it_has_room
         ; test_case "runtime publication has no lost wake" `Quick
             test_runtime_publication_is_visible_before_wait
         ; test_case "repeats follow the catalogue and end when it drops the account" `Quick

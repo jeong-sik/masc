@@ -275,3 +275,22 @@ module Refusal = struct
     | Some Window_has_room | None -> No_window_spent
   ;;
 end
+
+(* The Codex read lists every metered limit of the account, so one answer can
+   say that none of them is spent. Its source has no [gate_coverage]: the
+   windows the table holds of it are sparse, and the room is read from the
+   answer itself. An update during a turn states one limit, and so does a
+   Claude Code event. The other reads answer through [scope_room], and the
+   two without a coverage never decide whether a call is refused. *)
+let every_limit_has_room (report : report) =
+  match report.source with
+  | Codex_account_rate_limits_read ->
+    List.exists gates_model_calls report.windows
+    && (match Refusal.of_report report with
+        | Refusal.No_window_spent -> true
+        | Refusal.Spent_until _ | Refusal.Spent_without_reset -> false)
+  | Codex_account_rate_limits_updated | Claude_code_rate_limit_event
+  | Antigravity_usage_read | Deepseek_balance_read | Openrouter_key_read
+  | Openrouter_credits_read | Zai_quota_limit_read | Kimi_coding_usages_read
+  | Ollama_balance_read | Muse_usage_read | Opencode_go_usage_read -> false
+;;

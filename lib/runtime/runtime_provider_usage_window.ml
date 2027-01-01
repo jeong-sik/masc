@@ -1668,8 +1668,9 @@ let changed_pools ~now before after =
 (* Both live and restored reports can change just one model. Account
    writes already notify the standing observer. When there is no such
    write, still wake readers of a changed model and its next deadline.
-   A report ends no rest already recorded. One that finds room settles only
-   what a view says of the account ([note_read_room_left_at]). *)
+   A report that finds room ends a rest recorded before it because a usage
+   window was spent ([note_read_room_left_at]). A restored report ends none:
+   it is older than the restart. *)
 let publish_limits ~scope ~now ~origin ~source ~before after =
   match gate_coverage source with
   | None -> ()
@@ -1682,7 +1683,7 @@ let publish_limits ~scope ~now ~origin ~source ~before after =
     let held = List.filter (fun (r : recorded) -> r.source = source) (windows after) in
     (match scope_room ~coverage ~now held, origin with
      | Spent_until resets_at, _ ->
-       Runtime_quota_window.note_read_spent_until ~scope ~resets_at
+       Runtime_quota_window.note_read_spent_until_at ~now ~scope ~resets_at
      | Spent_without_reset, `Live ->
        Runtime_quota_window.note_read_without_reset_at ~now ~scope
      | Room_left, `Live -> Runtime_quota_window.note_read_room_left_at ~now ~scope
@@ -1721,6 +1722,8 @@ let record ~scope ~observed_at (report : report) =
     in
     Option.iter (fun (accepted, before, after) ->
       publish_limits ~scope ~now:observed_at ~origin:`Live ~source:report.source ~before after;
+      if every_limit_has_room report then
+        Runtime_quota_window.note_read_room_left_at ~now:observed_at ~scope;
       try (Atomic.get record_observer) ~scope ~observed_at accepted
        with Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
@@ -1761,6 +1764,16 @@ let restore ~scope ~now (reports : (float * report) list) =
 let state ~scope =
   let entry = Stdlib.Mutex.protect mu (fun () -> scope_entry scope) in
   reading entry
+;;
+
+(* An Antigravity model group can rest while its account does not. *)
+let waits_for_room ~scope ~now =
+  Runtime_quota_window.rests_on_usage ~scope ~now
+  ||
+  let usage = state ~scope in
+  List.exists
+    (fun pool -> Option.is_some (pool_reset ~now ~usage pool))
+    Runtime_schema.Antigravity_pool.all
 ;;
 
 let recorded_scopes () =

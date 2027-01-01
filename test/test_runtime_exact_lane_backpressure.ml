@@ -186,8 +186,8 @@ let runtime_scope id =
    reset, and every run called it again. A stated reset now holds every slot
    on that account until the reset; an observation without a reset still
    only moves them back. Where a slot also has its own Retry-After, the
-   later time wins. A success on the account does not lift the reset: the
-   success can belong to a call admitted before the statement (Claude Code
+   later time wins. A success that does not say when its call was sent does
+   not lift the reset: the call can be older than the statement (Claude Code
    reports its windows mid-turn, then answers). *)
 let test_stated_account_reset_holds_every_slot_on_it () =
   with_lane @@ fun resolved ->
@@ -595,7 +595,7 @@ let test_http_structured_403_records_quota env () =
        | _ -> fail "expected an HTTP failure receipt");
       check int "one HTTP refusal" 1 (Atomic.get server.posts))
 
-let test_http_answer_clears_undated_account_before_semantic_validation env () =
+let test_http_answer_ends_the_account_rest_before_semantic_validation env () =
   List.iter (fun (reject,stated_reset) ->
     with_http_observation_fixture env
       (Exact_output_fixture.Reply (Exact_output_fixture.openai_response (`Assoc ["ok",`Bool true])))
@@ -614,11 +614,8 @@ let test_http_answer_clears_undated_account_before_semantic_validation env () =
         let now = Unix.gettimeofday () in
         check bool "actual answer clears candidate rate and old Fleet mark" true
           (Option.is_none (Backpressure.candidate_backpressure ~now ~candidate:(candidate primary)));
-        check bool "answer clears undated quota and preserves a stated window" stated_reset
+        check bool "an answer to a call sent after the refusal ends its rest" false
           (Runtime_quota_window.is_exhausted ~scope ~now);
-        if stated_reset then
-          check (option (float 0.0)) "stated reset remains exact" (Some reset)
-            (Runtime_quota_window.active_until ~scope ~now);
         check int "semantic validation never dispatches another candidate" 1 (Atomic.get server.posts)))
     [false,false;true,false;false,true]
 
@@ -726,8 +723,8 @@ let () =
           (test_http_payment_records_account_and_provider_reset env);
         test_case "structured HTTP 403 records provider quota" `Quick
           (test_http_structured_403_records_quota env);
-        test_case "actual answer clears undated quota before semantic validation" `Quick
-          (test_http_answer_clears_undated_account_before_semantic_validation env);
+        test_case "actual answer ends the account rest before semantic validation" `Quick
+          (test_http_answer_ends_the_account_rest_before_semantic_validation env);
         test_case "typed quota port respects actual generation dispatch receipts" `Quick
           (test_typed_quota_uses_actual_generation_dispatch_receipt env);
         test_case "HTTP 401 and 403 record credential refusal without holding slots" `Quick

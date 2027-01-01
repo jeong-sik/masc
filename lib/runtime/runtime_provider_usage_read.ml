@@ -422,23 +422,52 @@ let refresh_readables ~clock ~fetch ~catalogue =
     repeating
 ;;
 
-let rec watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~catalogue ~revision
-    ~await_change =
+let read_by_its_client (readable : readable) =
+  match readable.how with
+  | Codex _ | Antigravity _ | Muse _ -> true
+  | Http _ -> false
+;;
+
+(* A resting account gets no turn, so no turn reports its windows either, and
+   a provider can open one before the reset it stated. The client answers
+   without a turn. An HTTP account has a period of its own ([refresh-s]). *)
+let rec reread_resting ~clock ~read ~period_s readables =
+  Eio.Time.sleep clock (period_s ());
+  List.iter
+    (fun (readable : readable) ->
+       if Runtime_provider_usage_window.waits_for_room ~scope:readable.scope
+            ~now:(Eio.Time.now clock)
+       then read readable)
+    readables;
+  reread_resting ~clock ~read ~period_s readables
+;;
+
+let rec watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~resting_period_s ~catalogue
+    ~revision ~await_change =
   let current = revision () in
   Eio.Fiber.first
     (fun () -> ignore (await_change ~after:current))
     (fun () ->
-      read_scopes ~codex ~antigravity ~muse ~fetch (catalogue ());
-      refresh_readables ~clock ~fetch ~catalogue;
+      let readables = catalogue () in
+      read_scopes ~codex ~antigravity ~muse ~fetch readables;
+      Eio.Fiber.both
+        (fun () -> refresh_readables ~clock ~fetch ~catalogue)
+        (fun () ->
+          match List.filter read_by_its_client readables with
+          | [] -> ()
+          | readables ->
+            reread_resting ~clock ~read:(read_scope ~codex ~antigravity ~muse ~fetch)
+              ~period_s:resting_period_s readables);
       Eio.Fiber.await_cancel ());
-  watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~catalogue ~revision
-    ~await_change
+  watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~resting_period_s ~catalogue
+    ~revision ~await_change
 ;;
 
 let watch_declared ~mgr ~net ~clock ~cwd =
   let codex ~scope exec = read_codex ~mgr ~clock ~cwd ~scope exec in
   let fetch ~api_key url = get_usage ~net ~clock ~api_key url in
   watch_readables ~clock ~codex ~antigravity:read_antigravity ~muse:read_muse ~fetch
+    ~resting_period_s:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_sec
     ~catalogue:readable_scopes ~revision:Runtime.catalogue_revision
     ~await_change:Runtime.await_catalogue_change
 ;;
@@ -622,7 +651,8 @@ let rest_on_account_refusal_read ~scope ~observed_at read =
     | Spent_until _ | Spent_without_reset | No_window_spent -> read
   in
   (match read with
-   | Spent_until resets_at -> Runtime_quota_window.note_read_spent_until ~scope ~resets_at
+   | Spent_until resets_at ->
+     Runtime_quota_window.note_read_spent_until_at ~now:observed_at ~scope ~resets_at
    | Spent_without_reset -> Runtime_quota_window.note_read_without_reset_at ~now:observed_at ~scope
    | No_window_spent -> ());
   read

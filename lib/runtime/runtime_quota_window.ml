@@ -82,9 +82,12 @@ type observed =
   ; rests_until : float
   }
 
+(* [noted_at] is when the account was last said to be spent. Only what came
+   after it can end the rest before [resets_at]. *)
 type window =
   | Until of
       { resets_at : float
+      ; noted_at : float
       ; cause : cause
       }
   | Observed of observed
@@ -170,26 +173,71 @@ let settle ~through scope =
        | Some _ | None -> ())
     unanswered
 
-let note_until ~scope ~cause ~resets_at =
+(* The entry that still rests [scope] at [now]. A read changes nothing: a view
+   also asks who answers at a later time, and that question must not end a rest
+   that lasts until then. Callers hold [mu]. *)
+let live_entry ~scope ~now =
+  match Hashtbl.find_opt windows scope with
+  | None -> None
+  | Some (Until { resets_at; cause = _; noted_at = _ } as window)
+  | Some (Observed { rests_until = resets_at; _ } as window) ->
+    if Float.compare now resets_at < 0 then Some window else None
+
+(* When a usage window was said to be spent, for a rest that says so. A
+   payment refusal says nothing of a usage window, and a refused call that
+   named no reset did not say which limit refused it: an account out of
+   credits can have room in every window. *)
+let window_spent_at = function
+  | Until { cause = Refused Provider_quota_refused | Usage_read; noted_at; resets_at = _ }
+  | Observed { cause = Usage_read; noted_at; rests_until = _ } -> Some noted_at
+  | Until { cause = Refused Payment_refused; noted_at = _; resets_at = _ }
+  | Observed
+      { cause = Refused (Payment_refused | Provider_quota_refused)
+      ; noted_at = _
+      ; rests_until = _
+      } -> None
+
+(* The rest ends before the time it was given. A stated reset had moved both
+   boundaries to that time, where they would turn away every undated refusal
+   until then, so they come back to the moment that ended the rest. Callers
+   hold [mu]. *)
+let reopen ~through scope =
+  forget scope;
+  Answers.forget scope;
+  Answers.remember scope through;
+  Settled.forget scope;
+  settle ~through scope
+
+let note_until ~now ~scope ~cause ~resets_at =
   Stdlib.Mutex.protect mu (fun () ->
     if Float.is_finite resets_at then settle ~through:(Float.pred resets_at) scope;
     match latest scope with
-    | Some (Until { resets_at = existing; cause = _ })
-      when Float.compare existing resets_at >= 0 -> ()
+    | Some (Until held) when Float.compare held.resets_at resets_at >= 0 ->
+      (* The longer window stands. The account was said to be spent again, so
+         what came before [now] no longer ends it. *)
+      if Float.compare held.noted_at now < 0 then
+        install scope (Until { held with noted_at = now })
     | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
     (* A stated reset is more than an observation, so it replaces one. *)
     | Some (Until _) | Some (Observed _) | None ->
       (* Undated observations from before the reset stay rejected after it.
          The answer boundary is inclusive, the reset is exclusive. *)
       if Float.is_finite resets_at then Answers.remember scope (Float.pred resets_at);
-      install scope (Until { resets_at; cause }));
+      install scope (Until { resets_at; noted_at = now; cause }));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
+let note_exhausted_at ~now ~scope ~source ~resets_at =
+  note_until ~now ~scope ~cause:(Refused source) ~resets_at
+
 let note_exhausted ~scope ~source ~resets_at =
-  note_until ~scope ~cause:(Refused source) ~resets_at
+  (* NDT-OK: callers without a captured result clock report synchronously. *)
+  note_exhausted_at ~now:(Unix.gettimeofday ()) ~scope ~source ~resets_at
+
+let note_read_spent_until_at ~now ~scope ~resets_at =
+  note_until ~now ~scope ~cause:Usage_read ~resets_at
 
 let note_read_spent_until ~scope ~resets_at =
-  note_until ~scope ~cause:Usage_read ~resets_at
+  note_read_spent_until_at ~now:(Unix.gettimeofday ()) ~scope ~resets_at
 
 let note_observed_at ~now ~scope cause =
   (* NDT-OK: the wall clock is the default moment an observation is noted,
@@ -205,7 +253,7 @@ let note_observed_at ~now ~scope cause =
     match latest scope, cause with
     | _, _ when not (Answers.after_answer scope now) -> ()
     (* A stated window still ahead says more; do not weaken it. *)
-    | Some (Until { resets_at; cause = _ }), (Refused _ | Usage_read)
+    | Some (Until { resets_at; cause = _; noted_at = _ }), (Refused _ | Usage_read)
       when not (eligible now resets_at) -> ()
     | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
       when not (eligible now noted_at) -> ()
@@ -229,43 +277,54 @@ let note_read_without_reset ~scope = note_read_without_reset_at ~now:(Unix.getti
 let note_observed_exhausted_at ~now ~scope ~source =
   note_observed_at ~now ~scope (Refused source)
 
-(* A spent read explains the calls refused until its rest ended, and room
-   takes back both. A call refused after that rest asked again, and this read
-   may be the one it prompted, so room does not explain it: an account out of
-   credits can have room in every usage window. The rest keeps its end, so no
-   walk order moves here. *)
+(* A provider can open a window before the reset it stated. Room read after a
+   usage window was said to be spent ends the rest that said so. A spent read
+   explains the calls refused until its rest ended, and room takes back both.
+   A call refused after that rest asked again, and this read may be the one it
+   prompted, so room does not explain it. *)
 let note_read_room_left_at ~now ~scope =
   Stdlib.Mutex.protect mu (fun () ->
-    match Unanswered.find_opt spent_reads scope with
-    | Some { noted_at; rests_until; _ } when Float.compare noted_at now < 0 ->
-      settle ~through:(Float.min now (Float.pred rests_until)) scope
-    | Some _ | None -> ());
+    match Option.bind (live_entry ~scope ~now) window_spent_at with
+    | Some spent_at when Float.compare spent_at now < 0 -> reopen ~through:now scope
+    | Some _ | None ->
+      (match Unanswered.find_opt spent_reads scope with
+       | Some { noted_at; rests_until; _ } when Float.compare noted_at now < 0 ->
+         settle ~through:(Float.min now (Float.pred rests_until)) scope
+       | Some _ | None -> ()));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
-let note_succeeded_at ~answered_at ~scope =
+let rests_on_usage ~scope ~now =
   Stdlib.Mutex.protect mu (fun () ->
-    Answers.remember scope answered_at;
-    settle ~through:answered_at scope;
-    match latest scope with
-    (* Only an observation is cleared by a call getting through. A stated
-       window is the provider's own answer about a time, and one success
-       inside it does not make it untrue. *)
-    | Some (Observed { noted_at; _ }) when Float.compare answered_at noted_at < 0 -> ()
-    | Some (Observed _) -> forget scope
-    | Some (Until _) | None -> ());
+    Option.is_some (Option.bind (live_entry ~scope ~now) window_spent_at))
+
+(* Callers hold [mu]. *)
+let succeeded_at ~answered_at scope =
+  Answers.remember scope answered_at;
+  settle ~through:answered_at scope;
+  match latest scope with
+  (* A call that got through without saying when it was sent clears an
+     observation only. It may be older than the time a window stated. *)
+  | Some (Observed { noted_at; _ }) when Float.compare answered_at noted_at < 0 -> ()
+  | Some (Observed _) -> forget scope
+  | Some (Until _) | None -> ()
+
+let note_succeeded_at ~answered_at ~scope =
+  Stdlib.Mutex.protect mu (fun () -> succeeded_at ~answered_at scope);
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 let note_succeeded ~scope = note_succeeded_at ~answered_at:Float.infinity ~scope
 
-(* The entry that still rests [scope] at [now]. A read changes nothing: a view
-   also asks who answers at a later time, and that question must not end a rest
-   that lasts until then. Callers hold [mu]. *)
-let live_entry ~scope ~now =
-  match Hashtbl.find_opt windows scope with
-  | None -> None
-  | Some (Until { resets_at; cause = _ } as window)
-  | Some (Observed { rests_until = resets_at; _ } as window) ->
-    if Float.compare now resets_at < 0 then Some window else None
+let note_answered_at ~started_at ~answered_at ~scope =
+  Stdlib.Mutex.protect mu (fun () ->
+    (match live_entry ~scope ~now:answered_at with
+     (* The account served a call sent after it was said to be spent. Claude
+        Code and Codex report their windows during a turn, so a call sent
+        before that says nothing of what the account does now. *)
+     | Some (Until { noted_at; resets_at = _; cause = _ })
+       when Float.compare noted_at started_at < 0 -> reopen ~through:answered_at scope
+     | Some (Until _ | Observed _) | None -> ());
+    succeeded_at ~answered_at scope);
+  Runtime_candidate_backpressure.notify_rest_recorded ()
 
 type payment_observation = scope * window
 
@@ -301,7 +360,7 @@ let live ~scope ~now = Stdlib.Mutex.protect mu (fun () -> live_entry ~scope ~now
 let active_until ~scope ~now =
   match live ~scope ~now with
   | None | Some (Observed _) -> None
-  | Some (Until { resets_at; cause = _ }) -> Some resets_at
+  | Some (Until { resets_at; cause = _; noted_at = _ }) -> Some resets_at
 
 type rest =
   | Reset_stated of float
@@ -313,7 +372,7 @@ type spent =
   }
 
 let project_window project = function
-  | Until { resets_at; cause } -> project cause (Reset_stated resets_at)
+  | Until { resets_at; cause; noted_at = _ } -> project cause (Reset_stated resets_at)
   | Observed { rests_until; cause; _ } -> project cause (Observed_until rests_until)
 
 let project_live ~scope ~now project = Option.map (project_window project) (live ~scope ~now)

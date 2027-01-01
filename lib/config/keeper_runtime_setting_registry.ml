@@ -435,6 +435,23 @@ let all =
       ~category:Heartbeat
       "Fallback cap for provider rests without usable reset hints, in seconds; provider hints are preserved"
   ; shipped_file_setting
+      ~range:
+        (float_range
+           ~min:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_min_sec
+           ~max:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_max_sec
+           ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_sec ())))
+      ~env_name:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_sec_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_sec_toml_key
+      ~value_kind:(Float Number_unit.Seconds_between)
+      ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Runtime_provider_usage_read" ]
+      ~category:Heartbeat
+      "Seconds between usage reads of a Codex, Antigravity or Muse Code account that waits for a spent usage window"
+  ; shipped_file_setting
       (* Blank is unset, as the reader reads it: the text check and the reader
          must agree on what the file may hold. *)
       ~meaning:

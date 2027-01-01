@@ -47,6 +47,11 @@ sleep_chunk_sec = 0.5
 # longest rest any other refusal without a usable Retry-After gets, from 60 to
 # 3600. A usable Retry-After is kept even when it is longer.
 rate_limit_backoff_cap_sec = 900.0
+# Seconds between two usage reads of a Codex, Antigravity or Muse Code account
+# that waits because its usage limit is spent, from 60 to 86400. The service can
+# open the limit before the time it stated, and the account is called again once
+# a read shows room. A read starts the client of the account and calls no model.
+resting_usage_read_interval_sec = 900.0
 # Samples each of a Keeper's stage-timing rings keeps (presence, snapshot,
 # board and turn), from 10 to 1000. A full ring drops its oldest sample. Read
 # when a Keeper lane starts.

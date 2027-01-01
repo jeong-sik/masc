@@ -287,7 +287,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                | Lifecycle.Wait_until Lifecycle.Engine_reachable when not needed ->
                    if Hashtbl.find_opt m.Lane_addon_instance.sweep_unanswered runtime <> Some failure then (
                      Hashtbl.replace m.Lane_addon_instance.sweep_unanswered runtime failure;
-                     Log.Misc.info "%s (only released Lane Add-ons used this engine)" not_run)
+                     Log.Misc.warn "%s (only released Lane Add-ons used this engine)" not_run)
                | Lifecycle.Wait_until (Lifecycle.Engine_reachable | Lifecycle.Engine_is _ | Lifecycle.Holder_changes _)
                | Lifecycle.Retry ->
                    add_issue directory not_run);

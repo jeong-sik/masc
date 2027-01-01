@@ -2890,9 +2890,10 @@ let test_an_absent_engine_of_detached_records_is_no_issue () =
     let cause = match (Fake.port state.world).read_engine () with
       | Error (Lifecycle.Unreachable detail) -> detail
       | Ok _ | Error (Lifecycle.Identity_unreadable _) -> fail "the engine is off" in
-    check int "why it did not answer is logged once" 1
+    check int "why it did not answer is logged once, as a warning" 1
       (Log.Ring.recent ~module_filter:"Misc" ~since_seq ()
-       |> List.filter (fun (entry : Log.Ring.entry) -> String_util.contains_substring entry.message cause)
+       |> List.filter (fun (entry : Log.Ring.entry) ->
+            entry.level = Log.Warn && String_util.contains_substring entry.message cause)
        |> List.length);
     Fake.set_up state.home true;
     ignore (reconcile config directory);

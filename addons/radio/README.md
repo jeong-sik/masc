@@ -360,8 +360,11 @@ participating Keepers through Patchbay cables.
   A started clip gives no guarantee of playback on a listener's device.
   In `channel.active_shift.previous_show_handover`, `closing_words` carries the
   final 240 characters of the last presenter's line if it finished in full by
-  the cut. A partial or still playing line keeps its speaker and yields null
-  for the words. The handover also includes the preceding slot's `panel_recap`
+  the cut. A partial, skipped, failed or still playing line keeps its speaker
+  and yields null for the words. A queued line with no start cannot replace
+  the last speaker. The clock can recover an expired playing row as finished
+  after a restart. Its planned end alone cannot prove uninterrupted audio on
+  a listener's device. The handover also includes the preceding slot's `panel_recap`
   for review. After a reading slot, with any
   empty hours after it, it names no presenter; `last_reading` and `last_track`
   are the last book and song since that slot began.

@@ -248,15 +248,15 @@ let previous_show (opening : Radio_store.Signal.kept) =
   | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
     Alcotest.fail "the first request lost the handover"
 
-let test_clipped_handover ~state ~file:_ =
+let test_interrupted_handover status ~state ~file:_ =
   let module Signal = Radio_store.Signal in
   using state (fun db ->
     ignore (ok (Database.transaction db (fun writing ->
       Database.change writing
         "INSERT INTO segments(id, channel, kind, status, speaker, text, audio_file, duration, created_at, started_at, ends_at) \
          VALUES ('older', 'main', 'voice', 'finished', 'older', 'Earlier', 'first', 2, 3200, 3200, 3202), \
-                ('prior', 'main', 'voice', 'finished', 'rin', 'Cut short', 'last', 59.42, 3300, 3591.654, 3600)"
-        [])) : int);
+                ('prior', 'main', 'voice', ?, 'rin', 'Cut short', 'last', 59.42, 3300, 3591.654, 3600)"
+        [ Db.text status ])) : int);
     let at = 3600. in
     Alcotest.(check bool) "publish the opening" true
       (publish_handover db ~outputs:[ Signal.cue ] ~returns:(fun _ -> None) ~at);
@@ -1015,7 +1015,9 @@ let () =
                     station "a plan expires when its broadcast day begins" Radio_newsroom_cases.planning;
                     station "a disabled channel retires its alert" Radio_newsroom_cases.disabled;
                     station "a warning follows the committed deferral" Radio_newsroom_cases.publication ];
-      "handover", [ case "a shortened line leaves the speaker without a quotation" test_clipped_handover;
+      "handover", [ case "a shortened line keeps its speaker" (test_interrupted_handover "finished");
+                    case "a skipped line keeps its speaker" (test_interrupted_handover "skipped");
+                    case "a failed line keeps its speaker" (test_interrupted_handover "failed");
                     case "open and close once after a late first tick" test_late_handover;
                     case "preempt before reservation" (test_preemption `Before_claim);
                     case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);

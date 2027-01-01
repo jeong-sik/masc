@@ -46,7 +46,7 @@ let presenter db channel before =
               CASE WHEN status = 'finished' AND duration > 0 AND ends_at >= started_at + duration \
                         AND ends_at <= ?2 THEN substr(text, -240) END \
        FROM segments \
-       WHERE channel = ?1 AND kind = 'voice' AND status IN ('finished', 'playing') AND started_at < ?2 \
+       WHERE channel = ?1 AND kind = 'voice' AND started_at < ?2 \
          AND is_panel = 0 AND audio_file IS NOT NULL AND speaker <> 'station' \
          AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id = segments.id) \
            OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id = segments.id)) \

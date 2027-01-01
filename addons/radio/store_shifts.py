@@ -600,20 +600,21 @@ class ShiftsStoreMixin(StoreSession):
         """Keep the last speaker even if their final words cannot be confirmed."""
         cid = slug(channel, "channel")
         # A programme boundary can mark a partly played recording finished.
-        # Select the speaker first so an older goodbye cannot replace that turn.
+        # A skip or failure also keeps the last start. Filtering by outcome
+        # would replace the interrupted speaker with an earlier goodbye.
         voice_row = self.db.execute(
             """
             SELECT speaker, speaker_name,
                    CASE WHEN status = ?3 AND duration > 0 AND ends_at >= started_at + duration
-                             AND ends_at <= ?5 THEN substr(text, -240) END AS closing_words
+                             AND ends_at <= ?4 THEN substr(text, -240) END AS closing_words
             FROM segments
-            WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at < ?5
+            WHERE channel = ?1 AND kind = ?2 AND started_at < ?4
               AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
               AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
                    OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=segments.id))
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
-            (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
+            (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, before_ts),
         ).fetchone()
         last_track = self._last_song(cid, -math.inf, before_ts)
         if voice_row is None and last_track is None:

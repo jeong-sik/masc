@@ -83,6 +83,10 @@ let test_open_both_sides () =
   let hidden = publish base_path ~scope:"keeper:reader" keeper_name 3. "Personal note" in
   link base_path 4. hidden World.Contradicts mine;
   link base_path 5. other World.Contradicts hidden;
+  (match Masc.World_memory_facts.add_edge ~base_path ~now:5.5 ~actor:keeper_name
+           ~from_fact_id:mine ~to_fact_id:mine ~kind:World.Contradicts ~reason:"same record" with
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
+   | Ok _ | Error (Db_unavailable _) -> fail "a fact cannot be its own opposing witness");
   check_conflicts base_path [];
   check (list string) "even the reader's own private conflict stays private" []
     (conflicting_ids base_path "nine" mine);
@@ -852,15 +856,20 @@ let test_curator_and_corrupt_world () =
   check_conflicts base_path [];
   link base_path 3. a World.Contradicts b;
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
-    let rc = Sqlite.exec db "UPDATE world_edges SET kind = 'invalid'" in
-    if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
-  List.iter (fun args ->
-    let result = Reader.handle ~keeper_name ~base_path ~args in
-    check bool "a corrupt relation fails the read even with a usable Curator ledger" true
-      (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable))
-    [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]]
+  let damage sql =
+    let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+      let rc = Sqlite.exec db sql in
+      if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
+    List.iter (fun args ->
+      let result = Reader.handle ~keeper_name ~base_path ~args in
+      check bool "bad edges cannot yield a conflict list or echo stored data to the Keeper" true
+        (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+         && not (String_util.contains_substring result.raw_output "unreadable-sentinel")))
+      [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]]
+  in
+  damage "UPDATE world_edges SET kind = 'unreadable-sentinel'";
+  damage "UPDATE world_edges SET kind = 'contradicts', to_fact_id = from_fact_id"
 ;;
 
 let () =

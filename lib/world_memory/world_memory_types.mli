@@ -204,6 +204,9 @@ type world_edge =
   ; created_seq : int
   }
 
+val check_edge_endpoints : from_fact_id:string -> to_fact_id:string -> (unit, string) result
+(** An edge relates two distinct facts, including when read back from storage. *)
+
 val world_edge_to_json : world_edge -> Yojson.Safe.t
 
 type index_entry_kind =

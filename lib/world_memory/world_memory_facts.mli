@@ -38,7 +38,7 @@ val add_edge_on
   -> kind:edge_kind
   -> reason:string
   -> (world_edge, World_memory_db.error) result
-(** Both facts have to be there. *)
+(** Both facts must exist and have different IDs. *)
 
 val put
   :  base_path:string

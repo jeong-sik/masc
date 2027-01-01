@@ -75,9 +75,11 @@ let edge_columns = "from_fact_id, to_fact_id, kind, reason, created_seq"
 
 let edge_of_row stmt =
   let text = Sqlite3.column_text stmt in
+  let from_fact_id = text 0 and to_fact_id = text 1 in
+  let* () = invalid (check_edge_endpoints ~from_fact_id ~to_fact_id) in
   let+ kind = text 2 |> known ~what:"edge kind" edge_kind_of_string in
-  { from_fact_id = text 0
-  ; to_fact_id = text 1
+  { from_fact_id
+  ; to_fact_id
   ; kind
   ; reason = text 3
   ; created_seq = Sqlite3.column_int stmt 4

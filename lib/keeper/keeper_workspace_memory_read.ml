@@ -98,7 +98,13 @@ let world_data json =
 ;;
 
 let world_error e =
-  failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_db.error_to_string e)
+  (* The decoder can fail before projection. A storage diagnostic can
+     contain an unknown value from a record this Keeper may never see. *)
+  let safe = match e with
+    | World_memory_db.Invalid_state _ -> World_memory_db.Invalid_state "Cannot verify the World records."
+    | Db_unavailable _ -> World_memory_db.Db_unavailable "Cannot read the World store."
+  in
+  failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_db.error_to_string safe)
 ;;
 
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =

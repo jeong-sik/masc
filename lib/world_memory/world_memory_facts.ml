@@ -177,6 +177,7 @@ let save_edge db (edge : world_edge) =
 ;;
 
 let add_edge_on db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
+  let* () = World_memory_db.invalid (check_edge_endpoints ~from_fact_id ~to_fact_id) in
   let scope_of fact_id =
     let* fact = World_memory_rows.fact db ~fact_id in
     Option.fold fact ~none:(missing_fact fact_id) ~some:(fun (fact : world_fact) -> Ok fact.scope)

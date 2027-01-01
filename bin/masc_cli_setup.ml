@@ -513,7 +513,7 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~models ~logi
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;
         (match models with
-         | Asked (_ : unit -> int) ->
+         | Asked _ ->
            require_ok "Loading the saved model settings" (fun () -> load_models ~config_root)
          | Connected_later ->
            (* It printed why the server refused them. The Models screen corrects them. *)

@@ -2286,6 +2286,13 @@ It considers a repeat limit that expires inside the window and still shows
 the original minute. It makes no reservation. A pending script, queue, live question
 or listener hold can suppress the preview. Playout checks again at the cut.
 
+When a song ends inside the window, a booked notice may play before
+the next standalone introduction even if an invitation is waiting
+further down the queue. The invitation must still be private and queued
+for this programme. An open question already on air, a guest's return,
+news and a current listener hold keep their usual priority. The notice
+must leave room for the queue and cannot split a song from its introduction.
+
 To air one notice at set times instead, list minutes of the hour under
 `[station]`, for example `timed_minutes = [0, 30]`. Each minute opens a
 window of `timed_window_seconds` (default 480, from 60 to 1,800). The first gap inside it airs one station ID or promo

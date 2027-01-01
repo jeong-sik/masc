@@ -347,6 +347,15 @@ class PanelStoreMixin(StoreSession):
             ).fetchone()
         return int(row["c"]) if row else 0
 
+    def panel_blocks_booking(self, channel: str, programme: str) -> bool:
+        """Only intact invitations still waiting in this show's queue can wait behind a spot."""
+        return self.db.execute(
+            f"""SELECT 1 FROM panel_asks a INDEXED BY idx_asks_open_guest LEFT {self._PANEL_QUESTION_JOIN}
+                WHERE a.channel=? AND a.state='open'
+                  AND (q.id IS NULL OR q.programme_key IS NOT ? OR q.status!='queued' OR q.started_at IS NOT NULL)
+                LIMIT 1""", (channel, programme),
+        ).fetchone() is not None
+
     def resolve_panel_ask(
         self,
         ask_id: str,

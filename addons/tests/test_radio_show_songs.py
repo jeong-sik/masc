@@ -106,7 +106,7 @@ class ShowSongTests(reserve.ReserveStation):
                          [(self.new["id"], False), (self.sea["id"], True)])
         self.assertEqual(await self.fill(), self.sea["id"])
 
-    async def before_campaign(self, room, *, repeat=False, delay=1, last_delay=None):
+    async def before_campaign(self, room, *, repeat=False, delay=1, last_delay=None, guest=None):
         """The editor's first choice lasts 221 s. The next one lasts 183 s."""
         short = self.store.upsert_track(track_id="EFGHIJKLMNO", source=TrackSource.YOUTUBE,
                                         artist="여울", title="강가", seconds=183)
@@ -144,7 +144,8 @@ class ShowSongTests(reserve.ReserveStation):
         self.now = booked - room - 6 - self.train["seconds"]
         await self.air.tick()
         await self.choose(self.sea, short)
-        draft = await self.air.speak(actor="host-a", channel="main", text="다음 곡입니다. {song}.",
+        intro = "어떤 장면이 떠오르세요? {song}." if guest else "다음 곡입니다. {song}."
+        draft = await self.air.speak(actor="host-a", channel="main", text=intro, ask_guest=guest,
                                      consent=True, delivery="scripted", track_id=self.train["id"])
         event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
                                        (draft["script_id"],)).fetchone()
@@ -189,6 +190,47 @@ class ShowSongTests(reserve.ReserveStation):
         self.assertEqual(self.store.current_segment()["ends_at"], booked + 10)
         spot = await self.boundary()
         self.assertEqual((spot["audio_file"], spot["started_at"]), ("spot-1630.mp3", booked + 10))
+
+    async def later_conversation(self):
+        booked, _ = await self.before_campaign(-10)
+        self.air.prepare_panel = True
+        intro = await self.air.speak(actor="host-a", channel="main", text="이어서 듣습니다. {song}.",
+                                     consent=True, track_id=self.page["id"])
+        turn = await self.air.speak(actor="host-a", channel="main", text="저는 막차보다 첫차가 더 떠올라요.",
+                                    consent=True, ask_guest="guest-c")
+        self.assertEqual(self.store.count_open_panel_asks("main"), 1)
+        self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+        self.assertEqual(self.store.next_queued("main")["id"], intro["voice_segment"]["id"])
+        return booked, intro, turn
+
+    async def test_a_later_private_invitation_does_not_delay_a_campaign_behind_an_unrelated_song(self):
+        booked, intro, turn = await self.later_conversation()
+        spot = await self.boundary()
+        self.assertEqual((spot["audio_file"], spot["started_at"]), ("spot-1630.mp3", booked + 10))
+        self.assertEqual(self.store.next_queued("main")["id"], intro["voice_segment"]["id"])
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
+                                            decision="accept", text="늦게 퇴근하는 사람에게는 같지요.", consent=True)
+        for segment in (intro["voice_segment"], intro["track_segment"], turn["voice_segment"], answer["segment"]):
+            self.assertEqual((await self.boundary())["id"], segment["id"])
+
+    async def test_pending_listener_still_takes_priority_over_a_booking_before_a_private_turn(self):
+        _, intro, _ = await self.later_conversation()
+        self.now = self.store.current_segment()["ends_at"] - 1
+        self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+        self.assertEqual((await self.boundary())["id"], intro["voice_segment"]["id"])
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+
+    async def test_an_invitation_aired_with_the_current_song_still_holds_the_floor(self):
+        # Leave the guest a real turn after the six-second line and 221-second song.
+        self.rewrite("[station]", "[station]\npanel_ask_timeout_seconds = 300")
+        await self.before_campaign(-10, guest="guest-c")
+        self.air.prepare_panel = True
+        intro = await self.air.speak(actor="host-a", channel="main", text="이어서 듣습니다. {song}.",
+                                     consent=True, track_id=self.page["id"])
+        ask, = self.store.open_panel_asks(channel="main")
+        self.assertTrue(self.air.question_live(ask, self.now))
+        self.assertEqual((await self.boundary())["id"], intro["voice_segment"]["id"])
+        self.assertTrue(self.air.question_live(self.store.get_panel_ask(ask["id"]), self.now))
 
     async def test_the_host_sees_no_notice_room_when_the_listener_has_priority(self):
         await self.before_campaign(200)

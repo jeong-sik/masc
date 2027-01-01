@@ -834,20 +834,38 @@ function overText(entry: InboxEntry, decisions: readonly GateResolvedAuditRow[])
 function useAskLink(
   epoch: number, id: string | undefined, keeper: string | undefined,
   asks: readonly KeeperAskItem[], current: boolean,
+  load: (reason: FetchReason, sources: readonly InboxSource[]) => Promise<unknown>,
 ) {
-  type Pin = { epoch: number; id: string; key: string | null; ambiguous: boolean }
-  const [pin, setPin] = useState<Pin | null>(null)
-  const legacy = id !== undefined && keeper === undefined
-  const matches = legacy ? asks.filter(ask => ask.askId === id) : []
-  let chosen = legacy && pin?.epoch === epoch && pin.id === id ? pin : null
-  if (legacy && !chosen && current) {
-    chosen = { epoch, id, key: matches.length === 1 ? askTarget(matches[0]!) : null, ambiguous: matches.length > 1 }
+  type Pin = { key: string | null; ambiguous: boolean }
+  type Visit = { epoch: number; id: string; pin: Pin | null }
+  const legacyId = keeper === undefined ? id : undefined
+  const [visit, setVisit] = useState<Visit | null>(null)
+  useEffect(() => {
+    if (legacyId === undefined || !isEpochCurrent(epoch)) {
+      setVisit(null)
+      return
+    }
+    // A manual read first supersedes an earlier GET and marks any kept
+    // value stale. Only then can a current list resolve this address.
+    void load('manual', ['keeper_ask'])
+    setVisit({ epoch, id: legacyId, pin: null })
+  }, [epoch, legacyId, load])
+  const matches = legacyId === undefined ? [] : asks.filter(ask => ask.askId === legacyId)
+  const active = visit?.epoch === epoch && visit.id === legacyId ? visit : null
+  let pin = active?.pin
+  if (active && !pin && current) {
+    pin = { key: matches.length === 1 ? askTarget(matches[0]!) : null, ambiguous: matches.length > 1 }
+    setVisit({ ...active, pin })
   }
-  if (chosen !== pin) setPin(chosen)
-  const key = id !== undefined && keeper !== undefined
+  // The address, unlike the row key, does not change as the read lands.
+  // A reader who moved focus or chose the list must stay there.
+  const address = id !== undefined && keeper !== undefined
     ? askTarget({ askId: id, keeper })
-    : chosen?.key ?? `unresolved-ask:${id}`
-  return { key, choices: chosen?.ambiguous ? matches : [] }
+    : `legacy-ask:${id}`
+  return {
+    address, key: pin?.key ?? address, pending: legacyId !== undefined && !pin,
+    choices: pin?.ambiguous ? matches : [],
+  }
 }
 
 export function InboxTab(props: WorkspaceViewProps) {
@@ -920,10 +938,25 @@ export function InboxTab(props: WorkspaceViewProps) {
     schedule_failure: canReadMember && isCurrent(scheduleFailuresObs),
     audit: canReadMember && isCurrent(gateObs, gate?.auditError),
   }
+  const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
+
+  const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
+    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+    return Promise.all(sources.map(async (source) => {
+      const rejected = rejectedSourceEpoch.current
+      if (reason === 'sse' && rejected.get(source) === epoch) return
+      const result = await refreshInboxSource(source, reason)
+      if (!isEpochCurrent(epoch)) return
+      if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
+      if (result.kind === 'value') rejected.delete(source)
+      return result
+    }))
+  }, [availableSources, epoch])
+
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
   const linkedSource = canReadMember && props.entityId ? linkedInboxSource(props.route.query.source) : null
   const questionLink = useAskLink(epoch, linkedSource === 'keeper_ask' ? props.entityId : undefined,
-    props.route.query.keeper, asks, current.keeper_ask)
+    props.route.query.keeper, asks, current.keeper_ask, loadInbox)
   const linkedKey = !linkedSource || !props.entityId ? null
     : linkedSource === 'keeper_ask' ? questionLink.key
     : linkedSource === 'schedule_failure' ? scheduleFailureKey(props.entityId, props.route.query.instance)
@@ -996,21 +1029,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (beginInboxDecision(epoch, about)) clearNews(about)
   }
   const end = (about: string | null) => endInboxDecision(epoch, about)
-  const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
-
-  const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
-    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-    return Promise.all(sources.map(async (source) => {
-      const rejected = rejectedSourceEpoch.current
-      if (reason === 'sse' && rejected.get(source) === epoch) return
-      const result = await refreshInboxSource(source, reason)
-      if (!isEpochCurrent(epoch)) return
-      if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
-      if (result.kind === 'value') rejected.delete(source)
-      return result
-    }))
-  }, [availableSources, epoch])
-
   useEffect(() => {
     setDecided(new Set())
     setRejectReasons({})
@@ -1145,12 +1163,13 @@ export function InboxTab(props: WorkspaceViewProps) {
     visibleInboxAsk.value = owner
     return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
   }, [askOnScreen, epoch])
-  const linkedItemAbsent = Boolean(linkedSource && current[linkedSource] && !selectedEntry)
+  const linkedAddress = linkedSource === 'keeper_ask' ? questionLink.address : linkedKey
+  const linkedItemAbsent = Boolean(linkedSource && !questionLink.pending && current[linkedSource] && !selectedEntry)
   // The page keeps saying so through a re-read that is not late: on a phone
   // the detail would otherwise drop back to the list and return each time.
-  const showLinkedItemAbsent = Boolean(linkedSource && shown[linkedSource] && !selectedEntry)
-  const shownKey = shownEntry?.key ?? null
-  const { headingRef, focusNext } = useItemFocus({ epoch, linkedKey, shownKey, isLinkedAbsent: linkedItemAbsent })
+  const showLinkedItemAbsent = Boolean(linkedSource && !questionLink.pending && shown[linkedSource] && !selectedEntry)
+  const shownKey = shownEntry?.key === linkedKey ? linkedAddress : shownEntry?.key ?? null
+  const { headingRef, focusNext } = useItemFocus({ epoch, linkedKey: linkedAddress, shownKey, isLinkedAbsent: linkedItemAbsent })
   const isToolApprovalSelected = shownEntry?.kind === 'tool_approval' && !isOver
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -2148,8 +2167,8 @@ export function InboxTab(props: WorkspaceViewProps) {
               : html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />`
             : detailPane}
           hasSelection=${selectedEntry !== null || showLinkedItemAbsent}
-          selectionKey=${selectedKey}
-          linkedKey=${linkedKey}
+          selectionKey=${selectedKey === linkedKey ? linkedAddress : selectedKey}
+          linkedKey=${linkedAddress}
           showMasterOnUnlink=${true}
           onReturnToList=${leaveLinkedItem}
           onDetailVisibilityChange=${setDetailVisible}

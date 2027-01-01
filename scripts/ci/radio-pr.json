@@ -4,8 +4,6 @@
     "addons/tests/test_radio_receiver_version.py",
     "addons/tests/test_radio_receiver.py",
     "addons/tests/test_radio_request_status.py",
-    "addons/tests/test_radio_build_version.py",
-    "addons/tests/test_radio_publication.py",
     "addons/tests/test_radio_song_notes.py",
     "addons/tests/test_radio_song_cards.py",
     "addons/tests/test_radio_show_songs.py",
@@ -18,6 +16,8 @@
     "addons/tests/test_radio_weather.py"
   ],
   "programs": [
+    "addons/tests/test_radio_build_version.py",
+    "addons/tests/test_radio_publication.py",
     "addons/tests/test_radio_source_paths.py",
     "addons/tests/test_radio_recording_decider.py",
     "addons/tests/test_radio_canonical_recordings.py",

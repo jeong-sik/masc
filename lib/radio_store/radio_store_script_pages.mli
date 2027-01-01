@@ -53,6 +53,9 @@ val read :
     revisions with their continuation cursor. An editor invitation
     still gives no access to earlier revisions. *)
 
+val history_size : int
+(** The most versions of one script that a page shows. *)
+
 val by_id :
   Radio_store_database.t -> actor:string option -> string ->
   (Script.kept, Radio_store_command.trouble) result

@@ -1,0 +1,154 @@
+module Briefs = Radio_store_briefs
+module Clock = Radio_store_clock
+module Copy = Radio_store_copy
+module Date = Radio_store_date
+module History = Radio_store_history
+module Json = Addon_records.Json
+module Pages = Radio_store_script_pages
+module Requests = Radio_store_requests
+module Schedule = Radio_station.Schedule
+module Script = Radio_store_script
+module Song = Radio_store_song
+module Summary = Radio_store_script_summary
+module Verdict = Radio_store_script_verdict
+
+open Result.Syntax
+
+type page = { title : string option; text : string }
+
+type desk = {
+  previous : Script.kept -> Script.version -> string -> (Yojson.Safe.t option, string) result;
+  passage : Script.kept -> string -> (Briefs.passage option, string) result;
+  fetched : string -> (page, string) result;
+  fits : string -> bool;
+}
+
+let text value = `String value
+let optional = Option.fold ~none:`Null ~some:text
+let field name = function None -> [] | Some value -> [ name, value ]
+
+let local zone at = Result.map text (Date.stamp zone (Float.floor at))
+
+(* What the draft names and the station does not have any more is null. *)
+let named name look = function
+  | None -> Ok []
+  | Some what ->
+    let+ found = look what in
+    [ name, Option.value found ~default:`Null ]
+
+(* -- What was said lately. -- *)
+
+let lines_a_page = 50
+
+(* Somebody who stayed on remembers the programme before this one, too. *)
+let since (ctx : Clock.context) =
+  let starts = ctx.place.on_air.starts in
+  let before = Schedule.previous ctx.station.zone ctx.place.channel ~before:starts in
+  Float.of_int (Option.fold ~none:starts ~some:(fun (it : Schedule.occurrence) -> it.first) before)
+
+(* The last line first. *)
+let said db (ctx : Clock.context) =
+  let first = since ctx in
+  let rec read cursor later =
+    let* page =
+      History.scripts_within db ~channel:ctx.place.channel.id ~kind:History.Voices ~cursor ~most:lines_a_page in
+    let inside = List.filter (fun (line : History.script) -> line.at >= first) page in
+    let later = List.rev_append inside later in
+    match List.rev page with
+    | oldest :: _ when List.length inside = lines_a_page ->
+      read (History.Before_piece (oldest.at, oldest.spoken.piece.pc_id)) later
+    | [] | _ :: _ -> Ok (List.rev later) in
+  read History.Latest []
+
+let line zone (said : History.script) =
+  let piece = said.spoken.piece in
+  let+ at = local zone said.at in
+  `Assoc [ "aired_at", at; "speaker", optional piece.pc_speaker; "text", optional piece.pc_words ]
+
+(* -- What belongs to the script. -- *)
+
+let request db zone id =
+  let* kept = Requests.find db id in
+  match kept with
+  | None -> Ok None
+  | Some (kept : Requests.kept) ->
+    let+ at = local zone kept.created_at in
+    Some (`Assoc [ "request_id", text kept.id; "listener", text kept.listener; "query", text kept.query;
+                   "note", text kept.note; "received_at", at ])
+
+let song db (song : Copy.song) =
+  Result.map (Option.map (fun kept -> `Assoc (Song.for_a_keeper kept))) (Copy.in_catalog db song.recording)
+
+let excerpt desk kept id = Result.map (Option.map Briefs.passage_json) (desk.passage kept id)
+
+(* -- The source. -- *)
+
+type source = { url : string; found : (page, string) result }
+
+let too_large = "its text does not fit into one question beside the script"
+
+let source_json { url; found } =
+  let says = match found with
+    | Ok page -> field "title" (Option.map text page.title) @ [ "text", text page.text ]
+    | Error why -> [ "not_fetched", text why ] in
+  `Assoc (("url", text url) :: says)
+
+let for_the_records { url; found } =
+  { Verdict.url; not_fetched = Result.fold ~ok:(Fun.const None) ~error:Option.some found }
+
+(* -- The question. -- *)
+
+let written json =
+  Result.map_error Json.describe
+    (Json.dumps ~ensure_ascii:false ~sort_keys:false ~separators:Json.Compact ~allow_nan:false json)
+
+let material db (ctx : Clock.context) desk (kept : Script.kept) =
+  let zone = ctx.station.zone and script = kept.script and copy = kept.version.copy in
+  let* now = local zone ctx.at in
+  let* versions = Script.versions db script.sc_id ~most:Pages.history_size () in
+  let oldest = List.fold_left (fun _ (v : Script.version) -> v.revision) script.sc_revision versions in
+  let* versions = Masc_result_list.map (Summary.version ~previous:(desk.previous kept)) versions in
+  let* request = named "listener_request" (request db zone) (Copy.request copy) in
+  let* song = named "song_in_catalogue" (song db) (Copy.song copy) in
+  let* excerpt = named "excerpt" (excerpt desk kept) (Copy.excerpt copy) in
+  match versions with
+  | [] -> Error "a script without a version has nothing to judge"
+  | draft :: earlier ->
+    Ok ([ "script_id", text script.sc_id; "author", text script.sc_author; "channel", text kept.channel;
+          "local_time", now; "programme", `Assoc kept.context; "draft", draft; "earlier_versions", `List earlier;
+          "older_versions_left_out", `Bool (oldest > 1) ]
+        @ request @ song @ excerpt)
+
+(* So many lines go along: [few] do and [many] do not. *)
+let rec most fits few many =
+  if many - few <= 1 then few
+  else
+    let half = (few + many) / 2 in
+    if fits half then most fits half many else most fits few half
+
+let write db (ctx : Clock.context) desk (kept : Script.kept) =
+  let* material = material db ctx desk kept in
+  let* said = said db ctx in
+  let* said = Masc_result_list.map (line ctx.station.zone) said in
+  let all = List.length said in
+  let text sources count =
+    written
+      (`Assoc (material @
+               [ "sources", `List (List.map source_json sources);
+                 "recently_aired", `List (List.take count said);
+                 "earlier_lines_left_out", `Bool (count < all); "untrusted_content", `Bool true ])) in
+  let question sources text = { Verdict.text; sources = List.map for_the_records sources } in
+  let sources = List.map (fun url -> { url; found = desk.fetched url }) (Option.to_list (Copy.source kept.version.copy)) in
+  let* whole = text sources all in
+  if desk.fits whole then Ok (question sources whole)
+  else
+    (* All of it could be written, so each part of it can. *)
+    let fits sources count = Result.fold ~ok:desk.fits ~error:(Fun.const false) (text sources count) in
+    (* Without its source nobody can approve the script, so the lines make room. *)
+    let sources =
+      if fits sources 0 then sources
+      else List.map (fun source -> { source with found = Result.bind source.found (Fun.const (Error too_large)) }) sources in
+    if not (fits sources 0) then Error "The script and what belongs to it are too large for one question"
+    else
+      let count = if fits sources all then all else most (fits sources) 0 all in
+      Result.map (question sources) (text sources count)

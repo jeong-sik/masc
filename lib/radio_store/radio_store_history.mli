@@ -44,6 +44,11 @@ val scripts :
 (** Latest first. Continue on [Before_piece] to read the rest of a tie.
     Uses a single snapshot for the page, the roles and the sources. *)
 
+val scripts_within :
+  Radio_store_database.t -> channel:string -> kind:kind -> cursor:cursor ->
+  most:int -> (script list, string) result
+(** {!scripts} for a caller that already reads in a transaction of its own. *)
+
 val duty : Radio_store_database.t -> string -> (Laws.duty, string) result
 (** The booking covers both the relief presenter's words and their song. *)
 

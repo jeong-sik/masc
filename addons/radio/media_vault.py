@@ -581,21 +581,6 @@ class MediaVault:
         asset_id, filename, size = self._store_bytes(raw, ext)
         return asset_id, filename, size, mime
 
-    def generate(self, actor: str, args: dict) -> dict:
-        """Auto-generate a verified broadcast image, video, or music clip into the vault."""
-        plan = self._prepare_generate(args)
-        asset_id, filename, size, mime = self._synthesize_and_store_sync(plan)
-        default_tags = (
-            ["generated", plan["mood"]] if plan["kind"] == "image"
-            else ["generated", "music" if plan["kind"] == "audio" else "video", plan["mood"]]
-        )
-        return self._record(
-            asset_id=asset_id, kind=plan["kind"], origin="generated", title=plan["title"],
-            artist=actor, channel_id=plan["channel"], creator=actor, mime=mime,
-            filename=filename, external_ref=None, size=size, duration=plan["dur"],
-            prompt=plan["prompt"], tags=plan["tags"] or default_tags,
-        )
-
     async def generate_async(self, actor: str, args: dict, *, mark_effect=None) -> dict:
         """Async wrapper running FFmpeg/external generator subprocesses off the event loop."""
         plan = self._prepare_generate(args)
@@ -768,21 +753,6 @@ class MediaVault:
             with self._cache_lock:
                 self._verified_cache.pop(expected_hash, None)
             return None
-
-    def read_verified_file(self, filename: str, mime: str, expected_bytes: int, expected_hash: str) -> tuple[bytes, str] | None:
-        if expected_bytes <= 0:
-            return None
-        data = self.verify_and_read_slice(filename, expected_bytes, expected_hash, 0, expected_bytes - 1)
-        if data is None or len(data) != expected_bytes:
-            return None
-        return data, mime
-
-    def read_verified(self, asset_id: str) -> tuple[bytes, str] | None:
-        meta = self.lookup_file_meta(asset_id)
-        if meta is None:
-            return None
-        filename, mime, expected_bytes = meta
-        return self.read_verified_file(filename, mime, expected_bytes, asset_id)
 
     def search(
         self, *, kind: str | None = None, origin: str | None = None,

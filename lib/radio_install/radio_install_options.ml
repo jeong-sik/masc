@@ -13,7 +13,12 @@ type location = {
 type mode = Install | Dry_run | Publish of string
 type presenter_review = Invitation | Patch
 
+(* Only an upgrade can reproduce a pre-existing command without a review
+   argument. All new commands name the output, including the default. *)
+type review_argument = Legacy_invitation | Explicit of presenter_review
+
 type runtime = {
+  review : review_argument;
   python : string;
   masc_port : int;
   sources : string list;
@@ -34,7 +39,6 @@ type t = {
   station_socket : string option;
   embedded_clock : bool;
   local_channel : string option;
-  presenter_review : presenter_review;
   steer : bool;
   review_to : string list;
   connect_guest : string list;
@@ -60,6 +64,9 @@ let default_retention = 3
 let review_name = function
   | Invitation -> Radio_station.Wiring.review_output
   | Patch -> Radio_store.Script_verdict.output
+
+let selected = function Legacy_invitation -> Invitation | Explicit mode -> mode
+let presenter_review (options : t) = selected options.runtime.review
 
 let optional check = function None -> Ok None | Some raw -> Result.map Option.some (check raw)
 let argument name = function None -> [] | Some value -> ["--" ^ name; value]
@@ -196,7 +203,7 @@ type worker = {
   name : string;
   port : int;
   socket : string option;
-  review : string;
+  review : string option;
   data : string option;
   channel : string option;
   recording_binary : string option;
@@ -214,8 +221,8 @@ let worker =
       disable_youtube } in
   let server = required_arg "masc-port" Arg.int "Local MASC server port." in
   let socket = text_arg "station-socket" "Connect to an independently supervised station." in
-  let review = default "presenter-review" Arg.string (review_name Invitation)
-      (Printf.sprintf "Use %s or %s." (review_name Invitation) (review_name Patch)) in
+  let review = text_arg "presenter-review"
+      (Printf.sprintf "Use %s (default) or %s." (review_name Invitation) (review_name Patch)) in
   let data = text_arg "data-dir" "External station settings directory." in
   let channel = text_arg "local-channel" "Channel slug played on the local speaker." in
   let youtube = toggle "no-youtube" "Disable live YouTube search." in
@@ -233,13 +240,16 @@ let prepare (settings : worker) ~location ~mode ~keep_releases ~patchbay_worker 
     ~steer ~review_to ~connect_guest ~replace_patch ~installed =
   let* masc_port = port "masc-port" settings.port in
   let* local_channel = optional (slug "local-channel") settings.channel in
-  let* presenter_review =
-    if String.equal settings.review (review_name Invitation) then Ok Invitation
-    else if String.equal settings.review (review_name Patch) then Ok Patch
-    else Radio_station.Table.error "presenter-review must be %s or %s" (review_name Invitation) (review_name Patch) in
+  let* review = match settings.review, installed with
+    | None, Some _ -> Ok Legacy_invitation
+    | None, None -> Ok (Explicit Invitation)
+    | Some name, _ when String.equal name (review_name Invitation) -> Ok (Explicit Invitation)
+    | Some name, _ when String.equal name (review_name Patch) -> Ok (Explicit Patch)
+    | Some _, _ ->
+      Radio_station.Table.error "presenter-review must be %s or %s" (review_name Invitation) (review_name Patch) in
   let* station_socket = optional Paths.socket settings.socket in
   let* data_dir = optional (Paths.data "data-dir") settings.data in
-  let* () = match presenter_review, data_dir with
+  let* () = match selected review, data_dir with
     | Patch, None -> Error (review_name Patch ^ " needs --data-dir with station.toml")
     | Patch, Some _ | Invitation, _ -> Ok () in
   let* station = Paths.station data_dir in
@@ -253,9 +263,9 @@ let prepare (settings : worker) ~location ~mode ~keep_releases ~patchbay_worker 
   let* recording = program recordings settings.recording_binary in
   let programs = List.filter_map Fun.id [decision; recording] in
   let+ patchbay_worker = Paths.executable ~search:true companion patchbay_worker in
-  let runtime = { python; masc_port; sources; voices; playback; no_youtube = settings.disable_youtube; installed } in
+  let runtime = { review; python; masc_port; sources; voices; playback; no_youtube = settings.disable_youtube; installed } in
   { location; mode; keep_releases; patchbay_worker; programs; station; data_dir; station_socket;
-    embedded_clock; local_channel; presenter_review; steer; review_to; connect_guest; replace_patch; runtime }
+    embedded_clock; local_channel; steer; review_to; connect_guest; replace_patch; runtime }
 
 let manual =
   let make settings config python patchbay_worker embedded_clock steer review_to connect_guest
@@ -391,13 +401,13 @@ let worker_command (options : t) ~template =
   match template with
   | [] -> Error "The package template has no worker command."
   | _ :: launcher ->
-    let { python; masc_port; sources; voices; playback; no_youtube; installed } = options.runtime in
+    let { review; python; masc_port; sources; voices; playback; no_youtube; installed } = options.runtime in
     let home = options.location in
     let packaged name executable =
       if List.mem_assoc executable options.programs then argument name (Some ("./" ^ executable)) else [] in
-    let review = match options.presenter_review with
-      | Invitation -> []
-      | Patch -> ["--presenter-review"; review_name Patch] in
+    let review = match review with
+      | Legacy_invitation -> []
+      | Explicit mode -> ["--presenter-review"; review_name mode] in
     let planned = python :: launcher
       @ ["--patchbay-worker"; "./" ^ companion]
       @ argument "station-socket" options.station_socket

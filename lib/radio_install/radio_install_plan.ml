@@ -170,7 +170,7 @@ let listener json =
   else Error "Invalid presenter review route report"
 
 let review_routes ~(options : Options.t) ~package ~replacing =
-  match options.presenter_review with
+  match Options.presenter_review options with
   | Invitation -> Ok (`List [])
   | Patch ->
     let installation = options.location.installation in

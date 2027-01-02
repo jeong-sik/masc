@@ -18,7 +18,6 @@ TESTS_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
 
 from song_cards import NotesUnavailable, SongCards  # noqa: E402
-from song_notes import KEEP_SECONDS, NotesShelf, cover_url  # noqa: E402
 from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from worker import RadioWorker  # noqa: E402
@@ -50,7 +49,7 @@ class SongCardTests(ScriptDeskCase):
             track_id=notes.VIDEO, source=TrackSource.YOUTUBE, artist="The Jam", title="Town Called Malice",
             seconds=170, isrc=notes.ISRC)
         self.speech["track_id"] = self.track["id"]
-        self.shelf = NotesShelf(self.root / "song-notes.sqlite3")
+        self.shelf = notes.NotesShelf(self.root / "song-notes.sqlite3")
         self.cards = self.air.song_cards = StationCards(self.store.state_dir, self.root, lambda: self.now)
         self.addAsyncCleanup(self.cards.close)
         self.services = notes.Services()
@@ -164,7 +163,7 @@ class SongCardTests(ScriptDeskCase):
                 await self.cards.recent("main")
 
     async def test_a_song_still_in_the_queue_renews_only_its_oldest_answers(self):
-        expiry = self.now + KEEP_SECONDS
+        expiry = self.now + notes.KEEP_SECONDS
         self.assertEqual(self.collect(video=None), expiry)
         asked = len(self.services.asked)
         self.now = expiry - 1
@@ -176,9 +175,9 @@ class SongCardTests(ScriptDeskCase):
         self.assertEqual(len(self.services.asked), asked)
         self.now = expiry
         self.assertEqual((await self.cards.card(notes.VIDEO))["state"], "looking_up")
-        self.assertEqual(self.collect(pictures=pictures), expiry - 1 + KEEP_SECONDS)
+        self.assertEqual(self.collect(pictures=pictures), expiry - 1 + notes.KEEP_SECONDS)
         self.assertEqual(len(self.services.asked), asked + 1)
-        pictures.assert_called_once_with(cover_url(notes.VIDEO))
+        pictures.assert_called_once_with(notes.COVER_URL)
         renewed = await self.cards.card(notes.VIDEO)
         self.assertEqual(renewed["state"], "none")
         self.assertNotIn("performer", renewed)
@@ -256,7 +255,7 @@ class SongCardTests(ScriptDeskCase):
         self.assertEqual(page["song_notes"], {"state": "unreadable"})
 
     async def test_a_reviewer_checks_a_song_against_its_notes(self):
-        self.collect(at=self.now - KEEP_SECONDS + 1)
+        self.collect(at=self.now - notes.KEEP_SECONDS + 1)
         ref = await self.draft()
         page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertEqual(page["song_notes"]["song_article"]["title"], "Town Called Malice")

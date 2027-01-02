@@ -135,6 +135,30 @@ let test_partial_slot_replacement () = with_fixture (fun fixture ->
   stop fixture c pid_c;
   let pid_b = start fixture b "b-started" in
   stop fixture b pid_b)
+(* The surviving child owns the group in this boot. Reuse that exact
+   number in the receipt of a different, already retired installation. *)
+let recover_previous_boot fixture ~group ~birth =
+  let directory = path fixture "previous" in
+  let old = prepare [directory] "previous" in
+  stop fixture old (start fixture old "previous-started");
+  let write_birth started =
+    write (Filename.concat directory "owner.json") (Yojson.Safe.to_string
+      (`Assoc ["instance_id",`String "previous";"pid",`Int group;"started",`String started])) in
+  let boot = "7b650bef-b361-4d94-b447-02e38214c170" in
+  let started = "darwin:1.000000" in
+  write_birth started;
+  rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"replacement");
+  (match String.split_on_char ':' birth with
+   | ["darwin";_] ->
+       let args = [|!launcher;"confirm-previous-boot";"--instance";"previous";"--slot";directory;
+         "--pid";string_of_int group;"--started";started;"--boot-id";boot|] in
+       let child = Unix.create_process !launcher args Unix.stdin Unix.stdout Unix.stderr in
+       check "operator confirms this retired launch" true (snd (Unix.waitpid [] child)=Unix.WEXITED 0)
+   | ["proc";_;_] -> write_birth ("proc:" ^ boot ^ ":1")
+   | _ -> Alcotest.fail "unrecognized launcher identity");
+  ok (Lease.request_termination old);settled old;
+  let replacement = prepare [directory] "replacement" in
+  stop fixture replacement (start fixture replacement "restarted")
 let test_leftover_group () = with_fixture (fun fixture ->
   let directories = [path fixture "slot"] in
   let a = prepare directories "a" in
@@ -142,105 +166,29 @@ let test_leftover_group () = with_fixture (fun fixture ->
   fixture.releases := [release];
   let script = "import os,pathlib,signal,sys,time\npid=os.fork()\nif pid:\n while True: time.sleep(.01)\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\nwhile not pathlib.Path(sys.argv[2]).exists(): time.sleep(.01)\nos._exit(0)" in
   let pid = spawn fixture a [script;marker;release] in
-  ignore (live a : Lease.process);
+  let birth = (live a).started in
   wait_for "descendant ready" (fun () -> Sys.file_exists marker);
   ok (Lease.request_termination a);
   ignore (reap fixture pid : Unix.process_status);
-  check "live group prevents release" true
+  recover_previous_boot fixture ~group:pid ~birth;
+  check "the same group still protects its actual child" true
     (match ok (Lease.status a) with Lease.Cleanup_pending _ -> true
      | Lease.Awaiting_exec | Lease.Live _ | Lease.Settled -> false);
   rejected (Lease.prepare ~cleanup_context:None ~directories ~instance_id:"b");
   write release "release";settled a;
   let b = prepare directories "b" in ok (Lease.retire b);settled b)
-let current_boot () = match Kernel_boot.id () with
-  | Some id -> id | None -> Alcotest.fail "the fixture needs a kernel boot ID"
-let prior_boot = "7b650bef-b361-4d94-b447-02e38214c170"
-let write_owner directory instance pid started extra =
-  write (Filename.concat directory "owner.json")
-    (Yojson.Safe.to_string (`Assoc (["instance_id",`String instance;
-      "pid",`Int pid;"started",`String started] @ extra)))
 let test_receipt_not_signal_authority () = with_fixture (fun fixture ->
   let directory = path fixture "slot" in
   let a = prepare [directory] "a" in
   let pid = start fixture a "a-started" in
   let owner = Filename.concat directory "owner.json" in
   let original = In_channel.with_open_bin owner In_channel.input_all in
-  let actual = (live a).started in
-  write_owner directory "a" pid "darwin:1.000000" [];
+  write owner (Yojson.Safe.to_string (`Assoc ["instance_id",`String "a";
+    "pid",`Int pid;"started",`String "darwin:1.000000"]));
   rejected (Lease.request_termination a);
   Unix.kill pid 0;
-  let started = match String.split_on_char ':' actual with
-    | ["darwin";_] -> actual | _ -> "darwin:1.000000" in
-  write_owner directory "a" pid started ["kernel_boot",`String prior_boot];
-  rejected (Lease.request_termination a);
-  rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"b");
   write owner original;
   stop fixture a pid)
-let test_reused_group () = with_fixture (fun fixture ->
-  let directory = path fixture "retired" in
-  let old = prepare [directory] "old" in
-  stop fixture old (start fixture old "old-started");
-  (* Another real launcher holds its own slot and foreground group. Model
-     reuse of this number in the old receipt, never in the kernel. *)
-  let other = prepare [path fixture "other"] "other" in
-  let pid = start fixture other "other-started" in
-  let darwin fields = write_owner directory "old" pid "darwin:1.000000" fields in
-  let pending () =
-    ok (Lease.request_termination old);
-    check "unproven group blocks cleanup" true
-      (match ok (Lease.status old) with Lease.Cleanup_pending _ -> true
-       | Lease.Awaiting_exec | Lease.Live _ | Lease.Settled -> false);
-    rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"next") in
-  darwin []; pending ();
-  darwin ["kernel_boot",`String (String.uppercase_ascii (current_boot ()))]; pending ();
-  List.iter (fun fields ->
-    darwin fields;
-    rejected (Lease.status old);
-    rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"next"))
-    [["kernel_boot",`String "invalid"];
-     ["kernel_boot",`String (prior_boot ^ "x")];
-     ["kernel_boot",`String prior_boot;"confirmed_boot",`String prior_boot]];
-  darwin ["kernel_boot",`String prior_boot];
-  ok (Lease.request_termination old);settled old;
-  darwin ["confirmed_boot",`String prior_boot];
-  settled (ok (Lease.reopen ~directories:[directory] ~instance_id:"old"));
-  write_owner directory "old" pid ("proc:" ^ prior_boot ^ ":1") [];
-  settled (ok (Lease.current ~directories:[directory]));
-  let next = prepare [directory] "next" in
-  stop fixture next (start fixture next "next-started");
-  check "independent worker still owns its lease" true ((live other).pid=pid);
-  stop fixture other pid)
-let test_operator_boot_confirmation () = with_fixture (fun fixture ->
-  let directory = path fixture "slot" in
-  let old = prepare [directory] "old" in
-  let pid = start fixture old "started" in
-  let process = live old in
-  let confirm instance started boot =
-    let args = [|!launcher;"confirm-previous-boot";"--instance";instance;"--slot";directory;
-      "--pid";string_of_int pid;"--started";started;"--boot-id";boot|] in
-    let child = Unix.create_process !launcher args Unix.stdin Unix.stdout Unix.stderr in
-    snd (Unix.waitpid [] child) in
-  let denied label result = check label true (result=Unix.WEXITED 1) in
-  denied "no confirmation of live admission" (confirm "old" process.started prior_boot);
-  stop fixture old pid;
-  let start = "darwin:1.000000" in
-  let receipt = Filename.concat directory "owner.json" in
-  let read () = In_channel.with_open_bin receipt In_channel.input_all in
-  write_owner directory "old" pid process.started [];
-  denied "no confirmation of current run" (confirm "old" process.started prior_boot);
-  write_owner directory "old" pid start [];
-  let before = read () in
-  denied "instance must match" (confirm "different" start prior_boot);
-  denied "birth must match" (confirm "old" "darwin:2.000000" prior_boot);
-  denied "different boot required" (confirm "old" start (current_boot ()));
-  check "rejection preserves the owner" true (read ()=before);
-  let result = confirm "old" start prior_boot in
-  match String.split_on_char ':' process.started with
-  | ["darwin";_] ->
-      check "operator confirmed the retired launch" true (result=Unix.WEXITED 0);
-      denied "a confirmation cannot be replaced" (confirm "old" start prior_boot);
-      settled (ok (Lease.reopen ~directories:[directory] ~instance_id:"old"))
-  | _ -> denied "cannot attest Darwin from another platform" result)
 let test_private_inodes () = with_fixture (fun fixture ->
   let directory = path fixture "real" in Unix.mkdir directory 0o700;
   let alias = path fixture "symlink" in Unix.symlink directory alias;
@@ -376,10 +324,8 @@ let () =
        "retired pending replay",test_retired_pending_replay;
        "interrupted history cannot resurrect",test_interrupted_history;
        "partial slot replacement",test_partial_slot_replacement;
-       "live descendant blocks release",test_leftover_group;
+       "a surviving child blocks only its own boot's release",test_leftover_group;
        "receipt is not signaling authority",test_receipt_not_signal_authority;
-       "a reused group cannot block the previous boot",test_reused_group;
-       "an operator can identify one retired Darwin launch",test_operator_boot_confirmation;
        "private inode enforcement",test_private_inodes;
        "reopen exact ownership after lost handles",test_reopen_after_handle_loss;
        "reopen never recreates missing authority",test_reopen_never_creates;

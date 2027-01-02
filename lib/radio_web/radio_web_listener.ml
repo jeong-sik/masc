@@ -40,15 +40,12 @@ type t = {
 
 open Result.Syntax
 
-(* So many listeners' searches ask the music services at once. *)
-let most_searching = 2
-
 let create ?notes ~mono station live =
   let pictures = Radio_web_pictures.create ~mono ~now:station.now ~warn:station.warn notes in
   { station; live; notes; pictures; pages = Visits.create ();
     seconds = (fun () -> Visits.seconds mono); searches = Visits.create ();
     requests = Visits.create (); receipts = Visits.create (); clicks = Visits.create (); reports = Visits.create ();
-    searching = Eio.Semaphore.make most_searching;
+    searching = Eio.Semaphore.make Discovery.most_searching;
     tally = Tally.create station.records ~config:station.config ~now:station.now }
 
 let tally t = t.tally
@@ -61,10 +58,8 @@ let theirs result = Result.map_error (Reply.problem 400) result
 
 (* -- Looking for a song. -- *)
 
-let searches_a_minute = 20
-
 let discover t (asked : Server.asked) =
-  if not (allows t t.searches ~most:searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
+  if not (allows t t.searches ~most:Discovery.searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
   else
     let { records; services; config; _ } = t.station in
     let text = Option.value (asked.query "q") ~default:"" and limit = asked.query "limit" in

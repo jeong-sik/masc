@@ -2,6 +2,9 @@
 
 val longest_words : int
 val longest_link_text : int
+val searches_a_minute : int
+val most_searching : int
+val request_bytes : int
 
 type answer = Items of Yojson.Safe.t list | No_answer | Bad_request of string
 
@@ -10,6 +13,7 @@ val find :
   (answer, string) result
 (** Keep a partial answer. A service failure is visible only when no song can be shown. *)
 
+val version : int
 val protocol : Yojson.Safe.t
 
 val exchange : Radio_store.Database.t -> Radio_search.Services.t -> string -> Yojson.Safe.t

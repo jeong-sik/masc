@@ -1,12 +1,35 @@
 module Json = Addon_records.Json
 module Laws = Radio_web_laws
 module Public = Radio_search.Public
+module Table = Radio_station.Table
 module Text = Radio_station.Text
 
 open Result.Syntax
 
-let most_found = 12
-let usually_found = 8
+let limits document =
+  let* document = Otoml.Parser.from_string_result document in
+  let* fields = Table.table "public-search.toml" document in
+  let* () = Table.only [ "default_results"; "maximum_results"; "requests_per_minute";
+                         "concurrent_searches"; "request_bytes"; "reply_bytes"; "timeout_seconds" ] fields in
+  let positive name =
+    match Option.bind (Table.find fields name) Table.whole_of with
+    | Some value when value > 0 -> Ok value
+    | None | Some _ -> Table.error "%s must be a positive integer" name in
+  let* usually = positive "default_results" in
+  let* most = positive "maximum_results" in
+  let* rate = positive "requests_per_minute" in
+  let* simultaneous = positive "concurrent_searches" in
+  let* request = positive "request_bytes" in
+  let* _ = positive "reply_bytes" in
+  let* _ = positive "timeout_seconds" in
+  if usually > most then Error "default_results cannot exceed maximum_results"
+  else Ok (usually, most, rate, simultaneous, request)
+
+let usually_found, most_found, searches_a_minute, most_searching, request_bytes =
+  match limits Radio_data.Public_search.text with
+  | Ok values -> values
+  | Error reason -> invalid_arg ("public-search.toml: " ^ reason)
+
 let longest_words = 160
 let longest_link_text = 1024
 
@@ -29,7 +52,8 @@ let find db access ~country ~text ~limit =
       | [], _ :: _ -> No_answer
       | _, _ -> Items (List.map Radio_web_song.offer offers)
 
-let protocol = `Assoc [ "radio_discover", `Int 1 ]
+let version = 1
+let protocol = `Assoc [ "radio_discover", `Int version ]
 
 let exchange db services line =
   let request = function

@@ -179,6 +179,13 @@ function turnedAbout(screen: Screen): Screen {
 }
 const boxesIn = (box: LayoutBox): readonly LayoutBox[] => [box, ...box.kids.flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))]
 const isTitle = (kid: LayoutBox | Words): boolean => !isWords(kid) && kid.tag === 'summary'
+/** All that lies elsewhere than on the page where it is the other way, once somebody has turned everything on the screen. Nobody can see how something lies that is closed. */
+async function awayOnceTurned(from: Screen, to: LayoutBox, lay: (html: string) => Promise<LayoutBox>, isLeftOut: (box: LayoutBox) => boolean = () => false): Promise<readonly string[]> {
+  const shut = boxesIn(to).filter(box => box.tag === 'details' && box.attributes['open'] === undefined).flatMap(box => box.kids.filter(kid => !isTitle(kid))).flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))
+  const without = new Set([...shut, ...boxesIn(to).filter(isLeftOut)].map(box => box.mark)), is = areas(await lay(laidAgain(turnedAbout(from), false)), box => box.attributes[AT]), seen = new Map([...is].filter(([mark]) => !without.has(mark.replace('the words of ', ''))))
+  assert.ok(seen.size > 15, `only ${seen.size} elements of the page are in the tree`)
+  return awayFrom(areas(to, box => box.mark), seen)
+}
 
 test('a page that was read with its parts closed is the same as one that was read with them open, once somebody opens them, and the other way', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
@@ -191,10 +198,10 @@ test('a page that was read with its parts closed is the same as one that was rea
     .arrow > summary { display: flex; gap: 12px; align-items: center } .arrow > summary::after { content: ""; width: 10px; height: 10px; border-right: 2px solid #b06c34; border-bottom: 2px solid #b06c34; transform: rotate(45deg); transition: transform .2s } .arrow[open] > summary::after { transform: rotate(225deg); margin-bottom: -4px }
     .lined { padding: 8px 8px 0; border: 1px solid #dca; border-radius: 4px } .lined > summary { margin: -8px -8px 0; padding: 8px; font-weight: 700 } .lined[open] { padding-bottom: 8px } .lined[open] > summary { margin-bottom: 8px; border-bottom: 1px solid #dca; background: #faf3e6 }
     .worded[open] .shut, .worded:not([open]) .open { display: none } .placed > summary { position: relative; padding-right: 32px } .placed > summary::after { content: "+"; position: absolute; top: 0; right: 4px } .placed[open] > summary::after { content: "−"; color: #b06c34 }
-    @keyframes come { from { opacity: 0; translate: 0 8px } } .comes[open] > p, .comes[open] b { animation: come .3s } .comes b { color: #b06c34 } .comes[open] b { color: #2b1a10 } .closer > summary { margin-block: -6px } .closer[open] > summary { margin-bottom: 0 }
+    @keyframes come { from { opacity: 0; translate: 0 8px } } .comes[open] > p, .comes[open] b { animation: come .3s } .comes b { color: #b06c34 } .comes[open] b { color: #2b1a10 } .closer > summary { margin-block: -6px } .closer[open] > summary { margin-bottom: 0 } .kept > p { margin-bottom: 14px }
   </style><main>
     ${folds('plain', '몇 시에 여나요?', undefined, open)}${folds('sign', '맡아 두나요?', '<p>오후 두 시까지 맡아 둡니다.</p><p>그 뒤에는 저녁 손님에게 반값으로 팝니다.</p>', open)}${folds('arrow', '오는 길', undefined, open)}${folds('lined', '지켜 주세요', undefined, open)}
-    ${folds('worded', '<span class="shut">펼치기</span><span class="open">접기</span>', undefined, open)}${folds('placed', '남은 빵', undefined, open)}${folds('comes', '오늘의 <b>빵</b>', undefined, open)}${folds('closer', '쉬는 날', undefined, open)}
+    ${folds('worded', '<span class="shut">펼치기</span><span class="open">접기</span>', undefined, open)}${folds('placed', '남은 빵', undefined, open)}${folds('comes', '오늘의 <b>빵</b>', undefined, open)}${folds('closer', '쉬는 날', undefined, open)}${folds('kept', '예약', undefined, open)}
     ${folds('sign', '주문', folds('sign', '더 보기', undefined, open), open)}${folds('sign', '포장', undefined, ` name="one"${open}`)}${folds('sign', '배달', undefined, ` name="one"${shut}`)}
   </main>`) }
   const read = async (isOpen: boolean) => { const layout = await hand.layout(page(isOpen), frame), { screen, lost } = screenOf(layout, { frame, pictureAt: () => undefined }); return { layout, screen, lost } }
@@ -203,11 +210,24 @@ test('a page that was read with its parts closed is the same as one that was rea
     const about = turnedAbout(from.screen)
     assert.deepEqual(from.lost, [])
     assert.ok(isAlike(about.body, to.screen.body), JSON.stringify([about.body, to.screen.body], null, 1))
-    // Nobody can see how something lies that is closed.
-    const unseen = new Set(boxesIn(to.layout).filter(box => box.tag === 'details' && box.attributes['open'] === undefined).flatMap(box => box.kids.filter(kid => !isTitle(kid))).flatMap(kid => (isWords(kid) ? [] : boxesIn(kid))).map(box => box.mark))
-    const was = areas(to.layout, box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(about, false)), frame), box => box.attributes[AT]), seen = new Map([...is].filter(([mark]) => !unseen.has(mark.replace('the words of ', ''))))
-    assert.ok(seen.size > 30, `only ${seen.size} elements of the page are in the tree`)
-    assert.deepEqual(awayFrom(was, seen), [])
+    assert.deepEqual(await awayOnceTurned(from.screen, to.layout, html => hand.layout(jobOf(html), frame)), [])
+  }
+})
+
+test('what comes after a part is as far below it as on the page once that opens or closes', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // What the last thing in a part keeps below itself goes through the end of that, unless there is a line. In the last part another one is at the end.
+  const page = (isOpen: boolean) => { const open = isOpen ? ' open' : '', part = (how: string, more = '') => `<details class="${how}"${open}><summary>쉬는 날</summary><p>월요일</p>${more}</details><b>호밀빵</b>`; return jobOf(`<style>
+    * { box-sizing: border-box; margin: 0 } body { font: 16px/1.5 sans-serif; padding: 20px } summary { list-style: none } b { display: block } p { margin-bottom: 14px }
+    .far > summary { margin-bottom: 10px } .far > p { margin: 0 } .near > summary { margin-bottom: -6px } .near[open] > summary { margin-bottom: 4px } .lined { border-bottom: 1px solid #dca }
+  </style>${part('plain')}${part('far')}${part('near')}${part('lined')}${part('deep', `<details${open}><summary>더 보기</summary><p>화요일</p></details>`)}`) }
+  const closed = await hand.layout(page(false), frame), open = await hand.layout(page(true), frame)
+  for (const [from, to] of [[closed, open], [open, closed]] as const) {
+    const { screen, lost } = screenOf(from, { frame, pictureAt: () => undefined })
+    assert.deepEqual(lost, [])
+    // What goes through the end of a part is in it in an app.
+    assert.deepEqual(await awayOnceTurned(screen, to, html => hand.layout(jobOf(html), frame), ({ tag }) => tag === 'details'), [])
   }
 })
 

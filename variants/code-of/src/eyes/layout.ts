@@ -218,7 +218,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
         const room = [use.hasAttribute('width') ? width.baseVal.value : all.width, use.hasAttribute('height') ? height.baseVal.value : all.height] as const, by = its?.width ? Math.min(room[0] / its.width, room[1] / its.height) : 1
         if (its?.width) fits = `translate(${(room[0] - its.width * by) / 2} ${(room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
         // It is a group here, with what it says of itself, by which a style sheet finds what is in it. The turn of one that is seen as well is taken off for now.
-        const taken = turned.find(({ e }) => e === of), style = taken ? taken.before : of.getAttribute('style')
+        const taken = turned.get(of), style = taken ? taken.before : of.getAttribute('style')
         what = within(what, [...what.childNodes], { ...Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|style|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])), ...(style === null ? {} : { style }) })
         from.set(what, of)
       }

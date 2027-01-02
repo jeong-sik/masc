@@ -284,15 +284,15 @@ test('a title says what it says on the page each time that somebody opens or clo
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-titles-'))
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
   // One of them is a component that is given something by the name that the code has for whether a part is open. One opens over the page, and one is open to begin with.
-  const parts = [{ name: 'fold-box', html: '<details><summary>{is-open}</summary><slot></slot></details>' }], all = ['over', 'sign', 'arrow', 'worded', 'fold-box', 'sign']
+  const all = ['over', 'sign', 'arrow', 'worded', 'fold-box', 'sign']
   const page = (open: readonly boolean[]) => {
-    const as = (nth: number) => (open[nth] ? ' open' : ''), sheet = `<style>* { margin: 0 } summary { display: flex; gap: 8px; list-style: none } .over { position: relative } nav { position: absolute; top: 100%; left: 0; background: #fff }
+    const as = (nth: number) => (open[nth] ? ' open' : ''), parts = [{ name: 'fold-box', html: `<details${as(4)}><summary>{is-open}</summary><slot></slot></details>` }], sheet = `<style>* { margin: 0 } summary { display: flex; gap: 8px; list-style: none } .over { position: relative } nav { position: absolute; top: 100%; left: 0; background: #fff }
       summary::after { content: "펼치기" } [open] > summary::after { content: "접기" } .arrow > summary::after { content: "›"; rotate: 90deg } .arrow[open] > summary::after { content: "›"; rotate: 270deg } .worded > summary::after { content: none } .worded[open] .shut, .worded:not([open]) .open { display: none }</style>`
     return { html: `${sheet}<details class="over"${as(0)}><summary>메뉴</summary><nav><p>빵 목록</p></nav></details><details${as(1)}><summary>몇 시에 여나요?</summary><p>여덟 시</p></details><details class="arrow"${as(2)}><summary>오는 길</summary><p>정류장 앞</p></details>
-      <details class="worded"${as(3)}><summary><b class="shut">더 보기</b><b class="open">그만 보기</b></summary><p>호밀빵</p></details><fold-box is-open="주문"${as(4)}><p>두 개</p></fold-box><details${as(5)}><summary>쉬는 날</summary><p>월요일</p></details>`, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }
+      <details class="worded"${as(3)}><summary><b class="shut">더 보기</b><b class="open">그만 보기</b></summary><p>호밀빵</p></details><fold-box is-open="주문"><p>두 개</p></fold-box><details${as(5)}><summary>쉬는 날</summary><p>월요일</p></details>`, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }
   }
   let open: readonly boolean[] = all.map((_, i) => i === all.length - 1)
-  const job = page(open), layout = await hand.layout(job, frame), { files, lost } = await codeOf(job.html, parts, layout), screen = await runningFrom(folder, files), titles = () => screen().filter(props => props['aria-expanded'] !== undefined)
+  const job = page(open), layout = await hand.layout(job, frame), { files, lost } = await codeOf(job.html, job.parts, layout), screen = await runningFrom(folder, files), titles = () => screen().filter(props => props['aria-expanded'] !== undefined)
   assert.deepEqual(lost.filter(({ what }) => what.includes('title')), [])
   assert.deepEqual([titles().map(props => props['aria-expanded']), seenOn(screen())], [open, seenIn(layout)])
   for (const nth of [...all.keys(), ...all.keys()]) {

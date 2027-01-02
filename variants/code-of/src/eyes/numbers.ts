@@ -69,7 +69,7 @@ export function openNumbers(): Numbers {
       return came
     },
     aside(work) {
-      const outer = before, was = [...counts].map(([name, all]) => [name, [...all]] as const)
+      const outer = before, was = [...counts].map(([name, all]): [string, number[]] => [name, [...all]])
       const came = work()
       counts.clear()
       for (const [name, all] of was) counts.set(name, all)

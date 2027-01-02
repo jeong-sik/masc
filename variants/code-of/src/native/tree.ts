@@ -38,9 +38,10 @@ const areaOf = ({ at, style }: LayoutBox): Area => at ?? { x: 0, y: 0, w: px(sty
 /** Its area without what it keeps free there. */
 const insideOf = (box: LayoutBox, { top, right, bottom, left }: Sides): Area => { const { x, y, w, h } = areaOf(box); return { x: x + left, y: y + top, w: w - left - right, h: h - top - bottom } }
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
-/** What a block and the last one in it keep below themselves, as far as that goes through its end because nothing stands between them. */
-function marginsBelow({ style, asked, kids }: LayoutBox): readonly number[] {
-  const last = asked['height'] === undefined && !px(style['padding-bottom']) && !px(style['border-bottom-width']) && displayOf({ style } as LayoutBox) === 'block' ? lifted(kids).findLast(isStanding) : undefined
+/** What a block and the last one in it keep below themselves, as far as that goes through its end because nothing stands between them. Of a part that is closed only the title stands there. */
+function marginsBelow(box: LayoutBox): readonly number[] {
+  const { style, asked, tag, kids } = box, title = tag === 'details' && isShut(box) ? titleOf(box) : undefined
+  const last = asked['height'] === undefined && !px(style['padding-bottom']) && !px(style['border-bottom-width']) && displayOf(box) === 'block' ? title ?? lifted(kids).findLast(isStanding) : undefined
   return [px(style['margin-bottom']), ...(last && !isWords(last) && !isInline(last) ? marginsBelow(last) : [])]
 }
 /** The largest of them is the room of all, and what is below zero takes off from that. */
@@ -271,13 +272,16 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const { here, there, open, closed, rest } = folding, pad = padIn(folding), stacked = ({ box: one, title }: Titled, kids: readonly Kid[]) => blocksOf({ ...one, kids: [title, ...kids] }, insideOf(one, pad), title)
     const opened = stacked(open, rest), [line, ...others] = opened.kids, [shut] = open === closed ? [line] : stacked(closed, []).kids
     if (!line || !shut) return { ...opened, folds }
+    // What the last thing in it keeps below itself is in the part as well, or goes through its end. What is there around the part was seen as it is here.
+    const beyond = ({ box: one }: Titled, last: Node | undefined): number => (last?.apart.bottom ? px(one.style['margin-bottom']) : roomBelow(one)), more = beyond(open, opened.kids.at(-1)) - beyond(closed, shut)
     // What is free below the title of a part that is closed is so either way, and the first thing that it opens comes so much closer. What the part has more of below the last one while it is open goes with that.
-    const last = others.length - 1, below = others.length ? shut.apart.bottom : line.apart.bottom, more = padOf(open.box.style).bottom - pad.bottom + (isOpen ? 0 : Math.max(0, roomBelow(open.box) - roomBelow({ ...closed.box, kids: [closed.title] })))
-    const kept = others.map((kid, i) => ({ ...kid, apart: { ...kid.apart, top: tenth(kid.apart.top - (i ? 0 : below)), bottom: tenth(kid.apart.bottom + (i === last ? more : 0)) } }))
+    const last = others.length - 1, below = shut.apart.bottom - (isOpen ? more : 0), end = padOf(open.box.style).bottom - pad.bottom + (isOpen ? 0 : more)
+    const kept = others.map((kid, i) => ({ ...kid, apart: { ...kid.apart, top: tenth(kid.apart.top - (i ? 0 : below)), bottom: tenth(kid.apart.bottom + (i === last ? end : 0)) } }))
+    const closer = (one: Node): Node => (others.length ? { ...one, apart: { ...one.apart, bottom: tenth(below) } } : one)
     // Of a line with nothing but the title in it, only the title opens something.
     const isInLine = !others.length && line.is === 'row' && isInline(open.title)
     const titleOn = (one: Node): Node => { const only = isInLine && one.is === 'row' ? one.kids[0] : undefined; return only ? { ...only, apart: { ...only.apart, top: tenth(one.apart.top + only.apart.top), bottom: tenth(one.apart.bottom + only.apart.bottom) } } : one }
-    const asOpen = titleOn({ ...line, apart: { ...line.apart, bottom: below } }), asClosed = titleOn(shut), [mine, its] = isOpen ? [asOpen, asClosed] : [asClosed, asOpen], title = turning(mine, its, isOpen ? 'closed' : 'open')
+    const asOpen = titleOn(closer(line)), asClosed = titleOn(closer(shut)), [mine, its] = isOpen ? [asOpen, asClosed] : [asClosed, asOpen], title = turning(mine, its, isOpen ? 'closed' : 'open')
 
     const held = hungFrom(here.title), besides = here === there ? held : hungFrom(there.title), on = (hung: Holder['hung']): Node => ({ ...BLANK, over: hung.map(({ free }) => free) })
     if (besides !== held) for (const { hung } of holders) hung.splice(0, hung.length, ...hung.filter(one => !besides.includes(one)))

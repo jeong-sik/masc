@@ -156,15 +156,8 @@ let decode_edge (e : G.causal_waterfall_edge) =
   Ok { parent_id; child_id; kind = e.cwe_kind }
 
 let classify_graphql_error_code = function
-  | Some ("FORBIDDEN" | "UNAUTHORIZED") -> Error_forbidden
-  | Some
-      ( "KEEPER_ROSTER_UNAVAILABLE"
-      | "UNAVAILABLE"
-      | "INTERNAL_ERROR"
-      | "INTERNAL_SERVER_ERROR"
-      | "TIMEOUT"
-      | "SERVICE_UNAVAILABLE" ) ->
-      Error_unavailable
+  | Some "FORBIDDEN" -> Error_forbidden
+  | Some ("UNAVAILABLE" | "KEEPER_ROSTER_UNAVAILABLE") -> Error_unavailable
   | Some _ | None -> Error_invalid_request
 
 let extract_graphql_error (envelope : Yojson.Safe.t) =

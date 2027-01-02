@@ -412,16 +412,64 @@ let four t =
     ];
   ]
 
+let tier_safety_violations = function
+  | Pulse_scorecard.Tier_absent _ -> 0
+  | Pulse_scorecard.Tier_present summary -> summary.safety_violations
+
+(* Surface reliability safety violations in the compact/micro hero band so
+   critical violations remain visible even at 40x12 where the full scorecard
+   card cannot fit. Keeps official-external and internal-smoke counts strictly
+   separate without ever summing across tiers. *)
+let reliability_safety_alert t =
+  match Pulse_scorecard.reliability_scorecard_view t.model with
+  | Pulse_scorecard.Reliability_available { view; _ }
+    when view.has_any_safety_violation ->
+      let ext_v = tier_safety_violations view.official_external in
+      let smk_v = tier_safety_violations view.internal_smoke in
+      let label =
+        if ext_v > 0 && smk_v > 0 then
+          Printf.sprintf "%s ext:%d smk:%d"
+            (Glyph.to_utf8 Glyph.Warning_triangle) ext_v smk_v
+        else if ext_v > 0 then
+          say t
+            ~ko:
+              (Printf.sprintf "%s 안전위반 %d"
+                 (Glyph.to_utf8 Glyph.Warning_triangle) ext_v)
+            ~en:
+              (Printf.sprintf "%s safety %d"
+                 (Glyph.to_utf8 Glyph.Warning_triangle) ext_v)
+        else
+          say t
+            ~ko:
+              (Printf.sprintf "%s 스모크위반 %d"
+                 (Glyph.to_utf8 Glyph.Warning_triangle) smk_v)
+            ~en:
+              (Printf.sprintf "%s smoke-saf %d"
+                 (Glyph.to_utf8 Glyph.Warning_triangle) smk_v)
+      in
+      Some (status t Theme.Status_critical label)
+  | Pulse_scorecard.Reliability_available _
+  | Pulse_scorecard.Reliability_loading
+  | Pulse_scorecard.Reliability_unreported
+  | Pulse_scorecard.Reliability_failed _
+  | Pulse_scorecard.Reliability_unavailable ->
+      None
+
 let two t =
   let fleet =
     String.concat Typography.sep_dot (keepers t :: Option.to_list (infra t))
   in
   let cache = cache t in
+  let tasks_row =
+    match reliability_safety_alert t with
+    | Some alert -> Alert (primary t (tasks_in_short t), alert)
+    | None -> Ends (primary t (tasks_in_short t), verdicts t)
+  in
   [
     [
       Ends
         (anchor t (say t ~ko:"플릿 " ~en:"Fleet " ^ fleet), title t (turns t));
-      Ends (primary t (tasks_in_short t), verdicts t);
+      tasks_row;
     ];
     [
       Ends

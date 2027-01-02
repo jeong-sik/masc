@@ -193,27 +193,33 @@ let test_decode_causal_waterfall_blank_scope_fallback () =
   | Error err -> Alcotest.fail ("unexpected decode error: " ^ err)
 
 let test_decode_causal_waterfall_graphql_errors () =
+  (* Match the exact GraphQL error shapes emitted by [Gql_field_error] /
+     [Graphql_causal_waterfall]: FORBIDDEN, UNAVAILABLE (storage/discovery
+     unavailability -> 503 retryable), KEEPER_ROSTER_UNAVAILABLE, and
+     code-less [Failed] (invalid/noncanonical turnRef -> 400). *)
   let cases =
     [
-      ("FORBIDDEN", Wire_causal_waterfall.Error_forbidden);
-      ("UNAUTHORIZED", Wire_causal_waterfall.Error_forbidden);
-      ("INVALID_INPUT", Wire_causal_waterfall.Error_invalid_request);
-      ("INTERNAL_ERROR", Wire_causal_waterfall.Error_unavailable);
+      ( "FORBIDDEN"
+      , {|{"data": null, "errors": [{"message": "forbidden", "extensions": {"code": "FORBIDDEN"}}]}|}
+      , Wire_causal_waterfall.Error_forbidden );
+      ( "UNAVAILABLE (Causal history unavailable)"
+      , {|{"data": null, "errors": [{"message": "Causal history unavailable", "extensions": {"code": "UNAVAILABLE"}}]}|}
+      , Wire_causal_waterfall.Error_unavailable );
+      ( "KEEPER_ROSTER_UNAVAILABLE"
+      , {|{"data": null, "errors": [{"message": "roster down", "extensions": {"code": "KEEPER_ROSTER_UNAVAILABLE"}}]}|}
+      , Wire_causal_waterfall.Error_unavailable );
+      ( "no extensions (Failed invalid turnRef)"
+      , {|{"data": null, "errors": [{"message": "invalid turnRef"}]}|}
+      , Wire_causal_waterfall.Error_invalid_request );
     ]
   in
   List.iter
-    (fun (code, expected) ->
-      let json =
-        parse
-          (Printf.sprintf
-             {|{"data": null, "errors": [{"message": "blocked", "extensions": {"code": %S}}]}|}
-             code)
-      in
-      match Wire_causal_waterfall.decode_causal_waterfall_read json with
+    (fun (label, raw, expected) ->
+      match Wire_causal_waterfall.decode_causal_waterfall_read (parse raw) with
       | Ok (Wire_causal_waterfall.Waterfall_refused { kind; _ }) ->
-          Alcotest.(check bool) ("classified " ^ code) true (kind = expected)
+          Alcotest.(check bool) ("classified " ^ label) true (kind = expected)
       | Ok (Wire_causal_waterfall.Waterfall_ready _) ->
-          Alcotest.fail ("expected refusal for " ^ code)
+          Alcotest.fail ("expected refusal for " ^ label)
       | Error err -> Alcotest.fail ("unexpected decode error: " ^ err))
     cases
 
@@ -388,28 +394,31 @@ let test_decode_reliability_scorecard_unavailable () =
   | Error err -> Alcotest.fail ("unexpected decode error: " ^ err)
 
 let test_decode_reliability_scorecard_errors_and_malformed () =
-  let forbidden =
-    parse
-      {|{"data": null, "errors": [{"message": "denied", "extensions": {"code": "FORBIDDEN"}}]}|}
+  let error_cases =
+    [
+      ( "FORBIDDEN"
+      , {|{"data": null, "errors": [{"message": "denied", "extensions": {"code": "FORBIDDEN"}}]}|}
+      , Wire_reliability_scorecard.Error_forbidden );
+      ( "UNAVAILABLE"
+      , {|{"data": null, "errors": [{"message": "scorecard unavailable", "extensions": {"code": "UNAVAILABLE"}}]}|}
+      , Wire_reliability_scorecard.Error_unavailable );
+      ( "no extensions (Failed)"
+      , {|{"data": null, "errors": [{"message": "bad request"}]}|}
+      , Wire_reliability_scorecard.Error_invalid_request );
+    ]
   in
-  (match
-     Wire_reliability_scorecard.decode_reliability_scorecard_read forbidden
-   with
-  | Ok
-      (Wire_reliability_scorecard.Scorecard_refused
-        { kind = Wire_reliability_scorecard.Error_forbidden; _ }) ->
-      ()
-  | Ok
-      ( Wire_reliability_scorecard.Scorecard_ready _
-      | Wire_reliability_scorecard.Scorecard_refused
-          {
-            kind =
-              ( Wire_reliability_scorecard.Error_invalid_request
-              | Wire_reliability_scorecard.Error_unavailable );
-            _;
-          } )
-  | Error _ ->
-      Alcotest.fail "expected Error_forbidden");
+  List.iter
+    (fun (label, raw, expected) ->
+      match
+        Wire_reliability_scorecard.decode_reliability_scorecard_read (parse raw)
+      with
+      | Ok (Wire_reliability_scorecard.Scorecard_refused { kind; _ }) ->
+          Alcotest.(check bool) ("scorecard error " ^ label) true
+            (kind = expected)
+      | Ok (Wire_reliability_scorecard.Scorecard_ready _) ->
+          Alcotest.fail ("expected refusal for " ^ label)
+      | Error err -> Alcotest.fail ("unexpected decode error: " ^ err))
+    error_cases;
   let bad_cases =
     [
       ( "episodes mismatch"

@@ -134,5 +134,5 @@ let field =
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
           W.read ~config:live.workspace_config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes)
         |> Result.map_error (function
-          | W.Discovery_unavailable -> Gql_field_error.Failed "Causal history unavailable"))
+          | W.Discovery_unavailable -> Gql_field_error.Unavailable "Causal history unavailable"))
 ;;

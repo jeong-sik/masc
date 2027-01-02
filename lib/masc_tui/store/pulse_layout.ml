@@ -145,8 +145,8 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
                 match
                   Layout.split_v ~gap:gap_y right_col
                     [
-                      Layout.Flex 1;
-                      Layout.Min_max { min = 6; max = 13; weight = 1 };
+                      Layout.Flex 3;
+                      Layout.Min_max { min = 6; max = 10; weight = 1 };
                     ]
                 with
                 | [ w_r; rel_r ] -> (w_r, rel_r)
@@ -172,10 +172,12 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
         match rows_r with
         | [ a_r; c_r; g_r; w_r ] ->
             let world_r, reliability_r =
-              if w_r.h >= 10 then
+              if w_r.h >= 9 then
                 let rel_h = Int.min 6 (w_r.h / 2) in
                 let top_h = Int.max 0 (w_r.h - rel_h) in
                 Rect.split_v w_r ~top_h
+              else if w_r.h >= 4 then
+                Rect.split_v w_r ~top_h:(w_r.h - 1)
               else (w_r, Rect.empty)
             in
             (a_r, c_r, g_r, world_r, reliability_r)

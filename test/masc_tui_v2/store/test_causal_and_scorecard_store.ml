@@ -72,6 +72,17 @@ let find_causal_cmd ~keeper cmds =
     [@warning "-4"])
     cmds
 
+let has_context_turn_records_cmd ~keeper cmds =
+  List.exists
+    ((function
+      | Cmd.Http_get
+          { req = Cmd.Get_keeper_context_turn_records { keeper = k; _ }; _ }
+        when String.equal k keeper ->
+          true
+      | _ -> false)
+    [@warning "-4"])
+    cmds
+
 let sample_keeper name : Wire_keepers_roster.keeper_summary =
   {
     name;
@@ -434,9 +445,150 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
   let compact_grid = Cell_grid.create ~cols:80 ~rows:24 in
   Screen_pulse.render ~model:m_avail ~cache
     ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:24) compact_grid;
+  let compact_txt = grid_all_text compact_grid in
+  Alcotest.(check bool) "80x24 Compact renders Official External tier" true
+    (contains_substring ~needle:"공식 외부" compact_txt);
+  Alcotest.(check bool) "80x24 Compact renders Internal Smoke tier" true
+    (contains_substring ~needle:"내부 스모크" compact_txt);
+  Alcotest.(check bool) "80x24 Compact renders safety violation signal" true
+    (contains_substring ~needle:"안전위반 2" compact_txt
+    || contains_substring ~needle:"safety 2/20" compact_txt);
+
+  (* 40x12 Micro MUST keep safety-violation indicator visible in hero band *)
   let micro_grid = Cell_grid.create ~cols:40 ~rows:12 in
   Screen_pulse.render ~model:m_avail ~cache
     ~rect:(Rect.make ~x:0 ~y:0 ~w:40 ~h:12) micro_grid;
+  let micro_txt = grid_all_text micro_grid in
+  Alcotest.(check bool) "40x12 Micro renders warning glyph + safety violation"
+    true
+    (contains_substring ~needle:(Glyph.to_utf8 Glyph.Warning_triangle) micro_txt
+    && contains_substring ~needle:"안전위반 2" micro_txt);
+
+  (* Dual-tier safety violations at 40x12 keep official vs smoke separate (never summed to 3) *)
+  let dual_violation_scorecard =
+    match sample_available_scorecard with
+    | Wire_reliability_scorecard.Available av ->
+        let smoke_with_violation =
+          Option.map
+            (fun (sm : Wire_reliability_scorecard.tier) ->
+              { sm with safety_measured = 5; safety_violations = 1 })
+            av.internal_smoke
+        in
+        Wire_reliability_scorecard.Available
+          { av with internal_smoke = smoke_with_violation }
+    | Wire_reliability_scorecard.Unavailable -> sample_available_scorecard
+  in
+  let m_dual =
+    {
+      m0 with
+      lang = Say.Lang_ko;
+      runtime =
+        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
+          dual_violation_scorecard m0.runtime;
+    }
+  in
+  let dual_micro_grid = Cell_grid.create ~cols:40 ~rows:12 in
+  Screen_pulse.render ~model:m_dual ~cache
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:40 ~h:12) dual_micro_grid;
+  let dual_micro_txt = grid_all_text dual_micro_grid in
+  Alcotest.(check bool) "40x12 dual-tier safety alert keeps tiers separate" true
+    (contains_substring ~needle:"ext:2 smk:1" dual_micro_txt);
+
+  (* Cohorts sharing suite_id, arm, and k across different dataset_revisions
+     must render as distinct rows with their dataset revisions preserved. *)
+  let mk_rev_cohort rev rate : Wire_reliability_scorecard.cohort =
+    {
+      suite_id = "local-smoke";
+      harness = "masc";
+      arm = "keeper-v2";
+      profile_kind = "default";
+      settings_id = "unspecified";
+      dataset_revisions = [ rev ];
+      k = 3;
+      pass_at_1 = Some rate;
+      pass_at_k = Some rate;
+      pass_hat_k = None;
+      episodes = 2;
+      scored_episodes = 2;
+      unscored_episodes = 0;
+      passed = if rate >= 0.9 then 2 else 1;
+      run_pass_rate = Some rate;
+    }
+  in
+  let rev_scorecard =
+    Wire_reliability_scorecard.Available
+      {
+        campaign_id = Some "camp-revs";
+        generated_at = Some "2027-01-02T00:00:00Z";
+        official_external = None;
+        internal_smoke =
+          Some
+            {
+              suites_count = 1;
+              safety_measured = 4;
+              safety_violations = 0;
+              episodes = 4;
+              scored_episodes = 4;
+              unscored_episodes = 0;
+              passed = 3;
+              run_pass_rate = Some 0.75;
+              cohorts =
+                [
+                  mk_rev_cohort "rev-2026-12" 1.0;
+                  mk_rev_cohort "rev-2027-01" 0.5;
+                ];
+            };
+      }
+  in
+  let m_revs =
+    {
+      m0 with
+      lang = Say.Lang_en;
+      runtime =
+        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
+          rev_scorecard m0.runtime;
+    }
+  in
+  (match Pulse_scorecard.reliability_scorecard_view m_revs with
+  | Pulse_scorecard.Reliability_available
+      { view = { internal_smoke = Pulse_scorecard.Tier_present sm; _ }; _ } ->
+      Alcotest.(check (list (list string)))
+        "dataset_revisions preserved per cohort"
+        [ [ "rev-2026-12" ]; [ "rev-2027-01" ] ]
+        (List.map
+           (fun (c : Pulse_scorecard.reliability_cohort_row) ->
+             c.dataset_revisions)
+           sm.cohorts)
+  | Pulse_scorecard.Reliability_available
+      { view = { internal_smoke = Pulse_scorecard.Tier_absent _; _ }; _ }
+  | Pulse_scorecard.Reliability_loading
+  | Pulse_scorecard.Reliability_unreported
+  | Pulse_scorecard.Reliability_failed _
+  | Pulse_scorecard.Reliability_unavailable ->
+      Alcotest.fail "expected internal_smoke tier with revision cohorts");
+  let rev_grid = Cell_grid.create ~cols:80 ~rows:10 in
+  Pulse_reliability_view.render_reliability_panel rev_grid ~cache
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:10) ~theme ~model:m_revs
+    ~bp:Layout.Standard;
+  let rev_txt = grid_all_text rev_grid in
+  Alcotest.(check bool) "renders first dataset revision distinctly" true
+    (contains_substring ~needle:"local-smoke@rev-2026-12" rev_txt
+    && contains_substring ~needle:"100.0%" rev_txt);
+  Alcotest.(check bool) "renders second dataset revision distinctly" true
+    (contains_substring ~needle:"local-smoke@rev-2027-01" rev_txt
+    && contains_substring ~needle:"50.0%" rev_txt);
+
+  (* 1-row compact strip fallback keeps tier-separated rates & safety alert *)
+  let strip_grid = Cell_grid.create ~cols:60 ~rows:1 in
+  Pulse_reliability_view.render_reliability_panel strip_grid ~cache
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:1) ~theme ~model:m_avail
+    ~bp:Layout.Compact;
+  let strip_txt = grid_all_text strip_grid in
+  Alcotest.(check bool) "1-row compact strip shows tier-separated rates and violation"
+    true
+    (contains_substring ~needle:"ext:85.0%" strip_txt
+    && contains_substring ~needle:"smk:—" strip_txt
+    && contains_substring ~needle:(Glyph.to_utf8 Glyph.Warning_triangle) strip_txt);
 
   (* UNAVAILABLE honesty: explicit UNAVAILABLE, never 0% *)
   let m_unavail =
@@ -558,7 +710,7 @@ let test_causal_waterfall_fetch_reserve_turn_step_and_staleness () =
                };
          })
   in
-  match
+  (match
     Keeper_context_store.causal_waterfall_for_selected_turn
       (Keeper_context_store.get_keeper ~keeper:"alpha" m_loaded.keeper_context)
   with
@@ -566,7 +718,181 @@ let test_causal_waterfall_fetch_reserve_turn_step_and_staleness () =
       Alcotest.(check string) "loaded matching turn root_id" "turn:alpha:tr#1"
         wf.root_id;
       Alcotest.(check bool) "loaded truncated flag" true wf.truncated
-  | None -> Alcotest.fail "expected matching causal waterfall to land"
+  | None -> Alcotest.fail "expected matching causal waterfall to land");
+
+  (* Same-turn older-generation late response (< then >): step back to tr#2
+     (gen_3 > gen_2 > gen_1); late reply carrying same turn_ref=tr#2 with old
+     gen_1 MUST be discarded while gen_3 lands. *)
+  let m3, cmds3 = Update.step ~now:t3 m2 (Msg.Key_event (char_key ">")) in
+  let turn_ref_3, gen_3 =
+    match find_causal_cmd ~keeper:"alpha" cmds3 with
+    | Some pair -> pair
+    | None -> Alcotest.fail "expected Get_causal_waterfall stepping back to tr#2"
+  in
+  Alcotest.(check string) "stepped back to tr#2" "tr#2" turn_ref_3;
+  Alcotest.(check bool) "generation increased across < then >" true
+    (gen_3 > gen_2 && gen_2 > gen_1);
+  let m3_after_old_gen, _ =
+    Update.step ~now:t3 m3
+      (Msg.Http_reply
+         {
+           epoch = m3.epoch;
+           reply =
+             Msg.Reply_causal_waterfall
+               {
+                 keeper = "alpha";
+                 turn_ref = turn_ref_3;
+                 generation = gen_1;
+                 result =
+                   Ok (sample_waterfall ~truncated:true ~root_turn_ref:"tr#2" ());
+               };
+         })
+  in
+  Alcotest.(check bool) "same-turn older-generation late reply discarded" true
+    (Option.is_none
+       (Keeper_context_store.causal_waterfall_for_selected_turn
+          (Keeper_context_store.get_keeper ~keeper:"alpha"
+             m3_after_old_gen.keeper_context)));
+  let m3_loaded, _ =
+    Update.step ~now:t3 m3_after_old_gen
+      (Msg.Http_reply
+         {
+           epoch = m3_after_old_gen.epoch;
+           reply =
+             Msg.Reply_causal_waterfall
+               {
+                 keeper = "alpha";
+                 turn_ref = turn_ref_3;
+                 generation = gen_3;
+                 result =
+                   Ok (sample_waterfall ~truncated:false ~root_turn_ref:"tr#2" ());
+               };
+         })
+  in
+  (match
+    Keeper_context_store.causal_waterfall_for_selected_turn
+      (Keeper_context_store.get_keeper ~keeper:"alpha" m3_loaded.keeper_context)
+  with
+  | Some wf ->
+      Alcotest.(check string) "current gen_3 lands on tr#2" "turn:alpha:tr#2"
+        wf.root_id;
+      Alcotest.(check bool) "current gen_3 payload preserved" false wf.truncated
+  | None -> Alcotest.fail "expected gen_3 causal waterfall to land");
+
+  (* Post-failure re-entry behavior:
+     - 503 (Causal history unavailable -> retryable=true) re-fetches on pane re-entry
+     - 400 (invalid turnRef -> retryable=false) does NOT auto-refetch on re-entry; [r] retries
+     - 403 (forbidden -> auth_denied=true) does NOT auto-refetch on re-entry *)
+  let reenter_pane m =
+    let m_away, _ = Update.step ~now:t2 m (Msg.Key_event (char_key "1")) in
+    Update.step ~now:t3 m_away (Msg.Key_event (char_key "4"))
+  in
+  let settle_err status body =
+    Update.step ~now:t1 m1
+      (Msg.Http_reply
+         {
+           epoch = m1.epoch;
+           reply =
+             Msg.Reply_causal_waterfall
+               {
+                 keeper = "alpha";
+                 turn_ref = turn_ref_1;
+                 generation = gen_1;
+                 result =
+                   Error (Msg.Http_error { status; body; api_error = None });
+               };
+         })
+  in
+  let m_503, _ = settle_err 503 "Causal history unavailable" in
+  let _m_503_re, cmds_503_re = reenter_pane m_503 in
+  Alcotest.(check bool) "503 retryable failure re-fetches on pane re-entry" true
+    (Option.is_some (find_causal_cmd ~keeper:"alpha" cmds_503_re));
+
+  let m_400, _ = settle_err 400 "invalid turnRef" in
+  let m_400_re, cmds_400_re = reenter_pane m_400 in
+  Alcotest.(check bool) "400 non-retryable failure skips auto-refetch on re-entry"
+    false
+    (Option.is_some (find_causal_cmd ~keeper:"alpha" cmds_400_re));
+  let _m_400_manual, cmds_400_manual =
+    Update.step ~now:t3 m_400_re (Msg.Key_event (char_key "r"))
+  in
+  Alcotest.(check bool) "400 failure still allows explicit manual [r] retry" true
+    (Option.is_some (find_causal_cmd ~keeper:"alpha" cmds_400_manual));
+
+  let m_403, _ = settle_err 403 "forbidden" in
+  let ks_403 =
+    Keeper_context_store.get_keeper ~keeper:"alpha" m_403.keeper_context
+  in
+  Alcotest.(check bool) "403 marks causal_waterfall_auth_denied" true
+    ks_403.causal_waterfall_auth_denied;
+  let _m_403_re, cmds_403_re = reenter_pane m_403 in
+  Alcotest.(check bool) "403 denied skips auto-refetch on pane re-entry" false
+    (Option.is_some (find_causal_cmd ~keeper:"alpha" cmds_403_re));
+
+  (* SSE Keeper_turn_complete while viewing latest turn (index 0) on Trace_causal:
+     reloads turn_records first and defers Get_causal_waterfall until the new
+     turn list lands, avoiding a redundant fetch of the previous turn. *)
+  let sse_turn_complete =
+    Msg.Sse_event
+      {
+        epoch = m3_loaded.epoch;
+        event =
+          Msg.Sse_observer_delivery
+            {
+              cursor = Some 42;
+              decoded =
+                Wire_observer.Event
+                  (Wire_observer.Keeper_turn_complete
+                     {
+                       keeper = "alpha";
+                       turn = Some 3;
+                       model = Some "claude-opus";
+                       input_tokens = None;
+                       cache_read_tokens = None;
+                       cache_creation_tokens = None;
+                       output_tokens = None;
+                       cost_usd = None;
+                       tool_calls = None;
+                       at_unix = 1_700_000_020.0;
+                     });
+            };
+      }
+  in
+  let m_after_sse, cmds_sse = Update.step ~now:t3 m3_loaded sse_turn_complete in
+  Alcotest.(check bool) "SSE turn-complete reloads turn_records" true
+    (has_context_turn_records_cmd ~keeper:"alpha" cmds_sse);
+  Alcotest.(check bool)
+    "SSE turn-complete on latest turn defers redundant causal waterfall fetch"
+    false
+    (Option.is_some (find_causal_cmd ~keeper:"alpha" cmds_sse));
+  let updated_page : Wire_turn_records.turn_records_page =
+    let base = sample_turn_records_page ~keeper:"alpha" in
+    let r3 = sample_turn_record ~keeper:"alpha" ~trace_id:"tr" ~absolute_turn:3 in
+    {
+      base with
+      count = 3;
+      entries =
+        { Wire_turn_records.record = r3; diff_vs_prev = None } :: base.entries;
+    }
+  in
+  let _m_after_turns, cmds_after_turns =
+    Update.step ~now:t3 m_after_sse
+      (Msg.Http_reply
+         {
+           epoch = m_after_sse.epoch;
+           reply =
+             Msg.Reply_keeper_context_turn_records
+               { keeper = "alpha"; result = Ok updated_page };
+         })
+  in
+  match find_causal_cmd ~keeper:"alpha" cmds_after_turns with
+  | Some (new_ref, _) ->
+      Alcotest.(check string)
+        "turn_records reply triggers single waterfall fetch for new latest turn"
+        "tr#3" new_ref
+  | None ->
+      Alcotest.fail
+        "expected Get_causal_waterfall for tr#3 once turn_records landed"
 
 let test_rbac_policy_and_epoch_purge () =
   let wf_req =

@@ -206,6 +206,7 @@ type reliability_cohort_row = {
   arm : string;
   profile_kind : string;
   settings_id : string;
+  dataset_revisions : string list;
   k : int;
   pass_at_1 : float option;
   pass_at_k : float option;
@@ -265,6 +266,35 @@ let format_reliability_rate ?(ascii = false) = function
   | Some rate when Float.is_finite rate -> Printf.sprintf "%.1f%%" (rate *. 100.0)
   | Some _ -> missing_glyph ~ascii
 
+let format_cohort_identity (c : reliability_cohort_row) =
+  let clean = Text_util.sanitize_single_line in
+  let suite = clean c.suite_id in
+  let rev_part =
+    match
+      List.filter_map
+        (fun r ->
+          let s = clean r in
+          if String.equal s "" then None else Some s)
+        c.dataset_revisions
+    with
+    | [] -> ""
+    | revs -> "@" ^ String.concat "," revs
+  in
+  let arm = clean c.arm in
+  let settings = clean c.settings_id in
+  let variant_part =
+    let show_settings =
+      (not (String.equal settings ""))
+      && not (String.equal settings "unspecified")
+    in
+    match (String.equal arm "", show_settings) with
+    | false, true -> Printf.sprintf " [%s/%s]" arm settings
+    | false, false -> Printf.sprintf " [%s]" arm
+    | true, true -> Printf.sprintf " [%s]" settings
+    | true, false -> ""
+  in
+  Printf.sprintf "%s%s%s (k=%d)" suite rev_part variant_part c.k
+
 let cohort_row_of_wire (c : Wire_reliability_scorecard.cohort) :
     reliability_cohort_row =
   {
@@ -273,6 +303,7 @@ let cohort_row_of_wire (c : Wire_reliability_scorecard.cohort) :
     arm = c.arm;
     profile_kind = c.profile_kind;
     settings_id = c.settings_id;
+    dataset_revisions = c.dataset_revisions;
     k = c.k;
     pass_at_1 = c.pass_at_1;
     pass_at_k = c.pass_at_k;

@@ -62,6 +62,7 @@ type reliability_cohort_row = {
   arm : string;
   profile_kind : string;
   settings_id : string;
+  dataset_revisions : string list;
   k : int;
   pass_at_1 : float option;
   pass_at_k : float option;
@@ -116,6 +117,12 @@ val format_reliability_rate : ?ascii:bool -> float option -> string
 (** Format a probability in [[0.0, 1.0]] as ["%.1f%%"], or the explicit
     missing glyph (["—"] in UTF-8, ["-"] in ASCII) when [None]. Never renders
     missing rates as ["0%"] or ["0.0%"]. *)
+
+val format_cohort_identity : reliability_cohort_row -> string
+(** Format a cohort's distinguishing identity ([suite_id], optional
+    [@dataset_revisions], arm/settings variant, and [k]) so separate cohorts
+    for the same [suite_id] and [k] across different dataset revisions remain
+    distinguishable. *)
 
 val tier_summary_of_wire :
   kind:reliability_tier_kind ->

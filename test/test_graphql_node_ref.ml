@@ -263,6 +263,7 @@ let show_answer show = function
   | Error (Gql_field_error.Failed detail) -> "Failed " ^ detail
   | Error (Gql_field_error.Keeper_roster_unavailable detail) ->
       "Keeper_roster_unavailable " ^ detail
+  | Error (Gql_field_error.Unavailable detail) -> "Unavailable " ^ detail
 
 let test_answer_one_maps_each_case () =
   let open Graphql_node_ref in
@@ -278,6 +279,9 @@ let test_answer_one_maps_each_case () =
     ; ( "a roster failure keeps its kind"
       , Failed (Gql_field_error.Keeper_roster_unavailable "down")
       , "Keeper_roster_unavailable down" )
+    ; ( "an unavailable failure keeps its kind"
+      , Failed (Gql_field_error.Unavailable "unavailable")
+      , "Unavailable unavailable" )
     ]
 
 let test_answer_each_keeps_found_and_stops_at_failed () =

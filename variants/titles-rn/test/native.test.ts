@@ -306,6 +306,19 @@ test('a line goes along the words that have it, and along no space beside them',
   assert.deepEqual(runs, [['빵 목록', 'under', undefined], [' ', undefined, undefined], ['4,500원', 'through', '#b06c34'], [' 4,000원', undefined, undefined]])
 })
 
+test('what the styles draw before and after words is as large as its edges make it', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // Where nobody asks for `border-box`, an edge comes beside the size that was asked for.
+  const read = await hand.layout(jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif; padding: 20px } h2::before { content: ""; display: block; width: 40px; margin-bottom: 8px; border-top: 6px solid #b06c34 }
+    p { display: flex; gap: 12px; align-items: center } p::after { content: ""; width: 10px; height: 10px; border: solid #b06c34; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+  </style><h2>호밀빵</h2><p>오는 길</p>`), frame), { screen } = screenOf(read, { frame, pictureAt: () => undefined }), again = await hand.layout(jobOf(laidAgain(screen, false)), frame)
+  assert.deepEqual(awayFrom(areas(read, box => box.mark), areas(again, box => box.attributes[AT])), [])
+  // An arrow turns about its middle.
+  assert.deepEqual(nodesOf(screen).flatMap(({ look }) => (look.turn ? [look.turn.about] : [])), [{ x: 0.5, y: 0.5 }])
+})
+
 test('words that go on in another line begin beside what stands before them', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())

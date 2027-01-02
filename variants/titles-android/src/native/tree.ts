@@ -17,7 +17,7 @@ import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
 import { givingWay } from './rows.ts'
 import { type Along, EMPTY, endOf, FILLS, FILLS_FROM_CONTENT, type Free, HUGS, type Inner, leadOf, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Size, turned } from './screen.ts'
-import { acrossOf, alongOf, boundsOf, FLOW, FREE, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
+import { acrossOf, alongOf, areaOf, boundsOf, FLOW, FREE, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { tableOf } from './table.ts'
 import { lettingThrough } from './touches.ts'
@@ -34,7 +34,6 @@ interface Holder { readonly box?: LayoutBox; readonly at: Area; readonly edges: 
 const LINE: Place = { among: 'line', x: 'start', y: 'baseline' }
 
 const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
-const areaOf = ({ at, style }: LayoutBox): Area => at ?? { x: 0, y: 0, w: px(style['width']), h: px(style['height']) }
 /** Its area without what it keeps free there. */
 const insideOf = (box: LayoutBox, { top, right, bottom, left }: Sides): Area => { const { x, y, w, h } = areaOf(box); return { x: x + left, y: y + top, w: w - left - right, h: h - top - bottom } }
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
@@ -176,7 +175,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const nodes = groups.flatMap((group): readonly Node[] => {
       if (!Array.isArray(group)) {
         const node = asWide(nodeOf(group, FLOW), inside.w), gap = node.at ? node.at.y - below : px(group.style['margin-top'])
-        below = node.at ? node.at.y + node.at.h : below + gap + px(group.style['height'])
+        below = node.at ? node.at.y + node.at.h : below + gap + areaOf(group).h
         return [{ ...node, apart: { ...node.apart, top: tenth(gap) } }]
       }
       const seen = around(group.flatMap(k => (k.at ? [k.at] : []))), inner = lineOf(group, box, { ...inside, y: seen?.y ?? below, h: seen?.h ?? 0 })

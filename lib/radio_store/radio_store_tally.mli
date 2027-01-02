@@ -15,6 +15,10 @@ val discard : t -> unit
 (** Clear transient receivers and sampling readiness when a settings
     reload disables counting between reports. Keep the hourly totals. *)
 
+val interrupt_sampling : t -> unit
+(** Stop saving counts until the next reporting window is complete.
+    Retain the last accepted report per receiver and the hourly totals. *)
+
 type outcome = Off | Bad_report of string | Full | Recorded
 
 val report :

@@ -55,8 +55,14 @@ let connection db path initial =
     let* base = load () in
     Radio_store.Channels.on_air db base in
   let prepare () =
-    let+ station = Command.failed (Database.snapshot db effective) in
-    settings := station in
+    match Database.snapshot db effective with
+    | Ok station -> settings := station; Ok ()
+    | Error why ->
+      (* A tab may have tried to report while we could not identify the
+         station. Resume sampling only after all tabs can report again.
+         A failed history or observation read is not a reporting gap. *)
+      Tally.interrupt_sampling tally;
+      Error (Command.Failed why) in
   let answer (at, request) =
     clock := at;
     match request with

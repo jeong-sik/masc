@@ -30,6 +30,10 @@ type t
 
 val nobody : t
 
+val interrupt_sampling : t -> t
+(** A missed reporting window needs a fresh warm-up before saving a
+    count. The last accepted reports still own their listening time. *)
+
 type counted =
   | Counted of t
   | Full  (** The receiver is new and the station counts no more of them. *)

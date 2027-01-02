@@ -61,6 +61,8 @@ type t = { tabs : listening Laws.tab list; counts_from : int option }
 
 let nobody = { tabs = []; counts_from = None }
 
+let interrupt_sampling audience = { audience with counts_from = None }
+
 (* Chrome may run a hidden, silent page's timer only once a minute, so a report on
    a period of one minute can come a minute late. *)
 let periods_before_gone = 3

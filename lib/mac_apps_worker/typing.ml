@@ -209,17 +209,25 @@ module Make (Mac : S) = struct
     if (text = "" && held_before = Some "") || Aim_of.until run ~most:longest_for_a_text_to_show has_come
     then Took None else Shows_nothing
 
+  let called_there element =
+    Result.fold (Tree_of.alone element) ~error:Fun.id ~ok:(fun (item : Mac.element Tree.item) -> Words.known item.told)
+
+  let keys_go_to_the_sheet run ~over =
+    let in_it = Option.fold (Aim_of.focused run) ~none:"" ~some:(fun now -> ", to " ^ called_there now) in
+    "the keys would go to the sheet over " ^ over ^ in_it ^ ": answer the sheet first"
+
   (* What is typed after a press on a field is meant for this field, and so it is when nobody has read of it. *)
   let find_the_caret (run : Aim_of.t) = match !(run.missing) with
     | None -> Ok (None, None)
-    | Some caret ->
+    | Some { Aim_of.goal = In_field field; before = _ } when Tree_of.is_below_a_sheet ~pid:run.pid field ->
+      Error (keys_go_to_the_sheet run ~over:(called_there field))
+    | Some ({ goal = In_field _ | At_place _; before = _ } as caret) ->
       let is_said () = Option.is_some (Aim_of.focused run) in
       let (_ : bool) = Aim_of.shows_caret run caret ~most:Hand.longest_for_the_caret is_said in
       (match Aim_of.focused run with
        | Some now when Aim_of.is_missing run caret ->
-         let where = Result.fold (Tree_of.alone now) ~error:Fun.id
-             ~ok:(fun (item : Mac.element Tree.item) -> Words.known item.told) in
-         Error ("the caret is not where the last click was, and this would go to another place: " ^ where)
+         Error ("the caret is not where the last click was, and this would go to another place: "
+                ^ called_there now)
        | (Some _ | None) as now ->
          run.missing := None;
          let field = match caret.goal with In_field field -> Some field | At_place _ -> None in
@@ -544,12 +552,19 @@ module Make (Mac : S) = struct
 
   (* Chromium puts a value into a rich text without a word to its page, which goes on as if nothing were there or
      breaks. It tells the page of every key, and in a plain field of the value, too. *)
-  let write_over run (item : Mac.element Tree.item) text =
+  let write_over run (item : Mac.element Tree.item) text ~is_below_a_sheet =
     let element = item.element in
     let set_it () = set run element (Text text) ~wanted:text in
+    let set_in_its_page () = match set_it () with
+      (* Safari tells its page, and a plain field has a part there, too. *)
+      | Took _ when is_rich element && not (Pages_of.is_of_webkit element) -> Took (Some Doubt.Unheard_by_its_page)
+      | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took in
     match type_over run item text with
     | (Took _ | Shows_nothing | Broke_off _) as took -> took
     | Did_not_take when not (Tree_of.is_in_a_page element) -> set_it ()
+    | Did_not_take when is_below_a_sheet ->
+      let hears_only_keys = if Pages_of.is_of_webkit element then item.hides else is_rich element in
+      if hears_only_keys then Broke_off (keys_go_to_the_sheet run ~over:"it") else set_in_its_page ()
     (* Safari tells its page nothing of a value that it puts into a field for a password:
        https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/html/HTMLInputElement.h *)
     | Did_not_take when is_rich element || (item.hides && Pages_of.is_of_webkit element) -> by_hand run item text
@@ -559,11 +574,7 @@ module Make (Mac : S) = struct
        | Broke_off _ as took -> took
        | Took _ as took when Option.fold (held element) ~none:true ~some:(is_the_text element text)
                               || is_rich element -> took
-       | Took _ | Shows_nothing | Did_not_take ->
-         (match set_it () with
-          (* Safari tells its page, and a plain field has a part there, too. *)
-          | Took _ when is_rich element && not (Pages_of.is_of_webkit element) -> Took (Some Doubt.Unheard_by_its_page)
-          | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took))
+       | Took _ | Shows_nothing | Did_not_take -> set_in_its_page ())
 
   let fill run number text =
     let* item = Aim_of.usable run number in
@@ -576,6 +587,9 @@ module Make (Mac : S) = struct
       Result.is_ok (Result.bind (Aim_of.at_item run item) (fun spot ->
           Hand_of.press run spot { Steps.button = Left; count = 1; held = [] })) in
     Aim_of.give_the_keyboard run item.element ~press;
+    let is_below_a_sheet = Tree_of.is_below_a_sheet ~pid:run.pid item.element in
+    (* The keys that come next would go to the sheet. *)
+    if is_below_a_sheet then run.missing := Some { Aim_of.goal = In_field item.element; before = Aim_of.focused run };
     let called = Words.called ~number item.told in
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in
@@ -630,7 +644,8 @@ module Make (Mac : S) = struct
     | None, _ ->
       let by_keys = ": click it, press Meta+a and type" in
       let put_text text =
-        put text ~refused:" does not take a text as a whole" ~instead:by_keys (fun () -> write_over run item text) in
+        put text ~refused:" does not take a text as a whole" ~instead:by_keys
+          (fun () -> write_over run item text ~is_below_a_sheet) in
       (* Only an empty field between two passwords of as many letters tells that the app has taken the second one. *)
       let hides_as_many = item.hides && not (holds_nothing item) && holds item text in
       let* (_ : Doubt.t option) = if hides_as_many then put_text "" else Ok None in

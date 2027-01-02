@@ -1953,23 +1953,58 @@ def browsers_are_used(s: Stage) -> None:
             s.expect(f'window {ran.window} "Chat"' in back.words, f"{app}: a tab comes up when it is pressed", back.words)
 
 
+def load_again(s: Stage, window: int) -> None:
+    s.went_well(s.worker.run(window, press("Meta+r"), step("waitForText", text="last: started", milliseconds=10_000)))
+
+
+def fields_are_filled_below_a_sheet(s: Stage, window: int) -> None:
+    """Safari can ask in one whether to save a password when the page that it was typed in goes. The sheet gets all
+    keys as long as it is there."""
+    def fills(name: str, text: str, *, is_refused: bool = False, is_hidden: bool = False) -> Way:
+        return Way(f"fills {name}", [step("fill", element=look.named(name), text=text)], f"text {name} {text}",
+                   is_refused=is_refused, is_hidden=is_hidden)
+    look = s.worker.look(window)
+    s.went_well(s.worker.run(window, step("fill", element=look.named("Near secret"), text="rye-and-oats-7")))
+    load_again(s, window)
+    s.went_well(s.worker.run(window, step("waitForText", text="Save Password?", milliseconds=10_000)))
+    look = s.worker.look(window)
+    for where, front, text in (("in the back", False, "rye"), ("in front", True, "oat")):
+        use_a_page(s, f"Safari below a sheet, {where}", window,
+                   [*(fills(name, text) for name in ("Outside", "Near text", "Far text", "Near rich", "Near area")),
+                    fills("Near secret", text, is_refused=True)], front=front)
+    entered = s.worker.run(window, step("fill", element=look.named("Outside"), text="rye"), press("Enter"))
+    below = s.worker.look(window)
+    s.expect(entered.failure is not None and below.tells('button "Not Now"'), "Enter does not go to the sheet",
+             [entered.failure, below.words])
+    s.went_well(s.worker.run(window, click(below.named("Not Now"))))
+    use_a_page(s, "Safari, when the sheet has its answer", window, [fills("Near secret", "rye", is_hidden=True)])
+
+
 def fields_in_frames_are_filled(s: Stage) -> None:
     """The near frame is of the origin of its page, and the far one is not. Only one part of a page has the keyboard,
     and each of these fields is in another one than the field before it. Two are filled again when they hold a text.
-    After a page has loaded again while a frame had the keyboard, no part has it."""
-    fields = ("Near text", "Far text", "Near secret", "Far secret", "Near text", "Outside", "Far text", "Near rich",
-              "Far rich")
+    After a page has loaded again while a frame had the keyboard, no part has it. What Safari asks about a password
+    would keep the page from loading again, so the passwords come last."""
+    texts = ("Near text", "Far text", "Near text", "Outside", "Far text", "Near rich", "Far rich")
+    secrets = ("Far secret", "Near secret")
     ran = s.worker.run(None, step("open", app="Safari", file=str(HERE / "electron" / "frames.html")),
-                       step("waitForWindow", title="Frames"))
+                       step("waitForWindow", title="Frames"),
+                       step("waitForText", text="last: started", milliseconds=10_000))
     s.went_well(ran)
-    for where, names in (("in the back", fields), ("in the back, loaded again", ("Outside", "Far area", "Near area")),
-                         ("in front", fields)):
-        s.went_well(s.worker.run(ran.window, step("waitForText", text="last: started", milliseconds=10_000)))
+
+    def fill_in(where: str, names: tuple[str, ...], text: str, *, front: bool = False) -> None:
         look = s.worker.look(ran.window)
-        ways = [Way(f"fills {name}", [step("fill", element=look.named(name), text=f"rye {nth}")],
-                    f"text {name} rye {nth}", is_hidden="secret" in name) for nth, name in enumerate(names)]
-        use_a_page(s, f"Safari, {where}", ran.window, ways, front=where == "in front")
-        s.went_well(s.worker.run(ran.window, press("Meta+r")))
+        ways = [Way(f"fills {name}", [step("fill", element=look.named(name), text=f"{text} {nth}")],
+                    f"text {name} {text} {nth}", is_hidden=name in secrets) for nth, name in enumerate(names)]
+        use_a_page(s, f"Safari, {where}", ran.window, ways, front=front)
+
+    fill_in("in the back", texts, "rye")
+    load_again(s, ran.window)
+    fill_in("in front", texts, "rye", front=True)
+    load_again(s, ran.window)
+    fill_in("in the back, loaded again", ("Outside", "Far area", "Near area", *secrets), "rye")
+    fill_in("in front, over the passwords", secrets, "oat", front=True)
+    fields_are_filled_below_a_sheet(s, ran.window)
 
 
 def the_tool_bar_of_safari_comes_on(s: Stage, window: int) -> None:

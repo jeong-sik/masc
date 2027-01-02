@@ -552,13 +552,14 @@ module Make () = struct
         end) (app_of pid)
 
   (* An app takes a press with the left button for one on a thing only in the window with its keyboard. In another one
-     the press does nothing but take the keyboard there, and only the app in front does that much. *)
+     the press does nothing but take the keyboard there, and only the app in front does that much. A sheet that hangs
+     there has the keyboard. *)
   let begins_in ~pid number =
     Option.fold (app_of pid) ~none:false ~some:(fun app ->
         let has_it = app.active && app.key && main_window app = Some number in
         if app.active then begin
           if !is_macos_26 && not has_it then raise_window ~over_all:true number;
-          app.main <- Some number;
+          app.main <- Some (first_of (fst (with_its_sheets number)));
           app.key <- true
         end;
         has_it)

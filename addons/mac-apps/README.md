@@ -247,6 +247,12 @@ and only one of them has the keyboard. A rich text in another one gets it only f
 and the worker does that with the mouse. It does not when something else lies over the text,
 and then Safari comes up for a moment.
 
+A sheet gets all that is typed for the window that it hangs on. Safari can ask in one whether
+to save a password, when the page that it was typed in goes. The worker puts the text into a
+field of the page below as a whole then, and the page hears of it. Of a password it hears only
+by the keys, so that step fails, and says to answer the sheet first. So does a step with keys
+after a fill there, since they would go to the sheet.
+
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the field still holds what it did before, holds nothing, or no longer says
 what it holds. A terminal in a page hands every key to its shell, and its field stays empty.

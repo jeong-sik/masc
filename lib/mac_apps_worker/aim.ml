@@ -160,7 +160,8 @@ module Make (Mac : S) = struct
      The view around the page is the app's own, and takes the keyboard where the app is. In there it goes to a field
      with what the field has selected:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityRenderObject.cpp
-     A rich text in another frame gets it only from a press. What tells of no selection takes no text. *)
+     A rich text in another frame gets it only from a press. What tells of no selection takes no text. Nothing gets it
+     below a sheet, and a value goes to what is selected there all the same. *)
   let give_the_keyboard ?(press = Fun.const false) run element =
     let take_it () = try_to_write element "AXFocused" (Flag true) in
     let in_its_page view page =
@@ -169,8 +170,10 @@ module Make (Mac : S) = struct
       let with_what_is_selected (from, length) =
         try_to_write view "AXFocused" (Flag true);
         try_to_write element "AXSelectedTextRange" (Span (from, length));
-        if not (comes ()) && press () then ignore (comes () : bool);
-        if not (page_has_it () && says_that_it_has_it element) then take_it () in
+        if not (Tree_of.is_below_a_sheet ~pid:run.pid element) then begin
+          if not (comes ()) && press () then ignore (comes () : bool);
+          if not (page_has_it () && says_that_it_has_it element) then take_it ()
+        end in
       if page_has_it () then take_it ()
       else Option.iter with_what_is_selected (Value.only Value.span (Mac.read element [ "AXSelectedTextRange" ])) in
     match if run.front then None else Pages_of.view_around element with

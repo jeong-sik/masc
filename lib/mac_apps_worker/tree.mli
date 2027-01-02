@@ -136,6 +136,10 @@ module Make (Mac : S) : sig
   val window_itself : Mac.element -> Mac.element option
   (** The window that this is in, or is itself. A sheet is in one, and the desktop is not. *)
 
+  val is_below_a_sheet : pid:int -> Mac.element -> bool
+  (** A sheet of this app has the keyboard, and hangs on the window that the element
+      is in. Nothing that is typed gets to the element then. *)
+
   val deepest : int
   (** So many elements are around another one at most. *)
 

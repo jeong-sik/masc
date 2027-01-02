@@ -50,7 +50,8 @@ let cell = "AXCell"
 (* These lie on top of the window, and can be larger than the part that they belong to. *)
 let window = "AXWindow"
 let menu = "AXMenu"
-let on_top = [ "AXSheet"; "AXPopover"; "AXDrawer"; menu ]
+let sheet = "AXSheet"
+let on_top = [ sheet; "AXPopover"; "AXDrawer"; menu ]
 
 (* A subrole. The app tells how many letters are in it, and not which. *)
 let secret = "AXSecureTextField"
@@ -435,13 +436,17 @@ module Make (Mac : S) = struct
     | Ok [ role ] -> List.mem (text role) choosers && is_in field element
     | Ok _ | Error _ -> false
 
-  let page_around element =
-    let rec up left element = match Mac.read element [ "AXRole"; "AXParent" ] with
-      | Ok [ role; _ ] when text role = web_area -> Some element
-      | Ok [ _; parent ] when left > 0 -> Option.bind (Value.element parent) (up (left - 1))
-      | Ok _ | Error _ -> None in
+  (* Itself, or the first of these that it is in. *)
+  let first_of roles element =
+    let rec up left element =
+      if left = 0 then None
+      else match Mac.read element [ "AXRole"; "AXParent" ] with
+        | Ok [ role; _ ] when List.mem (text role) roles -> Some element
+        | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
+        | Ok _ | Error _ -> None in
     up deepest element
 
+  let page_around element = first_of [ web_area ] element
   let is_in_a_page element = Option.is_some (page_around element)
 
   (* A page knows exactly what is at a place. Other apps tell of what they draw over something else, too, and a press
@@ -490,14 +495,16 @@ module Make (Mac : S) = struct
       far > 0. && far <= a_point in
     Option.map (fun before () -> Option.fold (place ()) ~none:false ~some:(has_gone before)) (place ())
 
-  let window_itself element =
-    let rec up left element =
-      if left = 0 then None
-      else match Mac.read element [ "AXRole"; "AXParent" ] with
-        | Ok [ role; _ ] when text role = window -> Some element
-        | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
-        | Ok _ | Error _ -> None in
-    up deepest element
+  let window_itself element = first_of [ window ] element
+
+  (* macOS gives it all that is typed for the window that it hangs on. *)
+  let is_below_a_sheet ~pid element =
+    let hangs_on used = match Mac.read used [ "AXRole"; "AXParent" ] with
+      | Ok [ role; under ] when text role = sheet -> Value.element under
+      | Ok _ | Error _ -> None in
+    let is_around under = Option.fold (first_of [ window; sheet ] element) ~none:false ~some:(Mac.same under) in
+    let used = Value.only Value.element (Mac.read (Mac.app pid) [ "AXFocusedWindow" ]) in
+    Option.fold (Option.bind used hangs_on) ~none:false ~some:is_around
 
   let window_around element = Option.bind (window_itself element) Mac.window_of
   let belongs element ~window = window_around element = Some window

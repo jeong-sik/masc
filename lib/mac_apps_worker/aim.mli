@@ -32,7 +32,7 @@ module Make (Mac : S) : sig
             that is, and can have the press. *)
 
   type caret = { goal : goal; before : Mac.element option }
-  (** What somebody has pressed, and what had the keyboard before that. *)
+  (** What was pressed or filled in, and what had the keyboard before that. *)
 
   type t = {
     desk : Desk.Make(Mac).t;  (** What the Keeper knew before the run. *)
@@ -48,7 +48,8 @@ module Make (Mac : S) : sig
     touched : (int, unit) Hashtbl.t;
         (** The elements that the run has used. They can have another name since. *)
     missing : caret option ref;
-        (** The caret that did not come with the last press. *)
+        (** The caret that did not come with the last press, or stays in a sheet over a field
+            that was filled in. *)
     pressed : Mac.element option ref;  (** The last field to which it did come. *)
     in_time : unit -> (unit, string) result;  (** An error says that nothing more begins in this run. *)
   }
@@ -90,7 +91,8 @@ module Make (Mac : S) : sig
 
   val give_the_keyboard : ?press:(unit -> bool) -> t -> Mac.element -> unit
   (** A field of this app, which stays where it is. Whether the field took it shows in
-      what is read next. [press] presses the field, if it may, and says whether it did. *)
+      what is read next, and below a sheet it does not. [press] presses the field, if it
+      may, and says whether it did. *)
 
   val is_missing : t -> caret -> bool
   (** The caret stands where it was before the press. It can also have gone to

@@ -394,9 +394,6 @@ class RadioStore(
         ).fetchone()
         return {"true": True, "false": False}.get(row[0]) if row else None
 
-    def allows_listener_music(self, segment_id: str) -> bool:
-        return self.listener_music_choice(segment_id) is True
-
     def listener_interval(self, segment_id: str) -> tuple[str, str] | None:
         row = self.db.execute(
             "SELECT original_sha256, digest FROM listener_intervals WHERE segment_id=?", (segment_id,),

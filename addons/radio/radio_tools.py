@@ -23,7 +23,6 @@ OPERATOR = closed({"tool": STR, "arguments": OBJ}, ("tool", "arguments"))
 # a write that the station's clock makes anyway, such as ending an introduction whose song may not repeat.
 # radio_search and radio_media are excluded because search/register mutate persistent catalogs.
 READ_TOOLS = {"radio_scripts", "radio_status", "radio_song_notes", "radio_requests", "radio_inbox", "radio_listeners"}
-LISTENER_HOURS_DEFAULT = 24
 LISTENER_HOURS_MAX = 168
 QUEUE_REVISION = {
     "type": "string",

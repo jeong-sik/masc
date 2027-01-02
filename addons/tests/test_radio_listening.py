@@ -371,7 +371,7 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
         response = await self.client.get(url, headers={"Range": "bytes=0-8"})
         self.assertEqual(response.status, 206)
         self.assertEqual(await response.read(), b"Listening")
-        self.assertFalse(self.store.allows_listener_music(live["id"]))
+        self.assertIs(self.store.listener_music_choice(live["id"]), False)
         self.assertEqual((await self.client.get(self.url)).status, 404)
         self.assertIsNone(self.store.listener_interval(live["id"]))
         self.config_file.write_text(default)
@@ -1098,7 +1098,7 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
         self.reserve()
         self.assertEqual(self.store.get_listener_request(req["id"])["status"], "played")
         self.assertNotIn("station_fallback", await self.on_air())
-        self.assertFalse(self.store.allows_listener_music(self.seg["id"]))
+        self.assertIsNone(self.store.listener_music_choice(self.seg["id"]))
 
     async def test_listener_fallback_unmarked_track_has_original_routes_only(self):
         self.selective()

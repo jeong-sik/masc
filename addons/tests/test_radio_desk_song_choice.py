@@ -133,7 +133,7 @@ class SongChoice(ScriptDeskCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["text"], edit["text"])
         self.assertEqual(self.store.next_queued()["track_id"], other["id"])
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIsNone(self.store.listener_music_choice(queued["track_segment_id"]))
         self.assertFalse(new["copy"].get("allow_station_music", False))
 
     async def test_airplay_pages_keep_the_cut_before_the_next_song(self):

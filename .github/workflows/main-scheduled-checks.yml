@@ -12,6 +12,9 @@ name: Main scheduled checks
 #   screen walks that screen (`dashboard_journeys` of linux-x64-probe.yml).
 #   The tour of every route has a job of its own. On 2026-12-31 WebKit took 35
 #   minutes to reach it and about 33 for the tour, past the limit of 60.
+# - Every dashboard test, once a day. A pull request runs the tests its changed
+#   files reach, so no run tried the rest against what others had merged. On
+#   2027-01-02 a full run took 15 minutes. The operator asked for it that day.
 # - The Swift and ALSA probes of the music terminal, once a day. A pull request
 #   runs them when it changes the native programs.
 # - A Firecracker guest, booted once a day. A pull request boots one when it
@@ -74,6 +77,30 @@ jobs:
       dashboard_browser: ${{ matrix.browser }}
       dashboard_journeys: ${{ matrix.journeys }}
 
+  dashboard:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 21 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Dependency code runs below and needs no job token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: |
+          set -euo pipefail
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+      # `pnpm test` runs one file at a time. This runs as many as a pull
+      # request does (check-dashboard).
+      - name: Run every dashboard test
+        working-directory: dashboard
+        run: pnpm exec vitest run --config vitest.config.ts
+
   music:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 21 * * *'
     uses: ./.github/workflows/alphatex-native.yml
@@ -85,7 +112,7 @@ jobs:
     uses: ./.github/workflows/firecracker.yml
 
   report:
-    needs: [passed, tests, screens, music, firecracker]
+    needs: [passed, tests, screens, dashboard, music, firecracker]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))

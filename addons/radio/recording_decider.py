@@ -14,6 +14,7 @@ import json
 import logging
 from typing import TypeVar
 
+from fed_program import decode_decision
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
 LOG = logging.getLogger("radio.recording")
@@ -116,26 +117,12 @@ def names_line() -> str:
     return json.dumps({"names": names()}, separators=(",", ":"), allow_nan=False)
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    for _, value in pairs:
-        if isinstance(value, str):
-            value.encode("utf-8")
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("repeated key")
-    return obj
-
-
-def _invalid_number(value: str) -> None:
-    raise ValueError(value)
-
-
 def _parse_json_object(line: str) -> dict[str, object] | None:
     if not isinstance(line, str) or not line.strip():
         return None
     try:
-        parsed = json.loads(line, object_pairs_hook=_unique, parse_constant=_invalid_number)
-    except (ValueError, UnicodeEncodeError, RecursionError):
+        parsed = decode_decision(line)
+    except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 

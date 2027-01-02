@@ -33,6 +33,23 @@ def distinct_fields(pairs):
     return fields
 
 
+def decode_decision(line: str | bytes) -> object:
+    """Both deciders speak UTF-8 JSON. Never repair a damaged reply."""
+    def record(pairs):
+        fields = distinct_fields(pairs)
+        # Escaped lone surrogates cannot be written to a UTF-8 report.
+        for value in fields.values():
+            if isinstance(value, str):
+                value.encode("utf-8")
+        return fields
+
+    def reject_number(value: str) -> None:
+        raise ValueError(value)
+
+    text = line.decode("utf-8") if isinstance(line, bytes) else line
+    return json.loads(text, object_pairs_hook=record, parse_constant=reject_number)
+
+
 class BulletinError(ValueError):
     """A bounded station diagnostic, with no page, address or child stderr."""
 

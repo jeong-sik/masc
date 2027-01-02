@@ -116,7 +116,9 @@ class RecordingContractTests(unittest.TestCase):
         for line in ('{"splits":[{"artist":"IU"}]}', '{"splits":[{"artist":null,"title":"Palette"}]}', '{"splits":{}}',
                      '{"splits":["IU"]}', '{"splits":[],"more":1}', '{"error":"no"}', "[]", ""):
             self.assertIsNone(decode_split_response(line), line)
-        # Guard parse_constant=_invalid_number directly (would otherwise accept NaN/Infinity as float).
+        # A damaged field, duplicate key or non-JSON number cannot carry a decision.
+        self.assertIsNone(_parse_json_object(r'{"error":"\ud800"}'))
+        self.assertIsNone(_parse_json_object('{"pair":"first","pair":"second"}'))
         self.assertIsNone(_parse_json_object('{"a":NaN}'))
         self.assertIsNone(_parse_json_object('{"a":Infinity}'))
         self.assertIsNone(_parse_json_object('{"a":-Infinity}'))

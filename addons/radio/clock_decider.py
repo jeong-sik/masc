@@ -18,6 +18,7 @@ import socket
 import subprocess
 import time
 
+from fed_program import decode_decision
 from models import STATION_HANDSHAKE_TIMEOUT
 
 LOG = logging.getLogger("radio.clock")
@@ -28,6 +29,8 @@ MAX_LINE_BYTES = 64 * 1024
 NOT_RUNNABLE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ENOEXEC, errno.EACCES, errno.EPERM})
 
 
+# The --songs greeting lists both dataclasses' fields in declaration
+# order. Keep that order aligned with Radio_clock_wire.song_names_line.
 @dataclass(frozen=True, slots=True)
 class SongQuestion:
     """Where a presenter's song ends (RFC #60381 §3.6), in milliseconds."""
@@ -82,37 +85,19 @@ def names_line() -> str:
     return json.dumps({"names": names()}, separators=(",", ":"), allow_nan=False)
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    # Escaped lone surrogates decode into strings that cannot be written to a UTF-8 log or report.
-    for _, value in pairs:
-        if isinstance(value, str):
-            value.encode("utf-8")
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("repeated key")
-    return fields
-
-
-def _invalid_number(name: str) -> None:
-    raise ValueError(name)
-
-
-def decode(line: str) -> object:
-    """Use the same unambiguous JSON for the greeting and each answer."""
-    return json.loads(line, object_pairs_hook=_unique, parse_constant=_invalid_number)
-
-
-def same_names(line: str) -> bool:
+def same_names(line: str | bytes) -> bool:
     """Verify every name in the shared protocol before asking about a song."""
     try:
-        return decode(line) == {"names": names()}
+        return decode_decision(line) == {"names": names()}
     except (ValueError, RecursionError):
         return False
 
 
-def song_ending(line: str) -> SongEnding | Refusal:
+def song_ending(line: str | bytes) -> SongEnding | Refusal:
     try:
-        reply = decode(line)
+        reply = decode_decision(line)
+    except UnicodeError:
+        return Refusal("the answer is not UTF-8 text")
     except (ValueError, RecursionError):
         return Refusal("the answer is not JSON")
     if isinstance(reply, dict) and len(reply) == 1:
@@ -233,7 +218,7 @@ class Decider:
             missing = Unanswered.EXITED
         else:
             if reply.endswith(b"\n"):
-                value = song_ending(reply.decode("utf-8", "replace"))
+                value = song_ending(reply)
                 self._state = Ready(child, answered=True)
                 return value
             LOG.warning("masc-radio-decide stopped answering or wrote a line of its own. Starting it again.")
@@ -282,7 +267,7 @@ class Decider:
             LOG.error("masc-radio-decide did not supply a complete greeting.")
             self._end(child)
             return Unanswered.NOT_RUNNABLE
-        if not same_names(received.decode("utf-8", "replace")):
+        if not same_names(received):
             LOG.error("masc-radio-decide names other keys or values than this worker.")
             self._end(child)
             return Unanswered.OTHER_NAMES

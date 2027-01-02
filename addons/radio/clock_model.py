@@ -1,14 +1,12 @@
-"""What the broadcast clock asks masc-radio-decide, and what it answers.
+"""Song timing and the complete greeting of masc-radio-decide.
 
-The types mirror
-lib/radio_clock_wire: each enum lists the OCaml constructors in order, and
-each dataclass field is a key of the JSON line. `names()` is built from these
-types, so it equals the decider's first line only while both sides agree.
+Live playout asks only about songs. The greeting also names the requests
+and actions used for archived decisions. The types mirror the constructor
+and field order in lib/radio_clock_wire.
 """
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from enum import StrEnum
 
@@ -107,13 +105,6 @@ class World:
                             ("news", self.news), ("report", self.report), ("part", self.part)):
             _seconds(value, f"world.{name}")
 
-    def as_json(self) -> dict[str, object]:
-        occurrence = None if self.occurrence is None else {"slot": self.occurrence.slot, "paid": self.occurrence.paid}
-        return {"regime": self.regime.value, "occurrence": occurrence, "slot": self.slot.value,
-                "head": self.head.value, "turn": self.turn, "panel": self.panel.value, "air": self.air.value,
-                "left": self.left, "opening": self.opening, "song": self.song, "news": self.news,
-                "report": self.report, "part": self.part, "ambience": self.ambience, "listener": self.listener}
-
 
 @dataclass(frozen=True, slots=True)
 class Request:
@@ -122,12 +113,6 @@ class Request:
 
     def __post_init__(self) -> None:
         _seconds(self.served, "served")
-
-    def as_json(self) -> dict[str, object]:
-        return {"served": self.served, "world": self.world.as_json()}
-
-    def line(self) -> str:
-        return json.dumps(self.as_json(), separators=(",", ":"), allow_nan=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,46 +199,24 @@ def decode(line: str) -> object:
 
 
 def same_names(line: str) -> bool:
-    """True when the decider's first line names exactly the keys and values this side writes."""
+    """Verify every name in the shared protocol before asking about a song."""
     try:
         return decode(line) == {"names": names()}
     except (ValueError, RecursionError):
         return False
 
 
-_ACTIONS = {action.value: action for action in Action}
-
-
-def _answer[T](line: str, read: Callable[[str, object], T | None], expected: str) -> T | Refusal:
+def song_ending(line: str) -> SongEnding | Refusal:
     try:
-        reply: object = decode(line)
+        reply = decode(line)
     except (ValueError, RecursionError):
         return Refusal("the answer is not JSON")
     if isinstance(reply, dict) and len(reply) == 1:
-        key, value = next(iter(reply.items()))
-        if key == "error" and isinstance(value, str):
-            return Refusal(value)
-        if (found := read(key, value)) is not None:
-            return found
-    return Refusal(f"the answer is neither {expected} nor an error")
-
-
-def _action(key: str, value: object) -> Action | None:
-    return _ACTIONS.get(value) if key == "action" and isinstance(value, str) else None
-
-
-def answer(line: str) -> Action | Refusal:
-    return _answer(line, _action, "an action")
-
-
-def _ending(key: str, value: object) -> SongEnding | None:
-    match key, value:
-        # bool is an int to Python, and no instant is true or false.
-        case "plan", {"ends_at": int(ends_at), "clip": int() | None as clip, **rest} if not rest:
-            return None if isinstance(ends_at, bool) or isinstance(clip, bool) else SongEnding(ends_at, clip)
-        case _:
-            return None
-
-
-def song_ending(line: str) -> SongEnding | Refusal:
-    return _answer(line, _ending, "a plan")
+        match next(iter(reply.items())):
+            case "error", str(reason):
+                return Refusal(reason)
+            case "plan", {"ends_at": ends_at, "clip": clip, **rest} if not rest:
+                # Booleans are int subclasses, but neither instant can be a boolean.
+                if type(ends_at) is int and (clip is None or type(clip) is int):
+                    return SongEnding(ends_at, clip)
+    return Refusal("the answer is neither a plan nor an error")

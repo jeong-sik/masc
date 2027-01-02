@@ -8,7 +8,6 @@ the song keeps its usual end.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass
 import errno
@@ -17,8 +16,7 @@ import socket
 import subprocess
 import time
 
-from clock_model import (Action, Refusal, Request, SongEnding, SongQuestion, Unanswered, answer, same_names,
-                         song_ending)
+from clock_model import Refusal, SongEnding, SongQuestion, Unanswered, same_names, song_ending
 from models import STATION_HANDSHAKE_TIMEOUT
 
 LOG = logging.getLogger("radio.clock")
@@ -121,13 +119,8 @@ class Decider:
             case Greeting():
                 return Unanswered.STARTING
 
-    def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
-        return self._ask(request.line(), answer, timeout)
-
     def ask_song(self, question: SongQuestion, timeout: float) -> SongEnding | Refusal | Unanswered:
-        return self._ask(question.line(), song_ending, timeout)
-
-    def _ask[T](self, line: str, read: Callable[[str], T], timeout: float) -> T | Unanswered:
+        line = question.line()
         child = self._prepare(for_question=True)
         if isinstance(child, Unanswered):
             return child
@@ -141,7 +134,7 @@ class Decider:
             missing = Unanswered.EXITED
         else:
             if reply.endswith(b"\n"):
-                value = read(reply.decode("utf-8", "replace"))
+                value = song_ending(reply.decode("utf-8", "replace"))
                 self._state = Ready(child, answered=True)
                 return value
             LOG.warning("masc-radio-decide stopped answering or wrote a line of its own. Starting it again.")

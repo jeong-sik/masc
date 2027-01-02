@@ -167,6 +167,7 @@ val answer :
 
 val invoke :
   Radio_store_database.t -> load:(unit -> (Radio_station.Config.t, string) result) ->
-  by:string option -> now:(unit -> float) -> mark_effect:(unit -> unit) ->
+  by:string option -> now:(unit -> float) -> fits:(Yojson.Safe.t -> bool) -> mark_effect:(unit -> unit) ->
   reply -> (Yojson.Safe.t, Radio_store_command.trouble) result
-(** Like {!answer}, loading the settings only once the writer lock is held. *)
+(** Load the roster while holding the writer lock. Check the serialized
+    acknowledgement with [fits] before marking an effect or saving a reply. *)

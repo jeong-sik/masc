@@ -43,12 +43,14 @@ val exchange :
   string -> Yojson.Safe.t
 (** Read one frame from the station. The two host question tools use
     [question]. An operator can read and update station settings and
-    voice profiles. Both authenticated ports can ask about shifts.
-    Only the station can supply voice equipment or the installed output
-    names. Parse the request and verify authority before opening records.
-    Recheck the roster and clock inside the shift transaction. Only a
-    station started without settings uses [standalone_roster] for shifts.
-    It cannot be edited through this connection.
+    voice profiles. Both authenticated ports handle shifts and replies to
+    listener requests. A listener reply takes neither a webhook grant nor
+    a station attachment. Only the station can supply voice equipment or
+    the installed output names. Check admission and parse the request before
+    opening records. Read the current roster and clock under the writer
+    lock before changing a shift or a listener request. Only a station
+    started without settings uses [standalone_roster]. That roster cannot
+    be edited through this connection.
 
     The reply reports two independent facts. [settings_changed] means
     the editor reached replacement. [signals_ready] means this request

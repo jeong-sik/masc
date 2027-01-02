@@ -3,7 +3,7 @@ rfc: "the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state"
 title: "라디오 방송국 핵심을 OCaml 로 옮기고, 채널 상태를 Rocq 로 증명한 판단 하나로 송출한다"
 status: Draft
 created: 2026-12-17
-updated: 2027-01-01
+updated: 2027-01-02
 author: claude
 related: ["the-reading-programme-reads-in-chapters-with-an-ad-a-signal-and-a-related-song-between"]
 ---
@@ -370,6 +370,11 @@ L12 의 「마지막으로 나간 회차」는 지금도 DB 에 있다. `station
 연결은 됐지만 청취자 기기가 곡을 못 트는 경우도 있다. 지금은 그 기기에만 `listener_promos` 의 안내나 방송국 음악(`station_music`)을 튼다. 2층부터는 방송국 음악을 먼저 찾고, 없으면 그 채널의 자연 소리를 튼다. 진행자가 대신 틀 음악을 거절한 곡이면 지금처럼 방송국 음악은 틀지 않고 자연 소리만 튼다.
 
 ## 6. 이주 순서
+
+> 2027-01-02 변경. 송출 중 매 틱마다 두 선택을 비교하던 1층 수집기는 제거한다.
+> 곡 시작 때 3.6절의 시각을 묻는 경로와 과거 기록을 읽는 `masc-radio-decide --report`는 유지한다.
+> 아래 표는 최초 제안이다. 개별 경로는 격리된 방송국에서 시각을 바꿔 가며 동작과 실패를 검증한다.
+> 4·5층의 사본 72벌과 하루 관찰은 방송국 전체 전환에 관한 제안이다.
 
 | 층 | 내용 | 넘어가는 조건 |
 |---|---|---|

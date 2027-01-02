@@ -486,6 +486,56 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(process.returncode)
                 self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
 
+    @unittest.skipUnless(shutil.which("masc-radio-decide"), "masc-radio-decide is not built")
+    async def test_live_playout_owns_the_decider_without_collecting_clock_logs(self):
+        from air import AirEngine
+        from clock_decider import Greeting
+        from models import LiveConfig, PlaybackMode
+        from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+        from store import RadioStore
+
+        config = self.dir / "station.toml"
+        config.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        config.chmod(0o600)
+        at = _kst_ts(16, 12)
+        store = RadioStore(self.dir / "state")
+        self.addCleanup(store.close)
+        air = AirEngine(store, LiveConfig(self.dir), FakeVoice(store.audio_dir), clock=lambda: at)
+        self.addAsyncCleanup(air.shutdown)
+        decider = Decider(shutil.which("masc-radio-decide"), greeting_timeout=TIMEOUT)
+        air.decider = decider
+        previous = store.state_dir / "clock-shadow.jsonl"
+        previous.write_bytes(b'{"legacy":true}\n')
+        question = SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,))
+
+        async def prepared():
+            await air.tick(at)
+            self.assertIsInstance(decider._state, Greeting)
+            child = decider._state.child
+            self.assertIs(await self.settle(decider), child)
+            self.assertEqual(decider.ask_song(question, TIMEOUT), SongEnding(1100, None))
+            return child
+
+        store.set_mode(PlaybackMode.OFF, now=at)
+        await air.tick(at)
+        self.assertIsNone(decider._state)
+        store.set_mode(PlaybackMode.LIVE)
+        with patch("clock_decider.socket.socketpair", side_effect=OSError(errno.EMFILE, "No descriptors")):
+            await air.tick(at)
+        self.assertIsNone(decider._state)
+        first = await prepared()
+        first.process.terminate()
+        await asyncio.wait_for(asyncio.to_thread(first.process.wait), TIMEOUT)
+        second = await prepared()
+        self.assertIsNot(first, second)
+        self.assertEqual(first.link.fileno(), -1)
+        self.assertEqual(previous.read_bytes(), b'{"legacy":true}\n')
+        with patch.object(air.panel_mix, "drain", side_effect=OSError("failed to drain")):
+            with self.assertRaises(OSError):
+                await asyncio.wait_for(air.shutdown(), TIMEOUT)
+        self.assertIsNotNone(second.process.returncode)
+        self.assertIs(decider.ask_song(question, TIMEOUT), Unanswered.EXITED)
+
 
 @unittest.skipUnless(shutil.which("radio-store-driver"), "radio-store-driver is not built")
 class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):

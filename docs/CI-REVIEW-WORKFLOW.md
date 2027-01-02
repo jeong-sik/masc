@@ -267,8 +267,11 @@ the pinned radio wheels on Ubuntu and fails on a skip, an empty suite or a
 test failure. For a standalone file that also uses the station host, add
 `-F radio-programs=true`. The job builds the `executables` listed in that
 commit's `scripts/ci/radio-pr.json` and puts them first on PATH during the
-selected tests. It uses a read-only Dune cache and keeps the selected
-checkout. Without the flag it skips toolchain setup and compilation.
+selected tests. The toolchain setup action comes from the workflow run's
+commit in `.toolchain-ci`. The selected source stays at the workspace root,
+so the action can disable toolchain cache writes for a different checkout.
+The Dune cache is read-only. Without the flag the job skips the extra
+checkout, toolchain setup and compilation.
 Use the PR workflow for `*_in_ocaml.py` and tests listed under `programs`
 in the same manifest.
 For tests that exercise audio, add `-F radio-audio-tools=true`. This installs

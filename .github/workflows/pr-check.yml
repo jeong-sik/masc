@@ -152,7 +152,15 @@ jobs:
           path: ${{ runner.temp }}/masc-dune-cache
           key: ${{ steps.radio-cache.outputs.prefix }}
           restore-keys: ${{ steps.radio-cache.outputs.prefix }}
-      - uses: ./.github/actions/setup-ocaml-toolchain
+      - name: Check out the run's toolchain setup
+        if: inputs.radio-programs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .toolchain-ci
+          sparse-checkout: .github/actions/setup-ocaml-toolchain
+          persist-credentials: false
+      - uses: ./.toolchain-ci/.github/actions/setup-ocaml-toolchain
         if: inputs.radio-programs
       - uses: ./.github/actions/pin-ocaml-deps
         if: inputs.radio-programs

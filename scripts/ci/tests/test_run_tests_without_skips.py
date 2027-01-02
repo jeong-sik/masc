@@ -127,6 +127,12 @@ class ManualRadioTests(unittest.TestCase):
         """))
         opam.chmod(0o700)
         programs = {"radio-host": "bin/host.exe", "reader": "lib/test/reader.exe"}
+        # A runner may already have commands with these names. They must
+        # work on the original PATH and lose to the selected build in the job.
+        for name_on_path in programs:
+            installed = root / name_on_path
+            installed.write_text("#!/bin/sh\necho installed\n")
+            installed.chmod(0o700)
         for entries, sha, builds, success in (
             ({}, head, False, False),
             ({"../bin": "bin/host.exe"}, head, False, False),
@@ -148,6 +154,9 @@ class ManualRadioTests(unittest.TestCase):
                     continue
                 self.assertEqual(invocation.read_text().splitlines(),
                                  ["exec", "--", "dune", "build", "--root", ".", *programs.values()])
+                for installed_name in programs:
+                    self.assertEqual(subprocess.check_output([installed_name], cwd=root, env=options,
+                                                             text=True).strip(), "installed")
                 # Exercise the job's test PATH in a new process, including the
                 # difference between the manifest name and Dune's file name.
                 (tests / name).write_text(textwrap.dedent('''

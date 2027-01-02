@@ -1994,8 +1994,9 @@ still be interrupted. The list refreshes while it is open and visible.
 **Replay this reply** opens just the finished public line. **Back to live**
 returns to the channel. The station rechecks publication and the recording
 when you open it. A withdrawn line, news bulletin, song, expired recording
-or off-air answer has no replay button. The OCaml listener can report the
-airing but does not offer a recording until it serves the replay routes.
+or off-air answer has no replay button. The embedded station uses its
+published `masc-addon-worker radio-receipts` reader. A receiver without
+replay routes can report the airing with the link omitted.
 
 An unconfirmed entry means the browser saved the attempt but cannot
 confirm acceptance. Refreshing the list cannot send a request. Only
@@ -2009,6 +2010,13 @@ access to this browser profile may read the list. Use HTTPS or loopback.
 `POST /request/status` accepts a channel and up to 100 submission IDs in
 the JSON body. A missing or wrong-channel ID gives a null entry. The
 response omits IDs used for access, listener names and messages.
+
+The reader opens a separate read-only connection to the station archive
+on first use. It derives progress and public replay candidates from one
+query, then checks the recording's name, size, ownership and single link
+without reading the audio. An unavailable recording leaves its receipt
+visible. The web app checks the channel again before answering. An
+unavailable reader returns HTTP 503 and cannot resubmit the request.
 
 ### Retrying a listener request
 

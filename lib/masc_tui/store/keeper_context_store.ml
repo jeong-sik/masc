@@ -108,6 +108,7 @@ type keeper_state = {
   causal_waterfall_generation : int;
   causal_waterfall_auth_denied : bool;
   causal_waterfall_scroll_offset : int;
+  pinned_causal_turn_ref : string option;
   turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
   subtab : context_subtab;
@@ -196,6 +197,7 @@ let empty_keeper_state =
     causal_waterfall_generation = 0;
     causal_waterfall_auth_denied = false;
     causal_waterfall_scroll_offset = 0;
+    pinned_causal_turn_ref = None;
     turn_records = Observed.unreported;
     selected_turn_idx = 0;
     subtab = Ctx_composition;
@@ -454,6 +456,21 @@ let selected_turn_ref ks =
     (fun (e : Wire_turn_records.turn_record_entry) ->
       Ids.Turn_ref.to_string e.record.turn_ref)
     (selected_turn_entry ks)
+
+let active_causal_turn_ref ks =
+  match ks.pinned_causal_turn_ref with
+  | Some _ as pinned -> pinned
+  | None -> selected_turn_ref ks
+
+let index_of_turn_ref target (entries : Wire_turn_records.turn_record_entry list) =
+  let rec go i = function
+    | [] -> None
+    | (e : Wire_turn_records.turn_record_entry) :: rest ->
+        if String.equal (Ids.Turn_ref.to_string e.record.turn_ref) target then
+          Some i
+        else go (i + 1) rest
+  in
+  go 0 entries
 
 let indexed_capture ks turn_ref =
   match Observed.to_option ks.prompt_captures with
@@ -1198,7 +1215,7 @@ let cycle_compare_turn ~keeper t =
             { ks with compare_turn_ref = Some next_ref; scroll_offset = 0 })
     t
 
-let reset_turn_scoped_slots ks =
+let reset_turn_scoped_slots ~prev_causal_ref ks =
   let ks = reset_flow_pages ks in
   let target_ref = selected_turn_ref ks in
   let reset_if_mismatch pred slot =
@@ -1208,8 +1225,11 @@ let reset_turn_scoped_slots ks =
     | Some r when Option.equal String.equal target_ref (Some r) -> Some r
     | Some _ | None -> None
   in
+  let causal_target_ref = active_causal_turn_ref ks in
   let causal_waterfall_matches =
-    slot_matches_turn_ref target_ref ks.causal_waterfall
+    (Option.is_some causal_target_ref
+     && Option.equal String.equal prev_causal_ref causal_target_ref)
+    || slot_matches_turn_ref causal_target_ref ks.causal_waterfall
   in
   sync_prompt_diff_slot
     {
@@ -1246,11 +1266,16 @@ let step_turn ~keeper ~delta t =
         | None -> 0
       in
       let next_idx = Text_util.clamp_index total (ks.selected_turn_idx + delta) in
-      if Int.equal next_idx ks.selected_turn_idx then ks
+      if
+        Int.equal next_idx ks.selected_turn_idx
+        && Option.is_none ks.pinned_causal_turn_ref
+      then ks
       else
-        reset_turn_scoped_slots
+        let prev_causal_ref = active_causal_turn_ref ks in
+        reset_turn_scoped_slots ~prev_causal_ref
           {
             ks with
+            pinned_causal_turn_ref = None;
             selected_turn_idx = next_idx;
             selected_part_idx = 0;
             selected_block_idx = 0;
@@ -1338,10 +1363,17 @@ let apply_turn_records ~observed_at ~keeper
   update_keeper ~keeper
     (fun ks ->
       let prev_ref = selected_turn_ref ks in
+      let prev_causal_ref = active_causal_turn_ref ks in
       let selected_turn_idx =
-        Text_util.clamp_index
-          (List.length page.Wire_turn_records.entries)
-          ks.selected_turn_idx
+        match
+          Option.bind ks.pinned_causal_turn_ref (fun pinned ->
+              index_of_turn_ref pinned page.Wire_turn_records.entries)
+        with
+        | Some idx -> idx
+        | None ->
+            Text_util.clamp_index
+              (List.length page.Wire_turn_records.entries)
+              ks.selected_turn_idx
       in
       let next_ks =
         {
@@ -1354,7 +1386,7 @@ let apply_turn_records ~observed_at ~keeper
       let next_ref = selected_turn_ref next_ks in
       if Option.equal String.equal prev_ref next_ref then next_ks
       else
-        reset_turn_scoped_slots
+        reset_turn_scoped_slots ~prev_causal_ref
           {
             next_ks with
             selected_part_idx = 0;
@@ -2978,8 +3010,67 @@ let finish_github_login ~keeper ~error t =
       })
     t
 
+let pin_causal_turn_ref ~keeper turn_ref_opt t =
+  let normalized =
+    match turn_ref_opt with
+    | Some tr ->
+        let trimmed = String.trim tr in
+        if String.equal trimmed "" then None else Some trimmed
+    | None -> None
+  in
+  update_keeper ~keeper
+    (fun ks ->
+      let prev_causal_ref = active_causal_turn_ref ks in
+      let prev_turn_ref = selected_turn_ref ks in
+      let synced_idx =
+        match (normalized, Observed.to_option ks.turn_records) with
+        | Some tr, Some page -> (
+            match index_of_turn_ref tr page.entries with
+            | Some idx -> idx
+            | None -> ks.selected_turn_idx)
+        | (Some _ | None), (Some _ | None) -> ks.selected_turn_idx
+      in
+      let ks1 =
+        {
+          ks with
+          pinned_causal_turn_ref = normalized;
+          selected_turn_idx = synced_idx;
+        }
+      in
+      let next_causal_ref = active_causal_turn_ref ks1 in
+      let next_turn_ref = selected_turn_ref ks1 in
+      let ks2 =
+        if Option.equal String.equal prev_turn_ref next_turn_ref then ks1
+        else
+          reset_turn_scoped_slots ~prev_causal_ref
+            {
+              ks1 with
+              selected_part_idx = 0;
+              selected_block_idx = 0;
+              scroll_offset = 0;
+            }
+      in
+      if Option.equal String.equal prev_causal_ref next_causal_ref then ks2
+      else
+        let matches_slot =
+          slot_matches_turn_ref next_causal_ref ks2.causal_waterfall
+        in
+        {
+          ks2 with
+          causal_waterfall =
+            (if matches_slot then ks2.causal_waterfall
+             else Observed.unreported);
+          causal_waterfall_generation =
+            (if matches_slot then ks2.causal_waterfall_generation
+             else ks2.causal_waterfall_generation + 1);
+          causal_waterfall_auth_denied = false;
+          causal_waterfall_scroll_offset =
+            (if matches_slot then ks2.causal_waterfall_scroll_offset else 0);
+        })
+    t
+
 let causal_waterfall_for_selected_turn ks =
-  match (selected_turn_ref ks, Observed.to_option ks.causal_waterfall) with
+  match (active_causal_turn_ref ks, Observed.to_option ks.causal_waterfall) with
   | Some tr, Some (stored_tr, wf) when String.equal tr stored_tr -> Some wf
   | Some _, Some _ | Some _, None | None, (Some _ | None) -> None
 
@@ -2989,7 +3080,7 @@ let reserve_causal_waterfall ~keeper ~turn_ref ~generation ~read t =
   let ks = get_keeper ~keeper t in
   if
     generation <= ks.causal_waterfall_generation
-    || not (Option.equal String.equal (Some turn_ref) (selected_turn_ref ks))
+    || not (Option.equal String.equal (Some turn_ref) (active_causal_turn_ref ks))
   then t
   else
     update_keeper ~keeper
@@ -3016,7 +3107,7 @@ let has_outstanding_causal_read = function
 let causal_waterfall_request_current ~keeper ~turn_ref ~generation t =
   let ks = get_keeper ~keeper t in
   Int.equal generation ks.causal_waterfall_generation
-  && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
+  && Option.equal String.equal (Some turn_ref) (active_causal_turn_ref ks)
   && has_outstanding_causal_read ks.causal_waterfall
 
 let apply_causal_waterfall ~observed_at ~keeper ~turn_ref
@@ -3024,7 +3115,7 @@ let apply_causal_waterfall ~observed_at ~keeper ~turn_ref
   update_keeper ~keeper
     (fun ks ->
       let matches =
-        Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+        Option.equal String.equal (active_causal_turn_ref ks) (Some turn_ref)
       in
       if not matches then ks
       else
@@ -3047,7 +3138,7 @@ let mark_causal_waterfall_denied ~at ~keeper ~turn_ref ~reason t =
   update_keeper ~keeper
     (fun ks ->
       let matches =
-        Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+        Option.equal String.equal (active_causal_turn_ref ks) (Some turn_ref)
       in
       if not matches then ks
       else
@@ -3063,7 +3154,7 @@ let mark_causal_waterfall_failed ~at ~keeper ~turn_ref ~reason ~retryable t =
   update_keeper ~keeper
     (fun ks ->
       let matches =
-        Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+        Option.equal String.equal (active_causal_turn_ref ks) (Some turn_ref)
       in
       if not matches then ks
       else
@@ -3086,6 +3177,7 @@ let clear_causal_waterfalls t =
             causal_waterfall_generation = ks.causal_waterfall_generation + 1;
             causal_waterfall_auth_denied = false;
             causal_waterfall_scroll_offset = 0;
+            pinned_causal_turn_ref = None;
           })
         t.by_keeper;
   }
@@ -3101,6 +3193,7 @@ let clear_epoch_logins t =
             causal_waterfall_generation = ks.causal_waterfall_generation + 1;
             causal_waterfall_auth_denied = false;
             causal_waterfall_scroll_offset = 0;
+            pinned_causal_turn_ref = None;
             oauth_pending_login = None;
             oauth_attempt_status = None;
             github_login = { ks.github_login with running = false };

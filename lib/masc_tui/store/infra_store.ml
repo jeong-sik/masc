@@ -1088,7 +1088,9 @@ let repo_matches_metadata ~needle (r : Wire_infra.repository) =
   || Option.exists (Text_util.contains_ci ~needle) r.default_branch
 
 let change_matches ~needle (fc : Wire_infra.file_change) =
-  Text_util.contains_ci ~needle fc.path || Text_util.contains_ci ~needle fc.keeper
+  Text_util.contains_ci ~needle fc.path
+  || Text_util.contains_ci ~needle fc.keeper
+  || Option.exists (Text_util.contains_ci ~needle) fc.turn_ref
 
 let loaded_activity_matches ~needle ~repo_id t =
   match t.repo_activity with
@@ -1388,7 +1390,39 @@ let rec flatten_symbols depth (symbols : Wire_infra.lsp_symbol list) =
 let lsp_symbol_rows t =
   match Observed.to_option t.code.lsp_answer with
   | Some (Wire_infra.Lsp_symbols symbols) -> flatten_symbols 0 symbols
-  | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _) | None -> []
+  | Some
+      ( Wire_infra.Lsp_locations _
+      | Wire_infra.Lsp_hover_text _
+      | Wire_infra.Lsp_symbol_lookup_result _ )
+  | None ->
+      []
+
+type symbol_lookup_row =
+  | Lookup_definition of Wire_infra.symbol_lookup_definition
+  | Lookup_other_place of { path : string; line : int }
+
+let flatten_symbol_lookup (res : Wire_infra.symbol_lookup_result) :
+    symbol_lookup_row list =
+  let defs = List.map (fun d -> Lookup_definition d) res.definitions in
+  let others =
+    List.concat_map
+      (fun (entry : Wire_infra.symbol_lookup_other_places) ->
+        List.map
+          (fun line -> Lookup_other_place { path = entry.path; line })
+          entry.lines)
+      res.other_places
+  in
+  defs @ others
+
+let lsp_symbol_lookup_rows t =
+  match Observed.to_option t.code.lsp_answer with
+  | Some (Wire_infra.Lsp_symbol_lookup_result res) -> flatten_symbol_lookup res
+  | Some
+      ( Wire_infra.Lsp_locations _
+      | Wire_infra.Lsp_hover_text _
+      | Wire_infra.Lsp_symbols _ )
+  | None ->
+      []
 
 let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t =
   match t.active_tab with
@@ -1543,6 +1577,8 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~d
               match Observed.to_option t.code.lsp_answer with
               | Some (Wire_infra.Lsp_locations locations) -> Some (List.length locations)
               | Some (Wire_infra.Lsp_symbols _) -> Some (List.length (lsp_symbol_rows t))
+              | Some (Wire_infra.Lsp_symbol_lookup_result _) ->
+                  Some (List.length (lsp_symbol_lookup_rows t))
               | Some (Wire_infra.Lsp_hover_text _) | None -> None
             in
             match selectable_rows with
@@ -1920,7 +1956,10 @@ let lsp_hover_lines t =
   match Observed.to_option t.code.lsp_answer with
   | Some (Wire_infra.Lsp_hover_text (Some text)) -> String.split_on_char '\n' text
   | Some (Wire_infra.Lsp_hover_text None)
-  | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _)
+  | Some
+      ( Wire_infra.Lsp_locations _
+      | Wire_infra.Lsp_symbols _
+      | Wire_infra.Lsp_symbol_lookup_result _ )
   | None ->
       []
 
@@ -2201,6 +2240,17 @@ let picked_lsp_request ~question t =
       | None -> None)
   | (Wire_infra.Ws_project | Wire_infra.Ws_repo _ | Wire_infra.Ws_keeper _), _, _ -> None
 
+let picked_symbol_lookup_ask t =
+  match t.code.scope, t.code.name_picker, open_file_for_current t with
+  | Wire_infra.Ws_keeper keeper, Some picker, Some _ -> (
+      match List.nth_opt picker.names (Text_util.clamp_index (List.length picker.names) picker.selected) with
+      | Some pick ->
+          Some
+            (Wire_infra.Lsp_symbol_lookup
+               { keeper; symbol = pick.name; path = None })
+      | None -> None)
+  | (Wire_infra.Ws_project | Wire_infra.Ws_repo _ | Wire_infra.Ws_keeper _), _, _ -> None
+
 let review_diff_rows ~cols t =
   match Observed.to_option t.code.git_diff with
   | Some (sc, path, (df : Wire_infra.git_diff_snapshot))
@@ -2388,7 +2438,25 @@ let selected_lsp_location t =
               { Wire_infra.path; in_workspace = true; line = symbol.line;
                 character = symbol.character } )
       | None -> None)
-  | Some (Wire_infra.Lsp_at _), Some (Wire_infra.Lsp_symbols _)
+  | Some (Wire_infra.Lsp_symbol_lookup { keeper; _ }),
+    Some (Wire_infra.Lsp_symbol_lookup_result _) -> (
+      let rows = lsp_symbol_lookup_rows t in
+      match List.nth_opt rows (Text_util.clamp_index (List.length rows) t.code.lsp_selected_index) with
+      | Some (Lookup_definition d) ->
+          Some
+            ( keeper,
+              { Wire_infra.path = d.path; in_workspace = true;
+                line = max 1 d.line; character = 1 } )
+      | Some (Lookup_other_place { path; line }) ->
+          Some
+            ( keeper,
+              { Wire_infra.path; in_workspace = true;
+                line = max 1 line; character = 1 } )
+      | None -> None)
+  | Some (Wire_infra.Lsp_at _ | Wire_infra.Lsp_symbol_lookup _),
+    Some (Wire_infra.Lsp_symbols _)
+  | Some (Wire_infra.Lsp_at _ | Wire_infra.Lsp_outline _),
+    Some (Wire_infra.Lsp_symbol_lookup_result _)
   | Some _, (Some (Wire_infra.Lsp_hover_text _) | None)
   | None, _ ->
       None

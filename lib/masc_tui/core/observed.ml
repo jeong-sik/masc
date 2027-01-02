@@ -27,7 +27,10 @@ let equal_read a b =
 let read_is_current ~epoch ~now r =
   Epoch.equal r.epoch epoch && Clock.Mono.compare now r.deadline_ns < 0
 
-type server_refusal = Workspace_precondition | Server_starting of Server_boot.step option
+type server_refusal =
+  | Workspace_precondition
+  | Server_starting of Server_boot.step option
+  | Sandbox_not_running
 
 type failure = {
   reason : string;
@@ -49,14 +52,21 @@ let refusal_reason = function
       (match step with
        | None -> starting
        | Some step -> Say.concat ~sep:" · " [ starting; Server_boot.progress step ])
+  | Sandbox_not_running ->
+      Say.make
+        ~ko:"Keeper 샌드박스가 실행 중이 아닙니다 · 중지된 VM을 자동 부팅하지 않음"
+        ~en:"Keeper sandbox is not running · stopped VMs are not auto-booted"
 
 let refusal_notice failure =
   Option.map
     (fun (refusal, request) ->
-      Say.concat ~sep:" · "
-        [ refusal_reason refusal;
-          Say.concat ~sep:" "
-            [ request; Say.make ~ko:"요청 거절됨" ~en:"declined by server" ] ])
+      match refusal with
+      | Sandbox_not_running -> refusal_reason refusal
+      | Workspace_precondition | Server_starting _ ->
+          Say.concat ~sep:" · "
+            [ refusal_reason refusal;
+              Say.concat ~sep:" "
+                [ request; Say.make ~ko:"요청 거절됨" ~en:"declined by server" ] ])
     failure.server_refusal
 
 let equal_server_refusal (a, request_a) (b, request_b) =

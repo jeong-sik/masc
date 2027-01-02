@@ -584,6 +584,15 @@ val lsp_symbol_rows : t -> (int * Wire_infra.lsp_symbol) list
 (** An outline answer's symbols in reading order, a parent before its
     children, each with its depth from 0. Up and Down select among these. *)
 
+type symbol_lookup_row =
+  | Lookup_definition of Wire_infra.symbol_lookup_definition
+  | Lookup_other_place of { path : string; line : int }
+
+val lsp_symbol_lookup_rows : t -> symbol_lookup_row list
+(** Flattened [definitions] followed by each [(path, line)] in [other_places]
+    for a symbol-lookup answer. Up and Down select among these, and Enter jumps
+    to the selected [path:line]. *)
+
 val names_on_line : string -> name_pick list
 (** Each ASCII identifier on [line] once, at its first whole-word start, with
     the occurrence the server counts for that start. *)
@@ -612,6 +621,10 @@ val outline_ask : t -> (Wire_infra.lsp_ask, outline_refusal) result
 val picked_lsp_request :
   question:Wire_infra.lsp_question -> t -> Wire_infra.lsp_request option
 (** The question about the selected name, at the line the list opened on. *)
+
+val picked_symbol_lookup_ask : t -> Wire_infra.lsp_ask option
+(** A sandbox-local [rg + ctags] lookup for the selected name across the
+    Keeper's tree. *)
 
 val ask_lsp : Wire_infra.lsp_ask -> t -> t * Wire_infra.lsp_attempt
 (** Opens an empty results pane and returns the attempt to send. *)

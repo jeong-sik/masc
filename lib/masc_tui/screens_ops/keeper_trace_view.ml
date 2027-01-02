@@ -151,7 +151,7 @@ let render_causal_waterfall_section grid ~(rect : Rect.t) ~(theme : Theme.t)
                  ~max_w:content.w
                  ~style:(Typography.status ~bg theme Theme.Status_attention)
                  (Glyph.to_utf8 Glyph.Locked ^ " " ^ reason))
-          else if Option.is_none (Keeper_context_store.selected_turn_ref ks) then
+          else if Option.is_none (Keeper_context_store.active_causal_turn_ref ks) then
             Ops_common.draw_observed_empty grid ~rect:content ~theme
               ~lang:model.lang ks.turn_records
               ~empty_msg:
@@ -166,7 +166,7 @@ let render_causal_waterfall_section grid ~(rect : Rect.t) ~(theme : Theme.t)
           let tree = Causal_waterfall_tree.build wf in
           let y = ref content.y and bot = Rect.bottom content in
           let turn_s =
-            match Keeper_context_store.selected_turn_ref ks with
+            match Keeper_context_store.active_causal_turn_ref ks with
             | Some tr -> Text_util.sanitize_single_line tr
             | None -> "-"
           in

@@ -375,6 +375,7 @@ let classify_response ?retry_after_s ep ~status ~body =
               | Wire_common.Conversation_changed | Wire_common.Answer_unrecorded
               | Wire_common.Conversation_not_deleted | Wire_common.Deletion_refused
               | Wire_common.Runtime_account_changed
+              | Wire_common.Workspace_sandbox_not_running
               | Wire_common.Other_code _ );
             _;
           } )

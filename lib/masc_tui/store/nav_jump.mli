@@ -18,6 +18,7 @@ val jump_to_workspace :
 val jump_to_keeper :
   ?tab:Nav.keeper_tab ->
   ?trace_section:Keeper_context_store.trace_section ->
+  ?causal_turn_ref:string ->
   ?zoomed:bool ->
   ?pane_index:int ->
   ?preserve_return:bool ->

@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_term
 open Masc_tui_protocol
 open Masc_tui_store
 module H = Domain_helpers
@@ -55,6 +56,18 @@ let asked_label ~lang = function
       Printf.sprintf "%s · %s"
         (Say.resolve lang (Say.make ~ko:"개요" ~en:"Outline"))
         (H.sanitize_single_line path)
+  | Wire_infra.Lsp_symbol_lookup { symbol; path; _ } ->
+      let scope_suffix =
+        match path with
+        | Some p when String.trim p <> "" ->
+            " (" ^ H.sanitize_single_line p ^ ")"
+        | Some _ | None -> ""
+      in
+      Printf.sprintf "%s · %s%s"
+        (Say.resolve lang
+           (Say.make ~ko:"심볼 조회 (rg+ctags)" ~en:"Symbol lookup (rg+ctags)"))
+        (H.sanitize_single_line symbol)
+        scope_suffix
 
 let draw_locations (pane : Code_pane.t) ~asked locations =
   let count = List.length locations in
@@ -162,6 +175,127 @@ let draw_hover ({ model; grid; theme; body; _ } as pane : Code_pane.t) ~asked
                ~max_w:(body.w - 1) ~style line
               : int))
 
+let draw_symbol_lookup (pane : Code_pane.t) ~asked
+    (res : Wire_infra.symbol_lookup_result) =
+  let rows = Infra_store.lsp_symbol_lookup_rows pane.model.infra in
+  let def_count = List.length res.definitions in
+  let other_count =
+    List.fold_left
+      (fun acc (entry : Wire_infra.symbol_lookup_other_places) ->
+        acc + List.length entry.lines)
+      0 res.other_places
+  in
+  let flags =
+    (if res.truncated then [ Code_pane.say pane ~ko:"잘림" ~en:"truncated" ]
+     else [])
+    @
+    if not res.definitions_complete then
+      [ Code_pane.say pane ~ko:"정의 불완전" ~en:"definitions incomplete" ]
+    else []
+  in
+  let flag_suffix =
+    match flags with
+    | [] -> ""
+    | parts ->
+        " · " ^ Glyph.to_utf8 Glyph.Warning_triangle ^ " "
+        ^ String.concat ", " parts
+  in
+  Code_pane.headline pane
+    (Printf.sprintf "%s · %s%s" asked
+       (Code_pane.say pane
+          ~ko:
+            (Printf.sprintf "정의 %d · 기타 %d · [Enter] 열기 · [Esc] 파일"
+               def_count other_count)
+          ~en:
+            (Printf.sprintf "%d defs · %d other · [Enter] open · [Esc] file"
+               def_count other_count))
+       flag_suffix);
+  let body = pane.body in
+  let y = ref body.y and bot = Rect.bottom body in
+  let warn_banner =
+    match (res.truncated, res.definitions_complete) with
+    | true, false ->
+        Some
+          (Code_pane.say pane
+             ~ko:"결과가 잘렸고 일부 정의 분류가 완료되지 않았습니다 (truncated · definitions_complete=false)"
+             ~en:"Results truncated and definition classification is incomplete (truncated · definitions_complete=false)")
+    | true, true ->
+        Some
+          (Code_pane.say pane
+             ~ko:"검색 상한으로 일부 결과가 잘렸습니다 (truncated)"
+             ~en:"Some results were omitted at the search limit (truncated)")
+    | false, false ->
+        Some
+          (Code_pane.say pane
+             ~ko:"정의 분류가 완전하지 않습니다 · 분류되지 않은 정의가 기타 위치에 있을 수 있습니다"
+             ~en:"Definitions incomplete · unrecognized definitions may remain in other places")
+    | false, true -> None
+  in
+  (match warn_banner with
+   | Some text when !y < bot && (rows = [] || bot - !y >= 2) ->
+       let line_rect = Rect.make ~x:body.x ~y:!y ~w:body.w ~h:1 in
+       ignore
+         (H.put_clipped ~grid:pane.grid ~clip:line_rect ~x:(body.x + 2) ~y:!y
+            ~max_w:(Int.max 0 (body.w - 2))
+            ~style:
+              (H.status_style ~theme:pane.theme ~attrs:Attr.bold
+                 Theme.Status_attention)
+            (Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ text)
+           : int);
+       incr y
+   | Some _ | None -> ());
+  let clean_notes =
+    List.filter_map
+      (fun note ->
+        let s = H.sanitize_single_line note |> String.trim in
+        if String.equal s "" then None else Some s)
+      res.notes
+  in
+  (match clean_notes with
+   | _ :: _ when !y < bot && (rows = [] || bot - !y >= 2) ->
+       let line_rect = Rect.make ~x:body.x ~y:!y ~w:body.w ~h:1 in
+       ignore
+         (H.put_clipped ~grid:pane.grid ~clip:line_rect ~x:(body.x + 2) ~y:!y
+            ~max_w:(Int.max 0 (body.w - 2))
+            ~style:(H.whisper_style ~theme:pane.theme ())
+            (Glyph.to_utf8 Glyph.Separator_dot ^ " "
+            ^ String.concat " · " clean_notes)
+           : int);
+       incr y
+   | _ :: _ | [] -> ());
+  let list_body =
+    Rect.make ~x:body.x ~y:!y ~w:body.w ~h:(Int.max 0 (bot - !y))
+  in
+  if not (Rect.is_empty list_body) then
+    let list_pane = { pane with body = list_body } in
+    Code_pane.choices list_pane rows
+      ~none:
+        (Code_pane.say pane ~ko:"심볼 위치를 찾지 못했습니다"
+           ~en:"No symbol occurrences found")
+      ~selected:pane.model.infra.code.lsp_selected_index
+      ~draw:(fun ~line ~bg ~selected row ->
+        match row with
+        | Infra_store.Lookup_definition d ->
+            let detail =
+              match (d.declaration, d.comment) with
+              | Some decl, _ when String.trim decl <> "" ->
+                  "  " ^ H.sanitize_single_line decl
+              | (Some _ | None), Some cmt when String.trim cmt <> "" ->
+                  "  " ^ H.sanitize_single_line cmt
+              | (Some _ | None), (Some _ | None) -> ""
+            in
+            put_place list_pane ~line
+              ~style:(row_style list_pane ~selected ~bg)
+              (Printf.sprintf "[def] %s:%d%s"
+                 (H.sanitize_single_line d.path)
+                 d.line detail)
+        | Infra_store.Lookup_other_place { path; line = line_no } ->
+            put_place list_pane ~line
+              ~style:(row_style list_pane ~selected ~bg)
+              (Printf.sprintf "[ref] %s:%d"
+                 (H.sanitize_single_line path)
+                 line_no))
+
 let draw_language_server (pane : Code_pane.t) =
   let code = pane.model.infra.code in
   match code.lsp_asked with
@@ -179,6 +313,8 @@ let draw_language_server (pane : Code_pane.t) =
           draw_locations pane ~asked locations
       | Some (Wire_infra.Lsp_symbols _) -> draw_symbols pane ~asked
       | Some (Wire_infra.Lsp_hover_text text) -> draw_hover pane ~asked text
+      | Some (Wire_infra.Lsp_symbol_lookup_result res) ->
+          draw_symbol_lookup pane ~asked res
       | None ->
           Code_pane.headline pane asked;
           Code_pane.unanswered pane code.lsp_answer)

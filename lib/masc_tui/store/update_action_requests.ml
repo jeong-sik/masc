@@ -1021,17 +1021,30 @@ let ask_code_name ~now (m : Model.t) =
          in
          (Model.with_toast ~now ~level:Model.Toast_info say m, []))
 
-let ask_code_question (m : Model.t) (asked : [ `Definition | `Hover | `References ]) =
-  let question =
+let ask_code_question (m : Model.t)
+    (asked : [ `Definition | `Hover | `References | `Symbol_lookup ]) =
+  let ask =
     match asked with
-    | `Definition -> Wire_infra.Lsp_definition
-    | `Hover -> Wire_infra.Lsp_hover
-    | `References -> Wire_infra.Lsp_references
+    | `Definition ->
+        Option.map
+          (fun r -> Wire_infra.Lsp_at r)
+          (Infra_store.picked_lsp_request ~question:Wire_infra.Lsp_definition
+             m.infra)
+    | `Hover ->
+        Option.map
+          (fun r -> Wire_infra.Lsp_at r)
+          (Infra_store.picked_lsp_request ~question:Wire_infra.Lsp_hover m.infra)
+    | `References ->
+        Option.map
+          (fun r -> Wire_infra.Lsp_at r)
+          (Infra_store.picked_lsp_request ~question:Wire_infra.Lsp_references
+             m.infra)
+    | `Symbol_lookup -> Infra_store.picked_symbol_lookup_ask m.infra
   in
-  match Infra_store.picked_lsp_request ~question m.infra with
+  match ask with
   | None -> ({ m with infra = Infra_store.close_name_picker m.infra }, [])
   | Some request ->
-      let infra, attempt = Infra_store.ask_lsp (Wire_infra.Lsp_at request) m.infra in
+      let infra, attempt = Infra_store.ask_lsp request m.infra in
       ( { m with infra }
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lsp_question attempt } ] )
 

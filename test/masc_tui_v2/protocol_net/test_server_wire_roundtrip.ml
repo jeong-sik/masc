@@ -2870,7 +2870,8 @@ let server_change_label (row : Change.t) =
     | Change.At_absolute_path { path } -> "absolute:" ^ path
     | Change.On_endpoint { endpoint; path } -> "endpoint:" ^ endpoint ^ ":" ^ path
   in
-  Printf.sprintf "%s %s @%s ok=%b" path kind row.keeper row.succeeded
+  let tr = Option.value row.turn_ref ~default:"-" in
+  Printf.sprintf "%s %s @%s tr=%s ok=%b" path kind row.keeper tr row.succeeded
 
 let tui_change_label (fc : Wire_infra.file_change) =
   let kind =
@@ -2883,7 +2884,8 @@ let tui_change_label (fc : Wire_infra.file_change) =
     | Wire_infra.Change_from_host -> "from host"
     | Wire_infra.Change_materialize { sha256 } -> "materialize " ^ sha256
   in
-  Printf.sprintf "%s %s @%s ok=%b" fc.path kind fc.keeper fc.succeeded
+  let tr = Option.value fc.turn_ref ~default:"-" in
+  Printf.sprintf "%s %s @%s tr=%s ok=%b" fc.path kind fc.keeper tr fc.succeeded
 
 let line_counts_label (fc : Wire_infra.file_change) =
   let counts = Wire_infra.file_change_line_counts fc in

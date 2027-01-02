@@ -208,6 +208,7 @@ let action (m : Model.t) norm =
     | Some "d" when lists_names -> Some (Keymap.Ask_code_question `Definition)
     | Some "h" when lists_names -> Some (Keymap.Ask_code_question `Hover)
     | Some "r" when lists_names -> Some (Keymap.Ask_code_question `References)
+    | Some "l" when lists_names -> Some (Keymap.Ask_code_question `Symbol_lookup)
     | Some "s" when on_board || on_code || on_infra Nav.Infra_activity_logs ->
         Some Keymap.Cycle_signal_or_source
     | Some "m" when on_knowledge Nav.Knowledge_memory ->

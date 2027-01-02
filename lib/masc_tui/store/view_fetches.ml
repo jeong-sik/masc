@@ -817,18 +817,21 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
           let base =
             [] |> add_if turns_needed (turn_records_request name)
           in
+          let pinned = Option.is_some ks.pinned_causal_turn_ref in
           (* When viewing the latest turn (index 0) while turn_records is
              stale or loading (e.g. after SSE Keeper_turn_complete), wait for
              the turn list to settle before requesting the waterfall so we do
-             not redundantly fetch the previous turn only to discard it. *)
+             not redundantly fetch the previous turn only to discard it.
+             A pinned turn_ref jumps directly without waiting on turn_records. *)
           let defer_latest_waterfall =
             (not force)
+            && (not pinned)
             && Int.equal ks.selected_turn_idx 0
             && (turns_needed || Observed.is_loading ks.turn_records)
           in
           if defer_latest_waterfall then base
           else
-            match Keeper_context_store.selected_turn_ref ks with
+            match Keeper_context_store.active_causal_turn_ref ks with
             | None -> base
             | Some turn_ref ->
                 let waterfall_needed =

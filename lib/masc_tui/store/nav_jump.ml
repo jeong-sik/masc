@@ -184,14 +184,45 @@ let capture_workspace_return_frame (m : Model.t) : Model.workspace_return_frame 
            None);
   }
 
-let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
+let jump_to_keeper ?tab ?trace_section ?causal_turn_ref ?zoomed ?pane_index
     ?(preserve_return = true) (m : Model.t) (name : string) =
-  let target_tab = Option.value tab ~default:m.fleet.keeper_dive_tab in
+  let causal_denied =
+    match causal_turn_ref with
+    | None -> None
+    | Some _ -> (
+        match Rbac_policy.decide_keeper_tab m.auth_session Nav.Keeper_trace with
+        | Rbac.Allowed -> None
+        | Rbac.Denied reason -> Some reason)
+  in
+  match causal_denied with
+  | Some reason ->
+      ( Model.with_toast ~now:m.freshness.last_mono ~level:Model.Toast_warning
+          (Rbac.deny_reason_say reason) m
+      , [] )
+  | None ->
+  let target_tab =
+    match (tab, causal_turn_ref) with
+    | Some t, _ -> t
+    | None, Some _ -> Nav.Keeper_trace
+    | None, None -> m.fleet.keeper_dive_tab
+  in
+  let effective_trace_section =
+    match (trace_section, causal_turn_ref) with
+    | Some sec, _ -> Some sec
+    | None, Some _ -> Some Keeper_context_store.Trace_causal
+    | None, None -> None
+  in
   let keeper_context =
-    match trace_section with
-    | Some sec ->
-        Keeper_context_store.set_trace_section ~keeper:name sec m.keeper_context
-    | None -> m.keeper_context
+    let kc0 =
+      match effective_trace_section with
+      | Some sec ->
+          Keeper_context_store.set_trace_section ~keeper:name sec m.keeper_context
+      | None -> m.keeper_context
+    in
+    match causal_turn_ref with
+    | Some tr ->
+        Keeper_context_store.pin_causal_turn_ref ~keeper:name (Some tr) kc0
+    | None -> kc0
   in
   let should_push_return =
     preserve_return

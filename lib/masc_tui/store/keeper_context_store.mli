@@ -117,6 +117,11 @@ type keeper_state = {
   causal_waterfall_generation : int;
   causal_waterfall_auth_denied : bool;
   causal_waterfall_scroll_offset : int;
+  pinned_causal_turn_ref : string option;
+      (** Explicit [turn_ref] pinned for [Trace_causal] (for example, jumped to
+          from [Infra > Repos & Changes]). Overrides [selected_turn_ref] until
+          cleared on turn step ([< >]), account switch, RBAC purge,
+          {!clear_causal_waterfalls}, or {!clear_epoch_logins}. *)
   turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
   subtab : context_subtab;
@@ -220,6 +225,13 @@ val cycle_trace_section : keeper:string -> delta:int -> t -> t
 val move_runtime_trace_scroll :
   keeper:string -> ?max_scroll:int -> delta:int -> t -> t
 
+val active_causal_turn_ref : keeper_state -> string option
+(** [pinned_causal_turn_ref] when set, otherwise {!selected_turn_ref}. *)
+val pin_causal_turn_ref : keeper:string -> string option -> t -> t
+(** Pin or clear an explicit [turn_ref] for [Trace_causal] on [keeper].
+    When [Some tr] is present in loaded [turn_records], syncs
+    [selected_turn_idx] to that entry; otherwise keeps the pin so
+    [Trace_causal] fetches [tr] directly without waiting on [turn_records]. *)
 val causal_waterfall_for_selected_turn :
   keeper_state -> Wire_causal_waterfall.waterfall option
 val next_causal_waterfall_generation : keeper_state -> int

@@ -79,7 +79,7 @@ let picker_rect ~(body : Rect.t) ~code_x ~cursor_y names =
         Int.max longest (String.length pick.name))
       0 names
   in
-  let w = Int.min body.w (Int.max 40 (longest + 6)) in
+  let w = Int.min body.w (Int.max 52 (longest + 6)) in
   Rect.make ~x:(Int.min code_x (Rect.right body - w)) ~y ~w ~h
 
 let draw_picker ~cache ({ grid; theme; body; _ } as pane : Code_pane.t) ~code_x
@@ -89,8 +89,9 @@ let draw_picker ~cache ({ grid; theme; body; _ } as pane : Code_pane.t) ~code_x
       ~rect:(picker_rect ~body ~code_x ~cursor_y picker.names)
       (H.card_spec ~focused:true ~elevated:true
          ~hotkey:
-           (Code_pane.say pane ~ko:"[d] 정의 · [h] 설명 · [r] 참조 · [Esc]"
-              ~en:"[d] Def · [h] Hover · [r] Refs · [Esc]")
+           (Code_pane.say pane
+              ~ko:"[d] 정의 · [h] 설명 · [r] 참조 · [l] 심볼(rg+ctags) · [Esc]"
+              ~en:"[d] Def · [h] Hover · [r] Refs · [l] Lookup(rg+ctags) · [Esc]")
          (Code_pane.say pane
             ~ko:(Printf.sprintf "%d행의 이름" picker.line)
             ~en:(Printf.sprintf "Names on line %d" picker.line)))

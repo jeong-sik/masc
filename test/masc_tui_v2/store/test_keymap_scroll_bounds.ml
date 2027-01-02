@@ -1086,6 +1086,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             {
               path = "lib/masc_tui/store/update_nav.ml";
               keeper = "alpha";
+              turn_ref = None;
               change = Wire_infra.Change_write { content = big_repo_body };
               line_evidence = None;
               succeeded = true;

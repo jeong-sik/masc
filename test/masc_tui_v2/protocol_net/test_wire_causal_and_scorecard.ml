@@ -446,6 +446,204 @@ let test_decode_reliability_scorecard_errors_and_malformed () =
               (parse raw))))
     bad_cases
 
+let test_decode_repository_activity_turn_ref () =
+  let make_activity change_fields =
+    parse
+      (Printf.sprintf
+         {|{
+           "ok": true,
+           "data": {
+             "repo_id": "masc",
+             "window_hours": 24.0,
+             "changes": [{
+               "keeper": "alpha",
+               "location": {"kind": "repo", "repo_id": "masc", "path": "lib/a.ml"},
+               "change": {"kind": "write", "content": "let x = 1\n"},
+               "line_evidence": null,
+               "succeeded": true%s
+             }],
+             "incomplete": 0,
+             "unattributed": 0
+           }
+         }|}
+         change_fields)
+  in
+  (match
+     Wire_infra.decode_repository_activity ~repo_id:"masc"
+       (make_activity {|, "turn_ref": "trace-abc#42"|})
+   with
+  | Ok { changes = [ fc ]; _ } ->
+      Alcotest.(check (option string)) "valid turn_ref decoded"
+        (Some "trace-abc#42") fc.turn_ref
+  | Ok { changes = ([] | _ :: _ :: _); _ } ->
+      Alcotest.fail "expected one file change"
+  | Error err -> Alcotest.fail ("unexpected decode error: " ^ err));
+  (match
+     Wire_infra.decode_repository_activity ~repo_id:"masc"
+       (make_activity {|, "turn_ref": null|})
+   with
+  | Ok { changes = [ fc ]; _ } ->
+      Alcotest.(check (option string)) "null turn_ref decoded as None" None
+        fc.turn_ref
+  | Ok { changes = ([] | _ :: _ :: _); _ } ->
+      Alcotest.fail "expected one file change"
+  | Error err -> Alcotest.fail ("unexpected decode error: " ^ err));
+  (match
+     Wire_infra.decode_repository_activity ~repo_id:"masc" (make_activity "")
+   with
+  | Ok { changes = [ fc ]; _ } ->
+      Alcotest.(check (option string)) "omitted turn_ref decoded as None" None
+        fc.turn_ref
+  | Ok { changes = ([] | _ :: _ :: _); _ } ->
+      Alcotest.fail "expected one file change"
+  | Error err -> Alcotest.fail ("unexpected decode error: " ^ err));
+  let invalid_cases =
+    [
+      ("blank turn_ref", {|, "turn_ref": "   "|});
+      ("missing #turn suffix", {|, "turn_ref": "trace-only"|});
+      ("non-canonical +turn", {|, "turn_ref": "tr#+1"|});
+      ("negative turn", {|, "turn_ref": "tr#-1"|});
+      ("empty trace id", {|, "turn_ref": "#3"|});
+      ("non-string turn_ref", {|, "turn_ref": 42|});
+    ]
+  in
+  List.iter
+    (fun (label, extra) ->
+      Alcotest.(check bool) ("rejects " ^ label) true
+        (Result.is_error
+           (Wire_infra.decode_repository_activity ~repo_id:"masc"
+              (make_activity extra))))
+    invalid_cases
+
+let test_lsp_symbol_lookup_path () =
+  let ask_all =
+    Wire_infra.Lsp_symbol_lookup
+      { keeper = "alpha"; symbol = "run_turn"; path = None }
+  in
+  let ask_scoped =
+    Wire_infra.Lsp_symbol_lookup
+      { keeper = "alpha"; symbol = "run_turn"; path = Some "lib/keeper" }
+  in
+  let ask_blank_path =
+    Wire_infra.Lsp_symbol_lookup
+      { keeper = "alpha"; symbol = "run_turn"; path = Some "   " }
+  in
+  let path_all = Wire_infra.lsp_question_path ask_all in
+  Alcotest.(check string) "symbol lookup route without path"
+    "/api/v1/lsp/symbol-lookup?keeper=alpha&symbol=run_turn" path_all;
+  let path_scoped = Wire_infra.lsp_question_path ask_scoped in
+  Alcotest.(check string) "symbol lookup route with encoded path"
+    "/api/v1/lsp/symbol-lookup?keeper=alpha&symbol=run_turn&path=lib%2Fkeeper"
+    path_scoped;
+  Alcotest.(check string) "blank path omitted from query" path_all
+    (Wire_infra.lsp_question_path ask_blank_path);
+  Alcotest.(check string) "lsp_ask_keeper extracts keeper" "alpha"
+    (Wire_infra.lsp_ask_keeper ask_all);
+  Alcotest.(check bool) "equal_lsp_ask distinguishes path" false
+    (Wire_infra.equal_lsp_ask ask_all ask_scoped);
+  Alcotest.(check bool) "equal_lsp_ask reflexive" true
+    (Wire_infra.equal_lsp_ask ask_scoped ask_scoped)
+
+let test_decode_symbol_lookup_answer () =
+  let full_json =
+    {|{
+      "ok": true,
+      "data": {
+        "symbol": "run_turn",
+        "path": "lib/keeper",
+        "definitions": [
+          {
+            "path": "lib/keeper/runner.ml",
+            "line": 42,
+            "declaration": "let run_turn ~keeper ctx =",
+            "comment": "(* Execute one keeper turn. *)"
+          },
+          {
+            "path": "lib/keeper/runner.mli",
+            "line": 10,
+            "declaration": null,
+            "comment": null
+          }
+        ],
+        "other_places": [
+          { "path": "lib/keeper/loop.ml", "lines": [12, 88] }
+        ],
+        "truncated": true,
+        "definitions_complete": false,
+        "notes": ["ctags stopped at file limit"]
+      }
+    }|}
+  in
+  (match Wire_infra.decode_symbol_lookup_answer (parse full_json) with
+  | Ok (Wire_infra.Lsp_symbol_lookup_result res) ->
+      Alcotest.(check string) "symbol" "run_turn" res.symbol;
+      Alcotest.(check (option string)) "path" (Some "lib/keeper") res.path;
+      Alcotest.(check int) "definitions count" 2 (List.length res.definitions);
+      let d0 = List.nth res.definitions 0 in
+      Alcotest.(check string) "def0 path" "lib/keeper/runner.ml" d0.path;
+      Alcotest.(check int) "def0 line" 42 d0.line;
+      Alcotest.(check (option string)) "def0 declaration"
+        (Some "let run_turn ~keeper ctx =") d0.declaration;
+      Alcotest.(check (option string)) "def0 comment"
+        (Some "(* Execute one keeper turn. *)") d0.comment;
+      Alcotest.(check int) "other_places count" 1 (List.length res.other_places);
+      let op0 = List.hd res.other_places in
+      Alcotest.(check string) "other_places path" "lib/keeper/loop.ml" op0.path;
+      Alcotest.(check (list int)) "other_places lines" [ 12; 88 ] op0.lines;
+      Alcotest.(check bool) "truncated" true res.truncated;
+      Alcotest.(check bool) "definitions_complete" false res.definitions_complete;
+      Alcotest.(check (list string)) "notes" [ "ctags stopped at file limit" ]
+        res.notes
+  | Ok
+      ( Wire_infra.Lsp_locations _
+      | Wire_infra.Lsp_hover_text _
+      | Wire_infra.Lsp_symbols _ ) ->
+      Alcotest.fail "expected Lsp_symbol_lookup_result"
+  | Error err -> Alcotest.fail ("unexpected decode error: " ^ err));
+  let empty_json =
+    {|{
+      "ok": true,
+      "data": {
+        "symbol": "missing_sym",
+        "path": null,
+        "definitions": [],
+        "other_places": [],
+        "truncated": false,
+        "definitions_complete": true,
+        "notes": []
+      }
+    }|}
+  in
+  (match Wire_infra.decode_symbol_lookup_answer (parse empty_json) with
+  | Ok (Wire_infra.Lsp_symbol_lookup_result res) ->
+      Alcotest.(check (option string)) "null path" None res.path;
+      Alcotest.(check int) "0 defs" 0 (List.length res.definitions);
+      Alcotest.(check int) "0 other" 0 (List.length res.other_places);
+      Alcotest.(check bool) "not truncated" false res.truncated;
+      Alcotest.(check bool) "complete" true res.definitions_complete
+  | Ok
+      ( Wire_infra.Lsp_locations _
+      | Wire_infra.Lsp_hover_text _
+      | Wire_infra.Lsp_symbols _ ) ->
+      Alcotest.fail "expected Lsp_symbol_lookup_result"
+  | Error err -> Alcotest.fail ("unexpected decode error: " ^ err));
+  let bad_cases =
+    [
+      ("ok=false", {|{"ok":false,"data":{"symbol":"x","path":null,"definitions":[],"other_places":[],"truncated":false,"definitions_complete":true,"notes":[]}}|});
+      ("blank symbol", {|{"ok":true,"data":{"symbol":" ","path":null,"definitions":[],"other_places":[],"truncated":false,"definitions_complete":true,"notes":[]}}|});
+      ("blank path", {|{"ok":true,"data":{"symbol":"x","path":"  ","definitions":[],"other_places":[],"truncated":false,"definitions_complete":true,"notes":[]}}|});
+      ("definition line < 1", {|{"ok":true,"data":{"symbol":"x","path":null,"definitions":[{"path":"a.ml","line":0,"declaration":null,"comment":null}],"other_places":[],"truncated":false,"definitions_complete":true,"notes":[]}}|});
+      ("other_places line < 1", {|{"ok":true,"data":{"symbol":"x","path":null,"definitions":[],"other_places":[{"path":"a.ml","lines":[0]}],"truncated":false,"definitions_complete":true,"notes":[]}}|});
+      ("missing definitions_complete", {|{"ok":true,"data":{"symbol":"x","path":null,"definitions":[],"other_places":[],"truncated":false,"notes":[]}}|});
+      ("missing notes", {|{"ok":true,"data":{"symbol":"x","path":null,"definitions":[],"other_places":[],"truncated":false,"definitions_complete":true}}|});
+    ]
+  in
+  List.iter
+    (fun (label, raw) ->
+      Alcotest.(check bool) ("rejects " ^ label) true
+        (Result.is_error (Wire_infra.decode_symbol_lookup_answer (parse raw))))
+    bad_cases
+
 let () =
   Alcotest.run "wire_causal_and_scorecard"
     [
@@ -472,5 +670,17 @@ let () =
             test_decode_reliability_scorecard_unavailable;
           Alcotest.test_case "typed errors and malformed count/rate rejection"
             `Quick test_decode_reliability_scorecard_errors_and_malformed;
+        ] );
+      ( "repository_activity_turn_ref"
+      , [
+          Alcotest.test_case "decode nullable validated turn_ref" `Quick
+            test_decode_repository_activity_turn_ref;
+        ] );
+      ( "lsp_symbol_lookup"
+      , [
+          Alcotest.test_case "symbol-lookup route query encoding & equality"
+            `Quick test_lsp_symbol_lookup_path;
+          Alcotest.test_case "strict decode of symbol-lookup response & rejections"
+            `Quick test_decode_symbol_lookup_answer;
         ] );
     ]

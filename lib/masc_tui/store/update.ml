@@ -1052,6 +1052,11 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         }
       else code
     in
+    let code =
+      if Observed.is_loading code.lsp_answer then
+        { code with lsp_answer = Observed.unreported }
+      else code
+    in
     let infra = if code == infra.code then infra else { infra with code } in
     let pk = after.personal_keepers in
     let outcome_unknown =

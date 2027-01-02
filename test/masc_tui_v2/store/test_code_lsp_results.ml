@@ -160,6 +160,9 @@ let asked = function
       Printf.sprintf "%s %s %s %d %s %d" r.keeper
         (Wire_infra.lsp_question_to_string r.question) r.path r.line r.symbol r.occurrence
   | Wire_infra.Lsp_outline { keeper; path } -> Printf.sprintf "%s outline %s" keeper path
+  | Wire_infra.Lsp_symbol_lookup { keeper; symbol; path } ->
+      Printf.sprintf "%s lookup %s%s" keeper symbol
+        (match path with Some p -> " @" ^ p | None -> "")
 
 let picked (p : Infra_store.name_pick) = (p.name, p.occurrence)
 
@@ -348,6 +351,194 @@ let test_an_outline_for_an_earlier_ask_is_dropped () =
   Alcotest.(check (list string)) "the latest fills the pane" [ "fresh" ]
     (List.map (fun (_, (s : Wire_infra.lsp_symbol)) -> s.name) (Infra_store.lsp_symbol_rows m.infra))
 
+(* --- symbol lookup (rg + ctags) --- *)
+
+let sample_lookup_result : Wire_infra.symbol_lookup_result =
+  {
+    symbol = "ask";
+    path = None;
+    definitions =
+      [
+        {
+          path = "lib/def.ml";
+          line = 14;
+          declaration = Some "let ask x = x";
+          comment = Some "(* Ask helper *)";
+        };
+      ];
+    other_places =
+      [
+        { path = "lib/use1.ml"; lines = [ 3; 9 ] };
+        { path = "lib/use2.ml"; lines = [ 22 ] };
+      ];
+    truncated = true;
+    definitions_complete = false;
+    notes = [ "ctags skipped generated files" ];
+  }
+
+let looked_up attempt result =
+  Msg.Reply_lsp_question
+    { attempt; result = Ok (Wire_infra.Lsp_symbol_lookup_result result) }
+
+let sandbox_not_running attempt =
+  let api_error : Wire_common.api_error =
+    {
+      code = Wire_common.Workspace_sandbox_not_running;
+      message = "The Keeper's sandbox is not running";
+      field = None;
+      expected_instance = None;
+      observed_instance = None;
+      observed_workspace_sha256 = None;
+    }
+  in
+  Msg.Reply_lsp_question
+    {
+      attempt;
+      result =
+        Error
+          (Msg.Http_error
+             {
+               status = 503;
+               body =
+                 {|{"ok":false,"code":"workspace_sandbox_not_running","error":"The Keeper's sandbox is not running"}|};
+               api_error = Some api_error;
+             });
+    }
+
+let test_q_then_l_dispatches_symbol_lookup_and_reserves_loading () =
+  let m = file_model (Wire_infra.Ws_keeper "alpha") in
+  let m, _ = step m (key Keymap.Input.Down) in
+  let m, _ = step m (char_key "q") in
+  let m, _ = step m (key Keymap.Input.Down) in
+  let m, _ = step m (key Keymap.Input.Down) in
+  let m, cmds = step m (char_key "l") in
+  let attempt =
+    match lsp_attempts cmds with
+    | [ a ] -> a
+    | [] | _ :: _ :: _ ->
+        Alcotest.fail "q then l must send one symbol-lookup attempt"
+  in
+  Alcotest.(check string) "dispatches symbol lookup for picked name"
+    "alpha lookup ask" (asked attempt.request);
+  Alcotest.(check string) "routes to /api/v1/lsp/symbol-lookup"
+    "/api/v1/lsp/symbol-lookup?keeper=alpha&symbol=ask"
+    (Wire_infra.lsp_question_path attempt.request);
+  Alcotest.(check bool) "reserves lsp_answer as Loading" true
+    (Observed.is_loading m.infra.code.lsp_answer);
+  Alcotest.(check bool) "Admin_only allows admin" true
+    (Rbac_policy.can_fetch_get Rbac.admin_session (Cmd.Get_lsp_question attempt));
+  Alcotest.(check bool) "Admin_only denies worker" false
+    (Rbac_policy.can_fetch_get Rbac.worker_session (Cmd.Get_lsp_question attempt));
+  Alcotest.(check bool) "Admin_only denies player" false
+    (Rbac_policy.can_fetch_get Rbac.player_session (Cmd.Get_lsp_question attempt));
+  (* Epoch change clears Loading so pane never hangs waiting on dropped reply *)
+  let m_epoch, _ = Update.step ~now:t0 m (Msg.Server_start_result (Ok ())) in
+  Alcotest.(check bool) "leave_old_epoch clears loading lsp_answer" false
+    (Observed.is_loading m_epoch.infra.code.lsp_answer);
+  let m_late, _ =
+    Update.step ~now:t0 m_epoch
+      (Msg.Http_reply
+         { epoch = m.epoch; reply = looked_up attempt sample_lookup_result })
+  in
+  Alcotest.(check bool) "old-epoch symbol lookup reply is dropped" false
+    (Observed.is_value m_late.infra.code.lsp_answer)
+
+let test_symbol_lookup_rows_select_jump_and_staleness () =
+  let m = file_model (Wire_infra.Ws_keeper "alpha") in
+  let m, _ = step m (char_key "q") in
+  let m, cmds1 = step m (char_key "l") in
+  let first =
+    match lsp_attempts cmds1 with
+    | [ a ] -> a
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected first attempt"
+  in
+  let m, _ = step m (char_key "q") in
+  let m, cmds2 = step m (char_key "l") in
+  let latest =
+    match lsp_attempts cmds2 with
+    | [ a ] -> a
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected second attempt"
+  in
+  let m, _ = reply m (looked_up first sample_lookup_result) in
+  Alcotest.(check bool) "earlier generation symbol lookup reply dropped" false
+    (Observed.is_value m.infra.code.lsp_answer);
+  let m, _ = reply m (looked_up latest sample_lookup_result) in
+  Alcotest.(check bool) "latest generation symbol lookup lands" true
+    (Observed.is_value m.infra.code.lsp_answer);
+  let rows = Infra_store.lsp_symbol_lookup_rows m.infra in
+  Alcotest.(check int) "flattens 1 definition + 3 other_places lines" 4
+    (List.length rows);
+  (* Index 0 jumps to definition path:line *)
+  let m_def, cmds_def = step m (key Keymap.Input.Enter) in
+  Alcotest.(check (list string)) "Enter on def row opens lib/def.ml"
+    [ "lib/def.ml" ] (file_reads cmds_def);
+  Alcotest.(check (option (pair string int))) "jumps to definition line 14"
+    (Some ("lib/def.ml", 14)) m_def.infra.code.pending_jump_line;
+  Alcotest.(check int) "cursor placed on 0-based line 13" 13
+    m_def.infra.code.file_cursor_line;
+  (* Down x2 selects lib/use1.ml:9 and Enter jumps directly there *)
+  let m, _ = step m (key Keymap.Input.Down) in
+  let m, _ = step m (key Keymap.Input.Down) in
+  Alcotest.(check int) "Down x2 selects row 2" 2 m.infra.code.lsp_selected_index;
+  let m_ref, cmds_ref = step m (key Keymap.Input.Enter) in
+  Alcotest.(check (list string)) "Enter on other_place opens lib/use1.ml"
+    [ "lib/use1.ml" ] (file_reads cmds_ref);
+  Alcotest.(check (option (pair string int))) "jumps to line 9"
+    (Some ("lib/use1.ml", 9)) m_ref.infra.code.pending_jump_line;
+  Alcotest.(check int) "cursor placed on 0-based line 8" 8
+    m_ref.infra.code.file_cursor_line
+
+let test_symbol_lookup_503_sandbox_not_running () =
+  let m = file_model (Wire_infra.Ws_keeper "alpha") in
+  let m, _ = step m (char_key "q") in
+  let m, cmds1 = step m (char_key "l") in
+  let first =
+    match lsp_attempts cmds1 with
+    | [ a ] -> a
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected first attempt"
+  in
+  let m, _ = step m (char_key "q") in
+  let m, cmds2 = step m (char_key "l") in
+  let latest =
+    match lsp_attempts cmds2 with
+    | [ a ] -> a
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected second attempt"
+  in
+  (* Stale 503 ignored *)
+  let m, _ = reply m (sandbox_not_running first) in
+  Alcotest.(check bool) "stale 503 sandbox_not_running ignored" false
+    (Observed.is_failed m.infra.code.lsp_answer);
+  (* Current 503 becomes non-retryable Observed.Sandbox_not_running refusal *)
+  let m, _ = reply m (sandbox_not_running latest) in
+  Alcotest.(check bool) "current 503 settles as failed" true
+    (Observed.is_failed m.infra.code.lsp_answer);
+  match Observed.read_failure m.infra.code.lsp_answer with
+  | None -> Alcotest.fail "expected failure record"
+  | Some failure -> (
+      Alcotest.(check bool) "503 sandbox_not_running is non-retryable" false
+        failure.retryable;
+      (match failure.server_refusal with
+      | Some (Observed.Sandbox_not_running, _) -> ()
+      | Some ((Observed.Workspace_precondition | Observed.Server_starting _), _)
+      | None ->
+          Alcotest.fail "expected Observed.Sandbox_not_running refusal");
+      match Observed.refusal_notice failure with
+      | None -> Alcotest.fail "expected localized refusal notice"
+      | Some notice ->
+          Alcotest.(check string) "Korean no-boot notice"
+            "Keeper 샌드박스가 실행 중이 아닙니다 · 중지된 VM을 자동 부팅하지 않음"
+            (Say.resolve Say.Lang_ko notice);
+          Alcotest.(check string) "English no-boot notice"
+            "Keeper sandbox is not running · stopped VMs are not auto-booted"
+            (Say.resolve Say.Lang_en notice))
+
+let test_q_then_l_outside_keeper_tree_asks_nothing () =
+  let m = file_model Wire_infra.Ws_project in
+  let m, _ = step m (char_key "q") in
+  let _, cmds = step m (char_key "l") in
+  Alcotest.(check int) "no symbol lookup outside keeper tree" 0
+    (List.length (lsp_questions cmds))
+
 let () =
   Alcotest.run "code_lsp_results"
     [
@@ -399,5 +590,16 @@ let () =
             test_an_empty_outline_is_an_answer;
           Alcotest.test_case "an outline for an earlier ask is dropped" `Quick
             test_an_outline_for_an_earlier_ask_is_dropped;
+        ] );
+      ( "symbol lookup (rg+ctags)",
+        [
+          Alcotest.test_case "q then l dispatches symbol-lookup, reserves loading & honors RBAC/epoch"
+            `Quick test_q_then_l_dispatches_symbol_lookup_and_reserves_loading;
+          Alcotest.test_case "flattened definitions + other_places select, jump & drop stale"
+            `Quick test_symbol_lookup_rows_select_jump_and_staleness;
+          Alcotest.test_case "503 workspace_sandbox_not_running renders non-retryable no-boot refusal"
+            `Quick test_symbol_lookup_503_sandbox_not_running;
+          Alcotest.test_case "q then l outside Keeper tree asks nothing" `Quick
+            test_q_then_l_outside_keeper_tree_asks_nothing;
         ] );
     ]

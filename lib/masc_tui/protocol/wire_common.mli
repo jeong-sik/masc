@@ -186,6 +186,7 @@ type api_error_code =
   | Conversation_not_deleted
   | Deletion_refused
   | Runtime_account_changed
+  | Workspace_sandbox_not_running
   | Other_code of string
 
 type api_error = {

@@ -1036,6 +1036,7 @@ type change_kind =
 type file_change = {
   path : string;
   keeper : string;
+  turn_ref : string option;
   change : change_kind;
   line_evidence : line_evidence option;
   succeeded : bool;
@@ -1323,13 +1324,30 @@ let decode_repo_change_path ~repo_id json =
            repo_id kind)
   | other -> Error (Printf.sprintf "unknown change location kind %S" other)
 
+let decode_optional_turn_ref json =
+  let* raw = optional_string_field json "turn_ref" in
+  match raw with
+  | None -> Ok None
+  | Some s -> (
+      let trimmed = String.trim s in
+      if String.equal trimmed "" then Error "turn_ref must not be blank"
+      else
+        match Ids.Turn_ref.of_string trimmed with
+        | Some parsed
+          when String.equal trimmed (Ids.Turn_ref.to_string parsed)
+               && String.trim (Ids.Turn_ref.trace_id parsed) <> ""
+               && Ids.Turn_ref.absolute_turn parsed >= 0 ->
+            Ok (Some trimmed)
+        | Some _ | None -> Error (Printf.sprintf "invalid turn_ref %S" trimmed))
+
 let decode_repo_file_change ~repo_id json =
   let* path = decode_repo_change_path ~repo_id json in
   let* keeper = required_nonblank_string json "keeper" in
+  let* turn_ref = decode_optional_turn_ref json in
   let* change = decode_change_kind json in
   let* line_evidence = decode_line_evidence json in
   let* succeeded = required_bool_field json "succeeded" in
-  Ok { path; keeper; change; line_evidence; succeeded }
+  Ok { path; keeper; turn_ref; change; line_evidence; succeeded }
 
 let refused_repository_activity json =
   let* error = optional_nonblank_string json "error" in
@@ -1582,6 +1600,7 @@ type lsp_request = {
 type lsp_ask =
   | Lsp_at of lsp_request
   | Lsp_outline of { keeper : string; path : string }
+  | Lsp_symbol_lookup of { keeper : string; symbol : string; path : string option }
 
 type lsp_attempt = { request : lsp_ask; generation : int }
 
@@ -1608,13 +1627,22 @@ let equal_lsp_ask a b =
   | Lsp_at x, Lsp_at y -> equal_lsp_request x y
   | Lsp_outline x, Lsp_outline y ->
       String.equal x.keeper y.keeper && String.equal x.path y.path
-  | Lsp_at _, Lsp_outline _ | Lsp_outline _, Lsp_at _ -> false
+  | Lsp_symbol_lookup x, Lsp_symbol_lookup y ->
+      String.equal x.keeper y.keeper
+      && String.equal x.symbol y.symbol
+      && Option.equal String.equal x.path y.path
+  | Lsp_at _, (Lsp_outline _ | Lsp_symbol_lookup _)
+  | Lsp_outline _, (Lsp_at _ | Lsp_symbol_lookup _)
+  | Lsp_symbol_lookup _, (Lsp_at _ | Lsp_outline _) ->
+      false
 
 let lsp_ask_keeper = function
   | Lsp_at r -> r.keeper
   | Lsp_outline o -> o.keeper
+  | Lsp_symbol_lookup s -> s.keeper
 
-(* An outline asks about the whole file: no line, name or occurrence. *)
+(* An outline asks about the whole file: no line, name or occurrence.
+   A symbol lookup routes to [GET /api/v1/lsp/symbol-lookup]. *)
 let lsp_question_path = function
   | Lsp_at r ->
       with_query "/api/v1/lsp/question"
@@ -1633,6 +1661,19 @@ let lsp_question_path = function
           "question=symbols";
           "path=" ^ percent_encode o.path;
         ]
+  | Lsp_symbol_lookup s ->
+      let path_param =
+        match s.path with
+        | Some p when String.trim p <> "" ->
+            [ "path=" ^ percent_encode (String.trim p) ]
+        | Some _ | None -> []
+      in
+      with_query "/api/v1/lsp/symbol-lookup"
+        ([
+           "keeper=" ^ percent_encode s.keeper;
+           "symbol=" ^ percent_encode s.symbol;
+         ]
+        @ path_param)
 
 let git_log_path ~scope ~path ?(limit = 50) () =
   with_query "/api/v1/git/log"
@@ -2134,10 +2175,33 @@ type lsp_symbol = {
   children : lsp_symbol list;
 }
 
+type symbol_lookup_definition = {
+  path : string;
+  line : int;
+  declaration : string option;
+  comment : string option;
+}
+
+type symbol_lookup_other_places = {
+  path : string;
+  lines : int list;
+}
+
+type symbol_lookup_result = {
+  symbol : string;
+  path : string option;
+  definitions : symbol_lookup_definition list;
+  other_places : symbol_lookup_other_places list;
+  truncated : bool;
+  definitions_complete : bool;
+  notes : string list;
+}
+
 type lsp_answer =
   | Lsp_locations of lsp_location list
   | Lsp_hover_text of string option
   | Lsp_symbols of lsp_symbol list
+  | Lsp_symbol_lookup_result of symbol_lookup_result
 
 let decode_lsp_location json =
   let* path = required_nonblank_string json "path" in
@@ -2210,6 +2274,69 @@ let decode_lsp_answer json =
     let* text = required_nullable_string_field data "text" in
     Ok (Lsp_hover_text text)
   else Error "lsp/question: the answer has neither symbols, locations nor text"
+
+let decode_symbol_lookup_definition json =
+  let* path = required_nonblank_string json "path" in
+  let* line = required_int_field json "line" in
+  if line < 1 then
+    Error "lsp/symbol-lookup: definition line must be at least 1"
+  else
+    let* declaration = required_nullable_string_field json "declaration" in
+    let* comment = required_nullable_string_field json "comment" in
+    Ok { path; line; declaration; comment }
+
+let decode_positive_line = function
+  | `Int n when n >= 1 -> Ok n
+  | `Int n ->
+      Error (Printf.sprintf "lsp/symbol-lookup: line must be >= 1, got %d" n)
+  | bad -> field_type_error "lines" "an integer" bad
+
+let decode_symbol_lookup_other_places json =
+  let* path = required_nonblank_string json "path" in
+  let* line_items = required_list_field json "lines" in
+  let* lines = decode_list "lines" decode_positive_line line_items in
+  Ok { path; lines }
+
+let decode_symbol_lookup_answer json =
+  let* ok = required_bool_field json "ok" in
+  if not ok then Error "lsp/symbol-lookup: ok=false"
+  else
+    let* data = required_object_field json "data" in
+    let* symbol = required_nonblank_string data "symbol" in
+    let* path_raw = required_nullable_string_field data "path" in
+    let* path =
+      match path_raw with
+      | None -> Ok None
+      | Some p ->
+          let trimmed = String.trim p in
+          if String.equal trimmed "" then
+            Error "lsp/symbol-lookup: path must not be blank"
+          else Ok (Some trimmed)
+    in
+    let* def_items = required_list_field data "definitions" in
+    let* definitions =
+      decode_list "definitions" decode_symbol_lookup_definition def_items
+    in
+    let* other_items = required_list_field data "other_places" in
+    let* other_places =
+      decode_list "other_places" decode_symbol_lookup_other_places other_items
+    in
+    let* truncated = required_bool_field data "truncated" in
+    let* definitions_complete =
+      required_bool_field data "definitions_complete"
+    in
+    let* notes = required_string_list data "notes" in
+    Ok
+      (Lsp_symbol_lookup_result
+         {
+           symbol;
+           path;
+           definitions;
+           other_places;
+           truncated;
+           definitions_complete;
+           notes;
+         })
 
 let decode_git_log_commit json =
   let* hash = required_nonblank_string json "hash" in

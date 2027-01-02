@@ -223,6 +223,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           causal_waterfall_generation = ks.causal_waterfall_generation + 1;
           causal_waterfall_auth_denied = false;
           causal_waterfall_scroll_offset = 0;
+          pinned_causal_turn_ref = None;
           provider_input = Observed.unreported;
           part_content = Observed.unreported;
           call_evidence = Observed.unreported;

@@ -4,7 +4,6 @@
 module Clock = Radio_store.Clock
 module Fields = Radio_store.Fields
 module Instant = Radio_store.Instant
-module Questions = Map.Make (String)
 module Revisions = Map.Make (struct
   type t = string * int
   let compare = Stdlib.compare
@@ -14,7 +13,6 @@ open Result.Syntax
 
 type t = {
   available : stage_audio:bool -> string Clock.available;
-  live_questions : bool Questions.t;
   current_scripts : bool Revisions.t;
 }
 
@@ -68,12 +66,6 @@ let clip name value : (string Clock.clip, string) result =
   let+ seconds = Fields.need (checked_seconds Instant.duration) "seconds" row in
   { Clock.item; seconds }
 
-let question name = function
-  | `List [ id; `Bool live ] ->
-    let+ id = identifier "question id" id in
-    id, live
-  | _ -> Fields.refused name "a list of [id, boolean] pairs"
-
 let script name = function
   | `List [ id; `Int revision; `Bool current ] when revision > 0 ->
     let+ id = identifier "script id" id in
@@ -82,16 +74,16 @@ let script name = function
 
 (* Reject a repeated key even if both answers agree. Different revisions of
    a script have separate answers. *)
-let answers read of_list cardinal name value =
-  let* entries = Fields.as_list read name value in
-  let index = of_list entries in
-  if cardinal index <> List.length entries then Error (name ^ " repeats a key") else Ok index
+let revisions name value =
+  let* entries = Fields.as_list script name value in
+  let index = Revisions.of_list entries in
+  if Revisions.cardinal index <> List.length entries then Error (name ^ " repeats a key") else Ok index
 
 let read (input : Yojson.Safe.t) : (t, string) result =
   let* row = fields
       [ "turn_running"; "recording_request"; "first"; "announced"; "chime"; "answer_by";
         "next_minute"; "served"; "timed"; "opening"; "song"; "news"; "report"; "part";
-        "ambience"; "live_questions"; "current_scripts" ] "clock input" input in
+        "ambience"; "current_scripts" ] "clock input" input in
   let need_nullable read name = Fields.need (nullable read) name row in
   let* turn_running = Fields.need Fields.as_choice "turn_running" row in
   let* recording_request = need_nullable recording "recording_request" in
@@ -108,21 +100,14 @@ let read (input : Yojson.Safe.t) : (t, string) result =
   let* report = need_nullable clip "report" in
   let* part = need_nullable clip "part" in
   let* ambience = need_nullable identifier "ambience" in
-  let* live_questions = Fields.need (answers question Questions.of_list Questions.cardinal) "live_questions" row in
-  let+ current_scripts = Fields.need (answers script Revisions.of_list Revisions.cardinal) "current_scripts" row in
+  let+ current_scripts = Fields.need revisions "current_scripts" row in
   let available ~stage_audio : string Clock.available =
     { stage_audio; turn_running; recording_request; first; announced; chime; answer_by; next_minute;
       served; timed; opening; song; news; report; part; ambience } in
-  { available; live_questions; current_scripts }
+  { available; current_scripts }
 
 let observe (t : t) (_ : Clock.context) ~stage_audio : (string Clock.available, string) result =
   Ok (t.available ~stage_audio)
-
-let live_question (t : t) (_ : Clock.context) (ask : Radio_store.Ask.kept) : (bool, string) result =
-  let id = ask.ask.ak_id in
-  match Questions.find_opt id t.live_questions with
-  | Some live -> Ok live
-  | None -> Error (Printf.sprintf "Missing live_questions entry for %S" id)
 
 let current_script (t : t) (_ : Clock.context) (script : Radio_store.Script.kept) : (bool, string) result =
   let id, revision = script.script.sc_id, script.script.sc_revision in

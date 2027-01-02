@@ -29,8 +29,9 @@ val stage :
 (** Copy the requested deciders and the companion into the private
     staging directory. Check the copies there. Each decider must report
     the keys of its wire protocol and the expected radio source id.
-    Each bulletin reader must report the expected protocol version
-    and the hashes of its staged documents. *)
+    The companion must support each required protocol, including song
+    research. Bulletin readers also report the hashes of their staged
+    documents. *)
 
 val check : package:string -> options:Radio_install_options.t -> (checked, string) result
 (** Check that all expected executables are safe to run from an existing

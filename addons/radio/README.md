@@ -1995,7 +1995,9 @@ still be interrupted. The list refreshes while it is open and visible.
 returns to the channel. The station rechecks publication and the recording
 when you open it. A withdrawn line, news bulletin, song, expired recording
 or off-air answer has no replay button. The embedded station uses its
-published `masc-addon-worker radio-archive` reader. A receiver without
+published `masc-addon-worker radio-archive` reader. It starts separate
+readers on demand for listings and for audio permissions. Both permission
+checks can finish while a long programme listing is pending. A receiver without
 replay routes can report the airing with the link omitted.
 
 The same read-only companion supplies the programme list, transcripts,

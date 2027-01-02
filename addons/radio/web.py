@@ -580,22 +580,25 @@ def build_app(
         broadcaster.close_all()
 
     app.on_shutdown.append(_shutdown_sse)
-    # One lazy, read-only companion per receiver. No listener request
-    # shares a connection with the controller or the playout clock.
-    archive = StdioLineProcess(
-        companion, name="radio-archive", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
-        same_names=lambda line: has_protocol(line, "radio_archive", 1),
-        not_runnable="unavailable", other_names="incompatible",
-        arguments=("radio-archive", "--state", str(store.state_dir)),
-        # A complete programme with public speech and song markers can be
-        # much larger than a page of receipts. Audio never travels here.
-        stream_limit=16 * 1024 * 1024, retry_incomplete_greeting=True,
-    )
-    app.on_cleanup.append(lambda _: archive.close())
+    # Keep the two permission checks of a voice request out of the
+    # programme listing queue. Both pipes start only on first use.
+    def reader(limit):
+        child = StdioLineProcess(
+            companion, name="radio-archive", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
+            same_names=lambda line: has_protocol(line, "radio_archive", 1),
+            not_runnable="unavailable", other_names="incompatible",
+            arguments=("radio-archive", "--state", str(store.state_dir)),
+            stream_limit=limit, retry_incomplete_greeting=True,
+        )
+        app.on_cleanup.append(lambda _: child.close())
+        return child
 
-    async def archive_exchange(*question):
+    archive = reader(16 * 1024 * 1024)
+    permissions = reader(64 * 1024)  # Just the channel and recording name. Audio stays on disk.
+
+    async def archive_exchange(*question, connection=archive):
         line = json.dumps(question, allow_nan=False, separators=(",", ":"))
-        answer = await archive.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
+        answer = await connection.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
         if isinstance(answer, ExchangeFailure):
             LOG.warning("Station archive reader failed (%s)", answer.value)
             return None
@@ -611,8 +614,8 @@ def build_app(
         return web.HTTPServiceUnavailable(text=json.dumps({"error": "Archive unavailable"}),
                                           content_type="application/json")
 
-    async def published(*question):
-        reply = await archive_exchange(*question)
+    async def published(*question, connection=archive):
+        reply = await archive_exchange(*question, connection=connection)
         if not isinstance(reply, dict) or reply.keys() != {"ok"}:
             raise archive_error()
         if reply["ok"] is None:
@@ -2086,7 +2089,7 @@ def build_app(
         first = float(air.clock())
 
         async def recording(now: float):
-            result = await published("recording", now, segment)
+            result = await published("recording", now, segment, connection=permissions)
             if (result.keys() != {"channel", "file"} or not isinstance(result["channel"], str)
                     or not isinstance(result["file"], str)):
                 raise archive_error()

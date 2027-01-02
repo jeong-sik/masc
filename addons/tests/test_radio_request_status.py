@@ -197,6 +197,35 @@ class FollowRequest(receiver.StationCase):
         self.assertNotIn(RECORDING[1:], await failed.read())
         self.assertEqual(await self.read(SUBMISSION), [{**finished, "replay": None}])
 
+    async def test_a_waiting_programme_listing_does_not_delay_replay_permissions(self) -> None:
+        import stdio_decider
+
+        segment, _ = await self.completed()
+        started, release = asyncio.Event(), asyncio.Event()
+        exchange = stdio_decider.exchange_line
+
+        async def hold_listing(process, line):
+            if json.loads(line)[0] == "programmes":
+                started.set()
+                await release.wait()
+            return await exchange(process, line)
+
+        # Hold the actual listing connection while both permission checks
+        # and a partial audio read must finish on the same receiver.
+        with patch.object(stdio_decider, "exchange_line", hold_listing):
+            listing = asyncio.ensure_future(self.receiver.get("/replays?ch=main", headers=ADDRESS))
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                response = await self.receiver.get(f"/replays/voice/{segment}.mp3",
+                                                   headers={**ADDRESS, "Range": "bytes=3-"})
+                self.assertEqual((response.status, await response.read()), (206, RECORDING[3:]))
+                self.assertFalse(listing.done())
+            finally:
+                release.set()
+                programmes = await listing
+        self.assertEqual(programmes.status, 200)
+        self.assertEqual((await programmes.json())["programmes"][0]["id"], PROGRAMME)
+
     async def test_two_replays_share_only_the_bytes_and_each_checks_its_permission_again(self) -> None:
         segment, _ = await self.completed()
         url = f"/replays/voice/{segment}.mp3"

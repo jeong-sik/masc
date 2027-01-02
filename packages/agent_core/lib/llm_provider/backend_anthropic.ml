@@ -175,7 +175,11 @@ let parse_response json =
            (match Api_common.tool_call_of_json_arguments ~ordinal ~id ~name arguments with
             | Either.Left call -> loop (call :: content) unreadable (ordinal + 1) rest
             | Either.Right call -> loop content (call :: unreadable) (ordinal + 1) rest)
-         | Ok content_block -> loop (content_block :: content) unreadable ordinal rest
+         | Ok
+             ( ( Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+               | ToolResult _ | ToolReference _ | Image _ | Document _ | Audio _ ) as
+               content_block ) ->
+           loop (content_block :: content) unreadable ordinal rest
          | Error err ->
            invalid_arg
              ("Backend_anthropic.parse_response: "

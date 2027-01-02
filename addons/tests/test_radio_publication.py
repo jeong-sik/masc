@@ -830,6 +830,12 @@ fi"""):
                     self.assertIn(f"{name} does not report a valid radio source ID", self.refusal(flag, legacy, *mode))
                 Path(other).chmod(0o644)
                 self.assertIn("Pass the one built from the commit you publish", self.refusal(flag, other))
+        # Object order is immaterial. Field names inside each list are ordered.
+        for section in ("song", "plan"):
+            greeting = json.loads(clock_decider.names_line())
+            greeting["names"][section].reverse()
+            wrong_order = self.program("masc-radio-decide", json.dumps(greeting))
+            self.assertIn("masc-radio-decide names other keys", self.refusal("--decide", wrong_order))
         # The worker runs the copy. A program that reads a file beside it answers only where it was built.
         leans = Path(self.program("masc-radio-decide", ""))
         leans.with_name("names").write_text(clock_decider.names_line())

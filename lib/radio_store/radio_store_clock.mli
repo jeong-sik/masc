@@ -85,9 +85,14 @@ val read :
 (** Supply the settings file's station and the tick's Unix time. Dynamic
     channels and timetables are read in this transaction. The callbacks read
     the same programme and time without mutating the station.
+    [live_question] supplies guest availability for every open question
+    on this channel. A positive observation requires an actual broadcast
+    in the reply window. A question queued for preparation is insufficient.
 
     [first] is the queue head after expiry and withdrawals, including a
-    private question still awaiting its recording. Use this same head for
+    private question still awaiting its recording. Its eligibility is the
+    caller's responsibility. [None] means no eligible head, even when the
+    recorded queue still has entries. Use this same head for
     the opening and the following sound (radio RFC #60381, section 3.5).
     The shadow worker observes the queue before removal and cannot supply
     this input directly.
@@ -101,3 +106,14 @@ val read :
     [start] is the exact offer for the chosen action, with no second lookup.
     It is absent on continue, stop or silence. An unavailable start fails the
     read so the caller cannot silently substitute a different sound. *)
+
+val replay :
+  Radio_store_stage.t -> Radio_station.Config.t -> channel:string -> at:float ->
+  observe:(context -> stage_audio:bool -> ('a available, string) result) ->
+  live_question:(context -> Radio_store_ask.kept -> (bool, string) result) ->
+  current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
+  ('a decision, string) result
+(** Evaluate the same decision as {!read} in a read transaction. [stage_audio]
+    comes from the stage at [at]. Supply all other observations for this
+    exact cut, including the settled front and any in-memory offers.
+    This neither expires queued pieces nor applies the chosen start. *)

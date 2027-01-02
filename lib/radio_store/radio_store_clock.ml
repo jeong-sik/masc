@@ -190,7 +190,33 @@ let broadcast stage station ~channel ~at =
     let+ plan = programme db ctx ~stage:stage_audio in
     { regime = Laws.running now plan; slot = Laws.format_of plan; air; stage_audio; segment; queue })
 
-let floor db ctx ~hold ~live_question (available : _ available) =
+(* The booth can report that a guest is no longer on duty. It cannot
+   turn an unaired or expired invitation into an on-air question. A
+   queued question may be usable for preparing a reply before broadcast.
+   Check every observation even if another guest is already waiting. *)
+let waiting ctx ~live ~live_question asks =
+  let module Panel_laws = Radio_panel_laws in
+  let cutoff = Instant.parts (ctx.at -. float_of_int ctx.station.panel_ask_timeout_seconds) in
+  let eligible (ask : Radio_store_ask.kept) =
+    let exchange = Radio_store_ask.exchange ask in
+    live && Panel_laws.usable cutoff exchange &&
+    match Panel_laws.question exchange with
+    | None -> false
+    | Some q ->
+      (* The wall clock can move back after a broadcast. The recorded
+         playout state still proves the question aired. [usable] checks
+         that it has a start and that its reply window has not ended. *)
+      Panel_laws.named ask.ask.ak_question q.pc_id && Panel_laws.on_air q in
+  let rec check found = function
+    | [] -> Ok found
+    | ask :: rest ->
+      let* reported = live_question ctx ask in
+      if reported && not (eligible ask) then
+        Error ("No live broadcast for panel question " ^ ask.ask.ak_id)
+      else check (reported || found) rest in
+  check false asks
+
+let floor db ctx ~live ~hold ~live_question (available : _ available) =
   let channel = ctx.place.channel.id in
   (* This is the settled queue. A previous programme's withdrawn item
      cannot bar the opening, and a private question is still a head. *)
@@ -201,7 +227,7 @@ let floor db ctx ~hold ~live_question (available : _ available) =
       ln_linked = line.continues; ln_own_voice = own && line.voice_ready } in
   let* fl_line = optional front available.first in
   let* asks = Panel.undecided db ~channel () in
-  let* fl_question = any (live_question ctx) asks in
+  let* fl_question = waiting ctx ~live ~live_question asks in
   let+ fl_pickup = pickup db ~channel ~programme:ctx.programme ~hold in
   { Laws.fl_line; fl_question; fl_pickup; fl_turn = available.turn_running;
     fl_announced = Option.is_some available.announced; fl_chime = Option.is_some available.chime }
@@ -264,8 +290,7 @@ let start (available : _ available) floor action =
   | A_news -> clip available.news
   | A_read -> clip available.part
 
-let read writing station ~channel ~at ~observe ~live_question ~current_script =
-  let db = Database.reading writing in
+let decide db station ~channel ~at ~observe ~live_question ~current_script =
   let* now = Instant.exact "clock" at in
   let* ctx = context db station ~channel ~at in
   let* (available : _ available) = observe ctx in
@@ -276,7 +301,7 @@ let read writing station ~channel ~at ~observe ~live_question ~current_script =
     let hold = Instant.parts (float_of_int ctx.station.panel_pickup_hold_seconds) in
     let* plan = programme db ctx ~stage:available.stage_audio in
     let* cut = deadline ctx available in
-    let* floor = floor db ctx ~hold ~live_question available in
+    let* floor = floor db ctx ~live:plan.pr_live ~hold ~live_question available in
     let* requests = requests db ctx ~now ~current_script available.recording_request in
     let* offers = offers available in
     let* active, ends = active db ctx ~now in
@@ -285,3 +310,14 @@ let read writing station ~channel ~at ~observe ~live_question ~current_script =
     let action = Laws.clock served world in
     let+ start = start available floor action in
     { world; served; deadline = Instant.instant cut.lim_at; reason = cut.lim_reason; action; start }
+
+let read writing = decide (Database.reading writing)
+
+let replay stage station ~channel ~at ~observe ~live_question ~current_script =
+  Database.snapshot (Stage.database stage) (fun db ->
+    let observe ctx =
+      let* stage_audio = Stage.has_audio stage ~channel ~at in
+      let* (available : _ available) = observe ctx ~stage_audio in
+      if Bool.equal stage_audio available.stage_audio then Ok available
+      else Error "The clock observation disagrees with the recorded stage" in
+    decide db station ~channel ~at ~observe ~live_question ~current_script)

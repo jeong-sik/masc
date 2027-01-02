@@ -188,15 +188,31 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     Result.map (fun fields -> `Assoc fields) (Radio_station.Inspect.meaning station instants)
   | request -> Radio_web_requests.act db request
 
+let station_at source instant =
+  let* at = match instant with
+    | `Int seconds -> Ok (float_of_int seconds)
+    | `Float seconds -> Ok seconds
+    | _ -> Error "An observation needs a Unix time" in
+  let+ config = Config.of_toml source in
+  config, at
+
 (* An archive session has no access to [act]. Even setup must leave both
    copies as supplied, including a pending stage stop. *)
 let observe stage : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+  | `List [ `String "decide"; `String source; `String channel; instant; facts ] ->
+    let module Inputs = Radio_clock_requests in
+    let module Wire = Radio_clock_wire in
+    let* config, at = station_at source instant in
+    let* input = Inputs.read facts in
+    let+ decision = Radio_store.Clock.replay stage config ~channel ~at
+        ~observe:(Inputs.observe input) ~live_question:(Inputs.live_question input)
+        ~current_script:(Inputs.current_script input) in
+    let request = Wire.request_json { served = decision.served; world = decision.world } in
+    `Assoc [ "request", request; "bound", written (Wire.boundary_name decision.reason);
+             "deadline", `Float decision.deadline; "action", written (Wire.action_name decision.action);
+             "start", or_null written decision.start ]
   | `List [ `String "observe"; `String source; `String channel; instant ] ->
-    let* at = match instant with
-      | `Int seconds -> Ok (float_of_int seconds)
-      | `Float seconds -> Ok seconds
-      | _ -> Error "An observation needs a Unix time" in
-    let* config = Config.of_toml source in
+    let* config, at = station_at source instant in
     let+ view = Radio_store.Clock.broadcast stage config ~channel ~at in
     `Assoc [ "channel", `String channel; "at", instant;
              "regime", `String (Radio_clock_wire.regime_name view.regime);

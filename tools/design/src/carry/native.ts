@@ -16,7 +16,7 @@ import { PUBSPEC, pubspecFile } from '../native/flutter/package.ts'
 import type { PictureAt } from '../native/grounds.ts'
 import { reactNativeFiles } from '../native/react-native/files.ts'
 import { nodesOf, type Screen } from '../native/screen.ts'
-import { isWritten } from '../native/seen.ts'
+import { isLinked, isWritten } from '../native/seen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { PACKAGE } from '../native/swift/package.ts'
 import { SCREEN_JSON, SCREEN_TYPES, screenOf } from '../native/tree.ts'
@@ -87,8 +87,8 @@ const asksOf = ({ fonts, pictures }: Made): readonly string[] => [...new Set([..
 const calledIn = ({ components }: Screen): ReadonlyMap<string, string> => new Map(components.toReversed().map(({ part, name }) => [part, name]))
 /** The files of one toolkit: its code, what that asks for, the licences of its fonts, and where the links of the page lead. */
 const takenBy = (code: readonly string[], made: Made): ReadonlySet<string> => new Set([...code, ...asksOf(made), ...made.fonts.map(face => licenceFile(face.family)), SCREEN_JSON])
-/** `takes` has the files that each toolkit needs. `asks` are those of the code for iOS. `called` says what each part is called, and `widgets` what it is in Flutter. `isTyped` says whether somebody writes in the page. */
-export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly takes: ReadonlyMap<Kit, ReadonlySet<string>>; readonly asks: readonly string[]; readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string>; readonly isTyped: boolean; readonly lost: readonly Loss[] }
+/** `takes` has the files that each toolkit needs. `asks` are those of the code for iOS. `called` says what each part is called, and `widgets` what it is in Flutter. `isTyped` says whether somebody writes in the page, and `isLinked` whether some words among others are a link. */
+export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly takes: ReadonlyMap<Kit, ReadonlySet<string>>; readonly asks: readonly string[]; readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string>; readonly isTyped: boolean; readonly isLinked: boolean; readonly lost: readonly Loss[] }
 export async function nativeOf({ name, phone: { frame, layout, others, fonts }, source, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt: PictureAt = (address, called = 'styles') => {
@@ -123,7 +123,7 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   const renamed = [...made].flatMap(([file, { family, called }]): Loss[] => (called === family ? [] : [{ in: file, what: family, outcome: 'approximated', say: `This file was made of that font and is called ${called}. A licence can keep the name of a font for the font as it was.` }]))
   const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
   return {
-    files, takes, asks: asksOf(swift), called: calledIn(screen), widgets: calledIn(dart), isTyped: nodesOf(screen).some(isWritten),
+    files, takes, asks: asksOf(swift), called: calledIn(screen), widgets: calledIn(dart), isTyped: nodesOf(screen).some(isWritten), isLinked: nodesOf(screen).some(isLinked),
     lost: [...found, ...lost, ...night, ...unset, ...renamed, ...swift.lost.map(at(SWIFT)), ...native.lost.map(at(REACT_NATIVE)), ...compose.lost.map(at(COMPOSE)), ...flutter.lost],
   }
 }

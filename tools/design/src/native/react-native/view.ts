@@ -112,16 +112,18 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   /** `isLevel` is for words that stand on one line with others. */
   const textOf = (node: Words, place: Place, room: Style, called: string, given: Given, isLevel: boolean): Code => {
     const { align, straight, balanced, mostRows, byWord } = node, runs = node.runs.map(inOne(node)), main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), isLined = runs.every(run => JSON.stringify(run.type.lined) === JSON.stringify(main.type.lined))
-    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
     if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
+    /** A screen reader hears of no link inside where that is the whole text, so the text is the link. */
+    const isLink = runs.length === 1 && main.to !== undefined, isHeading = node.means.heading !== undefined
+    if (isLink && isHeading) missAt(node)('a heading that is a link', 'React Native has one role for a text, and this one is a link there.', 'approximated')
     // A line with some of the words is not taken back for the others.
     const around = letters(isLined ? main.type : { ...main.type, lined: undefined }, ink)
     const inside = (run: Run): Code => {
       const { type, to, ground, raised, text, made } = run, isSet = faceOf(type) === faceOf(main.type) && type.size === main.type.size, by = isSet ? { style: {} } : setBy(type), theirs = letters(type, ink)
       const style: Style = { ...by.style, ...apartFrom(theirs, around), ...(around['letterSpacing'] !== undefined && theirs['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}), ...(ground === undefined ? {} : { backgroundColor: ink(ground) }) }
       if (raised) missAt(node)('words above or below the line of the others', 'They stand on the same line.', 'approximated')
-      const its = wears(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set)
-      return its === undefined && to === undefined ? [says.shown(text, made)] : element('Text', [its, to !== undefined && 'role="link"'], [says.shown(text, made)])
+      const its = wears(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set), isOne = to !== undefined && !isLink
+      return its === undefined && !isOne ? [says.shown(text, made)] : element(use('Text'), [its, isOne && 'role="link"'], [says.shown(text, made)])
     }
     // A line that stays alone can be as high as its letters. React Native leaves the room above words out when it looks for the line that they stand on.
     const lead = leadOf(runs), high = Math.max(...runs.map(run => tall(run.type))), over = high - lead, isLow = over > FAINT, isAlone = straight || (isLevel && node.rows === 1), by = isAlone ? over / 2 : Math.ceil(over)
@@ -130,8 +132,8 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     // More of them than one end where their author ends them.
     const rows = mostRows ?? (straight && !runs.some(run => run.text.includes('\n')) ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => run.made !== undefined || HANGUL.test(run.text))
     return element(use(isKorean ? 'Words' : 'Text'), [
-      wearsAt(place, called, all, ...sets), node.means.heading !== undefined && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
-    ], runs.length === 1 ? [says.shown(runs[0]!.text, runs[0]!.made)] : runs.flatMap(inside))
+      wearsAt(place, called, all, ...sets), isLink ? 'role="link"' : isHeading && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
+    ], runs.flatMap(inside))
   }
   const faceOf = (type: Type): string => face(type) ?? `${type.weight}`
 

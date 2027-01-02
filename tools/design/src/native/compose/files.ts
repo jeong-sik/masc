@@ -5,7 +5,7 @@ import type { Loss } from '../../loss.ts'
 import { type Code, indented, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
-import { isChoice, isHeldWritten, isWritten } from '../seen.ts'
+import { isChoice, isHeldWritten, isWritten, leads } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { importsOf, made, nameFor, packageFor, quoted, written } from './code.ts'
@@ -32,7 +32,7 @@ export function composeFiles({ name, screen, faces, named, svgs = new Map(), tel
     return `picture(${quoted(file)})`
   }
   const names = { screen: `${type}Screen`, content: `${type}Content`, preview: `${type}Preview` }, { page, parts, held, groups } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt, Object.values(names)), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
-  if (nodes.some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
+  if (nodes.some(leads)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodes.some(node => node.is === 'words' && node.byWord && !node.straight && node.runs.some(run => KOREAN.test(run.text)))) lost.set('words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do from Android 14 on. Before that a line can end inside of one.' })
   const isTyped = nodes.some(isWritten)
   /** What stays where it is while the page moves keeps off the bars of the phone. The keyboard comes over it as it does in a browser, unless somebody writes in it. */

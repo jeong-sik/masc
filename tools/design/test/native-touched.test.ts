@@ -17,7 +17,8 @@ import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { piecesOf } from '../src/native/compose/pieces.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, turned, withEach } from '../src/native/screen.ts'
+import { heldBy, type Node, nodesOf, turned, withEach } from '../src/native/screen.ts'
+import { isLinked } from '../src/native/seen.ts'
 import { lettingThrough } from '../src/native/touches.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { displayOf, isWords } from '../src/native/words.ts'
@@ -177,6 +178,36 @@ test('a touch that goes through something of a page reaches the same in an app, 
   const { files, lost } = await codeOf(html, [], layout), called = new Map(all.map(box => [box.mark, box.attributes['class']]))
   assert.equal(String(files.get('compose/SlowBreadScreen.kt')).split('.pointerInput(Unit) {}').length, 3)
   assert.deepEqual(lost.filter(({ what }) => what.endsWith('lets a touch through')).map(one => `${one.in.split('/')[0]}: ${called.get(one.what.split(':')[0]!)}`).toSorted(), ['compose: sold', 'lib: shelf', 'swift: shelf'])
+})
+
+test('a link among words can be pressed in every kind of code, and one that is off or is no link cannot', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-linked-'))
+  t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
+  // Two stand in a sentence, which goes on in another line within one of them. Some are all that stands on their line, one leads back to the top, and one is in a component that has no other words than lines which end between two of them. One takes a touch in words that let it through. One line is no link, and has a colour behind all of it.
+  const parts = [{ name: 'day-note', html: '<p style="word-break: keep-all">{day}은 쉬어요. <a href="{to}">다른 날 보기</a></p>' }]
+  const html = `<style>* { margin: 0 } body { font: 16px/24px sans-serif } .pale { pointer-events: none } .pale a { pointer-events: auto }</style>
+    <p>담기를 누르면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보를 어떻게 모으고 쓰고 지우는지 적은 글</a>에 동의해요.</p>
+    <ul><li><a href="#today">오늘의 빵</a></li><li><a href="#week">이번 주의 빵</a></li></ul><p><a href="">맨 위로</a></p><p><mark>오늘은 일찍 닫아요</mark></p>
+    <day-note day="월요일" to="/tuesday"></day-note><div class="pale">저녁에는 <a href="/back">뒷문</a>으로 오세요.</div>
+    <p>자세한 것은 <a href="#more" aria-disabled="true">여기</a>에 있고, <a href="#soon" style="pointer-events: none">곧 열 곳</a>과 <a>이름</a>은 그냥 글이에요.</p>`
+  const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame), { files } = await codeOf(html, parts, layout)
+  const page = await draw(eyes, compose({ ...job, css: '' }).leaving('')), all = (await runningFrom(folder, files))(), links = all.filter(({ role }) => role === 'link')
+  await page.wants(frame)
+  assert.deepEqual(links.map(({ children }) => wordsIn(children)), await page.run(() => [...document.querySelectorAll('a[href]:not([aria-disabled])')].filter(e => getComputedStyle(e).pointerEvents !== 'none').map(e => e.textContent)))
+  // React Native tells a screen reader of no link inside of a text that says nothing else, so that text has to be the link.
+  const kidsOf = ({ children }: Props): readonly (Made | null)[] => [children].flat() as (Made | null)[], texts = all.flatMap(kidsOf).filter(one => one?.type === 'Text').map(one => one!.props)
+  assert.deepEqual(texts.filter(text => kidsOf(text).some(one => one?.props?.['role'] === 'link' && wordsIn(one) === wordsIn(text['children']))), [])
+  assert.deepEqual(texts.filter(({ style }) => (style as Props | undefined)?.['backgroundColor'] !== undefined).map(({ children }) => wordsIn(children)), ['오늘은 일찍 닫아요'])
+  // The code of every toolkit is another one where one of them leads nowhere.
+  const nowhere = (box: LayoutBox, one: LayoutBox): LayoutBox => { const { href, ...others } = box.attributes; return { ...box, attributes: box === one ? others : box.attributes, kids: box.kids.map(kid => (isWords(kid) ? kid : nowhere(kid, one))) } }
+  const ofKit = (all: typeof files, kit: string) => [...all].filter(([file]) => file.startsWith(kit) && /\.(?:swift|kt|tsx|dart)$/.test(file)), leading = boxesIn(layout).filter(box => box.attributes['href'] !== undefined && box.attributes['disabled'] === undefined && box.style['pointer-events'] !== 'none')
+  assert.equal(leading.length, links.length)
+  for (const one of leading) {
+    const { files: others } = await codeOf(html, parts, nowhere(layout, one))
+    for (const kit of ['swift/', 'compose/', 'react-native/', 'lib/']) assert.notDeepEqual(ofKit(others, kit), ofKit(files, kit), `${kit}: ${one.attributes['href']}`)
+  }
+  const { screen } = screenOf(layout, { frame, pictureAt: () => undefined }), touchedIn = (node: Node): readonly Node[] => (node.through === 'all' ? [] : [node, ...heldBy(node).flatMap(touchedIn)])
+  assert.equal([screen.body, ...[...screen.under, ...screen.over].map(one => one.node)].flatMap(touchedIn).filter(isLinked).length, nodesOf(screen).filter(isLinked).length)
 })
 
 /** The lines that a line of code stands in, from the nearest. What a call ends with leads on to where that begins. */

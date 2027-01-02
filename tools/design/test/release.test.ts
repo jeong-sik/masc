@@ -265,7 +265,7 @@ test('whoever takes one kind of code has every file that it asks for, and none t
 // The board shows no file of a release that says how to begin with something that it has no name for. Its own test reads this file, too.
 test('the board of the studio knows every kind of code that a release can have', async () => {
   const known = JSON.parse(await readFile(new URL('../../../dashboard/src/api/fixtures/design-studio-answers.json', import.meta.url), 'utf8')) as { release_files: { begin: readonly Start[] } }
-  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: { called: new Map(), widgets: new Map() }, isTyped: false, files: new Set(), takes: new Map(), address: () => undefined })
+  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: { called: new Map(), widgets: new Map() }, isTyped: false, isLinked: false, files: new Set(), takes: new Map(), address: () => undefined })
   assert.deepEqual(known.release_files.begin.map(({ kit }) => kit), all.map(({ kit }) => kit))
 })
 

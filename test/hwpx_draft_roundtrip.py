@@ -371,8 +371,14 @@ class DraftRoundtrip(unittest.TestCase):
             body = ET.fromstring(document.read("word/document.xml"))
             settings = document.read("word/settings.xml").decode("utf-8")
             footers = [name for name in document.namelist() if re.fullmatch(r"word/footer\d+\.xml", name)]
+            named = ["".join(ET.fromstring(document.read(name)).itertext()) for name in footers]
+            styles = ET.fromstring(document.read("word/styles.xml"))
         self.assertIn('compatibilityMode', settings)
         self.assertEqual(len(footers), 1)
+        self.assertTrue(named[0].startswith("운영 보고"), named)
+        # The color of the page on paper, and not the one it has on a dark screen.
+        heading, = [style for style in styles.iter(WORD + "style") if style.get(WORD + "styleId") == "Heading2"]
+        self.assertEqual([color.get(WORD + "val") for color in heading.iter(WORD + "color")], ["0B6B57"])
         self.assertEqual(len(list(body.iter(WORD + "footerReference"))), 1)
         # A cell of a Word table cuts off a picture that is wider than itself.
         tables = list(body.iter(WORD + "tbl"))

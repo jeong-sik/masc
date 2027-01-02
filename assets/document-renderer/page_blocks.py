@@ -715,6 +715,16 @@ def apart_from_tables(
     return spaced, after_table
 
 
+def document_name(document: dict[str, object]) -> str:
+    """What the document calls itself: its title, or else its first heading."""
+    match document:
+        case {"meta": dict(meta), "blocks": list(blocks)}:
+            headings = (one_line([block]) for block in blocks if isinstance(block, dict) and block.get("t") == "Header")
+            return page_title(meta) or next(filter(None, headings), "")
+        case _:
+            raise ValueError("expected a pandoc document")
+
+
 def word_document(document: dict[str, object]) -> dict[str, object]:
     """The same document in the shapes that pandoc writes well into Word."""
     match figures_in_a_column(document):

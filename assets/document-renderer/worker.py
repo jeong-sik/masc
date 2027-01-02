@@ -60,7 +60,7 @@ PAGE_READER = "html-native_divs-native_spans"
 # A workbook reads from a span which cell its number comes from.
 SHEET_READER = "html-native_divs"
 # word_reference.py made it while the image was built.
-WORD_STYLES = "--reference-doc=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference.docx")
+WORD_REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference.docx")
 
 
 def fail_refusal(kind: str, detail: str) -> NoReturn:
@@ -665,10 +665,15 @@ def write_from_tree(tree: object, options: list[str], out_path: str, workdir: st
     )
 
 
-def write_word(tree: dict[str, object], out_path: str, workdir: str) -> None:
+def write_word(tree: dict[str, object], out_path: str, workdir: str, accent: tuple[int, int, int] | None = None) -> None:
     import page_blocks
+    import word_reference
 
-    write_from_tree(page_blocks.word_document(tree), [WORD_STYLES], out_path, workdir)
+    dressed = os.path.join(workdir, "reference.docx")
+    with open(WORD_REFERENCE, "rb") as made, open(dressed, "wb") as out:
+        title = page_blocks.document_name(tree)
+        out.write(word_reference.dressed(made.read(), title, word_reference.ACCENT if accent is None else accent))
+    write_from_tree(page_blocks.word_document(tree), ["--reference-doc=" + dressed], out_path, workdir)
 
 
 def handle_export(fmt: str, payload: bytes) -> None:
@@ -747,10 +752,10 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         with open(out_path, "w", encoding="utf-8", newline="") as out:
             out.write(page_export.page_with_pictures(files))
         return out_path
-    page, pictures = page_export.readable_page(files, workdir)
-    tree = pandoc_tree(page, SHEET_READER if fmt == "xlsx" else PAGE_READER, workdir)
+    page = page_export.readable_page(files, workdir)
+    tree = pandoc_tree(page.path, SHEET_READER if fmt == "xlsx" else PAGE_READER, workdir)
     if fmt == "markdown":
-        inside = {name: page_export.data_uri(path) for name, path in pictures.items()}
+        inside = {name: page_export.data_uri(path) for name, path in page.pictures.items()}
         embedded = page_blocks.with_embedded_pictures(tree, inside)
         write_from_tree(embedded, ["--to=gfm", "--wrap=none"], out_path, workdir)
         return out_path
@@ -760,7 +765,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         return out_path
     tree = page_blocks.with_chart_tables_last(tree)
     if fmt == "docx":
-        write_word(tree, out_path, workdir)
+        write_word(tree, out_path, workdir, page.accent)
         return out_path
     if fmt == "pptx":
         # A page is one title with sections under it; each section is a slide.
@@ -769,7 +774,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
     spec = page_blocks.hwpx_spec(tree, can_follow)
     if spec is None:
         fail_refusal("empty_document", "the page has no text, table or picture")
-    return write_hangul(fmt, spec, pictures, workdir)
+    return write_hangul(fmt, spec, page.pictures, workdir)
 
 
 def handle_page_export(fmt: str, payload: bytes) -> None:
@@ -800,8 +805,8 @@ def told_formulas(files: dict[str, str], workdir: str, written: int) -> dict[str
     # The browser that took the pictures left its profile in [workdir].
     apart = os.path.join(workdir, "tables")
     os.mkdir(apart)
-    page, _ = page_export.readable_page(files, apart)
-    sheets, lines = page_blocks.tables(pandoc_tree(page, SHEET_READER, apart))
+    page = page_export.readable_page(files, apart)
+    sheets, lines = page_blocks.tables(pandoc_tree(page.path, SHEET_READER, apart))
     return workbook.told(sheets, written, lines)
 
 

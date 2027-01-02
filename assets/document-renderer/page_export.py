@@ -5,6 +5,7 @@ content, so whatever only the browser can draw becomes a picture first.
 """
 
 import base64
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -204,6 +205,21 @@ NAME_LINKED_WORDS = """(() => {
       holder.append(words)
     }
   }
+})()"""
+
+# The color that the page takes from its subject, or else the one of the shared
+# look. A page that brings a look of its own has none to read.
+READ_ACCENT = """(() => {
+  if (document.querySelector('style[data-masc-artifact-foundation]') === null) return null
+  const probe = document.createElement('i')
+  probe.style.color = 'var(--accent, var(--brass-1))'
+  const holder = document.querySelector('.masc-story') ?? document.body
+  holder.append(probe)
+  const canvas = new OffscreenCanvas(1, 1).getContext('2d')
+  canvas.fillStyle = getComputedStyle(probe).color
+  canvas.fillRect(0, 0, 1, 1)
+  probe.remove()
+  return [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)]
 })()"""
 
 # Number the drawings and open what hides them. A stored picture only notes its
@@ -432,8 +448,14 @@ def print_page(files: dict[str, str], workdir: str) -> bytes:
         return browser.pdf()
 
 
-def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, str]]:
-    """The page with every drawing as a file, and those files by their address."""
+@dataclass(frozen=True, slots=True)
+class Readable:
+    path: str  # the page with every drawing as a file
+    pictures: dict[str, str]  # those files by their address
+    accent: tuple[int, int, int] | None  # red, green and blue, each to 255
+
+
+def readable_page(files: dict[str, str], workdir: str) -> Readable:
     pictures = stored_pictures(files)
     kept: dict[str, str] = {}
     placed: dict[str, str] = {}
@@ -445,6 +467,13 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 kept[page_browser.ORIGIN + prefix + digest] = name
     with open_page(files, workdir) as browser:
         settle(browser)
+        match browser.run(READ_ACCENT):
+            case None:
+                accent = None
+            case [int(red), int(green), int(blue)]:
+                accent = (red, green, blue)
+            case _:
+                raise page_browser.PageError("the color of the page could not be read")
         browser.run(MARK_CHART_TABLES)
         browser.run(LEAVE_BLANKS)
         browser.run(MARK_PICTURE_BOXES)
@@ -481,4 +510,4 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
     readable = os.path.join(workdir, "readable.html")
     with open(readable, "w", encoding="utf-8") as out:
         out.write(page)
-    return readable, placed
+    return Readable(readable, placed, accent)

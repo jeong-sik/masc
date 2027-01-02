@@ -14,6 +14,7 @@ import hashlib
 import logging
 from pathlib import Path
 import re
+import tomllib
 from types import ModuleType
 from typing import Literal
 
@@ -38,9 +39,24 @@ MODULE = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{MAX_MODULE_NAME - 1}}}")
 
 Match = Literal["same", "different", "unseen", "unreadable"]
 
-# The handover protocol exchanges module names. A table read when a module
-# loads must travel with that module's identity, even if its code is unchanged.
-TABLES = {"web": "site-routes.toml", "weather_kma": "weather-points.toml"}
+
+def _inputs(path: Path) -> dict[str, list[str]]:
+    with path.open("rb") as stream:
+        declared = tomllib.load(stream)
+    modules = declared.get("modules")
+    if declared.keys() != {"modules"} or not isinstance(modules, dict) or not modules:
+        raise ValueError("Expected a receiver module table")
+    for module, files in modules.items():
+        if (not MODULE.fullmatch(module) or not isinstance(files, list) or not files
+                or not all(isinstance(f, str) and "\0" not in f and Path(f).name == f and Path(f).suffix in {".toml", ".sql"}
+                           for f in files) or len(set(files)) != len(files)):
+            raise ValueError(f"Invalid receiver inputs for {module}")
+    return modules
+
+
+# Compare each candidate with the input set of the running receiver.
+# Its own manifest travels with receiver_version when the set changes.
+TABLES = _inputs(Path(__file__).with_name("receiver-inputs.toml"))
 
 
 def _digest(parts: Mapping[str, bytes]) -> str:
@@ -88,16 +104,18 @@ def import_path(root: Path) -> tuple[Path, ...]:
 
 def _module_input(source: Path) -> bytes:
     body = source.read_bytes()
-    table = TABLES.get(source.stem)
-    if table is None:
-        return body
-    try:
-        data = source.with_name(table).read_bytes()
-    except FileNotFoundError:
-        # Earlier releases had only the module. A missing table in a new
-        # package will differ and fail the successor's startup check.
-        return body
-    return _digest({source.name: body, table: data}).encode("ascii")
+    tables = {}
+    for table in TABLES.get(source.stem, ()):
+        path = source.with_name(table)
+        if path.is_symlink():
+            raise OSError("A receiver input cannot be a symbolic link")
+        try:
+            tables[table] = path.read_bytes()
+        except FileNotFoundError:
+            # Keep the names and bytes that are present in an older release.
+            # A missing peer still changes the digest and invokes --check.
+            continue
+    return _digest({source.name: body, **tables}).encode("ascii") if tables else body
 
 
 def loaded_code(root: Path, modules: Iterable[ModuleType]) -> dict[str, bytes]:

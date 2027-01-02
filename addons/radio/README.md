@@ -5364,9 +5364,10 @@ poll, about five seconds. Its code changes only with `--packages`. The receiver 
 and the radio modules it loaded with each schedule poll, and the worker
 compares them with its own package. The public path, file name and content
 type for each static asset come from `site-routes.toml`. Only listed paths
-are public. The receiver includes that table with its web module and
-`weather-points.toml` with the weather reader when loaded. A publish that
-only changes one of those inputs still runs the successor's startup checks
+are public. `receiver-inputs.toml` lists the files each module reads on
+import. These include the route and weather tables, the recording approval
+query and both queries used for queue order. Each loaded module reports
+its files with its own code. A change to any one of those inputs runs the successor's startup checks
 before handing over the receiver. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,
 `different` or `unseen`, with the seconds since the last report. Code reads

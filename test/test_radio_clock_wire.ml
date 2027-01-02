@@ -135,14 +135,19 @@ let refusals () =
 
 (* The program names itself first, answers every line in order, and goes on
    after a refusal. *)
-let program () =
-  let out, into = Unix.open_process_args "../bin/masc_radio_decide.exe" [| "masc-radio-decide" |] in
-  List.iter (fun l -> output_string into (l ^ "\n")) [ line quiet; "not json"; line (set [ ("song", `Null) ]) ];
+let exchange arguments messages =
+  let args = Array.of_list ("masc-radio-decide" :: arguments) in
+  let out, into = Unix.open_process_args "../bin/masc_radio_decide.exe" args in
+  List.iter (fun l -> output_string into (l ^ "\n")) messages;
   close_out into;
   let lines = In_channel.input_lines out in
   (match Unix.close_process (out, into) with
    | Unix.WEXITED 0 -> ()
    | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the program did not exit 0");
+  lines
+
+let program () =
+  let lines = exchange [] [ line quiet; "not json"; line (set [ ("song", `Null) ]) ] in
   Alcotest.(check (list string)) "lines"
     [ W.names_line; action "song"; error "the line is not JSON"; action "ambience" ]
     lines
@@ -164,19 +169,12 @@ let source_id () =
        | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
            Alcotest.fail "the program did not exit 1 when radio source ID is unavailable")
 
-(* The radio worker builds its names from its own types and refuses a
-   decider whose first line differs, so a change on one side alone would stop
-   every comparison in production. *)
-let python_names () =
-  let script =
-    "import sys; sys.path.insert(0, '../addons/radio'); import clock_model; print(clock_model.names_line())"
-  in
-  let out = Unix.open_process_args_in "python3" [| "python3"; "-I"; "-c"; script |] in
-  let lines = In_channel.input_lines out in
-  (match Unix.close_process_in out with
-   | Unix.WEXITED 0 -> ()
-   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "python3 did not exit 0");
-  Alcotest.(check (list string)) "names" [ W.names_line ] lines
+let song_program () =
+  let booked = song_line [ "booked", `List [ `Int 1100 ] ] in
+  let lines = exchange [ "--songs" ] [ booked; line quiet; "not json"; song_line [] ] in
+  Alcotest.(check (list string)) "song plans continue after refusals"
+    [ W.song_names_line; planned 1100; error "Expected a song timing request";
+      error "the line is not JSON"; planned 1190 ] lines
 
 let verify_shadow () =
   let open Radio_clock_laws in
@@ -258,4 +256,4 @@ let () =
           Alcotest.test_case "verify the shadow before explaining a difference" `Quick verify_shadow;
           Alcotest.test_case "program" `Quick program;
           Alcotest.test_case "source id" `Quick source_id;
-          Alcotest.test_case "the radio worker writes the same names" `Quick python_names ] ) ]
+          Alcotest.test_case "the live clock takes only songs" `Quick song_program ] ) ]

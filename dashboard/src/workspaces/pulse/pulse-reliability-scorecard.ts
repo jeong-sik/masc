@@ -329,6 +329,7 @@ export function PulseReliabilityScorecard(props: PulseReliabilityScorecardProps 
           className="btn-ghost btn-compact prs-refresh-btn"
           data-testid="reliability-scorecard-refresh"
           disabled=${isUnreadPending}
+          aria-busy=${isUnreadPending}
           onClick=${() => void load()}
         >
           새로고침

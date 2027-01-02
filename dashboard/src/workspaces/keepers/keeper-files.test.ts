@@ -577,4 +577,59 @@ describe('KeeperFilesTab', () => {
     expect(view.queryByTestId('code-line-steer-btn')).toBeNull()
     expect(view.queryByTestId('code-line-select-btn')).toBeNull()
   })
+
+  it('clears line selection and inline added checkmarks immediately when switching between two byte-identical files in KeeperFilesTab', async () => {
+    await resourceCache.fetch(
+      keeperRosterSources.listing,
+      async () => ok({
+        rows: [{ name: 'ocaml-dev', ownership: { kind: 'operator' } satisfies KeeperOwnership }],
+        observerInstance: null,
+        hasCandleProjection: false,
+        readOrder: 1,
+      }),
+      { ttlMs: 60_000, reason: 'manual' },
+    )
+
+    const identicalBody = 'let x = 1\nlet y = 2\n'
+    serve((url) => {
+      if (url.startsWith('/api/v1/workspace/children?keeper=ocaml-dev')) {
+        return { status: 200, body: [node('copy_a.ml', false), node('copy_b.ml', false)] }
+      }
+      if (url.startsWith('/api/v1/workspace/file?keeper=ocaml-dev&path=copy_a.ml')) {
+        return { status: 200, body: { ok: true, content: identicalBody, revision: 'rev-a' } }
+      }
+      if (url.startsWith('/api/v1/workspace/file?keeper=ocaml-dev&path=copy_b.ml')) {
+        return { status: 200, body: { ok: true, content: identicalBody, revision: 'rev-b' } }
+      }
+      if (url.startsWith('/api/v1/git/checkouts')) {
+        return { status: 200, body: { folders: [], complete: true } }
+      }
+      if (url.startsWith('/api/v1/git/log')) {
+        return { status: 200, body: { ok: true, commits: [] } }
+      }
+      return { status: 404, body: { ok: false, error: 'not found' } }
+    })
+
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="copy_a.ml"]')).not.toBeNull())
+
+    // Open copy_a.ml, select a line and click quick-steer `+`
+    fireEvent.click(view.container.querySelector('[data-path="copy_a.ml"]')!)
+    await waitFor(() => expect(view.getAllByTestId('code-line-select-btn').length).toBeGreaterThan(0))
+
+    fireEvent.click(view.getAllByTestId('code-line-select-btn')[0]!)
+    fireEvent.click(view.getAllByTestId('code-line-steer-btn')[0]!)
+    expect(view.getByTestId('code-line-batch-bar')).toBeTruthy()
+    expect(view.getAllByTestId('code-line-steer-btn')[0]!.getAttribute('data-added')).toBe('true')
+
+    // Switch to byte-identical copy_b.ml -> selection & inline ✓ clear immediately
+    fireEvent.click(view.container.querySelector('[data-path="copy_b.ml"]')!)
+    await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe('copy_b.ml'))
+    await waitFor(() => expect(view.getAllByTestId('code-line-select-btn').length).toBeGreaterThan(0))
+
+    expect(view.queryByTestId('code-line-batch-bar')).toBeNull()
+    expect(view.container.querySelectorAll('.rich-code-row.is-line-selected')).toHaveLength(0)
+    expect(view.getAllByTestId('code-line-steer-btn')[0]!.getAttribute('data-added')).toBeNull()
+    expect(view.getAllByTestId('code-line-steer-btn')[0]!.textContent).toBe('+')
+  })
 })

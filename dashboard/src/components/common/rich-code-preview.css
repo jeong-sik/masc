@@ -1661,6 +1661,31 @@
   touch-action: manipulation;
 }
 
+:where(:root[data-mobile="true"]) .rich-code-row.has-line-steer,
+:where(:root[data-mobile="true"]) .udiff-row.has-line-steer {
+  align-items: center;
+}
+
+:where(:root[data-mobile="true"]) .udiff-row {
+  grid-template-columns: 2.1rem 2.1rem minmax(0, 1fr);
+}
+
+:where(:root[data-mobile="true"]) .udiff-row.has-line-steer {
+  grid-template-columns: 2.1rem 2.1rem auto minmax(0, 1fr);
+}
+
+:where(:root[data-mobile="true"]) .udiff-pair .udiff-row {
+  grid-template-columns: 2.1rem minmax(0, 1fr);
+}
+
+:where(:root[data-mobile="true"]) .udiff-pair .udiff-row.has-line-steer {
+  grid-template-columns: 2.1rem auto minmax(0, 1fr);
+}
+
+:where(:root[data-mobile="true"]) .udiff-gutter {
+  padding-right: var(--sp-1);
+}
+
 :where(:root[data-mobile="true"]) .ide-line-actions {
   opacity: 1;
 }
@@ -1727,5 +1752,23 @@
   .udiff-row.is-memo-jumped {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  .rich-code-row.is-line-selected,
+  .udiff-row.is-line-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .ide-line-select-btn.is-selected {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .ide-line-steer-btn.is-added {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .ide-line-batch-bar {
+    border-bottom: 2px solid Highlight;
   }
 }

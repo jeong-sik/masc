@@ -379,4 +379,42 @@ describe('KeeperSymbolGrepDrawer', () => {
     expect(signals[4]?.aborted).toBe(true)
     expect(view.getByTestId('keeper-symbol-grep-drawer').getAttribute('data-mode')).toBe('grep')
   })
+
+  it('supports roving tabIndex and arrow/Home/End keys on mode tablist and refocuses query input after non-admin switch to grep', () => {
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'owner-1' })
+    const view = render(html`
+      <${KeeperSymbolGrepDrawer}
+        keeperName="personal-bot"
+        onOpenLocation=${vi.fn()}
+        onClose=${vi.fn()}
+      />
+    `)
+
+    const symbolTab = view.getByTestId('symgrep-mode-symbol') as HTMLButtonElement
+    const grepTab = view.getByTestId('symgrep-mode-grep') as HTMLButtonElement
+    expect(grepTab.tabIndex).toBe(0)
+    expect(symbolTab.tabIndex).toBe(-1)
+
+    // ArrowLeft moves roving focus from grep -> symbol tab
+    grepTab.focus()
+    fireEvent.keyDown(grepTab, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(symbolTab)
+    expect(symbolTab.tabIndex).toBe(0)
+    expect(grepTab.tabIndex).toBe(-1)
+    expect(view.getByTestId('symbol-lookup-admin-only')).toBeTruthy()
+
+    // Clicking the unmounting "텍스트 검색으로 전환" button moves focus directly into queryInputRef (never body)
+    const switchBtn = view.getByRole('button', { name: '텍스트 검색으로 전환' })
+    switchBtn.focus()
+    fireEvent.click(switchBtn)
+    const queryInput = view.getByTestId('symgrep-query-input')
+    expect(document.activeElement).toBe(queryInput)
+
+    // Home / End keys navigate between tabs
+    grepTab.focus()
+    fireEvent.keyDown(grepTab, { key: 'Home' })
+    expect(document.activeElement).toBe(symbolTab)
+    fireEvent.keyDown(symbolTab, { key: 'End' })
+    expect(document.activeElement).toBe(grepTab)
+  })
 })

@@ -247,6 +247,15 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.kp-wb-term-shell-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   padding: var(--sp-2) var(--sp-3);
   gap: var(--sp-2);
 }

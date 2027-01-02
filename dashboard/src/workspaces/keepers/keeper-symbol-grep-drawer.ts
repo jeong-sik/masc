@@ -29,7 +29,7 @@ import {
 } from '../../core'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import { html } from '../../lib/html'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isDismissEscape, keyboardNavigationIndex } from '../../lib/keyboard'
 import {
   describeWireType,
   expectNullableStringField,
@@ -96,6 +96,7 @@ const SYMBOL_MAX_BYTES = 200
 const GREP_MIN_BYTES = 2
 const GREP_MAX_BYTES = 200
 const utf8Encoder = new TextEncoder()
+const SYMBOL_GREP_MODES: readonly SymbolGrepMode[] = ['symbol', 'grep']
 
 function expectBooleanField(rec: Record<string, unknown>, field: string, context: string): boolean {
   const value = rec[field]
@@ -280,6 +281,7 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
 
   const drawerRef = useRef<HTMLElement>(null)
   const queryInputRef = useRef<HTMLInputElement>(null)
+  const focusQueryAfterSwitchRef = useRef(false)
   const mountedRef = useRef(true)
   const controllerRef = useRef<AbortController | null>(null)
   const requestSeqRef = useRef(0)
@@ -470,6 +472,22 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
 
   const isSymbolBlockedForNonAdmin = mode === 'symbol' && !isAdmin
 
+  useEffect(() => {
+    if (!focusQueryAfterSwitchRef.current || isSymbolBlockedForNonAdmin) return
+    focusQueryAfterSwitchRef.current = false
+    queryInputRef.current?.focus({ preventScroll: true })
+  }, [mode, isSymbolBlockedForNonAdmin])
+
+  const handleModeTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const next = keyboardNavigationIndex(event, 'horizontal', idx, SYMBOL_GREP_MODES.length, true)
+    if (next === null) return
+    event.preventDefault()
+    const nextMode = SYMBOL_GREP_MODES[next]!
+    switchMode(nextMode)
+    const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    tabs?.[next]?.focus()
+  }
+
   return html`
     <section
       ref=${drawerRef}
@@ -485,17 +503,21 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
           <button
             type="button"
             role="tab"
+            tabIndex=${mode === 'symbol' ? 0 : -1}
             aria-selected=${mode === 'symbol' ? 'true' : 'false'}
             className=${`kp-symgrep-tab${mode === 'symbol' ? ' is-active' : ''}`}
             data-testid="symgrep-mode-symbol"
+            onKeyDown=${(event: ReactKeyboardEvent<HTMLButtonElement>) => handleModeTabKeyDown(event, 0)}
             onClick=${() => switchMode('symbol')}
           >심볼 조회</button>
           <button
             type="button"
             role="tab"
+            tabIndex=${mode === 'grep' ? 0 : -1}
             aria-selected=${mode === 'grep' ? 'true' : 'false'}
             className=${`kp-symgrep-tab${mode === 'grep' ? ' is-active' : ''}`}
             data-testid="symgrep-mode-grep"
+            onKeyDown=${(event: ReactKeyboardEvent<HTMLButtonElement>) => handleModeTabKeyDown(event, 1)}
             onClick=${() => switchMode('grep')}
           >텍스트 검색 (Grep)</button>
         </div>
@@ -514,7 +536,10 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
               <button
                 type="button"
                 className="rich-code-btn"
-                onClick=${() => switchMode('grep')}
+                onClick=${() => {
+                  focusQueryAfterSwitchRef.current = true
+                  switchMode('grep')
+                }}
               >텍스트 검색으로 전환</button>
             </div>
           `

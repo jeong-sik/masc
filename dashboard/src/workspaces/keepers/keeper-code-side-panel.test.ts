@@ -921,4 +921,88 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     expect(diffView.queryByTestId('ide-memo-inline')).toBeNull()
     expect(diffView.container.querySelector('[data-ide-memo-kind]')).toBeNull()
   })
+
+  it('clears diff and source line selection & checkmarks immediately when switching between byte-identical changed files in KeeperCodeSidePanel', async () => {
+    const keeper = makeRosterKeeper({ name: 'ide-bot' })
+    const identicalSource = 'export const x = 2\nexport const y = 3\n'
+    const identicalUnified = [
+      { kind: 'hunk', oldStart: 1, oldCount: 2, newStart: 1, newCount: 2 },
+      { kind: 'delete', oldLine: 1, newLine: null, text: 'export const x = 1' },
+      { kind: 'add', oldLine: null, newLine: 1, text: 'export const x = 2' },
+      { kind: 'context', oldLine: 2, newLine: 2, text: 'export const y = 3' },
+    ]
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/git/checkouts') {
+        return jsonResponse({
+          folders: [{ path: 'repo', state: 'branch', branch: 'feat/a3', worked_at_ms: null }],
+          complete: true,
+        })
+      }
+      if (url.pathname === '/api/v1/git/changes') {
+        return jsonResponse({
+          root: 'repo',
+          uncommitted: {
+            files: [
+              { path: 'repo/src/one.ts', change: 'modified' },
+              { path: 'repo/src/two.ts', change: 'modified' },
+            ],
+            total: 2,
+            withheld: 0,
+          },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      if (url.pathname === '/api/v1/git/diff') {
+        return jsonResponse({
+          has_changes: true,
+          anchor: { kind: 'uncommitted', file_revision: 'same-rev' },
+          unified: identicalUnified,
+        })
+      }
+      if (url.pathname === '/api/v1/workspace/file') {
+        return jsonResponse({ ok: true, content: identicalSource, revision: 'same-rev' })
+      }
+      return jsonResponse({})
+    }))
+
+    const view = render(html`
+      <${KeeperCodeSidePanel} keeper=${keeper} onClose=${vi.fn()} onFocusComposer=${vi.fn()} />
+    `)
+    const oneRow = await waitFor(() => {
+      const el = view.container.querySelector('[data-changed-path="repo/src/one.ts"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(oneRow)
+    await waitFor(() => expect(view.getByTestId('files-change-lines')).toBeTruthy())
+
+    // 1. Diff mode: select row & click quick-steer on one.ts, then switch to byte-identical two.ts
+    fireEvent.click(view.getAllByTestId('diff-line-select-btn')[0]!)
+    fireEvent.click(view.getAllByTestId('diff-line-steer-btn')[0]!)
+    expect(view.getByTestId('diff-line-batch-bar')).toBeTruthy()
+    expect(view.getAllByTestId('diff-line-steer-btn')[0]!.getAttribute('data-added')).toBe('true')
+
+    fireEvent.click(view.container.querySelector('[data-changed-path="repo/src/two.ts"]')!)
+    await waitFor(() => expect(view.getByTestId('code-panel-open-path').textContent).toBe('repo/src/two.ts'))
+    await waitFor(() => expect(view.getByTestId('files-change-lines')).toBeTruthy())
+    expect(view.queryByTestId('diff-line-batch-bar')).toBeNull()
+    expect(view.getAllByTestId('diff-line-steer-btn')[0]!.getAttribute('data-added')).toBeNull()
+
+    // 2. Source mode: select line & click quick-steer on two.ts, then switch back to byte-identical one.ts
+    fireEvent.click(view.getByTestId('code-panel-mode-source'))
+    await waitFor(() => expect(view.getAllByTestId('code-line-select-btn').length).toBeGreaterThan(0))
+    fireEvent.click(view.getAllByTestId('code-line-select-btn')[0]!)
+    fireEvent.click(view.getAllByTestId('code-line-steer-btn')[0]!)
+    expect(view.getByTestId('code-line-batch-bar')).toBeTruthy()
+    expect(view.getAllByTestId('code-line-steer-btn')[0]!.getAttribute('data-added')).toBe('true')
+
+    fireEvent.click(view.container.querySelector('[data-changed-path="repo/src/one.ts"]')!)
+    await waitFor(() => expect(view.getByTestId('code-panel-open-path').textContent).toBe('repo/src/one.ts'))
+    fireEvent.click(view.getByTestId('code-panel-mode-source'))
+    await waitFor(() => expect(view.getAllByTestId('code-line-select-btn').length).toBeGreaterThan(0))
+    expect(view.queryByTestId('code-line-batch-bar')).toBeNull()
+    expect(view.getAllByTestId('code-line-steer-btn')[0]!.getAttribute('data-added')).toBeNull()
+  })
 })

@@ -77,7 +77,7 @@
 
 .kcw-row[data-root="true"] {
   border-color: var(--info-border);
-  background: color-mix(in oklch, var(--info-soft) 55%, var(--bg-2));
+  background: color-mix(in oklch, var(--info) 12%, var(--bg-2));
 }
 
 .kcw-row[data-kind="GAP"] {
@@ -213,11 +213,37 @@
 
 :where(:root[data-mobile="true"]) {
   .kcw-row {
-    margin-left: calc(var(--kcw-indent, 0) * var(--sp-2));
+    margin-left: calc(min(var(--kcw-indent, 0), 4) * var(--sp-2));
   }
 
   .kcw-jump-btn {
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;
+  }
+}
+
+@media (forced-colors: active) {
+  .kcw-scope-banner,
+  .kcw-truncated-banner,
+  .kcw-row,
+  .kcw-edge-label,
+  .kcw-meta-chip,
+  .kcw-extra-ref,
+  .kcw-state {
+    border-color: CanvasText;
+  }
+
+  .kcw-row[data-root="true"] {
+    border: 2px solid Highlight;
+  }
+
+  .kcw-row[data-kind="GAP"],
+  .kcw-extra-ref[data-cycle="true"],
+  .kcw-truncated-banner {
+    border-color: Mark;
+  }
+
+  .kcw-jump-btn:focus-visible {
+    outline: 2px solid Highlight;
   }
 }

@@ -119,6 +119,7 @@ describe('repository-activity turn_ref decoding, causal waterfall deep-link, and
     const links = view.getAllByTestId('repo-write-causal-link') as HTMLAnchorElement[]
     expect(links).toHaveLength(1)
     expect(links[0]!.textContent).toBe('인과 흐름 ↗')
+    expect(links[0]!.getAttribute('aria-label')).toBe('scout trace-1#2 인과 흐름 열기')
     expect(links[0]!.getAttribute('href')).toBe('#/keepers/scout/chat?panel=debug&debugTab=causal&turnRef=trace-1%232')
 
     fireEvent.click(links[0]!)

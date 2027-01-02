@@ -291,7 +291,11 @@ function GraphSnapshot(props: KeeperCollabGraphPaneProps & { readonly cacheKey: 
 export function KeeperCollabGraphPane(props: KeeperCollabGraphPaneProps) {
   const key = graphCacheKey()
   if (key === null) {
-    return html`<p role="status">작업 공간 구성원만 협업을 볼 수 있습니다.</p>`
+    return html`
+      <section className="kp-collab" data-testid="keeper-collab-graph-locked" aria-label="협업 그래프">
+        <p role="status">작업 공간 구성원만 협업을 볼 수 있습니다.</p>
+      </section>
+    `
   }
   return html`<${GraphSnapshot} key=${key} cacheKey=${key} ...${props} />`
 }

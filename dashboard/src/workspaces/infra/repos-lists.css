@@ -377,6 +377,11 @@
   align-items: center;
 }
 
+:where(:root[data-mobile="true"]) .rp-textbtn {
+  display: inline-flex;
+  align-items: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rp-file-toggle {
     transition: none;

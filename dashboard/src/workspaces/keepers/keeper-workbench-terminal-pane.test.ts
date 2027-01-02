@@ -882,4 +882,59 @@ describe('KeeperWorkbenchTerminalPane (dual-mode read-only SSE + confirmed lazy 
     expect(poolUrls).toHaveLength(2)
     abortView.unmount()
   })
+
+  it('cancels the review card on Escape restoring focus to start button, ignores IME Escape, and renders one unified bar in shell mode', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/dashboard/execute-output/')) {
+        return sseStreamResponse([`data: ${JSON.stringify({ type: 'no_task' })}\n\n`]).response
+      }
+      if (url.includes('/api/v1/infra/sandboxes/workspace-pool')) {
+        return makePoolEnvelope()
+      }
+      return Response.json({}, { status: 404 })
+    }))
+
+    const pty = makeFakePtyLoader()
+    const keeper = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+    const view = render(html`
+      <${KeeperWorkbenchTerminalPane}
+        keeper=${keeper}
+        streamMode="live"
+        loadWorkspacePty=${pty.loadWorkspacePty}
+        poolPollIntervalMs=${60_000}
+      />
+    `)
+
+    const openBtn = await waitFor(() => {
+      const btn = view.getByTestId('workbench-pty-open-btn') as HTMLButtonElement
+      expect(btn.disabled).toBe(false)
+      return btn
+    })
+
+    // Open review -> IME Escape does NOT cancel
+    fireEvent.click(openBtn)
+    const review = view.getByTestId('workbench-pty-review')
+    expect(document.activeElement).toBe(view.getByTestId('workbench-pty-cancel-btn'))
+    fireEvent.keyDown(review, { key: 'Escape', isComposing: true })
+    expect(view.getByTestId('workbench-terminal-pane').getAttribute('data-screen')).toBe('review')
+
+    // Real Escape cancels review -> returns to watch and restores focus to startBtnRef
+    fireEvent.keyDown(review, { key: 'Escape' })
+    expect(view.getByTestId('workbench-terminal-pane').getAttribute('data-screen')).toBe('watch')
+    expect(document.activeElement).toBe(view.getByTestId('workbench-pty-open-btn'))
+    expect(pty.loadWorkspacePty).not.toHaveBeenCalled()
+
+    // Confirm into shell -> renders a single consolidated .kp-wb-term-bar with both path and leave action
+    fireEvent.click(view.getByTestId('workbench-pty-open-btn'))
+    fireEvent.click(view.getByTestId('workbench-pty-confirm-btn'))
+    await waitFor(() => {
+      expect(view.getByTestId('workbench-pty-shell-status').textContent).toContain('직접 입력 중')
+    })
+    const bars = view.container.querySelectorAll('.kp-wb-term-bar')
+    expect(bars).toHaveLength(1)
+    expect(bars[0]!.getAttribute('data-testid')).toBe('workbench-pty-target-bar')
+    expect(bars[0]!.textContent).toContain('linux-managed')
+    expect(bars[0]!.querySelector('[data-testid="workbench-pty-leave-btn"]')).not.toBeNull()
+  })
 })

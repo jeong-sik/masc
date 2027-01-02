@@ -669,6 +669,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
                           <${HighlightedCodeBlock}
                             source=${file.data.content}
                             rawLang=${languageTagOfPath(selected.path) ?? ''}
+                            scopeKey=${selected.path}
                             firstLine=${1}
                             highlightLine=${highlightLine}
                             fold=${false}

@@ -130,6 +130,18 @@ function noChangeText(comparison: FileComparison): string {
   }
 }
 
+function comparisonScopeKey(comparison: FileComparison): string {
+  switch (comparison.kind) {
+    case 'commit':
+      return `commit:${comparison.hash}`
+    case 'since_fork':
+      return `since:${comparison.fork}`
+    case 'uncommitted':
+    case 'new_file':
+      return comparison.kind
+  }
+}
+
 export function FileChangeView(props: {
   readonly observed: Observed<FileChange>
   readonly path: string
@@ -166,6 +178,7 @@ export function FileChangeView(props: {
           const anchor = change.anchor ?? fallbackDiffAnchor(props.comparison)
           return html`<${UnifiedDiffView}
             diffText=${change.diffText}
+            scopeKey=${`${props.path}\0${comparisonScopeKey(props.comparison)}`}
             language=${languageTagOfPath(props.path) ?? undefined}
             allowSplit=${true}
             testId="files-change-lines"

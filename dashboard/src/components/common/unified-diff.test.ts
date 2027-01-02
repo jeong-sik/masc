@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
+import { extractDiffIdeMemos, indexDiffIdeMemos } from '../../lib/ide-memo'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UnifiedDiffView, parseUnifiedDiffRows } from './unified-diff'
 
@@ -182,5 +183,74 @@ describe('UnifiedDiffView', () => {
     expect(roView.getByTestId('ide-steer-readonly-notice').textContent).toContain('읽기 전용')
     expect(roView.queryByTestId('diff-line-steer-btn')).toBeNull()
     expect(roView.queryByTestId('diff-line-select-btn')).toBeNull()
+  })
+
+  it('clears row selection, recent-added checkmarks, and memo-jump state immediately when switching between identical diffs via scopeKey', () => {
+    const identicalDiff = [
+      '@@ -1,3 +1,3 @@',
+      ' // masc(alpha) question: check scope',
+      '-let x = 1',
+      '+let x = 2',
+    ].join('\n')
+    const memos = indexDiffIdeMemos(extractDiffIdeMemos(identicalDiff))
+    const onLineSteer = vi.fn()
+    const onBatchLinesSteer = vi.fn()
+
+    const view = render(html`
+      <${UnifiedDiffView}
+        diffText=${identicalDiff}
+        scopeKey=${'lib/a.ml\0uncommitted'}
+        ideMemos=${memos}
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+
+    const selectBtns = view.getAllByTestId('diff-line-select-btn')
+    fireEvent.click(selectBtns[0]!)
+    fireEvent.click(selectBtns[2]!, { shiftKey: true })
+    expect(view.getByTestId('diff-line-batch-bar').textContent).toContain('선택 3줄')
+    expect(view.container.querySelectorAll('.udiff-row.is-line-selected')).toHaveLength(3)
+
+    const steerBtns = view.getAllByTestId('diff-line-steer-btn')
+    fireEvent.click(steerBtns[2]!)
+    expect(steerBtns[2]!.getAttribute('data-added')).toBe('true')
+    expect(steerBtns[2]!.textContent).toBe('✓')
+
+    fireEvent.click(view.container.querySelector('.ide-memo-chip')!)
+    expect(view.container.querySelector('.udiff-row.is-memo-jumped')).not.toBeNull()
+
+    // Switch to another file/comparison with byte-identical diffText -> clears immediately
+    view.rerender(html`
+      <${UnifiedDiffView}
+        diffText=${identicalDiff}
+        scopeKey=${'lib/b.ml\0uncommitted'}
+        ideMemos=${memos}
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+
+    expect(view.queryByTestId('diff-line-batch-bar')).toBeNull()
+    expect(view.container.querySelectorAll('.udiff-row.is-line-selected')).toHaveLength(0)
+    for (const btn of view.getAllByTestId('diff-line-steer-btn')) {
+      expect(btn.getAttribute('data-added')).toBeNull()
+      expect(btn.textContent).toBe('+')
+    }
+    expect(view.container.querySelector('.udiff-row.is-memo-jumped')).toBeNull()
+
+    // Switching back to lib/a.ml must not resurrect previous state
+    view.rerender(html`
+      <${UnifiedDiffView}
+        diffText=${identicalDiff}
+        scopeKey=${'lib/a.ml\0uncommitted'}
+        ideMemos=${memos}
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+    expect(view.queryByTestId('diff-line-batch-bar')).toBeNull()
+    expect(view.getAllByTestId('diff-line-steer-btn')[2]!.getAttribute('data-added')).toBeNull()
+    expect(view.container.querySelector('.udiff-row.is-memo-jumped')).toBeNull()
   })
 })

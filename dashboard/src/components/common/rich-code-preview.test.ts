@@ -21,6 +21,7 @@ import {
   richCodeKind,
 } from './rich-code-preview'
 import { parseChartFenceJson } from '../../lib/chart-block'
+import { extractIdeMemos, indexLineIdeMemos } from '../../lib/ide-memo'
 import { StructuredChartView } from './structured-chart'
 import diagramFenceTags from '../../lib/diagram-fence-tags.json'
 
@@ -518,5 +519,82 @@ describe('Structured charts (line / bar / area / pie) & markdown-blocks fence pa
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
       else Reflect.deleteProperty(navigator, 'clipboard')
     }
+  })
+
+  it('clears line selection, recent-added checkmarks, and memo-jump state immediately when switching between byte-identical files via scopeKey', () => {
+    const identicalSource = [
+      '// masc(alpha) decision: keep linear history',
+      'export const first = 1',
+      'export const second = 2',
+    ].join('\n')
+    const memos = indexLineIdeMemos(extractIdeMemos(identicalSource))
+    const onLineSteer = vi.fn()
+    const onBatchLinesSteer = vi.fn()
+
+    const view = render(html`
+      <${HighlightedCodeBlock}
+        source=${identicalSource}
+        rawLang="ts"
+        scopeKey="lib/file-a.ts"
+        ideMemos=${memos}
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+
+    // 1. Select lines 1..2, click quick-steer `+` on line 2, and jump to memo line 1
+    const selectBtns = view.getAllByTestId('code-line-select-btn')
+    fireEvent.click(selectBtns[0]!)
+    fireEvent.click(selectBtns[1]!, { shiftKey: true })
+    expect(view.getByTestId('code-line-batch-bar').textContent).toContain('선택 2줄')
+    expect(view.container.querySelectorAll('.rich-code-row.is-line-selected')).toHaveLength(2)
+
+    const steerBtns = view.getAllByTestId('code-line-steer-btn')
+    fireEvent.click(steerBtns[1]!)
+    expect(steerBtns[1]!.getAttribute('data-added')).toBe('true')
+    expect(steerBtns[1]!.textContent).toBe('✓')
+
+    fireEvent.click(view.container.querySelector('.ide-memo-chip')!)
+    expect(view.container.querySelector('.rich-code-row.is-memo-jumped')).not.toBeNull()
+
+    // 2. Switch to a byte-identical second file (only scopeKey changes) -> all 3 transient states clear immediately
+    view.rerender(html`
+      <${HighlightedCodeBlock}
+        source=${identicalSource}
+        rawLang="ts"
+        scopeKey="lib/file-b.ts"
+        ideMemos=${memos}
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+
+    expect(view.queryByTestId('code-line-batch-bar')).toBeNull()
+    expect(view.container.querySelectorAll('.rich-code-row.is-line-selected')).toHaveLength(0)
+    for (const btn of view.getAllByTestId('code-line-select-btn')) {
+      expect(btn.getAttribute('aria-pressed')).toBe('false')
+    }
+    for (const btn of view.getAllByTestId('code-line-steer-btn')) {
+      expect(btn.getAttribute('data-added')).toBeNull()
+      expect(btn.textContent).toBe('+')
+    }
+    expect(view.container.querySelector('.rich-code-row.is-memo-jumped')).toBeNull()
+
+    // 3. Returning to file-a must NOT resurrect the cleared selection, checkmark, or memo-jump
+    view.rerender(html`
+      <${HighlightedCodeBlock}
+        source=${identicalSource}
+        rawLang="ts"
+        scopeKey="lib/file-a.ts"
+        ideMemos=${memos}
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+
+    expect(view.queryByTestId('code-line-batch-bar')).toBeNull()
+    expect(view.container.querySelectorAll('.rich-code-row.is-line-selected')).toHaveLength(0)
+    expect(view.getAllByTestId('code-line-steer-btn')[1]!.getAttribute('data-added')).toBeNull()
+    expect(view.container.querySelector('.rich-code-row.is-memo-jumped')).toBeNull()
   })
 })

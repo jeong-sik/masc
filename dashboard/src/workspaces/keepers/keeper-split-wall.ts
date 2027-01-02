@@ -55,7 +55,7 @@ import { resourceCache, type Observed } from '../../core/resource-cache'
 import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { COMMON_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing, keyboardNavigationIndex } from '../../lib/keyboard'
 import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { isUuid, randomUuid } from '../../lib/uuid'
@@ -910,7 +910,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
             </div>
             <div className="kp-wall-tile-pills">
               <span className="kp-pill" data-tone=${healthTone}>${healthLabel}</span>
-              ${onFocusSlot
+              ${onFocusSlot && (streamMode === 'shared_snapshot' || streamMode === 'live')
                 ? html`
                     <button
                       type="button"
@@ -1401,8 +1401,19 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
                 type="button"
                 role="tab"
                 className="kp-wall-mobile-tab"
+                tabIndex=${active ? 0 : -1}
                 aria-selected=${active}
                 data-testid=${`workbench-mobile-slot-tab-${name}`}
+                onKeyDown=${(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+                  const next = keyboardNavigationIndex(event, 'horizontal', idx, pinnedNames.length, true)
+                  if (next === null) return
+                  event.preventDefault()
+                  const nextName = pinnedNames[next]
+                  if (!nextName) return
+                  promoteSlotFocus(nextName)
+                  const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                  tabs?.[next]?.focus()
+                }}
                 onClick=${() => promoteSlotFocus(name)}
               >
                 <span className="kp-wall-slot-index" aria-hidden="true">${idx + 1}</span>
@@ -1527,7 +1538,7 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
               streamMode=${slotMode}
               focused=${resolvedFocusedSlot === name}
               slotIndex=${slotIndex}
-              onFocusSlot=${promoteSlotFocus}
+              onFocusSlot=${mobile ? undefined : promoteSlotFocus}
               onPaneKindChange=${handlePaneKindChange}
               onNavigate=${onNavigate}
               patchbayTransport=${patchbayTransport}

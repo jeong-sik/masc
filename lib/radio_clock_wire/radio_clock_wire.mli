@@ -83,7 +83,7 @@ val answer : string -> string
     [{"error": reason}] when the line is neither. *)
 
 module Input : sig
-  (** Strictly decode objects shared by the live request and shadow log.
+  (** Strictly decode objects shared by the live request and archived log.
       [fields] rejects unknown or repeated names. [read] requires a field
       and passes its qualified name to the value decoder. *)
   type fields = (string * Yojson.Safe.t) list

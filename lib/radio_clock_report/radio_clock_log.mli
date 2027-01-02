@@ -1,5 +1,5 @@
 (** Decode one station observation without performing I/O or trusting any
-    verdict in the log. The source is [addons/radio/clock_shadow.py]. *)
+    verdict in the log. The source is an archived [clock-shadow.jsonl]. *)
 
 open Radio_clock_laws
 

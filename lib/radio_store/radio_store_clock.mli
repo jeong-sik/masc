@@ -96,8 +96,7 @@ val read :
     eligibility checks before offering a head. The database supplies the
     link to the last completed recording. Use this same head for
     the opening and the following sound (radio RFC #60381, section 3.5).
-    The shadow worker observes the queue before removal and cannot supply
-    this input directly.
+    A queue observed before removal cannot supply this input directly.
     The first id and the channel's playing row are read in this transaction.
     The station's material catalogue classifies a still active row.
     [recording_request] names the programme and request being recorded.

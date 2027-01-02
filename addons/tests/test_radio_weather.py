@@ -189,6 +189,23 @@ class KmaTests(unittest.TestCase):
         self.assertEqual(report.readings[108]["sky"], "")
         self.assertEqual(report.local[108], "서울 관측소입니다. 기온 영하 영 점 삼 도입니다.")
 
+    def test_only_typed_bulletin_failures_reach_the_station_warning(self):
+        with self.assertRaises(ValueError) as refused:
+            parse_observations(b"<p>private weather copy</p>", AT)
+        self.assertEqual(_sanitize_error_detail(refused.exception), "Bulletin refused (weather_observation)")
+        for cause, detail in (
+            ("html_allocation", "Bulletin refused (html_allocation)"),
+            ("html_cpu", "Bulletin refused (html_cpu)"),
+            ("html_recoveries", "Bulletin refused (html_recoveries)"),
+            ("html_cpu private weather copy", "Bulletin unavailable"),
+            ({"error": "private weather copy"}, "Bulletin unavailable"),
+        ):
+            child = subprocess.CompletedProcess([], 0, stdout=json.dumps({"refused": cause}).encode())
+            with (self.subTest(cause=cause), patch("fed_program.run_fed", return_value=child),
+                  self.assertRaises(ValueError) as rejected):
+                parse_observations(table(), AT)
+            self.assertEqual(_sanitize_error_detail(rejected.exception), detail)
+
     def test_rejects_ambiguous_incomplete_or_misdirected_worker_replies(self):
         raw = table()
         reply = worker_reply(raw, AT)

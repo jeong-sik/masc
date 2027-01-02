@@ -45,6 +45,14 @@ def read_bulletin(command: Sequence[str], source: bytes, *, timeout: float) -> d
         frame = json.loads(result.stdout.decode(), object_pairs_hook=distinct_fields)
     except (ValueError, RecursionError) as exc:
         raise ValueError("Invalid bulletin reply") from exc
+    if isinstance(frame, dict) and frame.keys() == {"refused"}:
+        # The station may log a protocol code. Even a faulty companion
+        # cannot pass arbitrary page text through to the diagnostic.
+        match frame["refused"]:
+            case ("weather_source" | "weather_size" | "weather_encoding" | "weather_clock"
+                  | "html_cpu" | "html_allocation" | "html_recoveries" | "html_depth" | "html_unclosed"
+                  | "weather_observation" | "traffic_unavailable" | "invalid_frame") as reason:
+                raise ValueError(f"Bulletin refused ({reason})")
     if not isinstance(frame, dict) or set(frame) != {"ok"} or not isinstance(frame["ok"], dict):
         raise ValueError("Bulletin unavailable")
     return frame["ok"]

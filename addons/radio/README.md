@@ -5101,14 +5101,29 @@ The updated station cancels unrecorded drafts that still contain
 `script_source`. This includes drafts awaiting review, drafts returned for
 changes, and approved drafts awaiting recording.
 
-1. Before publishing, finish recording approved drafts and check for
-   unrecorded drafts that still use `script_source`. Follow these steps even
-   when publishing the station package from `main` ahead of the next MASC
-   release.
-2. After publishing, use `radio_scripts(include_closed=true)` to find drafts
-   with `cancellation_reason = "draft_format_changed"`. Authors receive no
-   separate cancellation notice. Each author submits their affected drafts
-   again with `script_sources`.
+1. Before publishing, finish recording approved drafts. List open drafts with
+   the [Operator CLI](#operator-cli-scriptsradio-ctlpy) `scripts` command, then
+   use `scripts --script-id <id>` for each open draft and check
+   `history[0].copy.script_source`. Keepers can inspect their own drafts with
+   `radio_scripts(script_id=...)`. Follow these steps even when publishing the
+   station package from `main` ahead of the next MASC release.
+2. After publishing, run the Operator CLI command below to find drafts from
+   all authors with `cancellation_reason = "draft_format_changed"`. If the
+   response has `next_before`, pass it as `--before <id>` on the next call and
+   repeat until there is no cursor. Keepers can see their own drafts with
+   `radio_scripts(include_closed=true)`.
+3. If the station was paused or otherwise outside LIVE, check again after
+   playback resumes in LIVE on an enabled channel. A draft whose programme
+   changed in the meantime can close with `programme_changed` instead.
+4. The station sends no separate cancellation notice. The operator tells the
+   affected Keepers which drafts were cancelled. The Keeper serving as the
+   current programme's presenter or assigned relief presenter submits a new
+   draft with `radio_speak` and `script_sources`. The operator can inspect
+   drafts and notify authors. Submission requires the Keeper's presenter role.
+
+```bash
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --include-closed
+```
 
 ### Following up before the music ends
 

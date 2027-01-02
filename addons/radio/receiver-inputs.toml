@@ -3,6 +3,7 @@
 [modules]
 models = ["station-reader.toml"]
 news_wire = ["news-sources.toml"]
+radio_mcp = ["tool-guidance.toml"]
 receiver_version = ["receiver-inputs.toml"]
 script_desk = ["recording-approval.sql"]
 spot_mix = ["spot-mix.toml"]

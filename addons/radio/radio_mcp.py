@@ -5,8 +5,10 @@ from collections.abc import Callable
 from contextvars import ContextVar
 import json
 import os
+from pathlib import Path
 import stat
 import sys
+import tomllib
 
 from protocol import InvalidInput, decode_json, encode_output, object_value, reply_id
 
@@ -30,6 +32,39 @@ def closed(properties, required=()):
         "required": list(required),
         "additionalProperties": False,
     }
+
+
+def read_tool_guidance(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Read packaged text. Only a separate include table can refer to a passage."""
+    with path.open("rb") as source:
+        document = tomllib.load(source)
+    if document.keys() != {"shared", "tools"}:
+        raise ValueError(f"{path.name} needs [shared] and [tools]")
+    shared, tools = document["shared"], document["tools"]
+    if not isinstance(shared, dict) or shared.keys() != {"authored", "music_break"}:
+        raise ValueError(f"{path.name} needs shared.authored and shared.music_break")
+    if not isinstance(tools, dict):
+        raise ValueError(f"{path.name} needs a [tools] table")
+
+    def passage(name: str, parts: object, references: dict[str, str]) -> str:
+        if not isinstance(parts, list) or not parts:
+            raise ValueError(f"{path.name} {name} needs a nonempty list")
+        words = []
+        for part in parts:
+            if isinstance(part, str) and part.strip():
+                words.append(part)
+            elif (isinstance(part, dict) and part.keys() == {"include"}
+                  and isinstance(part["include"], str) and part["include"] in references):
+                words.append(references[part["include"]])
+            else:
+                raise ValueError(f"{path.name} invalid entry in {name}")
+        return " ".join(words)
+
+    passages = {name: passage(f"shared.{name}", parts, {}) for name, parts in shared.items()}
+    return passages, {name: passage(f"tools.{name}", parts, passages) for name, parts in tools.items()}
+
+
+SHARED_GUIDANCE, TOOL_DESCRIPTIONS = read_tool_guidance(Path(__file__).with_name("tool-guidance.toml"))
 
 
 def tool_description(name, description, schema, readonly=False, **additional):

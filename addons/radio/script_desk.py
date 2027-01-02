@@ -38,6 +38,7 @@ from models import (
 from news_wire import active_sources, publication_check, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
+from radio_mcp import SHARED_GUIDANCE
 from shift_log import (aired_dialogue, earlier_wording, on_air_today, recent_host_lines, recent_invitations, review_line,
                        set_aside_recording)
 from song_rotation import expand, used_in_rotation
@@ -73,18 +74,8 @@ _SONG_SCRIPT_IDS = """
     WHERE seg.channel=?1 AND seg.status=?4
 """
 
-MUSIC_BREAK_GUIDANCE = (
-    "When show.review_music_breaks is on, a song you choose needs delivery=scripted with a private break_note. "
-    "For a listener's song, send its request_id to use delivery=ad_lib or scripted without a break_note. "
-    "If the request has only a title or link, check the version with radio_search first. "
-    "Curator offers still need review."
-)
-
-AUTHORED_GUIDANCE = (
-    "A Keeper's list shows only scripts they wrote. Its count excludes assigned reviews. "
-    "For a radio_script_review, call radio_scripts with the full webhook_event_id "
-    "from the script_review output in Work Events."
-)
+MUSIC_BREAK_GUIDANCE = SHARED_GUIDANCE["music_break"]
+AUTHORED_GUIDANCE = SHARED_GUIDANCE["authored"]
 
 
 class Verdict(StrEnum):

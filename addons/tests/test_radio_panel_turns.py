@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
+from radio_traffic_fixture import traffic_fetch
 from air import THREAD_HISTORY_TURNS
 from models import (
     AskState,
@@ -330,11 +331,8 @@ class PanelTurns(BroadcastCase):
         path = self.data_dir / "traffic.json"
         path.write_text('{"version":1,"source":"seoul_topis","interval_minutes":15,"channels":["main"]}')
         path.chmod(0o600)
-        await self.air.traffic.refresh(self.air, self.data_dir, fetch=self._traffic_reading)
-
-    async def _traffic_reading(self, clock):
-        from traffic import Report, Speed
-        return Report(clock(), Speed(172, "서행"), Speed(115, "정체"))
+        with traffic_fetch(self.air.clock):
+            await self.air.traffic.refresh(self.air, self.data_dir)
 
     async def test_panel_report_before_first_question_stays_inside_its_preparation_window(self):
         self._buffer_discussion(160)

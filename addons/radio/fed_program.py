@@ -33,26 +33,32 @@ def distinct_fields(pairs):
     return fields
 
 
+class BulletinError(ValueError):
+    """A bounded station diagnostic, with no page, address or child stderr."""
+
+
 def read_bulletin(command: Sequence[str], source: bytes, *, timeout: float) -> dict:
     """One companion reply. Never expose a source page or the child's stderr."""
     try:
         result = run_fed(command, source, timeout=timeout)
-    except subprocess.SubprocessError as exc:
-        raise ValueError("Bulletin command unavailable") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BulletinError("Bulletin command unavailable") from exc
     if result.returncode:
-        raise ValueError("Bulletin command failed")
+        raise BulletinError("Bulletin command failed")
     try:
         frame = json.loads(result.stdout.decode(), object_pairs_hook=distinct_fields)
     except (ValueError, RecursionError) as exc:
-        raise ValueError("Invalid bulletin reply") from exc
+        raise BulletinError("Invalid bulletin reply") from exc
     if isinstance(frame, dict) and frame.keys() == {"refused"}:
         # The station may log a protocol code. Even a faulty companion
         # cannot pass arbitrary page text through to the diagnostic.
         match frame["refused"]:
-            case ("weather_source" | "weather_size" | "weather_encoding" | "weather_clock"
+            case ("weather_source" | "weather_status" | "weather_size" | "weather_encoding" | "weather_clock"
                   | "html_cpu" | "html_allocation" | "html_recoveries" | "html_depth" | "html_unclosed"
-                  | "weather_observation" | "traffic_unavailable" | "invalid_frame") as reason:
-                raise ValueError(f"Bulletin refused ({reason})")
+                  | "weather_observation" | "traffic_source" | "traffic_status" | "traffic_content_type"
+                  | "traffic_clock" | "traffic_encoding" | "traffic_size" | "traffic_freshness"
+                  | "traffic_observation" | "invalid_frame") as reason:
+                raise BulletinError(f"Bulletin refused ({reason})")
     if not isinstance(frame, dict) or set(frame) != {"ok"} or not isinstance(frame["ok"], dict):
-        raise ValueError("Bulletin unavailable")
+        raise BulletinError("Bulletin unavailable")
     return frame["ok"]

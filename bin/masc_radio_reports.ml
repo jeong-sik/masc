@@ -35,18 +35,18 @@ let traffic (report : Traffic.t) : Yojson.Safe.t =
     "words", words (Traffic.words report);
   ]
 
-type refusal = Invalid_frame | No_traffic | No_weather of Weather.refusal
+type refusal = Invalid_frame | No_traffic of Traffic.refusal | No_weather of Weather.refusal
 
 let reason = function
   | Invalid_frame -> "invalid_frame"
-  | No_traffic -> "traffic_unavailable"
+  | No_traffic problem -> Traffic.reason problem
   | No_weather problem -> Weather.reason problem
 
 let from_weather result =
   Result.map_error (fun error -> No_weather error) (Result.map weather result)
 
 let from_traffic result =
-  Result.map_error (fun _ -> No_traffic) (Result.map traffic result)
+  Result.map_error (fun error -> No_traffic error) (Result.map traffic result)
 
 let send env result =
   (* Network or JSON errors may quote input. Only fixed diagnostics leave
@@ -70,7 +70,7 @@ let read source line =
     from_weather (Weather.observe page ~now)
   | Traffic, `List [ `String "observe"; time; `String body; `String date; `String age ] ->
     let* now = receipt time in
-    from_traffic (Traffic.parse body ~date ~age ~now)
+    from_traffic (Traffic.observe body ~date ~age ~now)
   | (Weather | Traffic), _ -> Error Invalid_frame
 
 let supplied source env =

@@ -186,9 +186,22 @@ export function makeReliabilityScorecardUnavailable() {
 export function makeTurnRecordsResponse(keeper, turns) {
   const nowSec = 1_795_000_600
   const entries = turns.map((turn, idx) => {
-    const absoluteTurn = turn.absoluteTurn ?? (40 + idx)
-    const traceId = turn.traceId ?? 'trace-stage3'
-    const turnRef = turn.turnRef ?? `${traceId}#${absoluteTurn}`
+    let traceId = turn.traceId
+    let absoluteTurn = turn.absoluteTurn
+    if (typeof turn.turnRef === 'string') {
+      const hashIdx = turn.turnRef.lastIndexOf('#')
+      if (hashIdx > 0) {
+        const parsedTrace = turn.turnRef.slice(0, hashIdx)
+        const parsedTurn = Number.parseInt(turn.turnRef.slice(hashIdx + 1), 10)
+        if (traceId === undefined) traceId = parsedTrace
+        if (absoluteTurn === undefined && Number.isSafeInteger(parsedTurn) && parsedTurn >= 0) {
+          absoluteTurn = parsedTurn
+        }
+      }
+    }
+    traceId ??= 'trace-stage3'
+    absoluteTurn ??= 40 + idx
+    const turnRef = `${traceId}#${absoluteTurn}`
     const ts = turn.ts ?? (nowSec - (turns.length - idx) * 30)
     return {
       record: {
@@ -218,7 +231,6 @@ export function makeTurnRecordsResponse(keeper, turns) {
         raw_trace_run_ref: null,
         selected_model: 'example',
         finish_reason: 'completed',
-        tool_surface_ref: null,
         context_window: 131072,
         price_input_per_million: 0.15,
         price_output_per_million: 0.6,
@@ -239,6 +251,12 @@ export function makeTurnRecordsResponse(keeper, turns) {
       diff_vs_prev: null,
     }
   })
+  const latestTsUnix = entries.length === 0
+    ? null
+    : Math.max(...entries.map(row => row.record.ts))
+  const latestTsIso = latestTsUnix === null
+    ? null
+    : new Date(Math.floor(latestTsUnix) * 1000).toISOString().replace('.000Z', 'Z')
   return {
     keeper,
     count: entries.length,
@@ -251,11 +269,11 @@ export function makeTurnRecordsResponse(keeper, turns) {
     live_turn_in_progress: false,
     live_turn_started_at_unix: null,
     live_turn_last_progress_at_unix: null,
-    latest_ts_unix: entries.at(-1)?.record.ts ?? nowSec,
-    latest_ts_iso: new Date(nowSec * 1000).toISOString().replace('.000Z', 'Z'),
-    latest_age_s: 12,
-    health: 'ok',
-    stale_reason: null,
+    latest_ts_unix: latestTsUnix,
+    latest_ts_iso: latestTsIso,
+    latest_age_s: latestTsUnix === null ? null : 12,
+    health: latestTsUnix === null ? 'empty' : 'ok',
+    stale_reason: latestTsUnix === null ? 'no_entries' : null,
     memory_os: {
       keeper,
       snapshot_store: `.masc/keepers/${keeper}.memory-current.json`,

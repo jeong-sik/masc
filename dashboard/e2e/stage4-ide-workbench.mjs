@@ -43,6 +43,9 @@ export async function checkStage4IdeWorkbench({ page, origin, size, capture }) {
   const mobile = size === 'phone'
 
   const gql = await installGraphqlMock(page, {
+    KeeperSharedStorageSummaryQuery() {
+      return { data: { sharedStorage: [] } }
+    },
     KeeperCausalWaterfallRelayQuery(vars) {
       return makeCausalWaterfallPayload({
         rootId: 'node-repo-77',

@@ -113,7 +113,7 @@ it('reads a project at once that somebody has before them when designs are put i
   const project = '동네 빵집'
   let inside = ['slow-bread']
   const store = openStore(openLine(async () => ok({ status: 'confirmed', result: {
-    project, designs: inside.map(design => ({ design, draft: 1, state: 'drawn', shots: [] })), foundations: [], parts: [],
+    project, keepers: ['oven'], designs: inside.map(design => ({ design, draft: 1, state: 'drawn', shots: [] })), foundations: [], parts: [],
   } })))
   const shown = () => {
     const known = store.project(project).value

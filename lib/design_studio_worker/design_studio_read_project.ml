@@ -70,9 +70,23 @@ let some_of line rest all = match List.drop most_told all with
 let designs_of shared =
   Reply.some (List.map (fun (one : In_common.one) -> one.design.name) (In_common.all_of shared))
 
+(* A design that this Keeper may not enter can have one all the same. What went
+   out of it may be older than that. *)
+let without_a_foundation members ~unread =
+  let owner_of_a_closed_one { design; there; _ } = match there with
+    | Nothing | A_release _ -> Some design.Designs.owner
+    | Its_drafts _ -> None in
+  match List.filter_map owner_of_a_closed_one members, unread with
+  | [], [] -> [ "None of its designs has a foundation." ]
+  | [], _ :: _ -> []
+  | (_ :: _ as owners), _ ->
+    [ Printf.sprintf "You cannot see yet whether its designs wear a foundation: some of them are closed to you. Ask %s \
+                      with masc_keeper_delegate to let you in with %s."
+        (Reply.some (List.sort_uniq String.compare owners)) Tools.invite_name ]
+
 (* The others are told by what is not as in the first one. *)
-let foundations = function
-  | [] -> [ "None of its designs has a foundation." ]
+let foundations members ~unread = function
+  | [] -> without_a_foundation members ~unread
   | (most : Foundation.t In_common.shared) :: others ->
     let line (shared : Foundation.t In_common.shared) more =
       Reply.clipped (Printf.sprintf "  %s, worn by %s%s" shared.first.address (designs_of shared) more) in
@@ -171,6 +185,6 @@ let answer (kit : Kit.t) ~keeper name ~from =
     let owners = List.sort_uniq String.compare (List.map (fun { design; _ } -> design.owner) members) in
     let first = Printf.sprintf "The project %s, with designs of %s." name (Reply.some owners) in
     Ok (Reply.only (
-        Reply.Lines ((first :: foundations worn) @ parts shared_parts @ unread)
+        Reply.Lines ((first :: foundations members ~unread worn) @ parts shared_parts @ unread)
         :: designs name members ~from:0
         @ Reply.Lines (how_parts_are_written shared_parts) :: the_whole_foundation worn))

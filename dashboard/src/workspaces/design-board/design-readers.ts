@@ -1,5 +1,6 @@
 /** The Keepers that may read and change a design: the one that made it, and those that it or a person let in. */
 
+import type { ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useRef, useState } from 'react'
 import './design-readers.css'
 import { html } from '../../lib/html'
@@ -7,9 +8,11 @@ import { preventRepeatedEnter } from '../../lib/keyboard'
 import { isPersonKeeper } from '../keepers/keeper-access'
 import { loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { KeeperRosterItem } from '../keepers/types'
+import type { ProjectPage } from './design-answers'
 import type { Board } from './design-board'
+import type { Became } from './design-line'
 import type { RequestState, Writing } from './design-request'
-import type { Design, DesignStore } from './design-store'
+import { latestIn, type Design, type DesignStore, type Known } from './design-store'
 
 /** The Keepers that a design can be opened to, beside these. A personal one is left out: its name is for its owner. */
 export const guestsFor = (rows: readonly KeeperRosterItem[], beside: readonly string[]): readonly KeeperRosterItem[] => rows
@@ -19,13 +22,15 @@ export const guestsFor = (rows: readonly KeeperRosterItem[], beside: readonly st
 const validList = (names: readonly string[]) =>
   new Set(names).size === names.length && names.every(name => name.trim() !== '' && name.trim() === name)
 
-// readDesign can retain an old view on a failed refresh. It cannot vouch for
+// A failed refresh can retain an old view. It cannot vouch for
 // the recipients of a new message or confirm an unanswered change.
+async function fresh<T>(reading: Promise<void>, known: ReadonlySignal<Known<T>>): Promise<T | null> {
+  await reading
+  return latestIn(known.peek())
+}
 async function freshDesign(store: DesignStore, name: string): Promise<Design | null> {
-  await store.readDesign(name)
-  const now = store.design(name).peek()
-  return now.kind === 'known' && now.whole && now.trouble === undefined
-    && now.value.design === name && validList(now.value.readers) ? now.value : null
+  const now = await fresh(store.readDesign(name), store.design(name))
+  return now !== null && now.design === name && validList(now.readers) ? now : null
 }
 
 /** Reads the design just before a message about it goes, and says why that cannot go as the design is now. */
@@ -35,36 +40,74 @@ export async function lookAgain(store: DesignStore, name: string, trouble: (now:
 }
 export const notFor = (keeper: string) => `${keeper}에게는 이 디자인을 보낼 수 없습니다.`
 
-/** Lets a Keeper in to a design or takes it out, and says why if that was not done. */
-export async function admit({ line, store }: Pick<Board, 'line' | 'store'>, design: string, keeper: string, enabled: boolean): Promise<string | null> {
+interface Change<T> {
+  readonly act: () => Promise<Became<T>>
+  readonly isDone: (now: T) => boolean
+  readonly keep: (now: T) => void
+  /** Who is inside now, where no answer came. */
+  readonly read: () => Promise<T | null>
+  /** What somebody hears where that is not to be read either. */
+  readonly unsure: string
+}
+
+/** Changes who is inside, and says why if that was not done, or not for certain. */
+async function change<T>({ act, isDone, keep, read, unsure }: Change<T>): Promise<string | null> {
   try {
-    const became = await line.act('reader', { design, keeper, enabled })
+    const became = await act()
     if (became.kind === 'refused' || (became.kind === 'lost' && became.discardPrevious)) return became.say
     if (became.kind === 'done') {
-      if (!validList(became.value.readers) || became.value.readers.includes(keeper) !== enabled) {
-        return '응답의 Keeper 명단이 요청한 변경과 일치하지 않습니다.'
-      }
-      store.amend(design, had => ({ ...had, readers: became.value.readers }))
+      if (!isDone(became.value)) return '응답의 Keeper 명단이 요청한 변경과 일치하지 않습니다.'
+      keep(became.value)
       return null
     }
-    const now = await freshDesign(store, design)
-    return now?.readers.includes(keeper) === enabled ? null : became.say
+    const now = await read()
+    if (now === null) return `${became.say} ${unsure}`
+    return isDone(now) ? null : became.say
   } catch {
     return 'Keeper 권한을 변경하지 못했습니다.'
   }
 }
 
-const canChange = (when: string, keepers: readonly string[]) => html`
-  <p className="db-quiet" role="status">${when} ${keepers.join(', ')}도 이 디자인을 고칠 수 있습니다. 빼는 곳은 내력의 「고칠 수 있는 Keeper」입니다.</p>`
+const mayBeIn = (keeper: string) => `${keeper}도 이미 들어왔을 수 있습니다.`
+
+/** Lets a Keeper in to a design or takes it out. */
+export const admit = ({ line, store }: Pick<Board, 'line' | 'store'>, design: string, keeper: string, enabled: boolean) =>
+  change<Pick<Design, 'readers'>>({
+    act: () => line.act('reader', { design, keeper, enabled }),
+    isDone: ({ readers }) => validList(readers) && readers.includes(keeper) === enabled,
+    keep: ({ readers }) => store.amend(design, had => ({ ...had, readers })),
+    read: () => freshDesign(store, design),
+    unsure: enabled ? mayBeIn(keeper) : '아직 빠지지 않았을 수 있습니다.',
+  })
+
+/** Lets a Keeper in to every design that the project has by now. */
+export const admitToProject = ({ line, store }: Pick<Board, 'line' | 'store'>, project: string, keeper: string) =>
+  change<Pick<ProjectPage, 'keepers'>>({
+    act: () => line.act('let_in', { project, keeper }),
+    isDone: ({ keepers }) => validList(keepers) && keepers.includes(keeper),
+    keep: ({ keepers }) => store.amendProject(project, had => ({ ...had, keepers })),
+    read: () => fresh(store.readProject(project), store.project(project)),
+    unsure: mayBeIn(keeper),
+  })
+
+/** What a Keeper comes in to, and where somebody takes it out again. */
+const PLACES = {
+  design: { changes: '이 디자인을', leaves: '내력' },
+  project: { changes: '이 프로젝트의 디자인을 모두', leaves: '각 디자인 내력' },
+} as const
+type Place = keyof typeof PLACES
+
+const canChange = (when: string, keepers: readonly string[], place: Place) => html`
+  <p className="db-quiet" role="status">${when} ${keepers.join(', ')}도 ${PLACES[place].changes} 고칠 수 있습니다. 빼는 곳은 ${PLACES[place].leaves}의 「고칠 수 있는 Keeper」입니다.</p>`
 
 /** What somebody hears before a request lets a Keeper in. */
-export const comesIn = (keeper: string) => canChange('보내면', [keeper])
+export const comesIn = (keeper: string, place: Place = 'design') => canChange('보내면', [keeper], place)
 
 /** What somebody hears of those that it let in, while its message has not arrived and they are still there. */
-export function cameIn(state: RequestState<Writing>, inside: readonly string[]) {
+export function cameIn(state: RequestState<Writing>, inside: readonly string[], place: Place = 'design') {
   const names = state.kind === 'writing' ? state.cameIn : state.kind === 'unconfirmed' ? state.original.cameIn : undefined
   const there = inside.filter(name => names?.includes(name))
-  return there.length > 0 && canChange('이제', there)
+  return there.length > 0 && canChange('이제', there, place)
 }
 
 /** The Keepers that could be let in, read when somebody is about to. */

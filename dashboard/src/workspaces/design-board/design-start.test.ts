@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designProjectLink, keeperPath } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, designStudio } from '../../test-support/design-worker'
+import { aDraft, designStudio, type KeptDesign } from '../../test-support/design-worker'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
@@ -41,6 +41,7 @@ let installation: string
 let studio: ReturnType<typeof designStudio>
 let serial = 0
 let goals: unknown
+let roster: Record<string, unknown>[]
 let reads: string[]
 let messages: Record<string, unknown>[]
 let answer: (body: Record<string, unknown>) => Response
@@ -49,6 +50,10 @@ beforeEach(() => {
   installation = 'brief-' + ++serial
   studio = designStudio({ installation, designs: [] })
   goals = linked
+  roster = [
+    { name: 'artist', ownership: 'operator' }, { name: 'court', ownership: 'operator' },
+    { name: 'private', ownership: { kind: 'person', owner_account_id: 'another' } },
+  ]
   reads = []
   messages = []
   authSession.value = makeSignedInSession()
@@ -62,10 +67,7 @@ beforeEach(() => {
     }
     if (isKeepersRosterGqlUrl(url, init)) {
       reads.push('keepers')
-      return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [
-        { name: 'artist', ownership: 'operator' }, { name: 'court', ownership: 'operator' },
-        { name: 'private', ownership: { kind: 'person', owner_account_id: 'another' } },
-      ] }))
+      return Response.json(makeKeepersRosterGqlEnvelope({ keepers: roster }))
     }
     if (new URL(url, 'https://dashboard.invalid').pathname === '/api/v1/keepers/chat/stream') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -236,12 +238,15 @@ it('opens the existing revision on an explicit version and sends only its select
   expect(studio.answers).toEqual([])
 })
 
+const project = '동네 빵집'
+const inProject = (design: string, readers?: readonly string[]): KeptDesign =>
+  ({ design, project, owner: 'artist', readers, frames: ['390'], brief: '봄 소식', drafts: [aDraft(1, [])], rounds: [] })
+const go = (link: string) => { act(() => { navigate(link) }) }
+const isToldOf = (name: string) => screen.queryAllByRole('status').some(said => said.textContent?.includes(name))
+const unheard = () => Response.json({ status: 'unconfirmed' })
+
 it('tells the Keeper to go on from a project when it is asked there, and keeps that brief apart from the others', async () => {
-  const project = '동네 빵집'
-  studio = designStudio({ installation, designs: [{
-    design: 'poster', project, owner: 'artist', frames: ['390'], brief: '봄 소식', drafts: [aDraft(1, [])], rounds: [],
-  }] })
-  const go = (link: string) => { act(() => { navigate(link) }) }
+  studio = designStudio({ installation, designs: [inProject('poster')] })
   open(designProjectLink(installation, project))
   await press('새 디자인 요청')
   await screen.findByRole('option', { name: 'artist' })
@@ -258,6 +263,92 @@ it('tells the Keeper to go on from a project when it is asked there, and keeps t
   await screen.findByText(/서버가 접수했습니다/)
   expect(messages).toHaveLength(1)
   for (const part of [brief, 'design_read ' + JSON.stringify({ project })]) expect(messages[0]?.message).toContain(part)
+})
+
+it('lets a Keeper in to all that a project has before it is asked to draw there, and asks nothing where that fails', async () => {
+  const designs = [inProject('poster'), inProject('leaflet', ['court'])]
+  const cannot = { status: 'failed_before_effect', result: { code: 'unavailable', message: '저장하지 못했습니다.' } }
+  let fails = true
+  studio = designStudio({ installation, designs, between: (_, body) =>
+    fails && JSON.stringify(body).includes('"kind":"let_in"') ? Promise.resolve(Response.json(cannot)) : undefined })
+  const inside = () => designs.map(({ readers = [] }) => readers.includes('court'))
+  const then: boolean[][] = []
+  const accept = answer
+  answer = body => { then.push(inside()); return messages.length === 1 ? chatResponse([]) : accept(body) }
+
+  open(designProjectLink(installation, project))
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'artist' })
+  write(brief)
+  choose(keeper(), 'artist')
+  expect(isToldOf('artist')).toBe(false)
+  choose(keeper(), 'court')
+  expect(isToldOf('court')).toBe(true)
+  fireEvent.click(send())
+  expect((await screen.findByRole('alert')).textContent).toContain(cannot.result.message)
+  expect([messages.length, inside()]).toEqual([0, [false, true]])
+  expect(text().value).toBe(brief)
+
+  fails = false
+  fireEvent.click(send())
+  const again = await screen.findByRole('button', { name: '같은 요청 다시 보내기' })
+  expect(then).toEqual([[true, true]])
+  expect(isToldOf('court')).toBe(true)
+  fireEvent.click(again)
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toMatchObject([{ name: 'court' }, { name: 'court' }])
+})
+
+it('tells of a Keeper that came in once that can be read, where nothing was heard of it and nothing was sent', async () => {
+  studio = designStudio({ installation, designs: [inProject('poster'), inProject('leaflet')] })
+  const does = studio.fetch.bind(studio)
+  let isHeard = true
+  vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
+    if (String(init?.body).includes('"kind":"let_in"')) isHeard = false
+    const done = await does(url, init)
+    return isHeard || done === undefined ? done : unheard()
+  })
+  open(designProjectLink(installation, project))
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'artist' })
+  write(brief)
+  choose(keeper(), 'court')
+  fireEvent.click(send())
+  await waitFor(() => expect(screen.getAllByRole('alert').some(said => said.textContent?.includes('court'))).toBe(true))
+  expect(messages).toEqual([])
+  // Nobody knows who is inside by now, so whoever is asked would be let in.
+  choose(keeper(), 'artist')
+  expect([isToldOf('artist'), isToldOf('court')]).toEqual([true, false])
+
+  isHeard = true
+  await press('다시 읽기')
+  await waitFor(() => expect([isToldOf('artist'), isToldOf('court')]).toEqual([false, true]))
+  expect(text().value).toBe(brief)
+})
+
+it('lets a Keeper in where a project could not be read again, and still asks the personal one that was there', async () => {
+  roster.push({ name: 'mine', ownership: { kind: 'person', owner_account_id: makeSignedInSession().accountId } })
+  const designs = [inProject('poster', ['court', 'mine'])]
+  let isDown = false
+  studio = designStudio({ installation, designs, between: (_, body) =>
+    isDown && JSON.stringify(body).includes('"kind":"project"') ? Promise.resolve(unheard()) : undefined })
+  open(designProjectLink(installation, project))
+  await screen.findByRole('button', { name: '새 디자인 요청' })
+  go(designBoardPath(installation))
+  designs.push(inProject('leaflet'))
+  isDown = true
+  go(designProjectLink(installation, project))
+  await screen.findByRole('button', { name: '다시 읽기' })
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'court' })
+  write(brief)
+  choose(keeper(), 'mine')
+  expect([send().disabled, isToldOf('mine')]).toEqual([false, false])
+  choose(keeper(), 'court')
+  expect(isToldOf('court')).toBe(true)
+  fireEvent.click(send())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(designs.map(({ readers }) => readers)).toEqual([['court', 'mine'], ['court']])
 })
 
 it('offers accessible Goal assignees first, keeps other designers available and asks for a new choice', async () => {

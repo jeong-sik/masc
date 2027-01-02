@@ -85,6 +85,7 @@
   },
   "project": {
     "project": "동네 빵집",
+    "keepers": ["bakery"],
     "designs": [
       { "design": "slow-bread", "draft": 5, "state": "drawing", "shots": [] },
       { "design": "order-desk", "draft": 2, "state": "drawn", "shots": [{ "frame": "390", "width": 390, "height": 1240, "picture": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "glance": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b" }] },
@@ -312,6 +313,7 @@
   "sizes": [{ "name": "title.size", "px": 28 }] },
   "hand_apply": { "draft": 5, "from": 4, "state": "drawing" },
   "reader": { "readers": ["sign-painter"] },
+  "let_in": { "keepers": ["bakery", "sign-painter"] },
   "code": {
     "code": {
       "tar": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e",

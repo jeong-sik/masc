@@ -18,7 +18,7 @@ import type { Board } from './design-board'
 export interface Writing {
   readonly kind: 'writing'
   readonly error?: string
-  /** The Keepers that earlier tries let in to the design. They stay there, whatever became of the message. */
+  /** The Keepers that earlier tries were to let in. Who of them came in stays there, whatever became of the message. */
   readonly cameIn?: readonly string[]
 }
 
@@ -115,11 +115,12 @@ export async function send<T extends Writing>(
   if (guest) {
     const trouble = await guest.admit()
     if (!isEpochCurrent(epoch)) return
+    // It can have come in although nothing says so yet.
+    written = { ...original, cameIn: [...original.cameIn ?? [], guest.name] }
     if (trouble !== null) {
-      request.value = { ...original, error: `요청을 보내지 않았습니다. ${trouble}` }
+      request.value = { ...written, error: `요청을 보내지 않았습니다. ${trouble}` }
       return
     }
-    written = { ...original, cameIn: [...original.cameIn ?? [], guest.name] }
   }
   const attachments: AttachmentRef[] = []
   if (file) {

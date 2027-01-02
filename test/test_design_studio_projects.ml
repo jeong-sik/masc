@@ -162,6 +162,21 @@ let a_keeper_begins_with_what_is_there ~sw folder =
   is "a project that is not there" true other.refused;
   has other.text bakery
 
+let one_that_is_outside_hears_whom_to_ask ~sw folder =
+  let run = start ~sw folder in
+  ignore (begins run "slow-bread" [ a_page; wears foundation; inside bakery ] : told);
+  ignore (begins ~keeper:"sign-painter" run "shop-sign" [ a_page; inside bakery ] : told);
+  let reads ?keeper project = (does ?keeper run "design_read" [ inside project ]).text in
+  tells (reads ~keeper:"miller" bakery) [ "design_invite"; "bakery"; "sign-painter" ];
+  tells (reads ~keeper:"sign-painter" bakery) [ "design_invite"; "bakery" ];
+  ignore (does run "design_invite" [ "design", string "slow-bread"; "keeper", string "miller" ] : told);
+  tells (reads ~keeper:"miller" bakery) [ "\"foundation\":\"slow-bread/1\"" ];
+  ignore (begins run "old-leaflet" [ a_page; inside "전단" ] : told);
+  is "nobody has to let it in to its own" false (String_util.contains_substring (reads "전단") "design_invite");
+  ignore (does run "design_release" [ "draft", string "old-leaflet/1" ] : told);
+  ignore (does run "design_draw" [ "design", string "old-leaflet"; "page", string "<p>전단</p>"; wears foundation ] : told);
+  tells (reads ~keeper:"miller" "전단") [ "design_invite"; "bakery" ]
+
 (* All answers to a reading. Each says how its list goes on. *)
 let rec to_its_end ?(most = 40) run text =
   if most = 0 then Alcotest.fail "it has no end";
@@ -234,7 +249,7 @@ let a_person_sees_what_its_designs_share ~sw folder =
     "slow-bread", [ wears foundation; inside bakery; with_parts [ row "<li>월</li>" ] ];
     "order-desk", [ wears "slow-bread/1"; with_parts [ row "<li>화</li>"; "day-tag", "<b>오늘</b>" ] ];
     "oven-note", [ wears "paper = #123"; inside bakery ] ];
-  let { Board.designs; foundations; parts } = the_project run in
+  let { Board.designs; foundations; parts; _ } = the_project run in
   texts "the draft that stands for each, the last one first"
     [ "oven-note/1 drawn 390 1440"; "order-desk/1 drawn 390 1440"; "slow-bread/1 drawn 390 1440" ] designs;
   texts "the parts of all" [ "bread-day in slow-bread, order-desk, not alike"; "day-tag in order-desk" ] parts;
@@ -293,6 +308,30 @@ let a_person_puts_designs_together ~sw folder =
   is "a name that no design has any more" false (arranges ~was:bakery "동네 책방" ~into:[ "shop-sign" ] ~out:[]);
   are_in "is no project to rename" moved
 
+let a_person_lets_a_keeper_in_to_a_project ~sw folder =
+  let run = start ~sw folder in
+  let draws keeper design more = ignore (begins ~keeper run design (a_page :: more) : told) in
+  draws "bakery" "slow-bread" [ inside bakery ];
+  draws "sign-painter" "shop-sign" [ inside bakery ];
+  draws "bakery" "old-leaflet" [];
+  let reads keeper designs =
+    List.map (fun design -> not (call ~keeper run "design_read" [ "of", string (design ^ "/1") ]).refused) designs in
+  let lets_in keeper = match operates run (action "let_in" [ inside bakery; "keeper", string keeper ]) with
+    | "confirmed", result, Some Call.May_change -> ok (Argument_shape.(read (closed Board.keepers)) "let_in" result)
+    | ending, result, (Some _ | None) -> Alcotest.failf "%s %s" ending (Yojson.Safe.to_string result) in
+  let come_into_all what keepers = texts what keepers (the_project run).keepers in
+  come_into_all "each comes into its own only" [];
+  texts "one of them is let in" [ "miller" ] (lets_in "miller");
+  is "and reads what is in the project, and nothing else" true
+    (reads "miller" [ "slow-bread"; "shop-sign"; "old-leaflet" ] = [ true; true; false ]);
+  texts "so is one that made a design there" [ "bakery"; "miller" ] (lets_in "bakery");
+  is "and reads the other one" true (reads "bakery" [ "shop-sign" ] = [ true ]);
+  come_into_all "as the board says" [ "bakery"; "miller" ];
+  draws "sign-painter" "order-desk" [ inside bakery ];
+  come_into_all "a design that comes later is closed" [];
+  texts "until somebody is let in again" [ "miller" ] (lets_in "miller");
+  is "and reads it, too" true (reads "miller" [ "order-desk" ] = [ true ])
+
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_projects" [
@@ -302,9 +341,11 @@ let () =
       test "says whose foundation it has" its_card_says_whose_foundation_it_has ];
     "a Keeper", [
       test "begins with what is there" a_keeper_begins_with_what_is_there;
+      test "hears whom to ask from outside" one_that_is_outside_hears_whom_to_ask;
       test "finds every design of a long project" a_long_project_loses_no_design;
       test "hears of all projects at first" the_first_reading_begins_with_what_is_there ];
     "a person", [
       test "sees what the designs share" a_person_sees_what_its_designs_share;
       test "sees a foundation alone and its specimen" a_foundation_alone_is_drawn_beside_its_specimen;
-      test "puts designs together" a_person_puts_designs_together ] ]
+      test "puts designs together" a_person_puts_designs_together;
+      test "lets a Keeper in to a project" a_person_lets_a_keeper_in_to_a_project ] ]

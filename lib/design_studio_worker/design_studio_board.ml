@@ -234,21 +234,20 @@ let part (shared : string In_common.shared) : Yojson.Safe.t =
 (* What a draft says that cannot be read is missing here. The log says why, and
    on the board its own card does. *)
 let project (kit : Kit.t) name =
-  let* all = Store.read kit.store (fun db ->
-      let* placed = Projects.placed db in
-      let its_own = List.filter (fun (_, project) -> String.equal project name) placed in
-      Masc_result_list.map (fun (design, _) ->
-          let* found = Designs.find db design in
-          let* design = Option.to_result found ~none:(design ^ " belongs to a project and is not written down") in
+  let* keepers, all = Store.read kit.store (fun db ->
+      let* designs = Projects.designs db name in
+      let* keepers = Designs.enter_all db designs in
+      let+ all = Masc_result_list.map (fun design ->
           let+ stands = In_common.stands db design in
-          design, stands) its_own) in
+          design, stands) designs in
+      keepers, all) in
   turns_begin_anew kit ~from:0;
   let one ((design : Designs.t), stands) = Option.bind stands (fun ({ draft; _ } : In_common.stands) ->
       let address = Kit.address draft in
       Option.map (fun words -> { In_common.design; draft; address; words }) (Result.to_option (Kit.words kit draft))) in
   let ones = List.filter_map one all in
   let+ foundations = Masc_result_list.map (foundation kit) (In_common.foundations ones) in
-  `Assoc [ "project", `String name; "designs", `List (List.map (standing kit) ones);
+  `Assoc [ "project", `String name; "keepers", texts keepers; "designs", `List (List.map (standing kit) ones);
            "foundations", `List foundations; "parts", `List (List.map part (In_common.parts ones)) ]
 
 (* -- One design. -- *)

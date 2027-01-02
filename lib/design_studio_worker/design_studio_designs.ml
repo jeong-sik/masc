@@ -62,12 +62,25 @@ type door =
   | Closed of t
   | Nothing_there
 
-let comes_in db ~keeper design =
-  let* readers = readers db design.name in
-  let listed = if List.exists (String.equal keeper) (design.owner :: readers) then Laws.Shared else Laws.Not_shared in
-  Ok (match Laws.enters Laws.A_keeper listed with
-      | Laws.Comes_in -> true
-      | Stays_out | Nobody_can_tell -> false)
+(* The Keeper that made the design, and those that were let in. *)
+let inside db design = Result.map (List.cons design.owner) (readers db design.name)
+
+let enters keeper inside =
+  let listed = if List.exists (String.equal keeper) inside then Laws.Shared else Laws.Not_shared in
+  match Laws.enters Laws.A_keeper listed with
+  | Laws.Comes_in -> true
+  | Stays_out | Nobody_can_tell -> false
+
+let comes_in db ~keeper design = Result.map (enters keeper) (inside db design)
+
+let enter_all db designs =
+  let+ lists = Masc_result_list.map (inside db) designs in
+  List.filter (fun keeper -> List.for_all (enters keeper) lists) (List.sort_uniq String.compare (List.concat lists))
+
+let let_in_to_all db designs keeper ~now =
+  Masc_result_list.iter (fun design ->
+      let* comes_in = comes_in db ~keeper design in
+      if comes_in then Ok () else let_in db ~design:design.name ~keeper ~now true) designs
 
 let find db name =
   Store.first db (Printf.sprintf "SELECT %s FROM designs WHERE name = ?" columns) [ Store.text name ] of_row

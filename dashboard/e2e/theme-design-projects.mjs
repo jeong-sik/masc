@@ -221,6 +221,12 @@ export async function checkDesignProjects({ page, origin, size, capture, sheets:
   await press(named('button', '새 디자인 요청'))
   await board.getByRole('textbox').waitFor()
   await keep('ask')
+  // All designs are of one Keeper. Another one comes in with the request, and somebody hears that before it goes.
+  await board.getByRole('combobox', { name: '받는 Keeper' }).selectOption('mist')
+  const comesIn = board.getByRole('status').filter({ hasText: 'mist' })
+  await comesIn.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await comesIn.evaluate(fullyVisible), 'Whoever asks must be able to read who comes in')
+  await keep('ask-guest')
 
   await press(board.locator('.db-designs').getByRole('link', { name: /^slow-bread/ }))
   await named('heading', '시안 1').waitFor()

@@ -1,3 +1,4 @@
+module Designs = Design_studio_designs
 module Store = Design_studio_store
 
 open Result.Syntax
@@ -31,6 +32,13 @@ let placed db =
       let* design = Store.text_at row 0 in
       let+ project = Store.text_at row 1 in
       design, project)
+
+let designs db name =
+  let* placed = placed db in
+  Masc_result_list.map (fun (design, (_ : string)) ->
+      let* found = Designs.find db design in
+      Option.to_result found ~none:(design ^ " belongs to a project and is not written down"))
+    (List.filter (fun (_, project) -> String.equal project name) placed)
 
 let each placed =
   let names = List.fold_left (fun names ((_ : string), project) ->

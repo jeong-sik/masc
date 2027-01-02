@@ -78,6 +78,8 @@ export interface Acts {
   }
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
+  /** Lets a Keeper read and change every design that the project has by now. */
+  readonly let_in: { readonly project: string; readonly keeper: string }
   /** Puts these designs into a project and takes those out, all of them or none. Under another name than it `was`, the
    *  project keeps the designs that it has. */
   readonly arrange: { readonly project: string; readonly was?: string; readonly into: readonly string[]; readonly out: readonly string[] }

@@ -2,6 +2,7 @@
     of one site. A project is a name that its designs have, so it is there as
     long as one of them has it, and a design has one at most. *)
 
+module Designs = Design_studio_designs
 module Store = Design_studio_store
 
 val name : string Argument_shape.t
@@ -18,5 +19,8 @@ val placed : Store.db -> ((string * string) list, string) result
 (** Each design that belongs to a project, with that project. The one that was
     drawn last stands first. *)
 
+val designs : Store.db -> string -> (Designs.t list, string) result
+(** Those of this project, in the same order. It is not there when it has none. *)
+
 val each : (string * string) list -> (string * string list) list
-(** The same by project, each with its designs, in the order in which they come. *)
+(** {!placed} by project, each with its designs, in the order in which they come. *)

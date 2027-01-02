@@ -28,8 +28,9 @@ val front : Kit.t -> from:int -> (Yojson.Safe.t, string) result
 val project : Kit.t -> string -> (Yojson.Safe.t, string) result
 (** What the designs of the project have in common ({!Design_studio_in_common}):
     each foundation with a specimen, the parts, and the draft that stands for
-    each design, with its pictures. All else about the designs comes with
-    {!front}. A project that is not there has nothing. *)
+    each design, with its pictures. [keepers] come into all of them. All else
+    about the designs comes with {!front}. A project that is not there has
+    nothing. *)
 
 val design : Kit.t -> Designs.t -> from:int -> (Yojson.Safe.t, string) result
 (** Its drafts, what people were asked, the words that they left at places of its

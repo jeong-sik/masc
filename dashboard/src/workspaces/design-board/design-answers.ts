@@ -155,6 +155,8 @@ export type Drawing = Pick<Draft, 'state' | 'why' | 'shots'>
  *  worker reads it off those drafts. */
 export interface ProjectPage {
   readonly project: string
+  /** The Keepers that come into every one of its designs. */
+  readonly keepers: readonly string[]
   /** The draft goes on from the last one that a person chose, or is the newest. The design that was drawn last stands first. */
   readonly designs: readonly (Drawing & { readonly design: string; readonly draft: number })[]
   /** Each drawn as a specimen. The one that most designs wear stands first. */
@@ -345,6 +347,7 @@ const FrontShape: WireSchema<FrontPage> = Schema.Struct({
 const DesignNames = Schema.Array(Schema.NonEmptyString)
 const ProjectShape: WireSchema<ProjectPage> = Schema.Struct({
   project: Schema.NonEmptyString,
+  keepers: Schema.Array(Schema.String),
   designs: Schema.Array(Schema.Struct({ design: Schema.NonEmptyString, draft: FromOne, ...drawing })),
   foundations: Schema.Array(Schema.Struct({
     name: Schema.NonEmptyString, about: Schema.NullOr(Schema.String), designs: DesignNames, ...drawing,
@@ -567,6 +570,7 @@ export interface Results {
   readonly unlink_implementation: null
   readonly set_element_sources: SourceSnapshot
   readonly reader: Pick<DesignPage, 'readers'>
+  readonly let_in: Pick<ProjectPage, 'keepers'>
   readonly arrange: null
 }
 
@@ -596,5 +600,6 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   unlink_implementation: () => null,
   set_element_sources: Schema.decodeUnknownSync(SourceLinks),
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),
+  let_in: Schema.decodeUnknownSync(Schema.Struct({ keepers: Schema.Array(Schema.String) })),
   arrange: () => null,
 }

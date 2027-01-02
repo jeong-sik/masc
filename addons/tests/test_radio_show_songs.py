@@ -11,6 +11,7 @@ from unittest.mock import patch
 TESTS_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
 
+from radio_fixture import seed_request  # noqa: E402
 from models import SegmentKind, TrackSource  # noqa: E402
 import radio_script_desk_case as desk  # noqa: E402
 from script_desk import Verdict  # noqa: E402
@@ -270,7 +271,7 @@ class ShowSongTests(reserve.ReserveStation):
         await self.before_campaign(200)
 
         async def on_lookup(*_args, **_kwargs):
-            self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+            seed_request(self.store, channel="main", listener_name="L", query_text="신청", now=self.now)
 
         with patch("song_search._can_cross_link", return_value=True), patch(
                 "song_search._cross_link_top", side_effect=on_lookup):
@@ -340,7 +341,7 @@ class ShowSongTests(reserve.ReserveStation):
     async def test_pending_listener_still_takes_priority_over_a_booking_before_a_private_turn(self):
         _, intro, _ = await self.later_conversation()
         self.now = self.store.current_segment()["ends_at"] - 1
-        self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+        seed_request(self.store, channel="main", listener_name="L", query_text="신청", now=self.now)
         self.assertEqual((await self.boundary())["id"], intro["voice_segment"]["id"])
         self.assertEqual(self.store.count_pending_requests("main"), 1)
 
@@ -364,7 +365,7 @@ class ShowSongTests(reserve.ReserveStation):
             return info["channel"]["next_break"]
 
         self.assertIn("timed_notice", await moment())
-        self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+        seed_request(self.store, channel="main", listener_name="L", query_text="신청", now=self.now)
         held = await moment()
         self.assertTrue(held["request_holds_fill"])
         self.assertNotIn("timed_notice", held)
@@ -845,7 +846,7 @@ class DiscussionTiming(desk.ScriptDeskCase):
             elsewhere = await self.call(other, "radio_search", **search)
             self.assertNotIn("notice_margin_seconds", elsewhere["tracks"][0])
         self.assertFalse(self.store.next_queued("main"))
-        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="신청", now=self.now)
+        seed_request(self.store, channel="main", listener_name="Lee", query_text="신청", now=self.now)
         self.assertNotIn("after_solo", await self.next_discussion())
         self.assertNotIn("after_solo", await self.call("host-a", "radio_search", **search))
 
@@ -870,7 +871,7 @@ class DiscussionTiming(desk.ScriptDeskCase):
         self.assertNotIn("after_solo", await self.next_discussion())
         audio.write_bytes(sound)
         self.assertIn("after_solo", await self.next_discussion())
-        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="신청", now=self.now)
+        seed_request(self.store, channel="main", listener_name="Lee", query_text="신청", now=self.now)
         self.assertNotIn("after_solo", await self.next_discussion())
         self.assertEqual(self.store.count_pending_requests("main"), 1)
 
@@ -917,7 +918,7 @@ class DiscussionTiming(desk.ScriptDeskCase):
         self.assertNotIn("after_discussion", await self.next_discussion())
         path.write_bytes(audio)
         self.assertIn("after_discussion", await self.next_discussion())
-        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="신청", now=self.now)
+        seed_request(self.store, channel="main", listener_name="Lee", query_text="신청", now=self.now)
         host = await self.next_discussion()
         self.assertTrue(host["request_holds_fill"])
         self.assertNotIn("after_discussion", host)

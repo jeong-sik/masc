@@ -8,7 +8,7 @@ import time
 import unittest
 from dataclasses import replace
 
-from radio_fixture import _kst_ts
+from radio_fixture import seed_request, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from clock_decider import Child, Decider
 from clock_model import Refusal, SongEnding, SongQuestion, Unanswered
@@ -82,7 +82,7 @@ class SongEndings(BroadcastCase):
         await self.air.tick(self.now)
 
     def _request(self, at):
-        return self.store.add_listener_request(channel="main", listener_name="L", query_text="한 곡 부탁해요", now=at)
+        return seed_request(self.store, channel="main", listener_name="L", query_text="한 곡 부탁해요", now=at)
 
     async def _aired(self, count):
         """What airs from now on, as (what, seconds from the minute, seconds on air)."""

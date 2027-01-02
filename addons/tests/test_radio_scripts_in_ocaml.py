@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
+from radio_fixture import seed_request  # noqa: E402
 import test_radio_news_in_ocaml as news  # noqa: E402
 import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_report_excerpt as excerpts  # noqa: E402
@@ -1468,7 +1469,7 @@ host = "host-a"
         def song(track_id, title):
             self.store.upsert_track(track_id=track_id, source=TrackSource.YOUTUBE,
                                     artist="하늘", title=title, seconds=140)
-            request = self.store.add_listener_request(channel="main", listener_name="listener",
+            request = seed_request(self.store, channel="main", listener_name="listener",
                                                       query_text=title, track_id=track_id, now=self.now)
             return dict(text=f"이어서 하늘의 {title}입니다.", channel="main", consent=True,
                         request_id=request["id"], track_id=track_id)

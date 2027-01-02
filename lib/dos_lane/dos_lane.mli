@@ -546,6 +546,13 @@ type timed = {
     the words and the rules of the MSX lane's press. *)
 
 val max_frames_per_call : int
+(** A press or a step said in frames. It is no less than the longest call said in
+    machine steps: the 1,506 recorded ones that spent all
+    {!max_steps_per_call} ran 286 to 379 frames (2027-01-01 and 01-02). *)
+
+val step_frames : who:string -> frames:int -> (observation * ran, error) result
+(** {!step} for exactly [frames] (1..{!max_frames_per_call}), unless the program
+    exits. {!ran.settled} is always false. *)
 
 val press_timed :
   ?hold_id:string -> who:string -> keys:string list -> timed -> (observation * ran, error) result

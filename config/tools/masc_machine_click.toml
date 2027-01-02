@@ -1,0 +1,45 @@
+name = "masc_machine_click"
+domain = "play"
+description = """
+Set the mouse of a shared machine and click.
+
+The cursor stays where it is put until the next call. buttons is a mask: 1 left,
+2 right, 4 middle, summed to press together. A click is down, run, up, run in
+one call, so no button is left held; 0 only moves. x and y are pixels of the
+frame that masc_machine_screen reports. A game that polls the mouse answers
+settled=false, which is normal."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "x"
+type = "integer"
+required = true
+minimum = 0
+description = "Pixel column, from 0."
+
+[[params]]
+name = "y"
+type = "integer"
+required = true
+minimum = 0
+description = "Pixel row, from 0."
+
+[[params]]
+name = "buttons"
+type = "integer"
+minimum = 0
+maximum = 7
+description = "Button mask. 0 only moves. Default 1."
+
+[[params]]
+name = "include_frame"
+type = "boolean"
+description = "true adds the screen this call leaves as a PNG, so reading it takes no second call. Default false."

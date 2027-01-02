@@ -20,43 +20,42 @@ deciding what to send.
 
 When a visible prompt calls for one key and the default call returns too early:
 
-1. Send only that key with an explicit run, for example
-   `masc_dos_press {"keys":["space"],"until_ready":false,"steps":4000000,"include_frame":true}`.
+1. Send only that key with a length, for example
+   `masc_machine_press {"machine":"dos","keys":["space"],"frames":400,"include_frame":true}`.
    Choose the key from the current prompt; this example does not authorize Space
-   on an unknown screen. `masc_dos_type` supports the same mode but sends only
-   its first character.
-2. Read the PNG that call returns. This mode reports `settled: false`
-   regardless of which screen it reaches. It guarantees the requested run
-   allowance unless the program exits, not a final prompt.
-3. If the transition remains visible, advance with `masc_dos_step`,
-   `until_ready: false` and `include_frame: true`, then look again. Do not
+   on an unknown screen.
+2. Read the PNG that call returns. A call with `frames` reports `settled: false`
+   regardless of which screen it reaches. It runs that long unless the program
+   exits, and does not promise a final prompt.
+3. If the transition remains visible, advance with `masc_machine_step`,
+   `frames: 400` and `include_frame: true`, then look again. Do not
    repeat an already delivered key just because the picture was unchanged.
 
 A still `어느 부대입니까?` selection screen after a digit or time advance can
 also mean that the selection needs a different input. An unchanged picture or
-elapsed steps alone do not prove that the game accepted a command.
+elapsed time alone do not prove that the game accepted a command.
 
-A small `steps` allowance can end the call before a slow transition does. At a
-month report (`아무 키나 눌러 주세요`), `enter` with `steps: 300` left the text
-unchanged; `masc_dos_step` with 4,000,000 steps and no key then reached the
-command prompt. Leave `steps` at its default unless a short run is the point, and
-follow a short `press` with `masc_dos_step` before reading an unchanged picture as
+A short `frames` can end the call before a slow transition does. At a
+month report (`아무 키나 눌러 주세요`), `enter` with a run of less than one frame
+left the text unchanged; a `masc_machine_step` of about 340 frames with no key then
+reached the command prompt. Leave `frames` out unless a short run is the point, and
+follow a short `press` with `masc_machine_step` before reading an unchanged picture as
 a refused key.
 
 ## Boot
 
-`masc_dos_load` with `program: samguk3`, `boot: KOEI.COM`. KOEI.COM runs the
+`masc_machine_load` with `program: samguk3`, `boot: KOEI.COM`. KOEI.COM runs the
 opening (OPEN.EXE) and then the game (MAIN.EXE). The KOEI logo waits for a
 key; `enter` skips the opening.
 
 ## Copy protection
 
 A white box: `CODE:` / `INPUT CODE [孫李呂]`, three red hanja. The code for
-`[孫李呂]` is `10183`: `masc_dos_type` `10183`, then `enter`.
+`[孫李呂]` is `10183`: `masc_machine_press` with `text: "10183"`, then `enter`.
 
 Type the code only once the box is on the screen. After the key at the KOEI
-logo the screen can report settled while black; run `masc_dos_step` with
-`until_ready: false` and inspect the PNG until the box
+logo the screen can report settled while black; run `masc_machine_step` with
+`frames: 400` and inspect the PNG until the box
 shows. Digits typed into that black screen move the question: in one run the
 box then asked `[馬李袁]`, the typed code was wrong, and the loader printed
 `MAIN.EXE : fatal error occurred.` and exited. If the box shows other hanja,
@@ -160,7 +159,7 @@ only when the prompt before it named your own ruler.
 After your last city the other rulers move. The question box names the one who is
 moving (`제12번째 원소 전략중`) or is empty, and in four of six replayed months the
 call with `y` ran out of its 4,000,000 steps there (`settled: false`). Run
-`masc_dos_step` with `include_frame: true` until something else stands:
+`masc_machine_step` with `include_frame: true` until something else stands:
 
 - a message without `아무 키나 눌러 주세요`, such as `수송물자가 31.영릉에
   도착했습니다`: step again until it changes. That line comes up, or the game goes
@@ -243,7 +242,7 @@ the other Keeper on which slots each of you overwrites.
 
 Load, at the title menu `어느 것을 하겠습니까(1-3)?`: `2`, `enter` (데이터 로드), then the
 slot number, `enter`. The screen goes black while the game reads; call
-`masc_dos_step` until it settles, then `space`. After a server restart with
+`masc_machine_step` until it settles, then `space`. After a server restart with
 no `autosave` to resume, this is the way back: boot, pass the copy
 protection, then `2`.
 

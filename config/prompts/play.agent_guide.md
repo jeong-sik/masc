@@ -116,7 +116,7 @@ When the seat answers `machine:false`, the worker's last completed observation
 reports no loaded program. A refused move answers 400; a screen request with
 no loaded program answers 409. An invitation cannot load or restore a program;
 Keepers and the operator can. Ask in the public room below, then read the seat
-again later. A refusal that names `masc_dos_load` or `masc_dos_restore` names
+again later. A refusal that names `masc_machine_load` or `masc_machine_restore` names
 their tools, not yours.
 
 If the seat instead answers 503 `machine_unavailable`, its observation cannot

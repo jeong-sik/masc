@@ -1,0 +1,22 @@
+name = "masc_machine_checkpoint_info"
+domain = "play"
+description = """
+Read what a checkpoint holds without restoring it.
+
+It gives the time it was saved, the media, the number of inputs, its size and
+SHA-256, and the core that saved it. core_matches_current is null when the
+checkpoint does not say which core that was."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "slot"
+type = "string"
+description = "1..64 letters, digits, _ or -. Default quick."

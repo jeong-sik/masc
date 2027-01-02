@@ -26,6 +26,7 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
      the tool that reads that service's documents. *)
   | Keeper_tool_descriptor.Tool_identity_resource -> Requires_attached_service
   | Keeper_tool_descriptor.Tool_lane_addon _
+  | Keeper_tool_descriptor.Tool_machine _
   | Keeper_tool_descriptor.Tool_execute
   | Keeper_tool_descriptor.Tool_search_files
   | Keeper_tool_descriptor.Tool_read_file
@@ -173,6 +174,7 @@ let receipt_wait_on_completed
                   { internal_tool_name = descriptor.internal_name }
             })
   | Keeper_tool_descriptor.Tool_lane_addon _
+  | Keeper_tool_descriptor.Tool_machine _
   | Keeper_tool_descriptor.Tool_execute
   | Keeper_tool_descriptor.Tool_search_files
   | Keeper_tool_descriptor.Tool_read_file
@@ -1040,12 +1042,12 @@ let make_tool_bundle_for_capability_surface
     Hashtbl.replace times_offered name
       (1 + Option.value (Hashtbl.find_opt times_offered name) ~default:0)) offered_names;
   List.iter (fun (descriptor : Keeper_tool_descriptor.t) ->
-    match Keeper_tool_descriptor.lane_addon_export descriptor.runtime_handler with
-    | Some _ ->
+    match Keeper_tool_descriptor.addon_exports descriptor.runtime_handler with
+    | _ :: _ ->
         let name = descriptor.public_name in
         if Hashtbl.find_opt times_offered name <> Some 1 then
           invalid_arg ("Lane Add-on tool collides with the assembled Keeper surface: " ^ name)
-    | None -> ()) descriptors;
+    | [] -> ()) descriptors;
   let result_bounds =
       (* The bound each result is held to on an official-client lane, read
          off the projection applied there (see [model_projection_for_call]):

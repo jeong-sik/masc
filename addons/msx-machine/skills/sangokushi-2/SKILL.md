@@ -74,7 +74,7 @@ Observed 2026-09-29 from a fresh boot of disk A.
 1. `何をしますか(1-3)?`: `1`, Return. `何番のシナリオですか(1-6)?`: the number,
    Return.
 2. `第1ドライブにBディスクを入れ リターンキーを押して下さい`: change the disk
-   to B (`masc_msx_change_disk`), then Return.
+   to B (`masc_machine_change_disk`), then Return.
 3. `何人でプレイしますか`, `プレイヤー 1 は誰を選びますか`, the level, other
    wars, the mode: number, Return each. `すべてよろしいですか(Y/N)?`: `y`.
 4. An event screen can come first; Return goes on to the first
@@ -161,7 +161,7 @@ and name prompts; swap back to B when requested. Emulator checkpoints and the
 game's own save/load are distinct behaviors to verify separately.
 
 To retain the game's changed disk as reusable media, wait for the completed
-write / return-to-B prompt and call `masc_msx_export_disk` **while D is still
+write / return-to-B prompt and call `masc_machine_export_disk` **while D is still
 mounted**, with a new `filename`, for example `campaign-data-01.dsk`. Check the
 returned filename, byte count and SHA-256. Existing names are refused. Only
 then swap back to B as requested. Exporting after the swap would copy B instead.
@@ -185,7 +185,7 @@ when the game asks.
 
 ## Reading the screen
 
-In bitmap modes (GRAPHIC6 openings and scenes) `screen_text` is empty. Read the PNG image returned by the attached `masc_msx_screen` tool. The
+In bitmap modes (GRAPHIC6 openings and scenes) `screen_text` is empty. Read the PNG image returned by the attached `masc_machine_screen` tool. The
 Add-on’s `msx-observe` Skill explains how to preserve the captured frame
 and report uncertain text.
 
@@ -199,7 +199,7 @@ be another owned province, a report, or a different interactive prompt.
 In an observed scenario 6 campaign, January 220 command menus visited
 provinces 10, 18, 6, 14, 20, 2, 16, 17, 3, 19, 7, 9, 13, 12, 5, 11, 8 and 4.
 After the last command end, the date changed to February 220. Subsequent AI
-reports progressed with `masc_msx_step` alone, and Cao Pi's province 10 command
+reports progressed with `masc_machine_step` alone, and Cao Pi's province 10 command
 menu returned with gold 950 and land 72. This order describes that saved
 campaign; choose each action from the current screen rather than replaying
 the province list on another campaign.
@@ -222,17 +222,17 @@ established.
 ## Repeated sequences
 
 - Ending the current province's commands: at the province `(0-19)?` prompt,
-  press `0`, Return, `y` in one `masc_msx_press` call with `sequence=true`,
-  then `masc_msx_step_until_change` and read the screen. Check `stable` before
+  press `0`, Return, `y` in one `masc_machine_press` call with `sequence=true`,
+  then `masc_machine_step_until_change` and read the screen. Check `stable` before
   treating it as settled; `stable=false` means the frame budget ran out, so
-  continue with `masc_msx_step_until_change` or `masc_msx_step`. Neither
+  continue with `masc_machine_step_until_change` or `masc_machine_step`. Neither
   `stable=true` nor the PNG proves province completion or month progression:
   verify the visible game state, and do not press the sequence again to
   continue a transition. Press it only at the command prompt of the province
   you are finishing; on any other screen these are just keys. This is the
   verified province 10 to 18 transition.
 - The save-flow entry is `1`, `9`, Return, `5`, Return at the province
-  prompt: one `masc_msx_press` call with `sequence=true`. The disk prompts
+  prompt: one `masc_machine_press` call with `sequence=true`. The disk prompts
   that follow are interactive: read the screen and swap media per the visible
   request; nothing pre-swaps disks.
 

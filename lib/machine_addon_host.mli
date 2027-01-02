@@ -1,6 +1,12 @@
 (** Host-mediated machine calls. Published activity and credential policy belong here; emulator state
     stays in the worker. Exports may opt in to verified Patchbay webhook recipient context.
     Other exported tools pass through unchanged. *)
+val host_tool_names : unit -> string list
+(** Names no Add-on may export: masc's own tools and {!Machine_tools.names}. *)
+
+val notify_activity : config:Workspace.config -> worker_tool:string -> unit
+(** Wake what watches the machine that the worker tool moved. *)
+
 val call :
   principal:Lane_addon_call_context.principal -> config:Workspace.config ->
   access:Lane_addon_sources.access -> reserved:string list ->

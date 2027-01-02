@@ -7,6 +7,7 @@ type use =
 type offered =
   | Service_tool of use
   | Addon_export of Lane_addon_tool_export.t
+  | Machine_tool of Machine_tools.served
 
 type t = offered Names.t
 
@@ -37,9 +38,13 @@ let of_tools ~descriptors tools =
   in
   List.fold_left
     (fun index (descriptor : Keeper_tool_descriptor.t) ->
-      match Keeper_tool_descriptor.lane_addon_export descriptor.runtime_handler with
-      | Some export -> Names.add export.tool.name (Addon_export export) index
-      | None -> index)
+      match descriptor.runtime_handler with
+      | Keeper_tool_descriptor.Tool_machine served ->
+        Names.add (Machine_tools.served_name served) (Machine_tool served) index
+      | handler ->
+        (match Keeper_tool_descriptor.lane_addon_export handler with
+         | Some export -> Names.add export.tool.name (Addon_export export) index
+         | None -> index))
     services descriptors
 ;;
 

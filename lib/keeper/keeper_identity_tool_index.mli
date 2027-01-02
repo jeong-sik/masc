@@ -14,6 +14,8 @@ type offered =
   | Service_tool of use
   | Addon_export of Lane_addon_tool_export.t
       (** What a call does is {!Lane_addon_tool_export.effect_kind}. *)
+  | Machine_tool of Machine_tools.served
+      (** The shared machines' tool of that name. *)
 
 val declared_use : Keeper_oauth_provider.t -> remote_name:string -> use
 val effect_kind : use -> Outside_text_laws.effect_kind

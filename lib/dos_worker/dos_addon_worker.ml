@@ -58,7 +58,7 @@ let failed_by_exception ~tool_name ~can ~start_time exn : Tool_result.result =
     match ending with
     | Pad.Nothing_happened -> "this call only reads, so the machine is as it was."
     | Pad.Ran ->
-      "the machine may have moved: read masc_dos_screen before sending more input."
+      "the machine may have moved: read masc_machine_screen before sending more input."
   in
   let data =
     `Assoc
@@ -188,7 +188,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
   let answer_with_frame result =
     let missing reason = response result ~extra_content:[S.TextContent {type_="text"; annotations=None;
       text="include_frame: the input was applied and the frame is missing (" ^ reason
-        ^ "). Read it with masc_dos_screen."}] in
+        ^ "). Read it with masc_machine_screen."}] in
     match Machine.capture_png () with
     | Ok {png; _} -> response ~extra_content:[png_content png] (Machine.beside_picture result)
     | Error (Machine.Lane error) -> missing (Dos_lane.error_to_string error)
@@ -200,7 +200,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
   let tell_of_release freed (result : Tool_result.result) = match freed, result with
     | Some holder, Tool_result.Failed failure ->
         Tool_result.Failed {failure with message = failure.message ^ "; " ^ holder
-          ^ " had left, so the DOS controller was freed for this call; masc_dos_screen shows \
+          ^ " had left, so the DOS controller was freed for this call; masc_machine_screen shows \
              who holds it now"}
     | Some _, (Tool_result.Completed _ | Tool_result.Deferred _)
     | None, (Tool_result.Completed _ | Tool_result.Deferred _ | Tool_result.Failed _) -> result in

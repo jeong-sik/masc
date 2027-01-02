@@ -8,6 +8,7 @@ let reader (handler : Keeper_tool_descriptor.runtime_handler) =
   | Tool_execute -> Reads_answer Keeper_tool_execute_answer.answer_of_output
   | Tool_memory_write -> Reads_answer Keeper_tool_memory_write.answer_of_output
   | Tool_lane_addon _
+  | Tool_machine _
   | Tool_search_files
   | Tool_read_file
   | Tool_edit_file

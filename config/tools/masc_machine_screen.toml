@@ -1,0 +1,51 @@
+name = "masc_machine_screen"
+domain = "play"
+description = """
+Read a shared machine's screen without advancing time.
+
+The picture comes as a PNG in the attachment store, with attachment_id and url,
+and as an inline image when the active runtime supports vision. Read an
+attachment again with keeper_image_read, or with keeper_analyze_image when the
+runtime has no vision input.
+
+dos: the text page as UTF-8, the video mode, CS:IP, timer ticks and
+waiting_for_key, which says the program found the keyboard empty and not that
+it is done. include_frame=false gives frame_ascii, a map of where the frame is
+lit, in place of the picture.
+
+msx: mode, PC, text, a 64x24 ASCII view and tiles. text is empty in bitmap
+modes, and what a tile ID means depends on the game."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "include_frame"
+type = "boolean"
+description = "dos only. false leaves the picture out; the text page, frame_ascii and the controller still come back. Default true."
+
+[[params]]
+name = "include_pad"
+type = "boolean"
+description = "dos only. Add the current program's gamepad layout. Default false."
+
+[[params]]
+name = "include_files"
+type = "boolean"
+description = "dos only. Add the names of the files the program has mounted, for when you take over a running machine. Default false."
+
+[[params]]
+name = "include_ints"
+type = "boolean"
+description = "dos only. Add the last 64 INT calls, oldest first: what a failing boot called last. Default false."
+
+[[params]]
+name = "sprites"
+type = "boolean"
+description = "msx only. Add the sprite attribute table, up to 32 slots. Default false."

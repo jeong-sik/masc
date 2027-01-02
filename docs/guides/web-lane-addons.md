@@ -154,8 +154,8 @@ worker를 교체한 뒤에도 설정과 저장 상태의 소유자를 찾는 데
 | 패키지 | 연결 뒤 생기는 것 | 어디서 확인하나요 |
 | --- | --- | --- |
 | [Candle Appraiser](../../addons/candle-appraiser/README.md) | 서버가 사용하는 평가 worker와 `grade`, `relation`, `weights` Exact 출력 | **Lanes → Add-on**에서 연결 상태, **Work → Candle**에서 호스트의 지급 결과와 잔액 |
-| [MSX Machine](../../addons/msx-machine/README.md) | MSX 머신, `masc_msx_*` 도구, `msx-observe` 등 스킬과 `screen` 출력 | **상태 자세히 보기**에서 출력, Keeper의 `masc_msx_screen` 호출 결과에서 PNG |
-| [DOS Machine](../../addons/dos-machine/README.md) | DOS 머신, `masc_dos_*` 도구, `dos-play` 등 스킬과 `screen` 출력 | **상태 자세히 보기**에서 출력, Keeper의 `masc_dos_screen` 호출 결과에서 PNG |
+| [MSX Machine](../../addons/msx-machine/README.md) | MSX 머신, `masc_machine_*` 도구(`machine: "msx"`), `msx-observe` 등 스킬과 `screen` 출력 | **상태 자세히 보기**에서 출력, Keeper의 `masc_machine_screen` 호출 결과에서 PNG |
+| [DOS Machine](../../addons/dos-machine/README.md) | DOS 머신, `masc_machine_*` 도구(`machine: "dos"`), `dos-play` 등 스킬과 `screen` 출력 | **상태 자세히 보기**에서 출력, Keeper의 `masc_machine_screen` 호출 결과에서 PNG |
 | [DOS World](../../addons/dos-world/README.md) | 예제용 카운터 머신, `guest` 출력과 선택적 행동 포트 | **상태 자세히 보기**에서 카운터 관측, 해당 worker의 **작업 실행**에서 요청과 결과 |
 
 ### Keeper 컨텍스트는 어떻게 달라지나
@@ -164,12 +164,12 @@ worker를 교체한 뒤에도 설정과 저장 상태의 소유자를 찾는 데
 Keeper에게 “지금 MSX 화면을 읽어줘”라고 요청합니다.
 
 1. **설치 전.** 이 설치가 제공하는 화면 도구와 스킬은 아직 카탈로그에 없습니다.
-2. **worker 적용 후.** 해당 Keeper에게 허용된 `masc_msx_screen`이 사용 가능한 도구에 들어옵니다.
+2. **worker 적용 후.** 해당 Keeper에게 허용된 `masc_machine_screen`이 사용 가능한 도구에 들어옵니다.
    `msx-observe`는 기존 스킬 카탈로그에 읽기 전용으로 등록됩니다. Keeper가 선택한 스킬의
    본문은 기존 스킬 로딩을 통해 턴에 들어옵니다.
-3. **Keeper가 화면을 읽은 턴.** `masc_msx_screen`이 성공하면 도구 응답에 PNG와 `frame` 번호가
+3. **Keeper가 화면을 읽은 턴.** `masc_machine_screen`이 성공하면 도구 응답에 PNG와 `frame` 번호가
    포함됩니다. 예를 들어 프레임 128의 PNG에 게임 메뉴가 보이면 Keeper는 “프레임 128에 게임 메뉴가
-   보입니다”라고 답할 수 있습니다. 화면 조회는 현재 프레임을 읽고, 키 입력은 `masc_msx_press`로 요청합니다.
+   보입니다”라고 답할 수 있습니다. 화면 조회는 현재 프레임을 읽고, 키 입력은 `masc_machine_press`로 요청합니다.
    이미지 해석은 해당 턴의 모델이 이미지 입력을 지원해야 합니다.
 4. **관측을 구독한 경우.** 예제의 `shared-msx` Run, `msx-machine` 설치, `screen` 출력을
    Keeper에게 구독시키면 읽지 않은 관측의 참조가 다음에 실행되는 턴에 들어옵니다. Keeper는

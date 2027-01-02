@@ -1,0 +1,23 @@
+name = "masc_machine_pass"
+domain = "play"
+description = """
+Hand a shared machine's controller to another player, or free it.
+
+Only the holder moves the machine; everyone can watch with masc_machine_screen.
+A free controller goes to whoever moves next, and so does a stopped Keeper's.
+Pass it when your turn ends and tell the next player in a board post. It is
+turn-taking, not access control."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "to"
+type = "string"
+description = "The Keeper, operator or invited player who takes it. Omit to free it."

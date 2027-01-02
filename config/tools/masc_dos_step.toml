@@ -20,6 +20,13 @@ maximum = 4000000
 default = 4000000
 
 [[params]]
+name = "frames"
+type = "integer"
+description = "Run exactly this long instead, in 1/60 s of the machine's time. steps and until_ready cannot be beside it."
+minimum = 1
+maximum = 400
+
+[[params]]
 name = "until_ready"
 type = "boolean"
 description = "Stop once the screen is at rest, as described above. Default true."

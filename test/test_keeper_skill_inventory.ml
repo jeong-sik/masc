@@ -512,6 +512,57 @@ let test_lane_addon_surface_binds_incarnation_and_deny () =
 ;;
 
 
+(* A machine's tools are merged after this Keeper's own lists narrowed them. The
+   worker's name allows or denies one machine, the shared name every machine,
+   and a machine that is denied is not in the tool the model is offered. *)
+let test_a_keeper_without_one_machine_keeps_the_other () =
+  let module Surface = Masc.Keeper_capability_surface in
+  let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
+  let frozen = snapshot config [ [] ] in
+  let export name =
+    let tool = match Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [
+        "name", `String name; "description", `String name;
+        "inputSchema", `Assoc ["type", `String "object"; "properties", `Assoc []]]) with
+      | Ok tool -> tool | Error detail -> fail detail in
+    Masc.Lane_addon_tool_export.create
+      ~owner:(Masc.Lane_addon_tool_export.create_owner ~installation_id:name
+        ~package_id:"fixture" ~instance_id:name) ~tool in
+  let exports = List.map export
+      [ "masc_dos_screen"; "masc_dos_press"; "masc_dos_type"; "masc_msx_screen"; "masc_msx_press" ] in
+  let machines surface name =
+    Surface.find_descriptor_by_name surface name
+    |> Option.map (fun (descriptor : Tool_descriptor.t) ->
+      Yojson.Safe.Util.(
+        descriptor.input_schema |> member "properties" |> member "machine" |> member "enum"
+        |> to_list |> List.map to_string |> List.sort String.compare)) in
+  let offers what ?(tool_allow = None) ?(tool_deny = []) ~screen ~press () =
+    let surface = capability_surface ~lane_addon_exports:exports ~tool_allow ~tool_deny frozen in
+    let offered = option (list string) in
+    check offered (what ^ ": screen") screen (machines surface "masc_machine_screen");
+    check offered (what ^ ": press") press (machines surface "masc_machine_press");
+    List.iter
+      (fun (export : Masc.Lane_addon_tool_export.t) ->
+        check bool (what ^ ": no worker tool beside them") true
+          (Surface.find_descriptor_by_name surface export.tool.name = None))
+      exports;
+    surface in
+  let both = Some [ "dos"; "msx" ] and msx = Some [ "msx" ] in
+  ignore (offers "no list" ~screen:both ~press:both ());
+  let without_dos = offers "DOS keys denied" ~screen:both ~press:msx
+      ~tool_deny:[ "addon:masc_dos_press"; "addon:masc_dos_type" ] () in
+  check bool "the denied worker tool is not behind the shared one" true
+    (Surface.find_addon_export without_dos "masc_dos_press" = None);
+  check bool "and keeps its reason" true
+    (Surface.tool_row_availability_for_name without_dos "masc_dos_press"
+     = Some Surface.Denied_by_profile);
+  ignore (offers "pressing denied everywhere" ~screen:both ~press:None
+      ~tool_deny:[ "addon:masc_machine_press" ] ());
+  ignore (offers "one machine's screen allowed" ~screen:msx ~press:None
+      ~tool_allow:(Some [ "addon:masc_msx_screen" ]) ());
+  ignore (offers "every machine's screen allowed" ~screen:both ~press:None
+      ~tool_allow:(Some [ "addon:masc_machine_screen" ]) ())
+;;
+
 let test_operator_only_tool_is_in_inventory_and_search () =
   let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
   let surface = capability_surface (snapshot config [ [] ]) in
@@ -1297,6 +1348,10 @@ let () =
             test_surface_digest_binds_exact_tool_reference
         ; test_case "Lane Add-on surface binds installation and deny" `Quick
             test_lane_addon_surface_binds_incarnation_and_deny
+        ; test_case
+            "a Keeper without one machine keeps the other"
+            `Quick
+            test_a_keeper_without_one_machine_keeps_the_other
         ; test_case "tool deny removes descriptors from surface" `Quick
             test_tool_deny_removes_descriptors_from_surface
         ; test_case "tool allow narrows descriptors and composes with deny" `Quick

@@ -11,6 +11,7 @@ type undescribed =
   | Control
   | Attached_service of Keeper_identity_tool_index.use
   | Addon_export of Lane_addon_tool_export.t
+  | Machine_tool of Machine_tools.served
   | Unknown
 
 let descriptor_for tool_name =
@@ -91,7 +92,8 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_read_image
   | Descriptor.Tool_generate_image
   | Descriptor.Tool_music_render
-  | Descriptor.Tool_lane_addon _ -> false
+  | Descriptor.Tool_lane_addon _
+  | Descriptor.Tool_machine _ -> false
 ;;
 
 let undescribed_kind ~identity_tool_index tool_name =
@@ -102,6 +104,7 @@ let undescribed_kind ~identity_tool_index tool_name =
     match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
     | Some (Keeper_identity_tool_index.Service_tool use) -> Attached_service use
     | Some (Keeper_identity_tool_index.Addon_export export) -> Addon_export export
+    | Some (Keeper_identity_tool_index.Machine_tool served) -> Machine_tool served
     | None -> Unknown)
 ;;
 
@@ -110,7 +113,14 @@ let undescribed_effect ~identity_tool_index ~tool_name =
   | Control -> Outside_text_laws.Within
   | Attached_service use -> Keeper_identity_tool_index.effect_kind use
   | Addon_export export -> Lane_addon_tool_export.effect_kind export
+  | Machine_tool served -> Machine_tools.effect_kind served
   | Unknown -> Outside_text_laws.Writes_outside
+;;
+
+let verdict_of_effect = function
+  | Outside_text_laws.Within -> Run
+  | Answers_here | Posts_elsewhere | Hands_off | Persists | Writes_outside
+  | Sends_to_network | Runs_code -> Ask { because = leaves_masc_because }
 ;;
 
 let verdict_for ~identity_tool_index ~tool_name ~input =
@@ -118,11 +128,8 @@ let verdict_for ~identity_tool_index ~tool_name ~input =
   | None ->
     (match undescribed_kind ~identity_tool_index tool_name with
      | Control | Attached_service (Declared_read | Undeclared) -> Run
-     | Addon_export export ->
-       (match Lane_addon_tool_export.effect_kind export with
-        | Outside_text_laws.Within -> Run
-        | Answers_here | Posts_elsewhere | Hands_off | Persists | Writes_outside
-        | Sends_to_network | Runs_code -> Ask { because = leaves_masc_because })
+     | Addon_export export -> verdict_of_effect (Lane_addon_tool_export.effect_kind export)
+     | Machine_tool served -> verdict_of_effect (Machine_tools.effect_kind served)
      | Unknown -> Ask { because = unclassifiable_because })
   | Some descriptor ->
     if producer_authorizes descriptor ~input

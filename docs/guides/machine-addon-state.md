@@ -65,7 +65,7 @@ Each worker is also told how many named slots it keeps. Both manifests pass
 `--max-saved-slots 100` as a literal; no placeholder fills it. A save under a
 new name past that many is refused and says how many are kept and how many
 must go, and nothing is removed to make room: the caller saves over a kept
-name or deletes with `masc_dos_delete` or `masc_msx_delete`. A machine keeps
+name or deletes with `masc_machine_delete`. A machine keeps
 the names it writes itself: `autosave` and `autosave-prev` on DOS,
 `before-disk-change` on MSX. They are not counted, and a caller can list and
 restore them but not save over or delete them. So the count is what a delete
@@ -141,7 +141,7 @@ Machine input ledgers also live under the respective `.masc/msx` or `.masc/dos`
 directory. Copying only a checkpoint file is not a full state backup. Retain the
 whole machine directory when transferring an existing installation.
 
-MSX media are named, not addressed: `cart` and `disk` take a file name from
+MSX media are named, not addressed: `program` and `disk` take a file name from
 `carts/` and refuse a path. DOS program names resolve within its `programs`
 inventory. No game images are included by these packages.
 
@@ -160,8 +160,7 @@ inventory. No game images are included by these packages.
    transfer, preserve the original host directory and use a fresh destination;
    do not merge over existing saves or checkpoints.
 4. Remove the helper, re-enable the same declaration and inspect applied state.
-   For MSX use `masc_msx_meta` with `include_inventory=true`; for DOS use
-   `masc_dos_inventory`. Verify the expected media before loading. After restore,
+   `masc_machine_inventory` with `machine` set to `msx` or `dos` lists the media. Verify the expected media before loading. After restore,
    check the reported program/media and a fresh screen before sending input.
 
 Docker volumes are managed by the Docker engine, including when the host is

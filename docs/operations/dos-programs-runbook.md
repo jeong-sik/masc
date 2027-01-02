@@ -11,26 +11,28 @@ DOS program assets live in the DOS add-on's state volume, at
 `--base-path /state`). The directory is never filled by installation and MASC
 does not download commercial games. To put a game there, follow "Provision or
 transfer state" in [machine-addon-state.md](../guides/machine-addon-state.md).
-Use the read-only `masc_dos_inventory` Tool before loading a program. It lists
+Use the read-only `masc_machine_inventory` Tool before loading a program. It lists
 standalone files and directories, and for a directory lists each direct file
 with its kind, byte length and SHA-256. It reads files only to calculate those
 digests; it does not start a machine, take the controller, or interpret a
 game's private format.
 
-Use `masc_dos_meta` before a run when the emulator identity matters. It reports
+Every `masc_machine_*` call below also takes `"machine":"dos"`.
+
+Use `masc_machine_meta` before a run when the emulator identity matters. It reports
 the linked `ocaml-dos` source digest, the digest at the CI pin, and whether the
 two match. A mismatch is a deployment/build problem to record with the run;
 it is not a game failure.
 
 ## Loading a game directory
 
-`masc_dos_load` accepts an inventory name, never a host path. A standalone
+`masc_machine_load` accepts an inventory name, never a host path. A standalone
 `.EXE` or `.COM` is loaded by its inventory name. A directory is loaded with
 the executable named after the directory, or the only executable when there is
 one. When several programs are present, pass the executable explicitly:
 
 ```json
-{"program":"samguk3","boot":"KOEI.COM"}
+{"machine":"dos","program":"samguk3","boot":"KOEI.COM"}
 ```
 
 The selected executable and every direct file beside it are mounted in the DOS
@@ -43,21 +45,21 @@ Directory entries also report `executable_candidates` and `default_boot`.
 When more than one candidate remains ambiguous, pass `boot` explicitly rather
 than relying on a title-specific guess.
 
-The first `masc_dos_load` result is an observation, not a compatibility
-verdict. Read `masc_dos_screen` after a load. The result includes text and a
+The first `masc_machine_load` result is an observation, not a compatibility
+verdict. Read `masc_machine_screen` after a load. The result includes text and a
 graphics frame, the loaded program, mounted file names, instruction count,
 input state, and the linked core identity.
 
 ## Driving and preserving a run
 
-`masc_dos_press`, `masc_dos_click`, and `masc_dos_type` deliver input through
-the shared DOS Lane. `masc_dos_step` advances instructions without input. Each
+`masc_machine_press` (`keys` or `text`) and `masc_machine_click` deliver input through
+the shared DOS Lane. `masc_machine_step` advances the machine without input. Each
 call is bounded; continue from the returned observation instead of assuming a
 single call represents a game turn. The controller belongs to one caller at a
-time and is handed off with `masc_dos_pass`.
+time and is handed off with `masc_machine_pass`.
 
-`masc_dos_save` writes a named whole-machine checkpoint and
-`masc_dos_restore` lists or restores one. A checkpoint is emulator continuity,
+`masc_machine_save` writes a named whole-machine checkpoint and
+`masc_machine_restore` lists or restores one. A checkpoint is emulator continuity,
 separate from a game's own save menu. Keep a named checkpoint before a battle,
 disk-like asset transition, or restart test. The Tool result reports whether
 the autosave and game-written files reached durable storage. A save under a
@@ -68,7 +70,7 @@ save to either is refused.
 The worker keeps 100 named slots (`--max-saved-slots` in the manifest
 command). A save under a new name past that is refused, says how many slots
 must go, and writes nothing; nothing is removed to make room. Save over a kept
-name, or remove a slot with `masc_dos_delete {"slot":"<name>"}`. A delete
+name, or remove a slot with `masc_machine_delete {"machine":"dos","slot":"<name>"}`. A delete
 needs no machine, refuses the lane's two slots, and answers with what the slot
 held.
 
@@ -80,12 +82,12 @@ another slot, an exit, a failed autosave, a fault and an eject. It never falls
 back to `autosave-prev`. Without the file, or with no `autosave`, the worker
 starts with nothing loaded. With an `autosave` that does not restore it also
 starts empty, and its activity feed and every no-machine answer
-(`restore_failed_at_start`) say why. `masc_dos_screen` and `masc_dos_load` with no program then say what the
+(`restore_failed_at_start`) say why. `masc_machine_screen` then says what the
 two autosave slots hold, under `autosave` and `previous_autosave`. Resume with
-`masc_dos_restore` and `slot` set to `autosave`, or to `autosave-prev` when the
+`masc_machine_restore` and `slot` set to `autosave`, or to `autosave-prev` when the
 autosave is gone.
 
-A machine started by `masc_dos_load`, or by `masc_dos_restore` of a named
+A machine started by `masc_machine_load`, or by `masc_machine_restore` of a named
 slot, copies the `autosave` file to `autosave-prev` with its first autosave,
 and what `autosave-prev` held is gone. Such a start therefore asks for consent
 exactly when both files exist, readable or not. Without consent the call is refused

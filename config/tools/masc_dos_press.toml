@@ -15,7 +15,7 @@ hold_frames, and the call runs exactly frames. Both are 1/60 s of the machine's 
 time. To hold a key for longer than one call, pass hold_frames equal to frames and \
 send the same keys again: no time passes between calls, so the game sees one long \
 press. A call whose frames is larger lets them go. sequence=true taps the keys one \
-after another, frames for each, 300 frames in all. watches_keys=true in an answer \
+after another, frames for each, 400 frames in all. watches_keys=true in an answer \
 says this program reads keys going down and up, so their length matters. shift, \
 ctrl and alt are keys here too, for such a program: one that reads characters gets \
 "c" for ["ctrl", "c"] and "a" for ["shift", "a"]; send it "A" for a capital.
@@ -53,14 +53,14 @@ name = "hold_frames"
 type = "integer"
 description = "Press by time: how long the keys stay down, in 1/60 s. 5 is a tap. steps and until_ready then say nothing."
 minimum = 1
-maximum = 300
+maximum = 400
 
 [[params]]
 name = "frames"
 type = "integer"
 description = "With hold_frames: how long the call runs, the hold included; for each key with sequence. Default 30 (half a second)."
 minimum = 1
-maximum = 300
+maximum = 400
 default = 30
 
 [[params]]

@@ -297,13 +297,13 @@ let call ~config ~keeper_name ~(export:Lane_addon_tool_export.t) ~arguments =
   invoke ~config ~keeper_name ~export ~arguments
   |> complete ~config ~keeper_name ~tool_name:export.tool.name ~start_time
 
-let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
+(* [tool_name] is what the model called: the export's own name, or the one the
+   machines' tools share. *)
+let call_export ~tool_name ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in
-  let finish = complete ~config ~keeper_name ~tool_name:export.tool.name ~start_time in
+  let finish = complete ~config ~keeper_name ~tool_name ~start_time in
   let send = invoke ~config ~keeper_name in
-  let admitted name =
-    Option.bind (Keeper_capability_surface.find_descriptor_by_name surface name)
-      (fun d -> Keeper_tool_descriptor.lane_addon_export d.runtime_handler) in
+  let admitted = Keeper_capability_surface.find_addon_export surface in
   if not (Option.exists (fun held -> held == export) (admitted export.tool.name)) then
     Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect
@@ -319,10 +319,10 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
              "%s\nThis turn holds the old %s tool. The installation now serves it from a different worker. \
               The call was not forwarded. Do not retry it in this turn. If the work is still needed, \
               check the target and current state in a new turn before deciding what to do."
-             detail export.tool.name in
+             detail tool_name in
            Keeper_tool_execution.failure_data ~class_:Tool_result.Workflow_rejection
              ~effect_disposition:Tool_result.Proven_pre_effect ~message
-             (`Assoc ["code",`String "addon_tool_requires_new_turn"; "tool",`String export.tool.name])
+             (`Assoc ["code",`String "addon_tool_requires_new_turn"; "tool",`String tool_name])
        | Some (Read reader) -> finish (send ~export:reader ~arguments)
        | Some (Check {reader;scope;candidate;revision_field}) ->
            (* A second replacement between the check and dispatch is refused
@@ -349,12 +349,28 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
   | (Ok _ | Error (Lane_addon_exports.Host_refusal _ | Outcome_unknown _)) as result ->
       finish result
 
+let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
+  call_export ~tool_name:export.tool.name ~config ~keeper_name ~surface ~export ~arguments
+
+let call_machine ~config ~keeper_name ~surface ~served ~arguments =
+  match Machine_tools.route served arguments with
+  | Error refusal ->
+      let { Lane_addon_exports.conflicts; unready; exports = _ } = snapshot ~config ~keeper_name in
+      Keeper_tool_execution.failure ~class_:Tool_result.Workflow_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Machine_tools.refusal_message ~conflicts ~unready served refusal)
+  | Ok (export, arguments) ->
+      let result = call_export ~tool_name:(Machine_tools.served_name served)
+          ~config ~keeper_name ~surface ~export ~arguments in
+      (* The turn's events name the tool and not its machine, so what watches
+         the machine is woken from here. *)
+      Machine_addon_host.notify_activity ~config ~worker_tool:export.tool.name;
+      result
+
 let call_checked_webhook ~route ~recheck ~config ~keeper_name ~surface
     ~(export:Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in
-  let admitted =
-    Option.bind (Keeper_capability_surface.find_descriptor_by_name surface export.tool.name)
-      (fun d -> Keeper_tool_descriptor.lane_addon_export d.runtime_handler) in
+  let admitted = Keeper_capability_surface.find_addon_export surface export.tool.name in
   if not (Option.exists (fun held -> held == export) admitted) then
     Error (Lane_addon_exports.Host_refusal
       (Lane_addon_call_context.Rejected "webhook tool is outside the frozen capability surface"))

@@ -91,7 +91,7 @@ and advisor prompts rather than restoring the earlier undersupplied preparation.
 ## Development orders and the month report
 
 One order in 개발 is six questions, so six calls. Replayed on 2026-12-25 from a
-손책 save at 31.영릉 in April 199, one `masc_dos_press` with
+손책 save at 31.영릉 in April 199, one `masc_machine_press` with
 `include_frame: true` for each row:
 
 | On the screen | `keys` | What comes next |

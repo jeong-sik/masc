@@ -3,7 +3,7 @@ name: msx-observe
 description: Read the current MSX screen from the attached machine's PNG and preserve its frame identity when identifying prompts, dates, menus or visible changes.
 ---
 
-Call the attached Add-on's `masc_msx_screen` once to observe without sending
+Call `masc_machine_screen` with `"machine":"msx"` once to observe without sending
 input or advancing time. Read the PNG image in that tool result together with
 its structured observation and frame number. Focus on the requested visible
 text or pixels; mark unreadable characters rather than guessing. `screen_text`

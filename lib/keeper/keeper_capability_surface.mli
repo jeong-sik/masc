@@ -129,6 +129,10 @@ val find_descriptor_by_id : t -> string -> Keeper_tool_descriptor.t option
 val find_descriptor_by_name : t -> string -> Keeper_tool_descriptor.t option
 (** Lookups return only exact descriptors admitted by this frozen surface. *)
 
+val find_addon_export : t -> string -> Lane_addon_tool_export.t option
+(** The export of that name which a call on this surface may reach, by itself
+    or through the machines' tools. *)
+
 val descriptors : t -> Keeper_tool_descriptor.t list
 
 val admits : t -> Keeper_tool_descriptor.t -> bool

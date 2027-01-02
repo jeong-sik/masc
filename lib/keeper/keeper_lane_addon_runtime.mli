@@ -55,6 +55,14 @@ val call_admitted :
     different worker and no such check or read is allowed, the refusal
     explains that a new turn is needed to see the current tools. *)
 
+val call_machine :
+  config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
+  served:Machine_tools.served -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
+(** {!call_admitted} on the worker tool of the machine the arguments name.
+    Arguments that name no machine this Keeper reaches, or that the machine
+    does not take, are refused before anything is sent. The reply carries the
+    name the model called. *)
+
 val explain :
   config:Workspace.config -> keeper_name:string -> export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
   (Lane_addon_call_context.explained, string) result

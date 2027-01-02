@@ -1,0 +1,55 @@
+name = "masc_machine_load"
+domain = "play"
+description = """
+Start a game or a program on a shared machine.
+
+It replaces what the machine is running, so call it to start something and not
+to look around. program is a name from masc_machine_inventory; a path is
+refused. The answer is the first screen, as masc_machine_screen gives it.
+
+dos: a directory boots its executable with the files beside it mounted, and
+boot names the executable when there are several. It runs until the program
+waits for a key or the boot budget ends. A new machine's first save moves the
+autosave to autosave-prev; when that would lose what autosave-prev holds, the
+load is refused and says so.
+
+msx: a cartridge goes into the slot and a .dsk floppy into drive A:. It runs 45
+frames, to the BIOS logo; a cartridge game reaches its title after about 300
+more (masc_machine_step). cartridge_mapper in the answer says whether the bank
+mapper was known or guessed, and a wrong guess can break a game."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "program"
+type = "string"
+required = true
+description = "A name from masc_machine_inventory. On msx the extension may be left out."
+
+[[params]]
+name = "boot"
+type = "string"
+description = "dos only. The executable inside a game directory, e.g. KOEI.COM. A file name, not a path."
+
+[[params]]
+name = "discard_previous_autosave"
+type = "boolean"
+description = "dos only. Set true only after a refused load showed what autosave-prev holds and you do not need it. Default false."
+
+[[params]]
+name = "sound_cartridge"
+type = "string"
+enum = ["fmpac", "scc-cart", "scc+snatcher", "scc+sd-snatcher", "scc+expanded"]
+description = "msx only. A sound cartridge beside the game, plugged in at power-on. fmpac (slot 1, beside a cartridge or a disk) needs the operator's fmpac.rom. The others are Konami's, go in slot 2 and so only beside a .dsk: scc-cart is an SCC alone, scc+snatcher and scc+sd-snatcher have the 64 KB of RAM that the SCC+ disks of those games look for, scc+expanded has both halves. Omit for none."
+
+[[params]]
+name = "roms_dir"
+type = "string"
+description = "msx only. A directory with the three C-BIOS ROMs, in place of the worker's own. A missing ROM is refused by name."

@@ -348,7 +348,7 @@ let test_delete_and_slot_cap () =
     let full = save "c" in
     refused_before_any_effect "a third name past the cap" full;
     check bool "and the refusal says how many to delete, with which tool" true
-      (contains "delete 1 of them with masc_dos_delete" (Tool_result.message full));
+      (contains "delete 1 of them with masc_machine_delete" (Tool_result.message full));
     check bool "nothing was written" false (kept "c");
     check bool "both kept slots are still there" true (kept "a" && kept "b");
     check bool "a save over a kept name needs no room" true (is_completed (save "a"));
@@ -855,7 +855,7 @@ let test_no_machine_names_the_autosave_after_an_eject () =
         (member "saved_by" autosave = Some (`String "liu-bei"));
       check bool (name ^ " names how to resume") true
         (match member "resume" autosave with
-         | Some (`String s) -> contains "masc_dos_restore" s && contains "autosave" s
+         | Some (`String s) -> contains "masc_machine_restore" s && contains "autosave" s
          | _ -> false)
     in
     names_it "screen" (dispatch ~base_path "masc_dos_screen" []);
@@ -995,7 +995,7 @@ let test_a_refusal_with_only_autosave_prev_left_names_it () =
     check bool "autosave-prev is named with its steps" true
       (member "steps" previous = Some (`Int campaign_steps));
     check bool "and the command that resumes it" true
-      (member "resume" previous = Some (`String "masc_dos_restore slot=autosave-prev"));
+      (member "resume" previous = Some (`String "masc_machine_restore machine=dos slot=autosave-prev"));
     let resumed =
       dispatch ~base_path "masc_dos_restore" [ ("slot", `String "autosave-prev") ]
     in
@@ -1117,7 +1117,7 @@ let test_an_autosave_with_unsupported_snapshot_format_is_unreadable () =
     let screen = dispatch ~base_path "masc_dos_screen" [] in
     check bool "still no machine" false (is_completed screen);
     check bool "screen does not advertise resuming an unreadable snapshot format" false
-      (contains "resume with masc_dos_restore" (Tool_result.message screen));
+      (contains "resume with masc_machine_restore" (Tool_result.message screen));
     check bool "screen reports that the autosave cannot be read" true
       (contains "cannot read" (Tool_result.message screen));
     check bool "autosave field carries unreadable reason" true

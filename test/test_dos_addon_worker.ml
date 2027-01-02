@@ -636,7 +636,7 @@ let test_a_worker_start_survives_an_autosave_that_will_not_restore () =
     Printf.printf "start-up restore of the cut autosave failed with: %s\n%!" reason;
     check bool "and not offered back with the command that just failed" true
       (Yojson.Safe.Util.member "resume" autosave = `Null);
-    check bool "nor in the message" false (mentions "masc_dos_restore slot=autosave" (text_of screen));
+    check bool "nor in the message" false (mentions "masc_machine_restore machine=dos slot=autosave" (text_of screen));
     check bool "the activity feed carries the reason" true
       (match Dos_lane.recent_activity () with
        | newest :: _ -> String.ends_with ~suffix:reason newest.Machine_action_feed.action

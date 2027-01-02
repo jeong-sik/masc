@@ -168,6 +168,7 @@ let handle_filesystem ?prepared_file ctx descriptor args =
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
   | Tool_lane_addon _
+  | Tool_machine _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
 
@@ -265,6 +266,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
   | Tool_lane_addon _
+  | Tool_machine _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
 
@@ -290,6 +292,16 @@ let handle_in_process ctx descriptor args =
          Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
            ~effect_disposition:Tool_result.Proven_pre_effect
            "Lane Add-on export is outside the frozen capability surface")
+  | Tool_machine served ->
+    Some
+      (if Keeper_capability_surface.admits ctx.capability_surface descriptor
+       then
+         Keeper_lane_addon_runtime.call_machine ~config:ctx.config ~keeper_name:ctx.meta.name
+           ~surface:ctx.capability_surface ~served ~arguments:args
+       else
+         Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+           ~effect_disposition:Tool_result.Proven_pre_effect
+           "machine tool is outside the frozen capability surface")
   | Tool_lane_status ->
     Some
       (Keeper_tool_execution.success_data

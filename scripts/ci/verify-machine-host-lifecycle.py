@@ -139,21 +139,24 @@ class Host:
         return value['result']
 
     def tools(self):
-        names, cursor, seen = set(), None, set()
+        """The listed tools and, for each shared-machine tool, its machines."""
+        names, machines, cursor, seen = set(), {}, None, set()
         while True:
             page = self.rpc('tools/list', {} if cursor is None else {'cursor': cursor})
             for tool in page['tools']:
                 assert tool['name'] not in names, 'duplicate tool name'
                 names.add(tool['name'])
+                if tool['name'].startswith('masc_machine_'):
+                    machines[tool['name']] = set(tool['inputSchema']['properties']['machine']['enum'])
             cursor = page.get('nextCursor')
             if cursor is None:
-                return names
+                return names, machines
             assert cursor not in seen, 'pagination cycle'
             seen.add(cursor)
 
     def call(self, machine, operation, arguments=None):
-        value = self.rpc('tools/call', {'name': 'masc_' + machine + '_' + operation,
-                                      'arguments': arguments or {}})
+        value = self.rpc('tools/call', {'name': 'masc_machine_' + operation,
+                                      'arguments': {'machine': machine, **(arguments or {})}})
         assert value.get('isError') is not True, value
         return value
 
@@ -280,8 +283,18 @@ def main():
             host.version = initialized['protocolVersion']
             status, _ = host.http('/mcp', {'jsonrpc': '2.0', 'method': 'notifications/initialized'})
             assert status in (200, 202, 204)
-            baseline = host.tools()
-            assert not (baseline & all_exports)
+            baseline, machine_tools = host.tools()
+            assert not (baseline & all_exports) and not machine_tools
+
+            def serves(attached):
+                # Every machine attached now is offered through the shared tools,
+                # no other one is, and no worker tool is listed beside them.
+                names, machine_tools = host.tools()
+                assert names - set(machine_tools) == baseline
+                for tool in ('load', 'screen', 'press', 'step', 'save', 'restore'):
+                    assert machine_tools.get('masc_machine_' + tool, set()) == attached, (tool, machine_tools)
+                assert set().union(*machine_tools.values()) == attached
+
             for machine in manifests:
                 absent(host, machine)
             receipt['checks'].append('detached_tools_and_active_context_absent')
@@ -311,11 +324,11 @@ def main():
                 assert json.loads(volume_meta['Labels']['masc.lane.state.owner']) == owner
                 identities[machine].update({'volume': volume, 'owner': owner})
                 receipt['instances'][machine] = dict(identities[machine])
-                active |= exports[machine]
-                assert host.tools() == baseline | active
+                active.add(machine)
+                serves(active)
                 if machine == 'msx':
                     absent(host, 'dos')
-                    # masc_msx_load requires a cart and a boot needs the BIOS. Provision zero-filled
+                    # A load requires a cartridge and a boot needs the BIOS. Provision zero-filled
                     # stand-ins into this owned new volume only.
                     for path, size in MSX_FIXTURE_FILES:
                         subprocess.run(['docker', 'exec', '-i', container, 'sh', '-c',
@@ -327,7 +340,7 @@ def main():
                     subprocess.run(['docker', 'exec', '-i', container, 'sh', '-c',
                         'mkdir -p /state/.masc/dos/programs && cat > /state/.masc/dos/programs/hello.com'],
                         input=fixture, check=True, timeout=30)
-                host.call(machine, 'load', {'cart': MSX_FIXTURE_CART} if machine == 'msx' else {'program': 'hello.com'})
+                host.call(machine, 'load', {'program': MSX_FIXTURE_CART if machine == 'msx' else 'hello.com'})
                 before = png(host, machine, 'before')
                 if machine == 'msx':
                     host.call(machine, 'step', {'frames': 1})
@@ -379,8 +392,8 @@ def main():
                 host.api('/detach', {'instance_id': identity['instance_id']})
                 wait_for('detach ' + machine, lambda: host.inspect(identity['instance_id']),
                     lambda e: e['phase']['kind'] == 'detached', server)
-                active -= exports[machine]
-                assert host.tools() == baseline | active
+                active.remove(machine)
+                serves(active)
                 absent(host, machine)
                 remaining = json.loads(command(['docker', 'container', 'ls', '-a', '--filter',
                     'label=masc.lane.instance=' + identity['instance_id'], '--format', '{{json .ID}}']) or 'null')

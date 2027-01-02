@@ -354,8 +354,7 @@ let addon_access ~profile ~(bearer : Request_principal.t) config =
    neither again. *)
 let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
   let config = Mcp_server.workspace_config state in
-  let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
-      Config.raw_all_tool_schemas in
+  let reserved = Machine_addon_host.host_tool_names () in
   let permitted ~principal access =
       let serving = Lane_addon_exports.serving_now ~config ~access in
       (* Goes over every exported tool, for its name and for its permission. *)
@@ -447,8 +446,14 @@ let handle_list_tools_eio
     (TP.tool_schemas_for_profile ~include_hidden state profile
       |> List.map (fun (schema : Masc_domain.tool_schema) ->
           schema.name, TP.tool_json_for_profile ?usage_summary profile schema))
-    @ List.map (fun (export : Lane_addon_exports.tool_export) ->
-        export.tool.name, addon_tool_json export.tool) reading.exports
+    @ List.filter_map (fun (export : Lane_addon_exports.tool_export) ->
+        if Machine_tools.merges export then None
+        else Some (export.tool.name, addon_tool_json export.tool)) reading.exports
+    (* Merged after the caller's permissions narrowed the exports, so each tool
+       offers the machines this caller may use. *)
+    @ List.map (fun (served : Machine_tools.served) ->
+        Machine_tools.served_name served, addon_tool_json served.definition)
+        (Machine_tools.merge reading.exports)
     |> (match names with
       | None -> Fun.id
       | Some wanted -> List.filter (fun (name, _) -> List.mem name wanted))
@@ -894,13 +899,26 @@ let handle_request
                         else
                           let access, principal, reserved, (reading : Lane_addon_exports.export_snapshot) =
                             addon_exports_for_request ~profile:call_profile ~bearer:sender state in
-                          Option.map (fun export -> access, principal, reserved, export)
-                            (List.find_opt (fun (export : Lane_addon_exports.tool_export) ->
-                              String.equal export.tool.name name) reading.exports),
-                          (match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
-                             String.equal conflict.name name) reading.conflicts with
-                           | Some conflict -> Some (Lane_addon_tool_export.conflict_to_string conflict)
-                           | None -> Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready)) in
+                          let conflicts = reading.conflicts and unready = reading.unready in
+                          let machine =
+                            List.find_opt (fun served ->
+                              String.equal (Machine_tools.served_name served) name)
+                              (Machine_tools.merge reading.exports)
+                            |> Option.map (fun (served : Machine_tools.served) ->
+                                Machine_tools.arguments_schema served, fun arguments ->
+                                  Machine_tools.route served arguments
+                                  |> Result.map_error
+                                       (Machine_tools.refusal_message ~conflicts ~unready served)) in
+                          let target = match machine with
+                            | Some _ -> machine
+                            | None ->
+                                List.find_opt (fun (export : Lane_addon_exports.tool_export) ->
+                                  String.equal export.tool.name name
+                                  && not (Machine_tools.merges export)) reading.exports
+                                |> Option.map (fun (export : Lane_addon_exports.tool_export) ->
+                                    export.tool.input_schema, fun arguments -> Ok (export, arguments)) in
+                          Option.map (fun (schema, route) -> access, principal, reserved, schema, route) target,
+                          Machine_tools.not_serving ~conflicts ~unready name in
                       let run_tool_call =
                         run_tool_call ~clock ~sw ~task_sw ~profile:call_profile ~base_path
                           ~sender ~tool_name:name ~id ~params:req.params
@@ -912,7 +930,7 @@ let handle_request
                              claimants, and an installation that declares it
                              and cannot serve now is named with why. *)
                           failed_tool_call_error ~tool_name:name Mcp_error_code.Method_not_found reason
-                      | Some (access, principal, reserved, export), _ ->
+                      | Some (access, principal, reserved, schema, route), _ ->
                           let wire_result = ref None in
                           let execute ~sw:_ ~clock:_ ?profile:_ ?mcp_session_id
                               ?invocation_ref:_ ~bearer ?on_caller_resolved state ~name ~arguments =
@@ -926,10 +944,16 @@ let handle_request
                               ~log_mcp_exn:Mcp_server_eio_helpers.log_mcp_exn in
                             Option.iter (fun observe -> observe caller) on_caller_resolved;
                             Tool_dispatch.guarded_external_dispatch
-                              ~name ~schema:export.tool.input_schema
+                              ~name ~schema
                               ~args:(Mcp_server_eio_caller_identity.without_caller_marker arguments)
                               ~handler:(fun ~name ~args:arguments ->
                             let start_time = Tool_timing.start () in
+                            match route arguments with
+                            | Error refusal ->
+                                Tool_result.make_err ~tool_name:name ~start_time
+                                  ~class_:Tool_result.Workflow_rejection
+                                  ~effect_disposition:Tool_result.Proven_pre_effect refusal
+                            | Ok (export, arguments) ->
                             match Machine_addon_host.call ~principal ~config ~access ~reserved ~export ~arguments with
                             | Ok result ->
                                 wire_result := Some result;

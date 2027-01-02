@@ -320,14 +320,15 @@ let shown_input ~base_path ~keeper_name ~identity_tool_index ~tool_name ~input =
     (match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
      | Some (Keeper_identity_tool_index.Addon_export export) ->
        Lane_addon_stored_file.shown ~base_path ~keeper_name ~schema:export.tool.input_schema input
-     | Some (Service_tool _) | None -> Ok input)
+     (* A machine's tools take no stored file. *)
+     | Some (Service_tool _ | Machine_tool _) | None -> Ok input)
 ;;
 
 let reviewed_every_time ~identity_tool_index ~tool_name =
   match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
   | Some (Keeper_identity_tool_index.Addon_export export)
     when Lane_addon_tool_export.is_always_reviewed export -> Some export
-  | Some (Addon_export _ | Service_tool _) | None -> None
+  | Some (Addon_export _ | Service_tool _ | Machine_tool _) | None -> None
 ;;
 
 (* The call as whoever answers reads it, and what asks for the answer. *)

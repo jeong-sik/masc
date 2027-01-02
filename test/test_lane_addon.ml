@@ -2569,7 +2569,8 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
       (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
         "method",`String method_; "params",`Assoc (("_meta",metadata)::fields)])) in
   let listed () =
-    let result = request "tools/list" (`Assoc ["names",`List [`String "masc_msx_step"]])
+    let result = request "tools/list"
+        (`Assoc ["names",`List [`String "masc_msx_step"; `String "masc_machine_step"]])
       |> member "result" in
     check string "2026 list result is complete" "complete" (text "resultType" result);
     check string "caller-dependent list is private" "private" (text "cacheScope" result);
@@ -2583,7 +2584,8 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
       | Mcp_subscriptions.Notification notification -> changes := notification :: !changes; true
       | Mcp_subscriptions.Closing _ -> true) in
   Eio.Switch.on_release sw (fun () -> Mcp_subscriptions.unregister subscription);
-  let invoked () = request "tools/call" (`Assoc ["name",`String "masc_msx_step"; "arguments",`Assoc []]) in
+  let invoked () = request "tools/call" (`Assoc ["name",`String "masc_machine_step";
+    "arguments",`Assoc ["machine",`String "msx"]]) in
   check Alcotest.int "MCP has no tool before attach" 0 (List.length (listed ()));
   let first = attach_export "good" in
   await clock (fun () -> match exports () with [_] -> true | _ -> false);
@@ -2595,7 +2597,8 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   check bool "completed observation is stable while worker remains alive" false snapshot.refreshing;
   check string "cached observation belongs to selected installation" first snapshot.instance_id;
   check Alcotest.int "cached read performs no worker observation" calls_before (Hashtbl.find state.calls first);
-  check Alcotest.int "MCP lists attached worker tool" 1 (List.length (listed ()));
+  check (list string) "MCP lists the attached machine's tool under the shared name" ["masc_machine_step"]
+    (List.map (text "name") (listed ()));
   check bool "attach notifies opted-in tool subscriptions" true (!changes <> []);
   changes := [];
   let invoked_result = invoked () |> member "result" in
@@ -2697,7 +2700,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   check (list string) "only conflicting names are quarantined" [unrelated_name]
     (List.map (fun (export : Lane_addon_tool_export.t) -> export.tool.name) isolated.exports);
   let mcp_listed = request "tools/list"
-      (`Assoc ["names", `List [`String unrelated_name; `String "masc_msx_step"]])
+      (`Assoc ["names", `List [`String unrelated_name; `String "masc_msx_step"; `String "masc_machine_step"]])
     |> member "result" |> member "tools" |> Yojson.Safe.Util.to_list |> List.map (text "name") in
   check (list string) "MCP still lists the export nothing else claims" [unrelated_name] mcp_listed;
   check bool "duplicate name retains both installation identities" true
@@ -2854,7 +2857,7 @@ let test_http_caller_marker_stays_out_of_export_arguments () = with_fixture (fun
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
   let path = manifest dir "closed-export" in
   let original = In_channel.with_open_bin path In_channel.input_all in
-  write path (original ^ "\n[world.tools]\nexport = [\"masc_msx_step\"]\n");
+  write path (original ^ "\n[world.tools]\nexport = [\"fixture_closed\"]\n");
   let id = unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
     "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
   await clock (fun () ->
@@ -2870,7 +2873,7 @@ let test_http_caller_marker_stays_out_of_export_arguments () = with_fixture (fun
   let body = Mcp_actor_injection.inject_agent_name_into_body ~agent_name:"fixture-operator"
     (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
       "method",`String "tools/call"; "params",`Assoc ["_meta",metadata;
-        "name",`String "masc_msx_step"; "arguments",`Assoc []]])) in
+        "name",`String "fixture_closed"; "arguments",`Assoc []]])) in
   check bool "the forwarded arguments carry the caller marker" true
     (Option.get (Mcp_request_body.json body) |> member "params" |> member "arguments"
      = `Assoc ["_agent_name", `String "fixture-operator"]);
@@ -2936,6 +2939,24 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
        | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
     check Alcotest.int "off cannot reach worker mutation" before (List.length !(state.admissions)))
     ["masc_msx_step";"masc_dos_step"];
+  (* The shared tool meets the same switch: it is the worker tool it names that
+     runs or does not. *)
+  let by_machine tool machine =
+    let served = List.find (fun served -> Machine_tools.served_name served = tool)
+        (Machine_tools.merge (exports ())) in
+    match Machine_tools.route served (`Assoc ["machine",`String machine]) with
+    | Error _ -> fail "an attached machine has no worker tool behind the shared one"
+    | Ok (export, arguments) -> Machine_addon_host.call
+        ~principal:(Lane_addon_call_context.Host_actor "fixture")
+        ~config ~access ~reserved:[] ~export ~arguments in
+  List.iter (fun machine ->
+    let before = List.length !(state.admissions) in
+    check bool "off refuses the shared step too" true
+      (match by_machine "masc_machine_step" machine with
+       | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
+    check Alcotest.int "and reaches no worker" before (List.length !(state.admissions));
+    check bool "while its screen is still read" true
+      (Result.is_ok (by_machine "masc_machine_screen" machine))) ["msx";"dos"];
   let module Route = Server_routes_http_routes_msx in
   let before_http = List.length !(state.admissions) in
   let press_status,press_body = Route.press_response ~config ~who:"fixture" ~body:{|{"keys":["space"]}|} in
@@ -2958,6 +2979,76 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
   check bool "reenabling resumes the same attached worker" true (Result.is_ok (call "masc_msx_step" (`Assoc [])));
   detach config id;
   await_phase (Eio.Stdenv.clock env) config id "detached")
+
+(* One tool stands for both machines, and what a caller may do stays what it is
+   for each: an invited player sits at DOS and has no MSX, a token that only
+   reads sees the MSX screen and not the DOS one, whose reading is a seat. The
+   machine a caller cannot reach is not in the tool it is offered, and a call
+   that names it all the same reaches no worker. *)
+let test_a_shared_tool_offers_the_machines_its_caller_may_use () =
+  with_fixture (fun env sw config dir state ->
+    let clock = Eio.Stdenv.clock env in
+    ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
+    let dos = attach_exporting config dir "dos-machine" ["masc_dos_screen"; "masc_dos_load"] in
+    let msx = attach_exporting config dir "msx-machine" ["masc_msx_screen"; "masc_msx_load"] in
+    let access = Lane_addon_sources.Operator_configuration in
+    await clock (fun () ->
+      List.length (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports = 4);
+    let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
+    let request sender method_ params =
+      Mcp_server_eio.handle_request ~profile:Mcp_server_eio.Full ~clock ~sw ~sender server
+        (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
+          "method",`String method_; "params",`Assoc params])) in
+    let rec machines ?(cursor = []) sender =
+      let result = request sender "tools/list" cursor |> member "result" in
+      let here = member "tools" result |> Yojson.Safe.Util.to_list |> List.filter_map (fun tool ->
+        let name = text "name" tool in
+        check bool "a worker's own tool is not listed" false
+          (List.mem name ["masc_dos_screen"; "masc_dos_load"; "masc_msx_screen"; "masc_msx_load"]);
+        match Machine_tools.of_name name with
+        | None -> None
+        | Some _ ->
+          Some (name, member "inputSchema" tool |> member "properties" |> member "machine"
+            |> member "enum" |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string
+            |> List.sort String.compare)) in
+      match member "nextCursor" result with
+      | `String next -> here @ machines ~cursor:["cursor", `String next] sender
+      | _ -> here in
+    let offered = list (pair string (list string)) in
+    let read_only = Masc_test_deps.gate_principal "fixture-reader"
+      ~narrowing:(Auth.Narrowed_by
+        { permission_set_id = (match Authz_types.Permission_set_id.of_string "ps-reads" with
+            | Ok id -> id | Error _ -> fail "invalid permission set id")
+        ; name = "reads"
+        ; permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] }) in
+    let player = Masc_test_deps.gate_principal ~role:Masc_domain.Player "fixture-player" in
+    check offered "an operator reaches both"
+      ["masc_machine_load", ["dos"; "msx"]; "masc_machine_screen", ["dos"; "msx"]]
+      (machines Masc_test_deps.operator_principal);
+    check offered "a player sits at DOS only" ["masc_machine_screen", ["dos"]] (machines player);
+    check offered "a token that only reads sees MSX only" ["masc_machine_screen", ["msx"]] (machines read_only);
+    let answers sender machine =
+      let before = List.length !(state.principals) in
+      let reply = request sender "tools/call" ["name",`String "masc_machine_screen";
+        "arguments",`Assoc ["machine",`String machine]] in
+      let worked = member "error" reply = `Null && member "isError" (member "result" reply) <> `Bool true in
+      check Alcotest.int "a refused call reaches no worker" (if worked then 1 else 0)
+        (List.length !(state.principals) - before);
+      worked in
+    check bool "the player reads DOS" true (answers player "dos");
+    check bool "and not MSX" false (answers player "msx");
+    check bool "the reader reads MSX" true (answers read_only "msx");
+    check bool "and not DOS" false (answers read_only "dos");
+    (* One machine gone leaves the other as it was. *)
+    detach config msx;
+    await_phase clock config msx "detached";
+    check offered "the tools follow what is attached"
+      ["masc_machine_load", ["dos"]; "masc_machine_screen", ["dos"]]
+      (machines Masc_test_deps.operator_principal);
+    check bool "DOS still answers" true (answers player "dos");
+    check bool "MSX does not" false (answers Masc_test_deps.operator_principal "msx");
+    detach config dos;
+    await_phase clock config dos "detached")
 
 let test_machine_export_host_admission () = with_fixture (fun env _sw config dir state ->
   let clock = Eio.Stdenv.clock env in
@@ -3496,6 +3587,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "machine source dependencies reject cycles" `Quick test_machine_dependencies_reject_cycles;
   test_case "machine activity applies to worker calls" `Quick test_machine_activity_applies_to_worker_calls;
   test_case "machine export host admission" `Quick test_machine_export_host_admission;
+  test_case "a shared tool offers the machines its caller may use" `Quick
+    test_a_shared_tool_offers_the_machines_its_caller_may_use;
   test_case "a retained record is released only by its recorded engine" `Quick
     test_retained_record_is_released_only_by_its_recorded_engine;
   test_case "tool exports bind live incarnations" `Quick test_tool_exports_bind_live_incarnations;

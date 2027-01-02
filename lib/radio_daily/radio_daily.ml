@@ -107,7 +107,7 @@ let render input =
   match kind with
   | Preview page -> Ok ("preview", Page.render Preview page, "")
   | Edition { page; at; days; sheets } ->
-    let* zip = Archive.make ~mtime:at ~html:(Page.render Archive page) sheets in
+    let* zip = Archive.make ~timezone:page.timezone ~at ~html:(Page.render Archive page) sheets in
     Ok ("edition", Page.render (Local days) page, zip)
 
 let main () =

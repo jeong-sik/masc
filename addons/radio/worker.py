@@ -1019,30 +1019,43 @@ async def serve(args):
                 loop.remove_signal_handler(signal.SIGTERM)
 
 
+async def _publication_line(program: str, folder: Path) -> bytes:
+    # Keep the pipe independent of Process.wait(). A detached helper can
+    # inherit stdout and outlive the entire group of the publisher.
+    reader = asyncio.StreamReader()
+    left, right = os.pipe()
+    with os.fdopen(right, "wb", buffering=0) as writer:
+        transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(reader), os.fdopen(left, "rb", buffering=0))
+        try:
+            child = await asyncio.create_subprocess_exec(
+                program, "radio-install", "--publication", str(folder),
+                stdin=asyncio.subprocess.DEVNULL, stdout=writer, start_new_session=True,
+            )
+            writer.close()
+            try:
+                async with asyncio.timeout(STATION_HANDSHAKE_TIMEOUT):
+                    line = await reader.readline()
+                    if await reader.read(1) or await child.wait() != 0:
+                        raise ValueError("Invalid station card response")
+                    return line
+            finally:
+                if child.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                    await end_process(child)
+        finally:
+            transport.close()
+
+
 async def publication(program: str, folder: Path) -> dict[str, str]:
     """Ask the publisher once. A missing card cannot veto a broadcast."""
     try:
-        child = await asyncio.create_subprocess_exec(
-            program, "radio-install", "--publication", str(folder),
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, start_new_session=True,
-        )
-        try:
-            async with asyncio.timeout(STATION_HANDSHAKE_TIMEOUT):
-                line = await child.stdout.readline()
-                if await child.wait() == 0 and not await child.stdout.read(1):
-                    card = json.loads(line)
-                    if (isinstance(card, dict) and "radio_version" in card
-                            and card.keys() <= {"radio_version", "radio_commit", "radio_published"}
-                            and all(isinstance(field, str) for field in card.values())):
-                        return card
-        except (asyncio.CancelledError, OSError, ValueError):
-            # A launcher can leave a descendant holding stdout. Terminate
-            # only this query's process group before draining its pipe.
-            if child.returncode is None or not child.stdout.at_eof():
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(child.pid, signal.SIGKILL)
-                await end_process(child)
-            raise
+        card = json.loads(await _publication_line(program, folder))
+        if (isinstance(card, dict) and "radio_version" in card
+                and card.keys() <= {"radio_version", "radio_commit", "radio_published"}
+                and all(isinstance(field, str) for field in card.values())):
+            return card
         LOG.warning("The radio publisher returned an invalid station card")
     except (OSError, ValueError, RecursionError) as exc:
         LOG.warning("The radio publisher could not supply the station card (%s)", type(exc).__name__)

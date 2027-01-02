@@ -5,7 +5,7 @@
 (library
  (name radio_daily)
  (public_name masc.radio_daily)
- (libraries masc.addon_records masc.radio_station masc.radio_store masc.result_list
+ (libraries masc.addon_records masc.iana_zone masc.radio_station masc.radio_store masc.result_list
   masc.string_util ptime yojson zipc))
 
 (rule

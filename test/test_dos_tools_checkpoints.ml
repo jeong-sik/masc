@@ -968,7 +968,7 @@ let test_a_refusal_with_no_machine_carries_the_restore_command () =
     refused_before_any_effect "a screen with no machine" refused;
     check bool "the data names the restore command" true
       (member "resume" (autosave_field refused)
-       = Some (`String "masc_dos_restore slot=autosave"));
+       = Some (`String "masc_machine_restore machine=dos slot=autosave"));
     (* The command the refusal names works as named, with no machine loaded. *)
     check bool "and that command restores" true
       (is_completed (dispatch ~base_path "masc_dos_restore" [ ("slot", `String "autosave") ]));

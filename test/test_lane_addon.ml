@@ -2982,18 +2982,21 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
 
 (* One tool stands for both machines, and what a caller may do stays what it is
    for each: an invited player sits at DOS and has no MSX, a token that only
-   reads sees the MSX screen and not the DOS one, whose reading is a seat. The
+   reads sees the MSX screen and not the DOS one, whose reading is a seat, and
+   a token that only writes presses the MSX and not the DOS. The
    machine a caller cannot reach is not in the tool it is offered, and a call
    that names it all the same reaches no worker. *)
 let test_a_shared_tool_offers_the_machines_its_caller_may_use () =
   with_fixture (fun env sw config dir state ->
     let clock = Eio.Stdenv.clock env in
     ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-    let dos = attach_exporting config dir "dos-machine" ["masc_dos_screen"; "masc_dos_load"] in
-    let msx = attach_exporting config dir "msx-machine" ["masc_msx_screen"; "masc_msx_load"] in
+    let worker_tools machine =
+      List.map (fun tool -> "masc_" ^ machine ^ "_" ^ tool) ["screen"; "load"; "press"] in
+    let dos = attach_exporting config dir "dos-machine" (worker_tools "dos") in
+    let msx = attach_exporting config dir "msx-machine" (worker_tools "msx") in
     let access = Lane_addon_sources.Operator_configuration in
     await clock (fun () ->
-      List.length (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports = 4);
+      List.length (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports = 6);
     let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
     let request sender method_ params =
       Mcp_server_eio.handle_request ~profile:Mcp_server_eio.Full ~clock ~sw ~sender server
@@ -3004,7 +3007,7 @@ let test_a_shared_tool_offers_the_machines_its_caller_may_use () =
       let here = member "tools" result |> Yojson.Safe.Util.to_list |> List.filter_map (fun tool ->
         let name = text "name" tool in
         check bool "a worker's own tool is not listed" false
-          (List.mem name ["masc_dos_screen"; "masc_dos_load"; "masc_msx_screen"; "masc_msx_load"]);
+          (List.mem name (worker_tools "dos" @ worker_tools "msx"));
         match Machine_tools.of_name name with
         | None -> None
         | Some _ ->
@@ -3015,22 +3018,29 @@ let test_a_shared_tool_offers_the_machines_its_caller_may_use () =
       | `String next -> here @ machines ~cursor:["cursor", `String next] sender
       | _ -> here in
     let offered = list (pair string (list string)) in
-    let read_only = Masc_test_deps.gate_principal "fixture-reader"
+    let machines sender = List.sort Stdlib.compare (machines sender) in
+    let only name permission = Masc_test_deps.gate_principal ("fixture-" ^ name)
       ~narrowing:(Auth.Narrowed_by
-        { permission_set_id = (match Authz_types.Permission_set_id.of_string "ps-reads" with
+        { permission_set_id = (match Authz_types.Permission_set_id.of_string ("ps-" ^ name) with
             | Ok id -> id | Error _ -> fail "invalid permission set id")
-        ; name = "reads"
-        ; permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] }) in
+        ; name
+        ; permissions = Authz_permission_set_event.Permissions.of_list [permission] }) in
+    let read_only = only "reads" Masc_domain.CanReadState in
+    let write_only = only "writes" Masc_domain.CanBroadcast in
     let player = Masc_test_deps.gate_principal ~role:Masc_domain.Player "fixture-player" in
     check offered "an operator reaches both"
-      ["masc_machine_load", ["dos"; "msx"]; "masc_machine_screen", ["dos"; "msx"]]
+      ["masc_machine_load", ["dos"; "msx"]; "masc_machine_press", ["dos"; "msx"];
+       "masc_machine_screen", ["dos"; "msx"]]
       (machines Masc_test_deps.operator_principal);
-    check offered "a player sits at DOS only" ["masc_machine_screen", ["dos"]] (machines player);
+    check offered "a player sits at DOS only"
+      ["masc_machine_press", ["dos"]; "masc_machine_screen", ["dos"]] (machines player);
+    check offered "a token that only writes presses MSX only"
+      ["masc_machine_load", ["dos"; "msx"]; "masc_machine_press", ["msx"]] (machines write_only);
     check offered "a token that only reads sees MSX only" ["masc_machine_screen", ["msx"]] (machines read_only);
-    let answers sender machine =
+    let answers ?(tool = "masc_machine_screen") ?(beside = []) sender machine =
       let before = List.length !(state.principals) in
-      let reply = request sender "tools/call" ["name",`String "masc_machine_screen";
-        "arguments",`Assoc ["machine",`String machine]] in
+      let reply = request sender "tools/call" ["name",`String tool;
+        "arguments",`Assoc (("machine",`String machine) :: beside)] in
       let worked = member "error" reply = `Null && member "isError" (member "result" reply) <> `Bool true in
       check Alcotest.int "a refused call reaches no worker" (if worked then 1 else 0)
         (List.length !(state.principals) - before);
@@ -3039,11 +3049,15 @@ let test_a_shared_tool_offers_the_machines_its_caller_may_use () =
     check bool "and not MSX" false (answers player "msx");
     check bool "the reader reads MSX" true (answers read_only "msx");
     check bool "and not DOS" false (answers read_only "dos");
+    let presses = answers ~tool:"masc_machine_press" ~beside:["keys",`List [`String "space"]] in
+    check bool "the writer presses MSX" true (presses write_only "msx");
+    check bool "and not DOS" false (presses write_only "dos");
+    check bool "the player does not press MSX" false (presses player "msx");
     (* One machine gone leaves the other as it was. *)
     detach config msx;
     await_phase clock config msx "detached";
     check offered "the tools follow what is attached"
-      ["masc_machine_load", ["dos"]; "masc_machine_screen", ["dos"]]
+      ["masc_machine_load", ["dos"]; "masc_machine_press", ["dos"]; "masc_machine_screen", ["dos"]]
       (machines Masc_test_deps.operator_principal);
     check bool "DOS still answers" true (answers player "dos");
     check bool "MSX does not" false (answers Masc_test_deps.operator_principal "msx");

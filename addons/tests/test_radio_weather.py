@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,24 @@ class FedProgramTests(unittest.TestCase):
 
 
 class KmaTests(unittest.TestCase):
+    def test_the_weather_reader_also_starts_from_a_group_writable_checkout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            checkout = Path(folder) / "radio"
+            checkout.mkdir()
+            for name in ("weather_kma.py", "weather-points.toml"):
+                shutil.copyfile(ADDONS / "radio" / name, checkout / name)
+                (checkout / name).chmod(0o664)
+            checkout.chmod(0o775)
+            probe = subprocess.run(
+                [sys.executable, "-I", "-B", "-c",
+                 "import json, sys\nsys.path[:0] = sys.argv[1:]\n"
+                 "from weather_kma import POINTS\nprint(json.dumps(POINTS[251]))",
+                 str(checkout), str(ADDONS / "radio"), str(ADDONS)],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertEqual(json.loads(probe.stdout), ["고창군", None, None])
+
     def test_joins_station_and_header_by_identity_and_time(self):
         bulletin = parse_observations(table(), AT)
         self.assertEqual(bulletin.observed, AT)

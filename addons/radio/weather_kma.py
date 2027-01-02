@@ -10,8 +10,6 @@ import tomllib
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
-from models import read_private_file
-
 URL = "https://www.weather.go.kr/w/weather/land/city-obs.do"
 KST = ZoneInfo("Asia/Seoul")
 # Hourly observations. Allow the next table time to publish, but never carry
@@ -22,8 +20,9 @@ _HOURS = ("열두", "한", "두", "세", "네", "다섯", "여섯", "일곱", "�
 
 
 def _points() -> dict[int, tuple[str, float | None, float | None]]:
-    source = read_private_file(Path(__file__).resolve().with_name("weather-points.toml"))
-    stations = tomllib.loads(source.decode("utf-8"))
+    # This catalogue ships beside the module, including in a shared checkout.
+    with Path(__file__).resolve().with_name("weather-points.toml").open("rb") as source:
+        stations = tomllib.load(source)
     if not stations:
         raise ValueError("No KMA observation points")
     points = {}

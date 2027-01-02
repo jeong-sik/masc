@@ -746,7 +746,11 @@ exec masc-addon-worker "$@"
         ]
         out, err = await child.communicate(b"".join(json.dumps([self.at, msg]).encode() + b"\n" for msg in messages))
         self.assertEqual(child.returncode, 0)
-        self.assertEqual([json.loads(line) for line in err.splitlines()], [
+        events = []
+        for line in err.splitlines():
+            self.assertEqual(line[:3], b"<3>")
+            events.append(json.loads(line[3:]))
+        self.assertEqual(events, [
             {"radio_listener": "reaction", "failed_at": "read_station"},
             {"radio_listener": "request", "failed_at": "apply_submission"},
         ])

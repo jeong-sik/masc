@@ -4635,9 +4635,10 @@ Only a station started without `--data-dir` uses the packaged read-only
 If the configured directory has no `station.toml` at first startup, both
 the worker and the listener desk use `unconfigured-station.toml`. They
 accept requests and reactions on the main channel and keep the missing
-configuration warning. No presenter is authorized by that roster. After
-the first accepted settings, a missing or invalid edit keeps the last
-accepted file. A removed channel's stored schedule cannot redirect a
+configuration warning. No presenter is authorized by that roster. While
+the station runs, a missing or invalid edit keeps the last accepted file.
+Restarting with the file missing returns to the unconfigured roster.
+A removed channel's stored schedule cannot redirect a
 request for a remaining channel. The station error stream identifies
 the failed listener operation and transaction stage. Neither the message
 nor the underlying database error is included.

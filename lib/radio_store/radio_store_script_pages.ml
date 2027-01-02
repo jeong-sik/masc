@@ -79,7 +79,7 @@ let pending db ~channel ~host ~current ~refusal =
 let page_size = 50
 let history_size = 12
 
-let ordinary db inputs ~actor (form : request) =
+let ordinary db inputs ~authored_guidance ~actor (form : request) =
   let* rows =
     if form.archive then
       let* in_scope = match form.before with
@@ -101,9 +101,7 @@ let ordinary db inputs ~actor (form : request) =
   let scope = match actor with
     | None -> []
     | Some _ ->
-      [ "scope", `String "authored";
-        "guidance", `String "This list contains your own scripts. For an assigned review, open radio_scripts with \
-                             the full webhook_event_id from script_review in Work Events." ] in
+      [ "scope", `String "authored"; "guidance", `String authored_guidance ] in
   `Assoc ([ "scripts", `List items; "count", `Int (List.length items); "next_before", next ] @ scope)
 
 let stale () = Command.refused "stale_script" "The delivery does not identify a current script revision"
@@ -157,6 +155,7 @@ type detail = {
 
 type context = {
   inputs : inputs;
+  authored_guidance : string;
   previous : Script.kept -> Script.version -> string -> (Yojson.Safe.t option, string) result;
   more : detail -> (Fields.fields, string) result;
 }
@@ -214,7 +213,8 @@ let inspect db station context ~installation ~actor ~fits form =
   | None, _, Some id ->
     let* kept = by_id db ~actor id in
     single ~invitation:false kept
-  | None, _, None -> Command.failed (ordinary db context.inputs ~actor form)
+  | None, _, None ->
+    Command.failed (ordinary db context.inputs ~authored_guidance:context.authored_guidance ~actor form)
 
 let read db ~load ~installation ~actor ~fits form =
   Command.read db (fun reading ->

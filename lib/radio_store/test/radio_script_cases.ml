@@ -102,6 +102,7 @@ let read_notice db notice ~more =
     { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
                  usable = (fun kept -> Ok (String.equal kept.script.sc_programme "show"));
                  refusal = Fun.const None };
+      authored_guidance = "Author shelf";
       previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
       more } in
   fun station actor ->
@@ -133,6 +134,7 @@ let check_history db invitation =
     { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
                  usable = (fun _ -> Ok true); refusal = Fun.const None };
       previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
+      authored_guidance = "Author shelf";
       more = (fun _ -> incr extras; Ok ["context", `String "이전 편에 쓴 \"내용\""]) } in
   let read ?(fits = Fun.const true) actor grant fields =
     let request = Desk.accepted (Pages.request ~grant (`Assoc fields)) in

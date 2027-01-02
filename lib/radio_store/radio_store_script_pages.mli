@@ -35,6 +35,9 @@ type detail = private {
 
 type context = {
   inputs : inputs;
+  authored_guidance : string;
+  (** The station supplies the authored passage of its tool guide. Only a
+      participant listing their own scripts receives this guidance. *)
   previous : Script.kept -> Script.version -> string -> (Yojson.Safe.t option, string) result;
   (** Recheck any referenced exchange against the guest's present consent. *)
   more : detail -> (Radio_store_fields.fields, string) result;

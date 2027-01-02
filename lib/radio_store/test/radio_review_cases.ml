@@ -44,7 +44,7 @@ let offer db ?repeat words =
 
 (* Only the port's choice of field name is local to this test. Both lookups
    run inside the script page's read transaction, after admission. *)
-let read db actor grant fields =
+let read ?(authored_guidance = "Own scripts") db actor grant fields =
   let request = accepted (Pages.request ~grant (`Assoc fields)) in
   let load reading =
     let* ctx = Command.failed (Radio_store.Clock.inspect reading station
@@ -58,7 +58,7 @@ let read db actor grant fields =
       match found with None -> [] | Some value -> [ "queued_answer", value ] in
     let context : Pages.context =
       { inputs = { current; usable = current; refusal = Fun.const None };
-        previous = Review.previous reading; more } in
+        authored_guidance; previous = Review.previous reading; more } in
     Ok (station, context) in
   Pages.read db ~load ~installation:Scripts.installation ~actor ~fits:(Fun.const true) request
 
@@ -78,7 +78,15 @@ let consent db =
   let id = exchange db ~shared:true ~question:"opening" ~reply:"first" 90. in
   let notice = offer db "Continue" in
   let shared = Some ("guest", "first") in
-  check "read the answer beside this invitation" shared (invited db notice);
+  let guidance result = Json.to_string_option (Json.member "guidance" (accepted result)) in
+  let passage = "작성한 원고 {song}" in
+  let list actor = read ~authored_guidance:passage db actor None [] in
+  Alcotest.(check (option string)) "the author gets the supplied passage" (Some passage)
+    (guidance (list (Some "host")));
+  Alcotest.(check (option string)) "the operator gets no author passage" None (guidance (list None));
+  let invitation = invited db notice in
+  Alcotest.(check (option string)) "an invitation gets no author passage" None (guidance invitation);
+  check "read the answer beside this invitation" shared invitation;
   let direct actor = read db actor None [ "script_id", `String Scripts.draft ] in
   refused "unauthorized_participant" (direct (Some "visitor"));
   check "the verified invitation admits an outside editor" shared (invited ~editor:"visitor" db notice);

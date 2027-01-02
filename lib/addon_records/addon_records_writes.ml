@@ -7,6 +7,10 @@ let observe ?(fsync = Unix.fsync) f =
   let answer = f writes in
   writes.transfer, answer
 
+let sync_staged = function
+  | None -> Unix.fsync
+  | Some writes -> writes.fsync
+
 let perform writes write =
   match writes with
   | None -> write ~fsync:Unix.fsync

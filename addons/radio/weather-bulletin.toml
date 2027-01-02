@@ -6,9 +6,12 @@ valid_seconds = 4500
 
 # Bounds for a single city page in the isolated observation reader.
 max_page_kib = 1024
+# HTML recovery errors and parser CPU time each have an independent limit.
 max_html_errors = 200
 max_parse_cpu_seconds = 3
-max_parse_allocated_mib = 1024
+# Count cumulative OCaml allocations, including reclaimed temporaries.
+# Many short tags can push this total well above peak resident memory.
+max_parse_allocated_mib = 2048
 
 # Read areas in order. The first reporting point in each area represents it.
 # Each station number refers to weather-points.toml.

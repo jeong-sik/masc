@@ -11,13 +11,16 @@ from pathlib import Path
 import time
 import subprocess
 import tempfile
+from typing import TYPE_CHECKING
 
 from fed_program import run_fed
 from models import read_private_file
 from spot_mix import probe_audio_duration
 from station_breaks import StationClip, Rotation
 from voice import MAX_MP3_BYTES, _atomic_write_mp3
-from weather_kma import Report
+
+if TYPE_CHECKING:
+    from weather_desk import Report
 
 LOG = logging.getLogger("radio.weather")
 

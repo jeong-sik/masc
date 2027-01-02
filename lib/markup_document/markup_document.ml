@@ -150,18 +150,20 @@ type html_limits = {
   allocated_mib : int;
 }
 
+type html_refusal = Allocation | Cpu | Recoveries | Depth | Unclosed
+
 let parse_html_text_with_closed_element ~limits ~name ~id text =
-  let exception Budget of string in
+  let exception Budget of html_refusal in
   let errors = ref 0 in
   let start = Sys.time () and allocated = Gc.allocated_bytes () in
   let bytes = float_of_int limits.allocated_mib *. 1024. *. 1024. in
   let check () =
-    if Gc.allocated_bytes () -. allocated > bytes then raise (Budget "HTML allocation budget exhausted");
-    if Sys.time () -. start > float_of_int limits.cpu_seconds then raise (Budget "HTML CPU budget exhausted") in
+    if Gc.allocated_bytes () -. allocated > bytes then raise (Budget Allocation);
+    if Sys.time () -. start > float_of_int limits.cpu_seconds then raise (Budget Cpu) in
   let selected = ref Locations.empty and unmatched = ref Locations.empty in
   let report location error =
     incr errors;
-    if !errors > limits.recoveries then raise (Budget "Too many HTML recovery errors");
+    if !errors > limits.recoveries then raise (Budget Recoveries);
     check ();
     match error with
     | `Unmatched_start_tag tag when String.equal name tag ->
@@ -190,9 +192,9 @@ let parse_html_text_with_closed_element ~limits ~name ~id text =
     nodes in
   match parse () with
   | exception Budget why -> Error why
-  | exception Depth_limit -> depth_problem ()
+  | exception Depth_limit -> Error Depth
   | nodes when Locations.disjoint !selected !unmatched -> Ok nodes
-  | _ -> Error "The selected HTML element has an unmatched start tag"
+  | _ -> Error Unclosed
 
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of

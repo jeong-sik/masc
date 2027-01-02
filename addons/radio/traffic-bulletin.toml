@@ -1,0 +1,15 @@
+# Seoul TOPIS city and downtown traffic speeds.
+source = "https://topis.seoul.go.kr/main/selectSpdStat.do"
+
+# The response has no measurement time. Count from the station's check.
+valid_seconds = 300
+
+# HTTP Date may lead our clock by this much. Both elapsed time since Date
+# and the cache Age must be within the limit for an older response.
+ahead_seconds = 10
+behind_seconds = 60
+
+# A request ends when its gap closes or demand_seconds elapse, whichever
+# comes first. Leave retry_seconds between attempts to fetch a bulletin.
+retry_seconds = 60
+demand_seconds = 60

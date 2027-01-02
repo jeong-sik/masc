@@ -4,5 +4,6 @@
 receiver_version = ["receiver-inputs.toml"]
 script_desk = ["recording-approval.sql"]
 store_segments = ["queue-songs.sql", "playout-tail.sql", "queue-order.sql"]
-weather_kma = ["weather-bulletin.toml"]
+traffic = ["traffic-bulletin.toml"]
+weather_desk = ["weather-bulletin.toml"]
 web = ["site-routes.toml"]

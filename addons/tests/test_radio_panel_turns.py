@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
+from radio_traffic_fixture import traffic_fetch
 from air import THREAD_HISTORY_TURNS
 from models import (
     AskState,
@@ -330,11 +331,9 @@ class PanelTurns(BroadcastCase):
         path = self.data_dir / "traffic.json"
         path.write_text('{"version":1,"source":"seoul_topis","interval_minutes":15,"channels":["main"]}')
         path.chmod(0o600)
-        await self.air.traffic.refresh(self.air, self.data_dir, fetch=self._traffic_reading)
-
-    async def _traffic_reading(self, clock):
-        from traffic import Report, Speed
-        return Report(clock(), Speed(172, "서행"), Speed(115, "정체"))
+        with traffic_fetch(self.air.clock) as fetch:
+            await self.air.traffic.refresh(self.air, self.data_dir)
+        return fetch
 
     async def test_panel_report_before_first_question_stays_inside_its_preparation_window(self):
         self._buffer_discussion(160)
@@ -491,9 +490,8 @@ class PanelTurns(BroadcastCase):
         await self.air.tick()
         self.assertIn("main", self.air.traffic.demand)
         await self.answer_panel(turn)
-        with patch.object(self, "_traffic_reading") as fetch:
-            await self._traffic_desk()
-        fetch.assert_not_awaited()
+        fetch = await self._traffic_desk()
+        fetch.assert_not_called()
 
     async def test_panel_report_respects_listener_priority_even_during_preparation(self):
         self._buffer_discussion(160)

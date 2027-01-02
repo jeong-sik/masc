@@ -3304,6 +3304,16 @@ be present. A report must finish within five minutes of retrieval. A ready
 weather report goes first. Queued items, guest exchanges, requests and timed
 promotions retain their priority. Removing the file withdraws unplayed reports.
 
+The bundled `traffic-bulletin.toml` defines the TOPIS endpoint, allowed
+clock skew and age, lifetime, retry delay and duration of a channel's
+request. `masc-addon-worker radio-traffic --fetch` fetches a single bulletin
+from that endpoint and returns the time, expiry, title, speeds in tenths
+of km/h and the Korean script. For offline playback of a recorded response,
+omit `--fetch` and supply one JSON array per line,
+`["observe", receipt_unix_seconds, response_text, date_header, age_header]`.
+Neither form starts a recording. Publication checks the two reader protocols
+and the SHA-256 of all three bundled weather and traffic documents.
+
 On a scheduled channel, timed spots, reports and eligible reserve songs
 resume once a request has waited `request_hold_seconds` under `[station]`
 with no reply in progress. Each new arrival gets its own wait. The default
@@ -3352,9 +3362,11 @@ To compare a saved observation offline, give
 `masc-addon-worker radio-weather` one JSON array per line,
 `["observe", receipt_unix_seconds, page_text]`. It returns the reporting
 hour, readings, expiry and exact national and regional scripts in `ok`, or
-a `refused` reason. This command never fetches a page or plays a recording.
-The weather desk sends each fetched table to the companion bundled with
-its station, off the playout loop. The reader has 15 seconds to respond.
+a `refused` reason. Supplied pages are read offline.
+The weather desk asks `masc-addon-worker radio-weather --fetch` for a
+single current bulletin off the playout loop. The companion reads the
+receipt time after the last byte arrives. Both station desks allow 30
+seconds for a live fetch and 15 seconds for a saved observation.
 On failure the desk does not start synthesis and can retry. Its last audio
 remains subject to the original expiry and channel settings. The publisher
 requires `radio-weather --protocol` to identify both embedded TOML files by

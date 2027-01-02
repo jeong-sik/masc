@@ -1,7 +1,7 @@
 """The station reads seeded weather observations, traffic and channel settings.
 
-The weather service draws the measurements and the faults before sending its
-HTML. Check both programs against those facts without reading the HTML back.
+Each source draws measurements and faults before sending its page. Check both
+programs against those facts without reading back the HTML or JSON.
 """
 
 from __future__ import annotations
@@ -40,6 +40,10 @@ with (RADIO / "weather-points.toml").open("rb") as source:
               for code, point in tomllib.load(source).items()}
 with (RADIO / "weather-bulletin.toml").open("rb") as source:
     BULLETIN = tomllib.load(source)
+with (RADIO / "traffic-bulletin.toml").open("rb") as source:
+    TRAFFIC = tomllib.load(source)
+AHEAD, BEHIND = TRAFFIC["ahead_seconds"], TRAFFIC["behind_seconds"]
+MAX_AGE = min(999, BEHIND)  # The HTTP field in this feed has at most three digits.
 URL = BULLETIN["source"]
 DIRECTORY, _, TABLE = urlsplit(URL).path.rpartition("/")
 LINK_BASES = ("", DIRECTORY + "/", urlsplit(URL)._replace(path="/", query="", fragment="").geturl())
@@ -51,6 +55,8 @@ ANSWERS = 300
 SETTINGS = 200
 LIMITS = ("max_page_kib", "max_html_errors", "max_parse_cpu_seconds", "max_parse_allocated_mib")
 PAGE_BYTES = BULLETIN["max_page_kib"] * 1024
+TRAFFIC_BYTES = 16 * 1024
+PRIVATE_NOTE = "비공개-traffic-note"
 COLUMNS = ("이름", "현재 일기", "시정 km", "운량 1/10", "현재 기온", "이슬점 온도", "습도 %", "풍속")
 # Each draw supplies both the published field and what the listener can hear.
 SKIES = (("맑음", "맑음"), ("구름조금", "구름 조금"), ("구름많음", "구름 많음"), ("흐림", "흐림"),
@@ -62,13 +68,13 @@ WARMTHS = (("-12.4", -12.4, "영하 십이 점 사 도"), ("-0.3", -0.3, "영하
            ("7", 7.0, "칠 도"), ("10.0", 10.0, "십 도"), ("19.5", 19.5, "십구 점 오 도"),
            ("20.1", 20.1, "이십 점 일 도"), ("31.8", 31.8, "삼십일 점 팔 도"), ("-7", -7.0, "영하 칠 도"))
 NO_WARMTH = tuple((raw, None, "") for raw in ("", "-", "100.0", "1.25", "+3.0", "3,1", "영하"))
-PERCENT = ("영", *(tens + unit for tens in ("", "십", "이십", "삼십", "사십", "오십", "육십", "칠십", "팔십", "구십")
+NUMBERS = ("영", *(tens + unit for tens in ("", "십", "이십", "삼십", "사십", "오십", "육십", "칠십", "팔십", "구십")
                   for unit in ("", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구") if tens or unit), "백")
 HOURS = ("자정", "오전 한 시", "오전 두 시", "오전 세 시", "오전 네 시", "오전 다섯 시", "오전 여섯 시",
          "오전 일곱 시", "오전 여덟 시", "오전 아홉 시", "오전 열 시", "오전 열한 시",
          "정오", "오후 한 시", "오후 두 시", "오후 세 시", "오후 네 시", "오후 다섯 시", "오후 여섯 시",
          "오후 일곱 시", "오후 여덟 시", "오후 아홉 시", "오후 열 시", "오후 열한 시")
-CONDITIONS = tuple(traffic.CONDITIONS)
+CONDITIONS = (("1", "원활"), ("2", "서행"), ("3", "정체"))
 
 type Request = records.Request
 
@@ -89,7 +95,7 @@ class Observation:
         parts = [self.sky] if self.sky else []
         parts.append(f"기온 {self.degrees}")
         if self.humidity is not None:
-            parts.append(f"습도 {PERCENT[self.humidity]} 퍼센트")
+            parts.append(f"습도 {NUMBERS[self.humidity]} 퍼센트")
         return f"{POINTS[self.code][0]} 관측소입니다. {', '.join(parts)}입니다."
 
 
@@ -273,40 +279,100 @@ def weather(rng: random.Random) -> tuple[Request, dict[str, object]]:
     return ["weather", text, measured + late, instants], expected
 
 
-def speed(rng: random.Random, number: int) -> dict[str, object]:
-    shown = rng.choice((f"{rng.randint(1, 99)}.{rng.randint(0, 9)}", str(rng.randint(1, 99))))
-    return {f"val{number}": shown, f"trfClsCd{number}": rng.choice(CONDITIONS)}
+def measure(rng: random.Random, number: int) -> tuple[dict[str, str], int, str, str]:
+    decimal, digit, integer = rng.randint(1, 99), rng.randint(0, 9), rng.randint(1, 99)
+    shown, whole, tenth = rng.choice(((f"{decimal}.{digit}", decimal, digit), (str(integer), integer, 0)))
+    code, condition = rng.choice(CONDITIONS)
+    speed = NUMBERS[whole] + (f" 점 {NUMBERS[tenth]}" if tenth else "")
+    fields = {f"val{number}": shown, f"trfClsCd{number}": code}
+    return fields, whole * 10 + tenth, f"시속 {speed} 킬로미터", condition
 
 
-def roads(rng: random.Random) -> Request:
-    now = datetime(2026, 12, rng.randint(1, 31), rng.choice((0, 9, 12, rng.randint(0, 23))),
-                   rng.choice((0, rng.randint(0, 59))), rng.randint(0, 59), tzinfo=KST).timestamp()
-    now += rng.choice((0.0, 0.25, 0.75))
-    off = rng.choice((0, 5, 59)) if rng.random() < 0.8 else rng.choice((-12, -11, -10, 60, 60, 61, 4000))
-    date = format_datetime(datetime.fromtimestamp(int(now) - off, tz=UTC), usegmt=True)
-    row = speed(rng, 1) | speed(rng, 2)
+def speed(rng: random.Random, number: int) -> dict[str, str]:
+    return measure(rng, number)[0]
+
+
+@dataclass(frozen=True)
+class Roads:
+    body: str
+    date: str
+    age: str
+    now: float
+    report: dict[str, object] | None
+    age_ok: bool = True  # The HTTP server can also omit Age, which means zero.
+
+    def case(self) -> tuple[Request, dict[str, object]]:
+        expected = {"ok": self.report} if self.report is not None and self.age_ok else {"refused": True}
+        return ["traffic", self.body, self.date, self.age, self.now], expected
+
+
+def roads(rng: random.Random) -> Roads:
+    at = datetime(2026, 12, rng.randint(1, 31), rng.choice((0, 9, 12, rng.randint(0, 23))),
+                  rng.choice((0, rng.randint(0, 59))), rng.randint(0, 59), tzinfo=KST)
+    now = at.timestamp() + rng.choice((0.0, 0.25, 0.75))
+    edges = (-AHEAD - 2, -AHEAD - 1, -AHEAD, BEHIND, BEHIND, BEHIND + 1, 4000)
+    sent = at.timestamp() - rng.choice((0, 5, BEHIND - 1) if rng.random() < 0.8 else edges)
+    date = format_datetime(datetime.fromtimestamp(sent, tz=UTC), usegmt=True)
+    first, city, across, city_flow = measure(rng, 1)
+    second, centre, inside, centre_flow = measure(rng, 2)
+    hour = HOURS[at.hour]
+    if at.minute:
+        hour = {0: "밤 열두 시", 12: "낮 열두 시"}.get(at.hour, hour) + f" {NUMBERS[at.minute]} 분"
+    intro = f"{hour}에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다."
+    speeds = (f"서울 전체는 {across}, 도심은 {inside}입니다. 두 곳 모두 {city_flow}입니다." if city_flow == centre_flow
+              else f"서울 전체는 {across}로 {city_flow}입니다. 도심 구간은 {inside}로 {centre_flow}입니다.")
+    report = {"checked": now, "city": city, "centre": centre, "words": f"{intro} {speeds}"}
+    if not -AHEAD <= now - sent <= BEHIND:
+        report = None
+    row: dict[str, object] = first | second
     answer: object = {"rows": [row], "note": None}
-    age = rng.choice(("0", "0", "7", "60"))
+    age, age_ok = rng.choice((("0", True), ("0", True), ("7", MAX_AGE >= 7), (str(MAX_AGE), True)))
     if rng.random() < 0.4:
         match rng.randrange(8):
             case 0:
+                report = None
                 row.update(rng.choice(({"val1": "0.0"}, {"val2": "0"}, {"val2": "100"}, {"val1": 25.3}, {"val2": ""}, {"val1": "2.55"},
                                        {"trfClsCd1": "4"}, {"trfClsCd2": 1}, {"val2": "-3.0"})))
             case 1:
+                report = None
                 del row[rng.choice(sorted(row))]
             case 2:
+                report = None
                 answer = rng.choice(({"rows": []}, {"rows": [row, row]}, {"rows": row}, [row], {"row": [row]}, None))
             case 3:
-                age = rng.choice(("61", "", "-1", "1.5", "0060", "060"))
+                age, age_ok = rng.choice(((str(MAX_AGE + 1), False), ("", False), ("-1", False), ("1.5", False),
+                                          (f"{MAX_AGE:04}", False), (f"{MAX_AGE:03}", True)))
             case 4:
+                report = None
                 date = rng.choice(("", "yesterday", date.replace("GMT", "KST"), "Fri, 32 Dec 2026 00:31:23 GMT", "Fri, 25 Dez 2026 00:31:23 GMT"))
             case 5:
-                return ["traffic", '{"rows": [], ' + json.dumps(answer)[1:], date, age, now]
+                return Roads('{"rows": [], ' + json.dumps(answer)[1:], date, age, now, None)
             case 6:
-                return ["traffic", json.dumps(answer)[:-rng.randint(1, 9)], date, age, now]
+                return Roads(json.dumps(answer)[:-rng.randint(1, 9)], date, age, now, None)
             case _:
                 row["measured"] = {"at": "09:30"}
-    return ["traffic", json.dumps(answer, ensure_ascii=False), date, age, now]
+    return Roads(json.dumps(answer), date, age, now, report, age_ok)
+
+
+def road_limits() -> list[Roads]:
+    """Vary one property at a time, including fractions on both sides of the HTTP second."""
+    stamp = datetime(2026, 12, 15, 9, 7, 30, tzinfo=KST).timestamp()
+    row = {"val1": "9.5", "val2": "32.0", "trfClsCd1": "3", "trfClsCd2": "1"}
+    text = json.dumps({"rows": [row], "note": PRIVATE_NOTE}, ensure_ascii=False)
+    full = text + " " * (TRAFFIC_BYTES - len(text.encode()))
+    words = ("오전 아홉 시 칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
+             "서울 전체는 시속 구 점 오 킬로미터로 정체입니다. 도심 구간은 시속 삼십이 킬로미터로 원활입니다.")
+    cases = []
+    for offset, delta, age, body, accepted in (
+        (-AHEAD, -0.25, "0", text, False), (-AHEAD, 0, "0", text, True), (-AHEAD, 0.25, "0", text, True),
+        (BEHIND, -0.25, "0", text, True), (BEHIND, 0, "0", text, True), (BEHIND, 0.25, "0", text, False),
+        (0, 0, str(MAX_AGE + 1), text, False), (0, 0, f"{MAX_AGE:04}", text, False),
+        (0, 0, "0", full + " ", False), (0, 0, f"{MAX_AGE:03}", full, True),
+    ):
+        date = format_datetime(datetime.fromtimestamp(stamp - offset, tz=UTC), usegmt=True)
+        report = {"checked": stamp + delta, "city": 95, "centre": 320, "words": words}
+        cases.append(Roads(body, date, age, stamp + delta, report if accepted else None))
+    return cases
 
 
 def channels(rng: random.Random) -> list[object]:
@@ -342,10 +408,6 @@ def answer(request: Request) -> dict[str, object]:
     """What the Python station makes of it."""
     try:
         match request:
-            case ["traffic", str() as body, str() as date, str() as age, float() as now]:
-                report = traffic.parse(body.encode(), date, age, now)
-                return {"ok": {"checked": report.checked, "city": report.city.tenths, "centre": report.centre.tenths,
-                               "words": report.words()}}
             case ["weather channels", str() as path]:
                 return {"ok": sorted(weather_desk.enabled_channels(Path(path).parent))}
             case ["traffic plan", str() as path]:
@@ -369,14 +431,23 @@ def worker_answer(expected: dict[str, object]) -> dict[str, object]:
         case {"ok": {"observed": int() as stamp, "holds": _, **report}}:
             return {"ok": {**report, "observed": stamp, "source": URL,
                            "hour": HOURS[datetime.fromtimestamp(stamp, KST).hour], "batch_size": len(AREAS)}}
+        case {"ok": {"checked": float() as checked} as report}:
+            local = datetime.fromtimestamp(checked, KST)
+            return {"ok": {**report, "source": TRAFFIC["source"], "expires": checked + TRAFFIC["valid_seconds"],
+                           "title": f"서울 교통 · 서울시 교통정보센터 {local:%H:%M} 확인"}}
         case _:
             raise AssertionError("Missing seeded observation")
 
 
+def january_answer() -> dict[str, object]:
+    readings = {code: Observation(code, -0.3, "영하 영 점 삼 도", 51, "흐림") for code in POINTS}
+    return worker_answer(bulletin(datetime(2027, 1, 2, 9, tzinfo=KST), readings, []))
+
+
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
 class ReportsInOcaml(unittest.TestCase):
-    def worker(self, frames: list[bytes], *, private: str | None = None) -> list[dict]:
-        result = run_fed(["masc-addon-worker", "radio-weather"], b"\n".join(frames) + b"\n",
+    def worker(self, frames: list[bytes], *, program: str = "radio-weather", private: str | None = None) -> list[dict]:
+        result = run_fed(["masc-addon-worker", program], b"\n".join(frames) + b"\n",
                          timeout=records.ANSWER_SECONDS)
         self.assertEqual(result.returncode, 0)
         if private is not None:
@@ -391,12 +462,15 @@ class ReportsInOcaml(unittest.TestCase):
                 self.assertFalse(private in json.dumps(reply, ensure_ascii=False), "A reply exposed source text")
             match reply:
                 case {"ok": dict() as report} if len(reply) == 1:
-                    for key in ("observed", "expires", "batch_size"):
+                    for key in (("city", "centre") if program == "radio-traffic" else ("observed", "expires", "batch_size")):
                         self.assertIs(type(report[key]), int, key)
+                    if program == "radio-traffic":
+                        for key in ("checked", "expires"):
+                            self.assertIs(type(report[key]), float, key)
                 case {"refused": str() as reason} if len(reply) == 1 and reason.strip():
                     pass
                 case _:
-                    self.fail(f"Invalid radio-weather reply at line {index + 1}")
+                    self.fail(f"Invalid {program} reply at line {index + 1}")
             replies.append(reply)
         return replies
 
@@ -406,15 +480,27 @@ class ReportsInOcaml(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder).resolve()
             pages = [weather(rng) for _ in range(PAGES)]
-            other = [roads(rng) for _ in range(ANSWERS)]
-            for index in range(SETTINGS):
-                other += settings(rng, home, index)
-            cases = pages + [(request, answer(request)) for request in other]
+            limits = road_limits()
+            traffic_cases = [roads(rng).case() for _ in range(ANSWERS)] + [sample.case() for sample in limits]
+            cases = pages + traffic_cases + [(q, answer(q)) for i in range(SETTINGS) for q in settings(rng, home, i)]
             requests = [request for request, _ in cases]
-            bulletins = self.worker([frame("observe", now, page) for (_, page, now, _), _ in pages])
-            for index, ((_, wanted), actual) in enumerate(zip(pages, bulletins, strict=True)):
-                with self.subTest(program="radio-weather", index=index):
-                    self.assertEqual(records.comparable(actual), worker_answer(wanted))
+            weather_frames = [(frame("observe", now, page), wanted) for (_, page, now, _), wanted in pages]
+            traffic_frames = [(frame("observe", now, body, date, age), wanted)
+                              for (_, body, date, age, now), wanted in traffic_cases]
+            # A malformed line must neither reveal the note nor consume the next valid request.
+            sample = next(item for item in limits if item.report is not None)
+            fields = (sample.body, sample.date, sample.age)
+            good = frame("observe", sample.now, *fields)
+            bad = (good[:-1], frame("observe", True, *fields), frame("observe", sample.now, *fields, PRIVATE_NOTE),
+                   good.replace(PRIVATE_NOTE.encode(), b"\xff" + PRIVATE_NOTE.encode()))
+            traffic_frames.extend((line, {"refused": True}) for line in bad)
+            traffic_frames.append((good, {"ok": sample.report}))
+            for program, frames in (("radio-weather", weather_frames), ("radio-traffic", traffic_frames)):
+                replies = self.worker([line for line, _ in frames], program=program,
+                                      private=PRIVATE_NOTE if program == "radio-traffic" else None)
+                for index, ((_, wanted), actual) in enumerate(zip(frames, replies, strict=True)):
+                    with self.subTest(program=program, index=index):
+                        self.assertEqual(records.comparable(actual), worker_answer(wanted))
             for index, ((request, wanted), said) in enumerate(zip(cases, records.ask(home, requests), strict=True)):
                 done[f"{request[0]}: {'refused' if 'refused' in wanted else 'taken'}"] += 1
                 with self.subTest(program=records.PROGRAM, operation=request[0], index=index):
@@ -432,8 +518,7 @@ class ReportsInOcaml(unittest.TestCase):
         bad.extend(january("2027.1.2.9:00", ending=tail)
                    for tail in ("", "<!-- </table> -->", '<script>const end = "</table>";</script>'))
         replies = self.worker([frame("observe", stamp, text) for stamp, text in cases + bad])
-        readings = {code: Observation(code, -0.3, "영하 영 점 삼 도", 51, "흐림") for code in POINTS}
-        expected = worker_answer(bulletin(datetime(2027, 1, 2, 9, tzinfo=KST), readings, []))
+        expected = january_answer()
         for index, result in enumerate(replies):
             with self.subTest(case=index):
                 if index < len(cases):
@@ -482,14 +567,26 @@ class ReportsInOcaml(unittest.TestCase):
                                                   '<table id="weather_table"></table>'),
         }
         exact = frame("observe", stamp + 0.25, padded + "-->")
-        *refusals, full, boundary, recovered = self.worker(
-            [*bad.values(), exact, frame("observe", stamp, spaced), good], private=private)
+        # Exercise normal tag and text parsing all the way to a different
+        # observation at the end of the page, before returning to the noon feed.
+        morning, table = january("2027.01.02.09:00")
+        start = '<!DOCTYPE html><html lang="ko"><head><title>도시별 관측</title></head><body>'
+        end = table + "</body></html>"
+        paragraph = "<p class=a>text</p>"
+        count, extra = divmod(PAGE_BYTES - len((start + end).encode()), len(paragraph.encode()))
+        dense = start + paragraph * count + "x" * extra + end
+        self.assertEqual(len(dense.encode()), 1024 * 1024)
+        *refusals, full, boundary, tagged, over, recovered = self.worker(
+            [*bad.values(), exact, frame("observe", stamp, spaced), frame("observe", morning, dense),
+             frame("observe", morning, dense + " "), good], private=private)
         for name, refusal in zip(bad, refusals, strict=True):
             with self.subTest(frame=name):
                 self.assertEqual(set(refusal), {"refused"})
         self.assertIn("ok", full)
         self.assertEqual(full, recovered)
         self.assertEqual(boundary, recovered)
+        self.assertEqual(tagged, january_answer())
+        self.assertEqual(set(over), {"refused"})
         # The limit counts parser diagnostics. Literal text in a comment
         # cannot use up that allowance or introduce a second table.
         harmless = valid + "<!--" + "<p><b></p>" * 400 + "-->"
@@ -511,7 +608,7 @@ class ReportsInOcaml(unittest.TestCase):
 
         changed = [[189, 184], [119, 108, 112], [251]]
         other = "https://example.org/observations"
-        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas, 1024, 200, 3, 1024]),
+        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas, 1024, 200, 3, 2048]),
                  (document(changed, url=other, seconds=900, max_page_kib=512, max_html_errors=0,
                            max_parse_cpu_seconds=2, max_parse_allocated_mib=128),
                   [other, 900, changed, 512, 0, 2, 128])]

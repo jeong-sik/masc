@@ -7,15 +7,71 @@ import errno
 import hashlib
 import json
 import logging
+import math
 from pathlib import Path
 import re
+import tomllib
 
+from fed_program import read_bulletin
 from models import PlaybackMode, ReportUse, read_private_file, slug
 from voice import voice_stamp
 from weather_audio import ObservationAudio, prepare
-from weather_kma import URL, Report, fetch_observations, parse_observations
 
 LOG = logging.getLogger("radio.weather")
+
+# The publisher compares this exact file with the native companion.
+with Path(__file__).resolve().with_name("weather-bulletin.toml").open("rb") as _source:
+    _bulletin = tomllib.load(_source)
+URL = _bulletin["source"]
+VALID_FOR = _bulletin["valid_seconds"]
+
+
+@dataclass(frozen=True)
+class Report:
+    observed: int
+    expires: int
+    hour: str
+    national: str
+    closing: str
+    readings: dict[int, dict]
+    local: dict[int, str]
+    batch_size: int
+
+
+def _report(data: dict, now: float) -> Report:
+    # Only decode the wire. The companion chooses every word, station and
+    # recording slot. Never synthesize a partial or misdirected reply.
+    if (set(data) != {"source", "observed", "expires", "hour", "national", "closing",
+                      "readings", "local", "batch_size"} or data["source"] != URL
+            or not all(type(data[key]) is int for key in ("observed", "expires", "batch_size"))
+            or data["expires"] != data["observed"] + VALID_FOR or not data["observed"] <= now < data["expires"]
+            or not all(isinstance(data[key], str) and data[key] for key in ("hour", "national", "closing"))
+            or not isinstance(data["readings"], list) or not isinstance(data["local"], list)
+            or not len(_bulletin["areas"]) == data["batch_size"] <= len(data["readings"])):
+        raise ValueError("Invalid weather edition")
+    readings = {}
+    for row in data["readings"]:
+        if (not isinstance(row, dict) or set(row) != {"id", "name", "lat", "lon", "celsius", "humidity", "sky"}
+                or type(row["id"]) is not int or row["id"] <= 0 or row["id"] in readings
+                or not isinstance(row["name"], str) or not isinstance(row["sky"], str)
+                or type(row["celsius"]) not in (int, float) or not math.isfinite(row["celsius"])
+                or (row["humidity"] is not None and type(row["humidity"]) is not int)
+                or (row["lat"] is None) != (row["lon"] is None)
+                or any(n is not None and (type(n) not in (int, float) or not math.isfinite(n))
+                       for n in (row["lat"], row["lon"]))):
+            raise ValueError("Invalid public weather reading")
+        readings[row["id"]] = row
+    local = {}
+    for item in data["local"]:
+        if (not isinstance(item, list) or len(item) != 2 or type(item[0]) is not int
+                or item[0] not in readings or item[0] in local or not isinstance(item[1], str) or not item[1]):
+            raise ValueError("Invalid regional weather script")
+        local[item[0]] = item[1]
+    if readings.keys() != local.keys():
+        raise ValueError("Incomplete regional weather script")
+    return Report(observed=data["observed"], expires=data["expires"], hour=data["hour"],
+                  national=data["national"], closing=data["closing"], readings=readings,
+                  local=local, batch_size=data["batch_size"])
 
 
 def enabled_channels(home: Path | None) -> frozenset[str]:
@@ -142,7 +198,7 @@ class WeatherDesk:
             return None
         return clip
 
-    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None) -> bool:
+    async def refresh(self, air, home: Path) -> bool:
         self.home = home
         now = air.clock()
         self._reconcile()
@@ -153,8 +209,8 @@ class WeatherDesk:
         if not any(c.enabled and c.id in self.channels for c in air.config.station.channels):
             return False
         requested = self.channels
-        raw = await fetch()
-        report = await asyncio.to_thread(parse_observations, raw, air.clock(), program=self.program)
+        data = await asyncio.to_thread(read_bulletin, [self.program, "radio-weather", "--fetch"], b"", timeout=30)
+        report = _report(data, air.clock())
         self.next_check = now + 120
         if self.latest and report.observed <= self.latest.report.observed:
             return True
@@ -191,10 +247,7 @@ class WeatherDesk:
 
         if not eligible():
             return True
-        if render is None:
-            audio = await prepare(air.voice, report, eligible, reader=air.station_voice(), publish=publish)
-        else:
-            audio = await render(air.voice, report, eligible)
+        audio = await prepare(air.voice, report, eligible, reader=air.station_voice(), publish=publish)
         publish(audio)
         return True
 

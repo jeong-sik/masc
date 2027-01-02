@@ -1,6 +1,7 @@
 (* The part of radio-store-driver that addons/tests/test_radio_outside_in_ocaml.py
    asks. A server of the test stands in for everybody else. *)
 
+module Bulletin = Radio_outside.Bulletin
 module Feeds = Radio_reports.Feeds
 module Pages = Radio_outside.Pages
 module Reports = Radio_report_requests
@@ -26,8 +27,9 @@ let header = function name, `String value -> Ok (name, value) | _ -> Error "not 
 
 let answer send = function
   | `List [ `String "weather"; `Float now ] ->
-    Result.map (fun report -> Reports.weather report []) (Pages.weather send ~now:(fun () -> now))
-  | `List [ `String "traffic"; `Float now ] -> Result.map Reports.traffic (Pages.traffic send ~now:(fun () -> now))
+    Bulletin.fetch Weather send ~now:(fun () -> now) |> Result.map_error Bulletin.reason
+  | `List [ `String "traffic"; `Float now ] ->
+    Bulletin.fetch Traffic send ~now:(fun () -> now) |> Result.map_error Bulletin.reason
   | `List [ `String "articles"; `String id ] ->
     let* feed = Reports.feed_named id in
     Result.map (fun articles -> `List (List.map Reports.article articles)) (Pages.articles send feed)

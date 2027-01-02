@@ -83,7 +83,7 @@
        ../addons/protocol.py (glob_files ../addons/radio/*.py)
        ../addons/radio/clock-material.toml ../addons/radio/patchbay.toml
        ../addons/radio/site-routes.toml ../addons/radio/weather-points.toml
-       ../addons/radio/weather-bulletin.toml)
+       ../addons/radio/traffic-bulletin.toml ../addons/radio/weather-bulletin.toml)
  (action
   (run python3 -E -S -B %{dep:../addons/tests/keeper_fork_station.py}
    %{exe:test_keeper_fork_timeline.exe} %{exe:../bin/masc_addon_worker.exe})))

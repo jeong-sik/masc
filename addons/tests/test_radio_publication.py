@@ -626,21 +626,20 @@ class PublishTests(PublicationFixture):
                         self.assertEqual(set(package.parent.iterdir()), releases)
         self.assertIn("already", self.upgrade())
 
-    def test_weather_reader_identifies_the_bundled_documents_and_requires_both_copies(self):
-        package = Path(self.install()["manifest_path"]).parent
-        shipped = package / "masc-addon-worker"
-        names = ("weather-bulletin.toml", "weather-points.toml")
-        expected = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in names}
-        # Neither the working directory nor a new checkout supplies the reader's data.
-        for name in names:
-            (self.base / name).write_bytes(b"# another edition\n")
-        reply = json.loads(subprocess.check_output(
-            [shipped, "radio-weather", "--protocol"], cwd=self.base, env=self.env, timeout=10))
-        self.assertIs(type(reply["radio_weather"]), int)
-        self.assertEqual(reply, {"radio_weather": 1, "sha256": expected})
+    def bulletin_reply(self, worker, command):
+        return json.loads(subprocess.check_output(
+            [worker, command, "--protocol"], cwd=self.base, env=self.env, timeout=10))
 
-        before = self.declaration.read_bytes(), self.patch.read_bytes()
-        for name in names:
+    def check_bulletin(self, package, command, *, field, version, documents):
+        expected = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in documents}
+        # Neither the working directory nor a new checkout supplies the reader's data.
+        for name in documents:
+            (self.base / name).write_bytes(b"# another edition\n")
+        reply = self.bulletin_reply(package / "masc-addon-worker", command)
+        self.assertIs(type(reply[field]), int)
+        self.assertEqual(reply, {field: version, "sha256": expected})
+
+        for name in documents:
             relative = f"addons/radio/{name}"
             path = self.repo / relative
             original = path.read_bytes()
@@ -648,7 +647,7 @@ class PublishTests(PublicationFixture):
                 try:
                     # A comment changes the bytes while keeping the parsed TOML identical.
                     path.write_bytes(original + b"\n# another edition\n")
-                    self.assertIn("weather", self.refusal("--dry-run"))
+                    self.assertIn(command, self.refusal("--dry-run"))
                 finally:
                     path.write_bytes(original)
             with self.subTest(missing=name):
@@ -659,20 +658,61 @@ class PublishTests(PublicationFixture):
                 finally:
                     self.git("add", relative)
             self.assertEqual(hashlib.sha256((package / name).read_bytes()).hexdigest(), expected[name])
+
+    def test_bulletin_readers_identify_and_require_every_packaged_document(self):
+        package = Path(self.install()["manifest_path"]).parent
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        self.check_bulletin(package, "radio-weather", field="radio_weather", version=2,
+                            documents=("weather-bulletin.toml", "weather-points.toml"))
+        self.check_bulletin(package, "radio-traffic", field="radio_traffic", version=1,
+                            documents=("traffic-bulletin.toml",))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
 
-    def test_weather_probe_refuses_an_old_reader_and_documents_changed_by_the_companion(self):
-        actions = (
-            "exit 2",
-            """echo '{"radio_weather":1}'\nexit 0""",
-            "printf '\\n# different edition\\n' >> weather-points.toml",
-        )
-        for action in actions:
-            probe = f'if [ "$1" = radio-weather ] && [ "$2" = --protocol ]; then\n{action}\nfi'
-            with self.subTest(action=action), self.companion_probe(probe):
-                self.assertIn("weather", self.refusal())
-                self.assertFalse(self.declaration.exists())
-                self.assertFalse(self.patch.exists())
+    def test_bulletin_probes_refuse_old_readers_wrong_replies_and_changed_documents(self):
+        def answer(value):
+            return f"printf '%s\\n' {shlex.quote(json.dumps(value))}\nexit 0"
+
+        weather = self.bulletin_reply(self.companion, "radio-weather")
+        traffic = self.bulletin_reply(self.companion, "radio-traffic")
+        actions = {
+            "radio-weather": (
+                "exit 2",
+                answer({"radio_weather": 1}),
+                # The hashes are genuine but this reader only knows the earlier protocol.
+                answer({**weather, "radio_weather": 1}),
+                "printf '\\n# another edition\\n' >> weather-points.toml",
+            ),
+            "radio-traffic": (
+                "exit 2",
+                answer({**traffic, "radio_traffic": True}),
+                answer({**traffic, "radio_traffic": 2}),
+                answer({**traffic, "sha256": {}}),
+                answer(weather),
+                "printf '\\n# another edition\\n' >> traffic-bulletin.toml",
+            ),
+        }
+        for command, failures in actions.items():
+            for action in failures:
+                probe = f'if [ "$1" = {command} ] && [ "$2" = --protocol ]; then\n{action}\nfi'
+                with self.subTest(command=command, action=action), self.companion_probe(probe):
+                    self.assertIn(command, self.refusal())
+                    self.assertFalse(self.declaration.exists())
+                    self.assertFalse(self.patch.exists())
+
+        # Both commands return the genuine reply. The second could even put
+        # back the document the first changed if the installer let it run.
+        with self.companion_probe(r"""if [ "$2" = --protocol ]; then
+    case "$1" in
+        radio-weather)
+            cp traffic-bulletin.toml saved-traffic
+            printf '\n# another edition\n' >> traffic-bulletin.toml ;;
+        radio-traffic)
+            mv saved-traffic traffic-bulletin.toml ;;
+    esac
+fi"""):
+            self.assertIn("radio-traffic", self.refusal())
+            self.assertFalse(self.declaration.exists())
+            self.assertFalse(self.patch.exists())
 
     def test_a_valid_greeting_cannot_authorize_a_different_worker_command(self):
         source = (self.repo / "addons/radio/lane.toml").read_text()

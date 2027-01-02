@@ -32,6 +32,8 @@ import test_radio_reports_in_ocaml as reports  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from models import PlaybackMode, ReportUse  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
+from test_radio_weather import weather_fetch  # noqa: E402
+from radio_traffic_fixture import traffic_fetch  # noqa: E402
 import traffic  # noqa: E402
 import voice  # noqa: E402
 import weather_audio  # noqa: E402
@@ -407,18 +409,12 @@ class Air:
         now, observe = self.clock() if (self.station.files / "clock").exists() else 0.0, ReportUse.OBSERVE
         match step:
             case ["weather", page]:
-                async def fetch() -> bytes:
-                    if not isinstance(page, str):
-                        raise ValueError("nobody answers")
-                    return page.encode()
-                ended = await self.ended(self.weather.refresh(self, self.station.files, fetch=fetch))
+                with weather_fetch(page.encode() if isinstance(page, str) else None, now, program=self.weather.program):
+                    ended = await self.ended(self.weather.refresh(self, self.station.files))
                 return [ended, *self.said]
             case ["traffic", body, str(date), str(age)]:
-                async def ask(at) -> traffic.Report:  # noqa: ANN001
-                    if not isinstance(body, str):
-                        raise ValueError("nobody answers")
-                    return traffic.parse(body.encode(), date, age, at())
-                ended = await self.ended(self.traffic.refresh(self, self.station.files, fetch=ask))
+                with traffic_fetch(self.clock, body=body, date=date, age=age):
+                    ended = await self.ended(self.traffic.refresh(self, self.station.files))
                 return [ended or sorted(self.said), 2.0 if self.traffic.plan else 15.0]
             case ["ask", str(channel), float(room)]:
                 # The clock asks only for settings that a refresh has seen (RFC, stage 2).

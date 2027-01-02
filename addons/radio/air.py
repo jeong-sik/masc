@@ -166,7 +166,7 @@ class AirEngine(
         # The break's next recording, for the receivers to buffer.
         self._break_upcoming: dict[str, PreparedStep] = {}
         self.weather = WeatherDesk(program=companion)
-        self.traffic = TrafficDesk()
+        self.traffic = TrafficDesk(program=companion)
         self.reserve = MusicReserve(config.data_dir)
         self._updated_reports: set[str] = set()
         self._spot_streak: dict[str, int] = {}

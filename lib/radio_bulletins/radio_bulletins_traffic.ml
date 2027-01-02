@@ -3,7 +3,6 @@ module Laws = Radio_bulletins_laws
 module Reading = Radio_voices.Reading
 module Report = Radio_reports.Traffic
 module Settings = Radio_reports.Settings
-module Spoken = Radio_reports.Spoken
 
 open Result.Syntax
 
@@ -41,7 +40,9 @@ let reconcile t =
 (* -- For the channel. -- *)
 
 (* Whether the channel gets a report at all, by the settings in use. *)
-let due t ~(told : told) ~channel ~now = match t.plan, Settings.traffic t.settings with
+let due t ~(told : told) ~channel ~now =
+  let* () = Report.check_time now in
+  match t.plan, Settings.traffic t.settings with
   | Some plan, Ok read when same_plan (Some plan) read && List.mem channel plan.channels ->
     Result.map not (told ~channel ~since:(now -. Float.of_int plan.interval))
   | Some _, Ok _ | None, Ok _ | (Some _ | None), Error _ -> Ok false
@@ -54,7 +55,7 @@ let offer t ~told ~channel ~now ~room =
   let+ due = due t ~told ~channel ~now in
   if due then current t ~now ~room else None
 
-let longest_wait = 60_000
+let longest_wait = Report.bulletin.demand_seconds * 1000
 let milliseconds seconds = int_of_float (Float.max 0. seconds *. 1000.)
 
 let ask t ~told ~channel ~now ~room =
@@ -65,8 +66,7 @@ let ask t ~told ~channel ~now ~room =
 
 (* -- When somebody asked. -- *)
 
-let holds_for = 300.
-let try_again = 60.
+let try_again = Float.of_int Report.bulletin.retry_seconds
 
 (* A channel for which nobody knows when it had its last report has to wait. *)
 let waits t ~(told : told) ~free (plan : Settings.traffic) now =
@@ -77,29 +77,43 @@ let waits t ~(told : told) ~free (plan : Settings.traffic) now =
   List.exists waits plan.channels
 
 let record t limits (report : Report.t) ~now ~wanted =
-  let words = Report.words report and until = report.checked +. holds_for in
+  let* () = Report.check_time report.checked in
+  let words = Report.words report and until = Report.expires report in
   let whole = int_of_float (Float.floor report.checked) in
-  let wanted () = report.checked <= now () && now () < until && wanted () in
+  let wanted () =
+    let* at = now () in
+    if report.checked <= at && at < until then wanted () else Ok false in
   let line : Reading.line =
     { speaker = "station"; words; about = Printf.sprintf "traffic-topis-%d" whole; language = "ko"; timing = Normal } in
-  match Reading.read t.reading limits Recorded line ~wanted with
+  let* recording = Reading.read_checked t.reading limits Recorded line ~wanted in
+  match recording with
   | Withdrawn, _ -> Ok None
   | Unvoiced, failures ->
     Error (String.concat "; " (List.map (fun (failure : Reading.failure) -> failure.why) failures))
   | Read { file; seconds }, _ ->
-    let ({ hour; minute } : Spoken.time) = Spoken.time whole in
-    let title = Printf.sprintf "서울 교통 · 서울시 교통정보센터 %02d:%02d 확인" hour minute in
-    let clip = { Clip.title; words; file; seconds; from = report.checked; until } in
-    Ok (if wanted () && Clip.fits clip ~now:(now ()) ~room:None then Some clip else None)
+    let clip = { Clip.title = Report.title report; words; file; seconds; from = report.checked; until } in
+    let* still_wanted = wanted () in
+    if not still_wanted then Ok None
+    else
+      let+ at = now () in
+      if Clip.fits clip ~now:at ~room:None then Some clip else None
 
 let refresh t limits ~fetch ~now ~told ~free =
+  let now () =
+    let at = now () in
+    let+ () = Report.check_time at in
+    at in
   let* () = reconcile t in
-  let began = now () in
+  let* began = now () in
   match t.plan with
   | Some plan when began >= t.next ->
     let wanted () =
-      Result.is_ok (reconcile t) && same_plan t.plan (Some plan) && waits t ~told ~free plan (now ()) in
-    if not (wanted ()) then Ok []
+      if Result.is_ok (reconcile t) && same_plan t.plan (Some plan) then
+        let+ at = now () in
+        waits t ~told ~free plan at
+      else Ok false in
+    let* requested = wanted () in
+    if not requested then Ok []
     else begin
       t.next <- began +. try_again;
       let* report = fetch () in

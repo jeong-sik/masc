@@ -49,6 +49,11 @@ let act db = function
     let* report = Weather.parse page ~now in
     let* instants = Masc_result_list.map (function `Int at -> Ok at | _ -> Error "not a whole second") instants in
     Ok (weather report instants)
+  | `List [ `String "traffic policy"; `String text ] ->
+    let+ policy = Traffic.policy text in
+    `Assoc [ "source", words policy.source; "valid_seconds", `Int policy.valid_seconds;
+             "ahead_seconds", `Int policy.ahead_seconds; "behind_seconds", `Int policy.behind_seconds;
+             "retry_seconds", `Int policy.retry_seconds; "demand_seconds", `Int policy.demand_seconds ]
   | `List [ `String "traffic"; `String body; `String date; `String age; `Float now ] ->
     Result.map traffic (Traffic.parse body ~date ~age ~now)
   | `List [ `String "weather channels"; `String path ] ->

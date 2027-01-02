@@ -260,7 +260,40 @@ let station_host state =
         | Error reason -> invalid_arg reason
         | Ok reply -> reply))
 
+(* Keep a real discovery session, including its cache. Only this driver
+   receives the service responses and returns the outgoing request log. *)
+let discovery state =
+  let module Search = Radio_search_requests in
+  let module Discovery = Radio_web.Discovery in
+  let module Services = Radio_search.Services in
+  match Database.archive ~state with
+  | Error reason -> prerr_endline reason; exit 1
+  | Ok db ->
+    Fun.protect ~finally:(fun () -> Database.close db) (fun () ->
+        Eio_main.run (fun env ->
+            let current = ref None in
+            let send request = match !current with
+              | Some scene -> Search.send scene request
+              | None -> invalid_arg "A search ran outside the scripted request" in
+            let now () = Radio_web.Visits.seconds (Eio.Stdenv.mono_clock env) in
+            let services = Services.create ~send ~yt_dlp:None ~now
+                ~apple:(Fun.const None) ~spotify:(Fun.const None) in
+            let one line =
+              let* input = Addon_records.Json.of_string line in
+              match input with
+              | `List [ `List replies; `String frame ] ->
+                let+ scene = Search.scene replies `Null in
+                current := Some scene;
+                let result = Discovery.exchange db services frame in
+                current := None;
+                `List [ result; Search.asked scene ]
+              | _ -> Error "Expected public replies and one discovery request" in
+            print_endline (Yojson.Safe.to_string Discovery.protocol);
+            lines (fun line -> match one line with Ok answer -> answer | Error why -> invalid_arg why)))
+
 let () = match Sys.argv with
+  | [| _; "--discover"; state |] -> discovery state
+  | [| _; "--discover" |] -> prerr_endline "name the folder for the catalogue"; exit 2
   | [| _; "--song-desk"; state; directory |] ->
     (match Radio_research_requests.desk ~state ~directory ~lines with
      | Ok () -> ()

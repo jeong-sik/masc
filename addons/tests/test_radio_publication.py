@@ -649,20 +649,28 @@ class PublishTests(PublicationFixture):
                             documents=("traffic-bulletin.toml",))
         self.check_bulletin(package, "radio-news", field="radio_news", version=2,
                             documents=("news-sources.toml",))
+        self.check_bulletin(package, "radio-discover", field="radio_discover", version=1,
+                            documents=("public-search.toml",))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
 
     def test_a_published_change_to_news_sources_requires_a_matching_reader_on_upgrade(self):
+        self.check_document_upgrade("radio-news", "news-sources.toml")
+
+    def test_a_published_change_to_public_search_requires_a_matching_reader_on_upgrade(self):
+        self.check_document_upgrade("radio-discover", "public-search.toml")
+
+    def check_document_upgrade(self, command, name):
         package = Path(self.install()["manifest_path"]).parent
-        sources = package / "news-sources.toml"
+        sources = package / name
         before = self.declaration.read_bytes(), self.patch.read_bytes(), sources.read_bytes()
         releases = set(package.parent.iterdir())
         # The new document really belongs to the next release. Only the
         # compiled reader still has the previous edition.
         checkout = self.repo / "addons/radio" / sources.name
         checkout.write_bytes(sources.read_bytes() + b"\n# next edition\n")
-        self.git("commit", "-qam", "Update news sources")
+        self.git("commit", "-qam", f"Update {name}")
         self.git("push", "-q", "origin", "main")
-        self.assertIn("radio-news", self.upgrade(refused=True))
+        self.assertIn(command, self.upgrade(refused=True))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes(), sources.read_bytes()), before)
         self.assertEqual(set(package.parent.iterdir()), releases)
 
@@ -693,6 +701,10 @@ class PublishTests(PublicationFixture):
                 "exit 2",
                 answer({**news, "radio_news": 1}),
                 "printf '\\n# another edition\\n' >> news-sources.toml",
+            ),
+            "radio-discover": (
+                answer({"radio_discover": 1, "sha256": {}}),
+                "printf '\\n# another edition\\n' >> public-search.toml",
             ),
         }
         for command, failures in actions.items():

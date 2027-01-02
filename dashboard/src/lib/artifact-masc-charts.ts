@@ -1052,6 +1052,7 @@ const NOTE_SIZE = 11.5
 const NOTE_LANE_HEIGHT = 17
 const NOTE_GAP = 5
 const NOTED_VALUE_SIZE = 12.5
+const NOTED_VALUE_LINE = 14
 const NOTED_VALUE_RISE = 10
 const NOTED_VALUE_DROP = 19
 const DRAWING_EDGE = 4
@@ -1059,6 +1060,7 @@ const DRAWING_EDGE = 4
 const CATEGORY_NAMES_RISE = 18
 
 interface NotedValue {
+  readonly text: string
   readonly x: number
   readonly y: number
   /** Half of its width. */
@@ -1133,7 +1135,10 @@ function neighbours(values: readonly (number | null)[], index: number, higher: b
   return { before: reaches(values[index - 1]), after: reaches(values[index + 1]) }
 }
 
-/** The values of the noted categories. With three lines or more, they would stand on each other. */
+/**
+ * The values of the noted categories. With three lines or more, they would stand
+ * on each other. Of two, the greater one always stands higher, as its point does.
+ */
 function appendNotedValues(
   doc: Document,
   svg: SVGElement,
@@ -1144,27 +1149,30 @@ function appendNotedValues(
     readonly left: number
     /** As low as a value may stand without touching the names under the plot. */
     readonly lowest: number
+    /** As high as one may stand without touching the notes over the plot. */
+    readonly highest: number
     readonly width: number
   },
 ): void {
   if (data.series.length > 2) return
   const placed: NotedValue[] = []
+  const isFree = (at: NotedValue) =>
+    placed.every(
+      (other) => Math.abs(other.x - at.x) >= other.half + at.half || Math.abs(other.y - at.y) >= NOTED_VALUE_SIZE,
+    )
   data.notes.forEach((note, category) => {
     if (note === null) return
-    const shown = data.series.flatMap((series) => {
+    const points = data.series.flatMap((series) => {
       const value = series.values[category]
-      return value === null || value === undefined ? [] : [{ series, value }]
-    })
-    const highest = Math.max(...shown.map((point) => point.value))
-    const upper = shown.findIndex((point) => point.value === highest)
-    shown.forEach(({ series, value }, index) => {
+      if (value === null || value === undefined) return []
       const text = formatWholeNumber(value, series.decimals[category]!)
       const half = estimateTextWidthPx(text, NOTED_VALUE_SIZE) / 2
-      const spot = (isAbove: boolean) => {
+      const at = (isAbove: boolean): NotedValue => {
         // A line that runs through this side on one hand leaves the other hand free.
         const line = neighbours(series.values, category, isAbove)
         const shift = line.before === line.after ? 0 : (half + NOTE_GAP) * (line.before ? 1 : -1)
         return {
+          text,
           x: Math.min(
             place.width - DRAWING_EDGE - half,
             Math.max(place.left + DRAWING_EDGE + half, place.xOf(category) + shift),
@@ -1177,15 +1185,32 @@ function appendNotedValues(
       const inValley =
         (around.before && (around.after || category === series.values.length - 1)) ||
         (around.after && category === 0)
-      const goesBelow = shown.length === 1 ? inValley : index !== upper
-      const spots = [spot(!goesBelow), spot(goesBelow)].filter((at) => at.y <= place.lowest)
-      const isFree = (at: NotedValue) =>
-        placed.every(
-          (other) =>
-            Math.abs(other.x - at.x) >= other.half + half || Math.abs(other.y - at.y) >= NOTED_VALUE_SIZE,
-        )
-      const { x, y } = spots.find(isFree) ?? spots[0] ?? spot(true)
-      placed.push({ x, y, half })
+      return [{ value, y: place.yOf(value), above: at(true), below: at(false), inValley }]
+    })
+    points.sort((one, other) => other.value - one.value)
+    const [upper, lower] = points
+    if (upper === undefined) return
+    const overPoint =
+      lower === undefined
+        ? [upper.above]
+        : [
+            { ...upper.above, y: upper.above.y - NOTED_VALUE_LINE },
+            { ...lower.above, x: upper.above.x, y: upper.above.y },
+          ]
+    const beside =
+      lower === undefined
+        ? [[upper.below]]
+        : [
+            [upper.above, lower.below],
+            ...(lower.above.y - NOTED_VALUE_SIZE > upper.y ? [[upper.above, lower.above]] : []),
+          ]
+    // Where the values of the rows around it stand, a row moves up by a line or two.
+    const raised = [1, 2].map((lines) => overPoint.map((at) => ({ ...at, y: at.y - lines * NOTED_VALUE_LINE })))
+    const overFirst = lower === undefined && !upper.inValley
+    const ways = [...(overFirst ? [overPoint, ...beside] : [...beside, overPoint]), ...raised]
+    const possible = ways.filter((way) => way.every((at) => at.y <= place.lowest && at.y >= place.highest))
+    const chosen = possible.find((way) => way.every(isFree)) ?? possible[0] ?? []
+    for (const { text, x, y } of chosen) {
       svg.appendChild(
         createSvgEl(
           doc,
@@ -1204,7 +1229,8 @@ function appendNotedValues(
           text,
         ),
       )
-    })
+    }
+    placed.push(...chosen)
   })
 }
 
@@ -1351,8 +1377,14 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, wi
     appendTitle(doc, el, `${data.categories[flag.category]!} · ${data.notes[flag.category]!}`)
     svg.appendChild(el)
   }
-  const lowest = height - CATEGORY_NAMES_RISE - CATEGORY_NAME_SIZE - 3
-  appendNotedValues(doc, svg, data, { xOf: xOfIndex, yOf, left: marginLeft, lowest, width })
+  appendNotedValues(doc, svg, data, {
+    xOf: xOfIndex,
+    yOf,
+    left: marginLeft,
+    lowest: height - CATEGORY_NAMES_RISE - CATEGORY_NAME_SIZE - 3,
+    highest: marginTop - NOTED_VALUE_RISE,
+    width,
+  })
 
   return height
 }

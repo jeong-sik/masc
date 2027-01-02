@@ -149,12 +149,28 @@ describe('notes on a line', () => {
 
   it('puts the value of the higher line above it and the other below', () => {
     const svg = noted([['1월', [120, 98]], ['2월', [90, 111], '리뉴얼'], ['3월', [188, 109]]], 'preview', ['올해', '작년'])
-    const [now, before] = boxes(svg, 'noted-value')
+    const [higher, lower] = boxes(svg, 'noted-value')
     const point = (title: string) =>
       Number(Array.from(svg.querySelectorAll('circle')).find((el) => el.textContent === title)!.getAttribute('cy'))
-    expect(now!.text).toBe('90')
-    expect(now!.top).toBeGreaterThan(point('2월 · 올해: 90'))
-    expect(before!.bottom).toBeLessThan(point('2월 · 작년: 111'))
+    expect([higher!.text, lower!.text]).toEqual(['111', '90'])
+    expect(higher!.bottom).toBeLessThan(point('2월 · 작년: 111'))
+    expect(lower!.top).toBeGreaterThan(point('2월 · 올해: 90'))
+  })
+
+  it.each(['preview', 'narrow'] as const)('keeps two values near the floor of the %s drawing in the order of their lines', (width) => {
+    for (const rows of [
+      [['1주', [40, 60]], ['2주', [0, 3], '고침'], ['3주', [30, 50]]],
+      [['10월', [80, 70]], ['11월', [6, 2], '바꿈'], ['12월', [4, 1], '']],
+      [['1주', [60, 60]], ['2주', [55, 0], '고침'], ['3주', [60, 0]]],
+    ] as const satisfies readonly (readonly Noted[])[]) {
+      const values = boxes(noted(rows, width, ['오류', '경고']), 'noted-value')
+      expect(values.length).toBeGreaterThan(0)
+      for (let i = 0; i < values.length; i += 2) {
+        const [higher, lower] = [values[i]!, values[i + 1]!]
+        expect(Number(higher.text)).toBeGreaterThan(Number(lower.text))
+        expect(higher.bottom, `${higher.text} over ${lower.text}`).toBeLessThanOrEqual(lower.top)
+      }
+    }
   })
 
   it('leaves the room above a line without notes as it was', () => {

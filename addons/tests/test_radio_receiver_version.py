@@ -19,7 +19,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import SAMPLE_STATION_TOML
 from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HEADER, PACKAGE_HEADER, SITE_HEADER,
-                              ReceiverWatch, code_digest, loaded_code, offered_package, package_code,
+                              ReceiverWatch, _inputs, code_digest, loaded_code, offered_package, package_code,
                               package_headers, report_headers, site_digest)
 
 RADIO = Path(__file__).resolve().parents[1] / "radio"
@@ -121,6 +121,50 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(current.fields(NOW)["receiver_code"], "different")
         current.observe(self.report(), NOW, page=self.site)
         self.assertEqual(current.fields(NOW)["receiver_code"], "same")
+
+    def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
+        for name, inputs in (("store_segments", ("queue-order.sql", "queue-songs.sql")),
+                             ("script_desk", ("recording-approval.sql",)),
+                             ("receiver_version", ("receiver-inputs.toml",))):
+            modules = [*self.modules, module(self.release / f"{name}.py")]
+            for root in (self.package, self.release):
+                shutil.copyfile(RADIO / f"{name}.py", root / f"{name}.py")
+                for table in inputs:
+                    shutil.copyfile(RADIO / table, root / table)
+            original = self.report(modules=modules)
+            self.assertEqual(original[CODE_HEADER], code_digest(package_code(self.package, loaded_code(self.release, modules))))
+            for table in inputs:
+                with self.subTest(module=name, table=table):
+                    path = self.package / table
+                    data = path.read_bytes()
+                    try:
+                        # An earlier release may lack just one of the two inputs.
+                        path.unlink()
+                        watch = ReceiverWatch(self.package)
+                        watch.observe(original, NOW, page=self.site)
+                        self.assertEqual(watch.fields(NOW)["receiver_code"], "different")
+                        path.write_bytes(data + b"\n")
+                        changed = ReceiverWatch(self.package)
+                        changed.observe(original, NOW, page=self.site)
+                        self.assertEqual(changed.fields(NOW)["receiver_code"], "different")
+                        idle = ReceiverWatch(self.package)
+                        idle.observe(self.report(), NOW, page=self.site)
+                        self.assertEqual(idle.fields(NOW)["receiver_code"], "same")
+                    finally:
+                        path.write_bytes(data)
+
+    def test_an_input_must_be_a_named_table_beside_the_module(self):
+        path = self.package / "inputs.toml"
+        for invalid in ('x = "one.sql"', 'x = []', 'x = ["../private.sql"]', 'x = ["/absolute.sql"]',
+                        'x = ["one.sql", "one.sql"]', 'x = ["code.py"]', 'x = [1]', '"../x" = ["one.sql"]'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                path.write_text("[modules]\n" + invalid)
+                _inputs(path)
+        (self.package / "site-routes.toml").symlink_to(path)
+        watch = ReceiverWatch(self.package)
+        with self.assertLogs("radio.receiver_version", "WARNING"):
+            watch.observe(self.report(), NOW, page=self.site)
+        self.assertEqual(watch.fields(NOW)["receiver_code"], "unreadable")
 
     def test_a_malformed_report_keeps_the_last_one(self):
         watch = ReceiverWatch(self.package)
@@ -501,6 +545,9 @@ class HandOverTests(StationCase):
             table.write(b'\n"/listen" = ["index.html", "text/html; charset=utf-8"]\n')
         (self.package("f") / "site-routes.toml").write_bytes(b'"/" = ["../worker.py", "text/plain"]')
         (self.package("1") / "site-routes.toml").unlink()
+        with (self.package("2") / "queue-order.sql").open("ab") as query:
+            query.write(b"\n-- Revised ordering query\n")
+        (self.package("3") / "queue-songs.sql").unlink()
         asked = []
 
         def command(script: Path) -> list[str]:
@@ -508,7 +555,7 @@ class HandOverTests(StationCase):
             return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
                     "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
 
-        code = package_code(RADIO, ["public_receiver", "web", "store"])
+        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments"])
         for name, takes, tried, warns in (
             ("a", False, [], False),  # The same code.
             ("b", False, ["b"], True),  # Does not load.
@@ -517,6 +564,8 @@ class HandOverTests(StationCase):
             ("e", True, ["e"], False),    # Only the route table changed.
             ("f", False, ["f"], True),    # An unsafe table cannot take over.
             ("1", False, ["1"], True),    # Nor can a package without its table.
+            ("2", True, ["2"], False),    # A query-only publish still runs --check.
+            ("3", False, ["3"], True),    # Its other required query must also load.
         ):
             with self.subTest(package=name):
                 asked.clear()

@@ -587,9 +587,9 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
     let hero_rows_01 =
       grid_row_text g rect.Rect.y ^ "\n" ^ grid_row_text g (rect.Rect.y + 1)
     in
-    (grid_all_text g, hero_rows_01, grid_row_text g strip_y)
+    (hero_rows_01, grid_row_text g strip_y)
   in
-  let with_scorecard_on base sc =
+  let with_scorecard_on (base : Model.t) sc =
     {
       base with
       runtime =
@@ -598,24 +598,23 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
     }
   in
   (* (4a) Single-tier safety violation at 40x12 AND chrome-subtracted 40x10 *)
-  let micro_txt, micro_hero01, micro_rel_row =
+  let micro_hero01, micro_rel_row =
     render_micro_at ~rect:micro_rect m_populated_empty_attn
   in
   Alcotest.(check bool) "40x12 Hero rows 0..1 preserve existing Fleet data" true
     (contains_substring ~needle:"플릿" micro_hero01
     && contains_substring ~needle:"1/1" micro_hero01);
   Alcotest.(check bool)
-    "40x12 Micro renders single-tier safety violation strip cleanly" true
+    "40x12 Micro renders single-tier safety violation on scorecard strip row" true
     (contains_substring ~needle:warn micro_rel_row
     && contains_substring ~needle:"위반" micro_rel_row
     && contains_substring ~needle:("ext:85.0% " ^ warn ^ "2") micro_rel_row
-    && contains_substring ~needle:"smk:—" micro_rel_row
-    && contains_substring ~needle:"ext:85.0%" micro_txt);
-  let _chrome_txt, chrome_hero01, chrome_rel_row =
+    && contains_substring ~needle:"smk:—" micro_rel_row);
+  let chrome_hero01, chrome_rel_row =
     render_micro_at ~rect:chrome_micro_rect m_with_attn
   in
   Alcotest.(check bool)
-    "40x10 chrome-subtracted Micro preserves Hero rows 0..1 and renders strip"
+    "40x10 chrome-subtracted Micro preserves Hero rows 0..1 and renders strip row"
     true
     (contains_substring ~needle:"플릿" chrome_hero01
     && contains_substring ~needle:("ext:85.0% " ^ warn ^ "2") chrome_rel_row
@@ -636,17 +635,17 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
     | Wire_reliability_scorecard.Unavailable -> sample_available_scorecard
   in
   let m_dual = with_scorecard_on m_with_attn dual_violation_scorecard in
-  let _dual_txt, _dual_hero01, dual_rel_row =
+  let _dual_hero01, dual_rel_row =
     render_micro_at ~rect:micro_rect m_dual
   in
   Alcotest.(check bool)
-    "40x12 dual-tier safety violations stay separate per tier (never summed to 3)"
+    "40x12 dual-tier safety violations stay separate on scorecard strip row (never summed to 3)"
     true
     (contains_substring ~needle:("ext:85.0% " ^ warn ^ "2") dual_rel_row
     && contains_substring ~needle:("smk:— " ^ warn ^ "1") dual_rel_row
     && not (contains_substring ~needle:(warn ^ "3") dual_rel_row));
 
-  (* (1) Violation-free measured tiers at 40x12 render distinct ext vs smk pass rates *)
+  (* (1) Violation-free measured tiers at 40x12 & 40x10 render distinct ext vs smk pass rates on strip row *)
   let clean_measured_scorecard =
     Wire_reliability_scorecard.Available
       {
@@ -681,16 +680,26 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
       }
   in
   let m_clean_micro = with_scorecard_on m_with_attn clean_measured_scorecard in
-  let clean_micro_txt, _clean_hero01, clean_rel_row =
+  let _clean_hero01, clean_rel_row =
     render_micro_at ~rect:micro_rect m_clean_micro
   in
   Alcotest.(check bool)
-    "40x12 Micro renders violation-free tier-separated pass rates" true
-    (contains_substring ~needle:"ext:90.0%" clean_micro_txt
-    && contains_substring ~needle:"smk:50.0%" clean_micro_txt
+    "40x12 Micro renders violation-free tier-separated pass rates on strip row"
+    true
+    (contains_substring ~needle:"ext:90.0%" clean_rel_row
+    && contains_substring ~needle:"smk:50.0%" clean_rel_row
     && not (contains_substring ~needle:warn clean_rel_row));
+  let _clean_chrome_hero01, clean_chrome_rel_row =
+    render_micro_at ~rect:chrome_micro_rect m_clean_micro
+  in
+  Alcotest.(check bool)
+    "40x10 chrome-subtracted Micro renders violation-free pass rates on strip row"
+    true
+    (contains_substring ~needle:"ext:90.0%" clean_chrome_rel_row
+    && contains_substring ~needle:"smk:50.0%" clean_chrome_rel_row
+    && not (contains_substring ~needle:warn clean_chrome_rel_row));
 
-  (* (2) Unmeasured (None / absent) tiers at 40x12 render explicit — and never 0% *)
+  (* (2) Unmeasured (None / absent) tiers at 40x12 render explicit — on strip row and never 0% *)
   let unmeasured_scorecard =
     Wire_reliability_scorecard.Available
       {
@@ -713,28 +722,37 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
       }
   in
   let m_unmeas_micro = with_scorecard_on m_with_attn unmeasured_scorecard in
-  let unmeas_micro_txt, _unmeas_hero01, unmeas_rel_row =
+  let _unmeas_hero01, unmeas_rel_row =
     render_micro_at ~rect:micro_rect m_unmeas_micro
   in
   Alcotest.(check bool)
-    "40x12 Micro renders explicit — for unmeasured tiers without 0%" true
-    (contains_substring ~needle:"ext:—" unmeas_micro_txt
-    && contains_substring ~needle:"smk:—" unmeas_micro_txt
+    "40x12 Micro renders explicit — for unmeasured tiers on strip row without 0%"
+    true
+    (contains_substring ~needle:"ext:—" unmeas_rel_row
+    && contains_substring ~needle:"smk:—" unmeas_rel_row
     && not (contains_substring ~needle:"0%" unmeas_rel_row));
 
-  (* (3) UNAVAILABLE scorecard at 40x12 renders UNAVAILABLE explicitly and never 0% *)
+  (* (3) UNAVAILABLE scorecard at 40x12 & 40x10 renders UNAVAILABLE explicitly on strip row and never 0% *)
   let m_unavail_micro =
     with_scorecard_on m_with_attn Wire_reliability_scorecard.Unavailable
   in
-  let unavail_micro_txt, _unavail_hero01, unavail_rel_row =
+  let _unavail_hero01, unavail_rel_row =
     render_micro_at ~rect:micro_rect m_unavail_micro
   in
   Alcotest.(check bool)
-    "40x12 Micro renders UNAVAILABLE explicitly without 0%" true
-    (contains_substring ~needle:"UNAVAILABLE" unavail_micro_txt
+    "40x12 Micro renders UNAVAILABLE explicitly on strip row without 0%" true
+    (contains_substring ~needle:"UNAVAILABLE" unavail_rel_row
     && not (contains_substring ~needle:"0%" unavail_rel_row));
+  let _unavail_chrome_hero01, unavail_chrome_rel_row =
+    render_micro_at ~rect:chrome_micro_rect m_unavail_micro
+  in
+  Alcotest.(check bool)
+    "40x10 chrome-subtracted Micro renders UNAVAILABLE on strip row without 0%"
+    true
+    (contains_substring ~needle:"UNAVAILABLE" unavail_chrome_rel_row
+    && not (contains_substring ~needle:"0%" unavail_chrome_rel_row));
 
-  (* (5) Failed scorecard read at 40x12 surfaces sanitized failure in strip *)
+  (* (5) Failed scorecard read at 40x12 surfaces sanitized failure on strip row *)
   let m_failed_micro =
     {
       m_with_attn with
@@ -748,11 +766,13 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
         };
     }
   in
-  let failed_micro_txt, _failed_hero01, _failed_rel_row =
+  let _failed_hero01, failed_rel_row =
     render_micro_at ~rect:micro_rect m_failed_micro
   in
-  Alcotest.(check bool) "40x12 Micro renders failed scorecard reason" true
-    (contains_substring ~needle:"scorecard unavailable" failed_micro_txt);
+  Alcotest.(check bool)
+    "40x12 Micro renders failed scorecard reason on strip row" true
+    (contains_substring ~needle:warn failed_rel_row
+    && contains_substring ~needle:"scorecard unavailable" failed_rel_row);
 
   (* Cohorts sharing suite_id, arm, and k across different dataset_revisions
      must render as distinct rows with their dataset revisions preserved. *)

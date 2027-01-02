@@ -22,6 +22,10 @@ type html_limits = {
   cpu_seconds : int;  (** Process CPU budget for this parse. *)
   allocated_mib : int;  (** Cumulative allocations in this domain during this parse. *)
 }
+(** Cooperative limits for an isolated reader. CPU and allocation are
+    checked at every input KiB, recovery and output signal, even during
+    buffering, and before returning the result. Emitted elements may be at
+    most a hundred levels deep. *)
 
 type html_refusal = Allocation | Cpu | Recoveries | Depth | Unclosed
 
@@ -29,10 +33,7 @@ val parse_html_text_with_closed_element :
   limits:html_limits -> name:string -> id:string -> string -> (t list, html_refusal) result
 (** Like {!parse_html_text}, refusing an unmatched start tag reported by the
     HTML parser for an element with this name and ID. The caller checks its
-    presence and uniqueness. Intended for an isolated reader. Check the
-    per-page budgets at every input KiB, recovery and output signal, even
-    during buffering. These cooperative limits apply at each check.
-    The emitted tree can be at most a hundred elements deep. *)
+    presence and uniqueness. *)
 
 val root_html_attribute : string -> string -> string option
 (** [root_html_attribute key html] is the unqualified attribute [key] on the
@@ -44,6 +45,15 @@ val root_html_attribute : string -> string -> string option
 val html_head : string -> t list
 (** What is directly inside the [<head>] of a document, read without building
     the rest of the tree. *)
+
+val html_head_meta_text :
+  limits:html_limits -> string -> ((t * string list) list, html_refusal) result
+(** Direct [meta] elements of an explicit HTML head in UTF-8 text, in order.
+    Each element is paired with the attribute names for which the parser
+    reported a bad token on that start tag, including discarded duplicates.
+    Metadata after a broken template or noscript boundary is excluded.
+    Parsing stops at the end of the head. Exceeding any limit refuses the
+    whole result, including metadata already encountered. *)
 
 val parse_xml : string -> (t list, string) result
 (** Strict XML parsing: any parser recovery is an error, never authoritative

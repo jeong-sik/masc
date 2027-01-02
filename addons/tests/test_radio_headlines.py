@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 from fed_program import BulletinError, read_bulletin
 import news_wire
-from news_wire import FEEDS, read_summary
-from radio_fixture import parse_feed, refresh_news
+from news_wire import FEEDS
+from radio_fixture import parse_feed, publisher_page, read_summary, refresh_news
 
 
 KHAN = "https://www.khan.co.kr/article/202612130820001"
@@ -36,6 +36,77 @@ def entry(link, date, *, dc=False, title="Trade talks"):
 
 
 class NewspaperTests(unittest.IsolatedAsyncioTestCase):
+    def test_invalid_article_commands_never_reach_a_publisher(self):
+        local = "http://127.0.0.1:1/article"
+        frame = news_wire._preview_frame(local, "Trade talks")
+        for mode in ("--preview", "--observe-article"):
+            for key, raw in (("seoul", frame), ("seoul", b"{}\n"), ("seoul", b""),
+                             ("unknown", frame), ("seoul", b'["u","t", "extra"]\n')):
+                with self.subTest(key=key, mode=mode, raw=raw), self.assertRaisesRegex(BulletinError, "invalid_frame"):
+                    read_bulletin(["masc-addon-worker", "radio-news", mode, key], raw, timeout=10)
+
+    async def test_retiring_the_last_check_stops_the_child_and_does_not_replay(self):
+        pending = asyncio.Event()
+        calls = []
+
+        class Reader:
+            returncode = None
+
+            async def communicate(self, request=None):
+                if request is not None:
+                    calls.append(json.loads(request))
+                    pending.set()
+                    await asyncio.Future()
+                return b"", None
+
+            def kill(self):
+                self.returncode = -9
+
+        reader = Reader()
+        source = dict(url=DONGA, source_id="donga-world", published_at=STAMP, expires_at=STAMP + 1)
+        item = dict(source=source, title="Trade talks")
+        desk = news_wire.PublisherPreviews("/test/companion")
+        with patch("news_wire.asyncio.create_subprocess_exec", return_value=reader) as spawn:
+            self.assertEqual(desk.lookup(item, STAMP), (False, None))
+            await asyncio.wait_for(pending.wait(), timeout=2)
+            self.assertEqual(desk.lookup(item, STAMP), (False, None))
+            _, task = next(iter(desk.jobs.values()))
+            desk.retire(STAMP + 1)
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(reader.returncode, -9)
+            self.assertEqual(calls, [[DONGA, "Trade talks"]])
+            self.assertEqual(spawn.await_count, 1)
+            self.assertEqual(spawn.await_args.args, ("/test/companion", "radio-news", "--preview", "donga-world"))
+            self.assertFalse(desk.jobs)
+            await desk.close()
+
+    async def test_foreign_credit_cannot_borrow_a_cached_article(self):
+        source = dict(url=DONGA, source_id="donga-world", published_at=STAMP, expires_at=STAMP + 60)
+        item = dict(source=source, title="Trade talks")
+        crossed = dict(item, source=dict(source, source_id="seoul"))
+        desk = news_wire.PublisherPreviews("/test/companion")
+        with patch("news_wire._fetch_preview", return_value={"summary": "Meeting", "published": ["missing"]}) as read:
+            self.assertEqual(desk.lookup(item, STAMP), (False, None))
+            await asyncio.gather(*(job for _, job in desk.jobs.values()))
+            self.assertEqual(desk.cached(item, STAMP).summary, "Meeting")
+            self.assertIsNone(desk.cached(crossed, STAMP))
+            self.assertEqual(desk.lookup(crossed, STAMP), (True, None))
+            expired = dict(item, source=dict(source, expires_at=STAMP))
+            self.assertEqual(desk.lookup(expired, STAMP), (True, None))
+            self.assertIsNone(desk.cached(expired, STAMP))
+            self.assertEqual(desk.cached(item, STAMP).summary, "Meeting")
+            read.assert_awaited_once()
+            self.assertEqual(desk.lookup(crossed, STAMP + 60), (True, None))
+            self.assertFalse(desk.jobs)
+            await desk.close()
+
+    def test_no_guessed_dates_from_malformed_reader_replies(self):
+        for date in (None, "missing", ["unknown"], ["published"], ["published", "2026-12-13"],
+                     ["invalid", PUBLISHED], ["published", PUBLISHED, "extra"], [True]):
+            with self.subTest(date=date), self.assertRaises(ValueError):
+                news_wire._preview({"summary": "Some words", "published": date})
+
     def test_refuse_a_bad_selection_before_any_fetch(self):
         for keys in ([], ["seoul", "seoul"], ["seoul", "https://example.org/"], ["unknown"]):
             with self.subTest(keys=keys), self.assertRaisesRegex(BulletinError, "invalid_frame"):
@@ -60,14 +131,16 @@ class NewspaperTests(unittest.IsolatedAsyncioTestCase):
         page = (f'<head><meta property="og:url" content="{KHAN}">'
                 '<meta property="og:title" content="Trade talks">'
                 '<meta property="og:description" content="Delegations met today."></head>').encode()
-        with patch("news_wire._publisher_bytes", return_value=page) as get:
+        with publisher_page(return_value=page) as get:
             self.assertEqual(await read_summary({"title": lead["title"], "source": lead}), "Delegations met today.")
             get.assert_awaited_once_with(KHAN)
             with self.assertRaises(ValueError):
                 await read_summary({"title": "Old headline", "source": lead})
-            with self.assertRaises(ValueError):
-                await read_summary({"title": lead["title"], "source": {**lead, "url": KHAN + CAMPAIGN}})
+            get.assert_awaited_with(KHAN)
             self.assertEqual(get.await_count, 2)
+        with publisher_page() as rejected, self.assertRaises(ValueError):
+            await read_summary({"title": lead["title"], "source": {**lead, "url": KHAN + CAMPAIGN}})
+        rejected.assert_not_called()
 
     def test_reject_wrong_publisher_paths_campaign_or_missing_zone(self):
         raw = feed(entry(KHAN + CAMPAIGN + "&ref=extra", PUBLISHED, dc=True),
@@ -149,8 +222,14 @@ class HeadlinesTests(NewsDeskCase):
             (meta("2026-02-29T04:30:00+09:00"), "invalid", None),
             (meta("2026-12-12T19:30:00-00:00"), "invalid", None),
             (meta("2026-12-12T19:30:00+08:60"), "invalid", None),
+            (meta("2026-12-12T19:30:60Z"), "invalid", None),
+            (meta("2026-12-12T19:30:00.0000001Z"), "invalid", None),
+            (meta("2026-12-12T19:30:00.1Z") + meta("2026-12-13T04:30:00.100000+09:00"),
+             "different", "2026-12-13T04:30:00.100000+09:00"),
             (meta("9999-12-31T23:59:59Z"), "invalid", None),
             (meta(day) + meta(later), "ambiguous", None),
+            (meta(day) + meta(later) + meta("yesterday"), "invalid", None),
+            (f'<meta property="keywords" content="a" content="b">{meta(day)}', "matches", day),
             (f'<meta property="article:published_time" content="{day}" content="{later}">', "invalid", None),
             (f'<template>{meta(day)}</template>', "missing", None),
         ), 1):
@@ -165,7 +244,7 @@ class HeadlinesTests(NewsDeskCase):
                         '<meta property="og:description" content="The parties are meeting.">'
                         f'<meta property="article:modified_time" content="{day}">'
                         f'{data}</head><body>{meta(day)}</body>').encode()
-                with patch("news_wire._publisher_bytes", return_value=page) as fetch:
+                with publisher_page(return_value=page) as fetch:
                     first = await self.call("host-a", args=args)
                     self.assertEqual(first["structuredContent"]["state"], "checking")
                     await asyncio.gather(*(job for _, job in self.air.publisher_previews.jobs.values()))
@@ -214,8 +293,11 @@ class HeadlinesTests(NewsDeskCase):
         self.assertEqual(replacement["title"], title)
         self.assertNotEqual(replacement["id"], first["id"])
         self.assertNotEqual(page["edition"], changed["edition"])
-        self.assertTrue((await self.call(args={
-            "action": "read_source", "item_id": first["id"], "channel": "main"}))["isError"])
+        with publisher_page() as fetch:
+            self.assertTrue((await self.call(args={
+                "action": "read_source", "item_id": first["id"], "channel": "main"}))["isError"])
+            self.assertFalse(self.air.publisher_previews.jobs)
+            fetch.assert_not_called()
 
     async def test_membership_selection_and_expiry_before_sync(self):
         self.cross_post()

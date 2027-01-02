@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import contextmanager
 from datetime import datetime
 import hashlib
 import json
@@ -10,6 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import sys
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -37,6 +40,41 @@ def _observed_edition(key, raw):
     return read_bulletin(["masc-addon-worker", "radio-news", "--observe", key], raw, timeout=10)[key]
 
 
+def observed_preview(raw, title, url, feed_id):
+    """Exercise the installed reader with supplied bytes and no publisher network."""
+    from fed_program import read_bulletin
+    from news_wire import _preview_frame
+
+    return read_bulletin(["masc-addon-worker", "radio-news", "--observe-article", feed_id],
+                         _preview_frame(url, title) + raw, timeout=10)
+
+
+def article_summary(raw, title, url, feed_id):
+    from news_wire import _preview
+
+    return _preview(observed_preview(raw, title, url, feed_id)).summary
+
+
+async def read_summary(item):
+    from news_wire import read_preview
+
+    return (await read_preview(item, program="masc-addon-worker")).summary
+
+
+@contextmanager
+def publisher_page(*, return_value=None, side_effect=None):
+    if return_value is None and side_effect is None:
+        side_effect = AssertionError("Unexpected publisher request")
+    fetch = AsyncMock(return_value=return_value, side_effect=side_effect)
+
+    async def observe(program, key, url, title):
+        raw = await fetch(url)
+        return await asyncio.to_thread(observed_preview, raw, title, url, key)
+
+    with patch("news_wire._fetch_preview", new=observe):
+        yield fetch
+
+
 def parse_feed(key, raw, now, *, include_inactive=False):
     from news_wire import _edition
 
@@ -46,7 +84,6 @@ def parse_feed(key, raw, now, *, include_inactive=False):
 
 async def refresh_news(air, home, fetch):
     """Control fetch completion order independently for each station refresh."""
-    import asyncio
     import news_wire
 
     async def one(key):

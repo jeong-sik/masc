@@ -6,7 +6,6 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from html.parser import HTMLParser
 import json
 import logging
 import math
@@ -16,12 +15,12 @@ import tomllib
 from zoneinfo import ZoneInfo
 
 from editorial import brief, desk_binding
-from fed_program import BulletinError, read_bulletin
+from fed_program import BulletinError, decode_bulletin, read_bulletin
 from models import PlaybackMode, SignalKind, identity, plain, read_private_file, slug
+from stdio_decider import end_process
 
 
 LOG = logging.getLogger("radio.news")
-MAX_FEED_BYTES = 2 * 1024 * 1024
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 
 
@@ -48,6 +47,9 @@ def _catalogue():
     ))
     if not (all(type(value) is int for value in (request, edition, reader)) and 0 < request < edition < reader):
         raise ValueError("News timeouts must increase from request to edition to reader")
+    slots = catalogue["preview_concurrency"]
+    if type(slots) is not int or slots < 1:
+        raise ValueError("Preview concurrency must be a positive integer")
     publishers = {p["id"]: p for p in catalogue["publishers"]}
     dates = {"pubDate": "pubDate", "dc:date": DC_DATE}
     feeds = {}
@@ -58,10 +60,10 @@ def _catalogue():
             re.compile(re.escape(publisher["article_prefix"]) + "(?:" + publisher["article_tail"] + ")"),
             publisher["title_suffix"], row["section"], row["rss_suffix"], dates[publisher["date_field"]],
         )
-    return catalogue["refresh_seconds"], reader, feeds
+    return catalogue["refresh_seconds"], reader, slots, feeds
 
 
-REFRESH_SECONDS, READER_TIMEOUT_SECONDS, FEEDS = _catalogue()
+REFRESH_SECONDS, READER_TIMEOUT_SECONDS, PREVIEW_CONCURRENCY, FEEDS = _catalogue()
 CONFIG = "news-feeds.json"
 
 
@@ -167,21 +169,6 @@ async def _editions(program: str, requested: list[str], read) -> dict[str, list[
     return editions
 
 
-async def _publisher_bytes(url: str) -> bytes:
-    import aiohttp
-
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
-        async with client.get(url, allow_redirects=False) as resp:
-            if resp.status != 200:
-                raise ValueError("News publisher unavailable")
-            raw = bytearray()
-            async for part in resp.content.iter_chunked(16384):
-                if len(raw) + len(part) > MAX_FEED_BYTES:
-                    raise ValueError("News response too large")
-                raw.extend(part)
-            return bytes(raw)
-
-
 class NoPublication(StrEnum):
     MISSING = "missing"
     INVALID = "invalid"
@@ -192,28 +179,6 @@ class NoPublication(StrEnum):
 class PublisherPreview:
     summary: str
     published: datetime | NoPublication
-
-
-# Only a dated, offset-bearing article property identifies a publication
-# instant. The URL, last edit and feed poll all describe different things.
-_PUBLICATION = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
-    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
-)
-
-
-def _publication(stamps: set[str]) -> datetime | NoPublication:
-    found = set()
-    for value in stamps:
-        if not _PUBLICATION.fullmatch(value) or value.endswith("-00:00"):
-            return NoPublication.INVALID
-        try:
-            found.add(datetime.fromisoformat(value))
-        except ValueError:
-            return NoPublication.INVALID
-    if len(found) > 1:
-        return NoPublication.AMBIGUOUS
-    return next(iter(found), NoPublication.MISSING)
 
 
 def publication_check(item: dict, zone: ZoneInfo, preview: PublisherPreview | None) -> dict:
@@ -232,104 +197,66 @@ def publication_check(item: dict, zone: ZoneInfo, preview: PublisherPreview | No
     return {**result, "status": status, "article": local.isoformat()}
 
 
-class _ArticleHead(HTMLParser):
-    """Use only the publisher's explicit preview. Drop scripts, page copy and links."""
-
-    def __init__(self):
-        super().__init__()
-        self.phase = "before"
-        self.nested: list[str] = []
-        self.meta = {}
-        self.publications: set[str] = set()
-
-    def handle_data(self, data):
-        if not self.nested and data.strip():
-            self.phase = "done"
-
-    def handle_endtag(self, tag):
-        if tag in ("head", "body", "html"):
-            self.phase = "done"
-        elif self.nested and tag == self.nested[-1]:
-            self.nested.pop()
-
-    def handle_startendtag(self, tag, attrs):
-        # A slash does not close non-void HTML elements such as <template/>.
-        self.handle_starttag(tag, attrs)
-
-    def handle_starttag(self, tag, attrs):
-        if self.phase == "done":
-            return
-        if self.phase == "before":
-            if tag == "head":
-                self.phase = "head"
-            elif tag != "html":
-                self.phase = "done"
-            return
-        # HTML permits an implicit end of the head. Never resume from a body
-        # or accept metadata inside an embedded template or script.
-        if tag not in ("title", "script", "style", "meta", "link", "base", "noscript", "template"):
-            self.phase = "done"
-        elif tag in ("title", "script", "style", "noscript", "template"):
-            self.nested.append(tag)
-        elif tag == "meta" and not self.nested:
-            fields = dict(attrs)
-            key = fields.get("property")
-            if any(k == "property" and v == "article:published_time" for k, v in attrs):
-                # A duplicate attribute can mean different things to different readers.
-                if len(attrs) != len(fields):
-                    self.publications.add("")
-                else:
-                    self.publications.add((fields.get("content") or "").strip())
-            if key in ("og:title", "og:url", "og:description"):
-                value = " ".join((fields.get("content") or "").split())
-                if key in self.meta and self.meta[key] != value:
-                    raise ValueError("Ambiguous article metadata")
-                self.meta[key] = value
+def _preview_frame(url: str, title: str) -> bytes:
+    return (json.dumps([url, title], ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
 
-def article_preview(raw: bytes, title: str, url: str, title_suffix: str) -> PublisherPreview:
-    head = _ArticleHead()
-    head.feed(raw.decode("utf-8-sig"))
-    head.close()
-    title = " ".join(title.split())
-    page_title = (head.meta.get("og:title") or "").removesuffix(title_suffix)
-    if head.meta.get("og:url") != url or plain(page_title, 140) != title:
-        raise ValueError("Article changed since intake")
-    summary = plain(head.meta.get("og:description"), 1200)
-    # A breaking-news page can carry only an opening bracket as its summary.
-    if summary == title or "<" in summary or ">" in summary or not any(c.isalnum() for c in summary):
-        raise ValueError("Missing plain publisher summary")
-    return PublisherPreview(summary, _publication(head.publications))
+async def _fetch_preview(program: str, key: str, url: str, title: str) -> dict:
+    # Cancelling an expired or withdrawn edition must also stop its request.
+    process = await asyncio.create_subprocess_exec(
+        program, "radio-news", "--preview", key,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        async with asyncio.timeout(READER_TIMEOUT_SECONDS):
+            reply, _ = await process.communicate(_preview_frame(url, title))
+        if process.returncode:
+            raise BulletinError("Article reader unavailable")
+        return decode_bulletin(reply)
+    finally:
+        if process.returncode is None:
+            await end_process(process)
 
 
-def article_summary(raw: bytes, title: str, url: str, title_suffix: str) -> str:
-    return article_preview(raw, title, url, title_suffix).summary
+def _preview(reply: dict) -> PublisherPreview:
+    if reply.keys() != {"summary", "published"}:
+        raise BulletinError("Invalid article reply")
+    summary = plain(reply["summary"], 1200)
+    match reply["published"]:
+        case ["published", str() as stamp]:
+            published = datetime.fromisoformat(stamp)
+            if published.tzinfo is None:
+                raise BulletinError("Missing publication offset")
+        case [str() as status]:
+            published = NoPublication(status)
+        case _:
+            raise BulletinError("Invalid publication reply")
+    return PublisherPreview(summary, published)
 
 
-async def read_preview(item: dict) -> PublisherPreview:
-    url = item["source"]["url"]
-    publisher = FEEDS.get(item["source"]["source_id"])
-    if publisher is None or not publisher.article.fullmatch(url):
+def _publisher(source: dict) -> Feed | None:
+    feed = FEEDS.get(source["source_id"])
+    return feed if feed and feed.article.fullmatch(source["url"]) else None
+
+
+async def read_preview(item: dict, *, program: str) -> PublisherPreview:
+    source = item["source"]
+    if not _publisher(source):
         raise ValueError("No supported publisher for this article")
-    raw = await _publisher_bytes(url)
-    return await asyncio.to_thread(article_preview, raw, item["title"], url, publisher.page_title_suffix)
-
-
-async def read_summary(item: dict) -> str:
-    return (await read_preview(item)).summary
+    return _preview(await _fetch_preview(program, source["source_id"], source["url"], item["title"]))
 
 
 class PublisherPreviews:
     """The single MCP reader never waits for a news site. Share checks by edition."""
 
-    def __init__(self):
+    def __init__(self, program: str):
+        self.program = program
         self.jobs: dict[str, tuple[float, asyncio.Task]] = {}
         self.closed = False
 
-    @staticmethod
-    async def _fetch(item):
+    async def _fetch(self, item):
         try:
-            return await read_preview(item)
+            return await read_preview(item, program=self.program)
         except Exception as exc:
             LOG.warning("Publisher summary unavailable (%s)", type(exc).__name__)
             return None
@@ -351,22 +278,21 @@ class PublisherPreviews:
     def cached(self, item: dict, now: float) -> PublisherPreview | None:
         """Opening a review never schedules a request or extends a preview."""
         job = self.jobs.get(self._key(item))
-        if self.closed or not job or now >= min(job[0], item["source"]["expires_at"]):
+        if self.closed or not job or now >= min(job[0], item["source"]["expires_at"]) or not _publisher(item["source"]):
             return None
         task = job[1]
         return task.result() if task.done() and not task.cancelled() else None
 
     def lookup(self, item: dict, now: float) -> tuple[bool, PublisherPreview | None]:
         """Return (finished, preview). Failures are cached only until the next refresh."""
-        if self.closed:
-            return True, None
         self.retire(now)
         source = item["source"]
+        if self.closed or now >= source["expires_at"] or not _publisher(source):
+            return True, None
         key = self._key(item)
         if key not in self.jobs:
-            # Match the worker's existing background lookup concurrency.
             # A busy desk returns checking without accumulating more jobs.
-            if sum(not job.done() for _, job in self.jobs.values()) >= 4:
+            if sum(not job.done() for _, job in self.jobs.values()) >= PREVIEW_CONCURRENCY:
                 return False, None
             until = min(source["expires_at"], now + REFRESH_SECONDS)
             self.jobs[key] = until, asyncio.create_task(self._fetch(item))

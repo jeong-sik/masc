@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 from unittest.mock import patch
 
-from radio_fixture import _kst_ts
+from radio_fixture import _kst_ts, publisher_page
 from radio_script_desk_case import EDITOR, NOTE, STATION, ScriptDeskCase
 from models import (FillSource, PlaybackMode,
                     SegmentKind, SegmentStatus, SignalKind)
@@ -310,7 +310,7 @@ class Newsroom(ScriptDeskCase):
                                 item_id=article, air_now=True, consent=True, verified_source=True,
                                 spoken_text="공연 일정이 바뀌었습니다.")
         grant = self.event(draft)
-        with patch("news_wire._publisher_bytes", return_value=page) as fetch:
+        with publisher_page(return_value=page) as fetch:
             first = await self.call(EDITOR, "radio_scripts", grant=grant)
             self.assertEqual(first["publication"]["status"], "not_checked")
             fetch.assert_not_called()

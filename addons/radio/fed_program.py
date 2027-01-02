@@ -45,8 +45,12 @@ def read_bulletin(command: Sequence[str], source: bytes, *, timeout: float) -> d
         raise BulletinError("Bulletin command unavailable") from exc
     if result.returncode:
         raise BulletinError("Bulletin command failed")
+    return decode_bulletin(result.stdout)
+
+
+def decode_bulletin(raw: bytes) -> dict:
     try:
-        frame = json.loads(result.stdout.decode(), object_pairs_hook=distinct_fields)
+        frame = json.loads(raw.decode(), object_pairs_hook=distinct_fields)
     except (ValueError, RecursionError) as exc:
         raise BulletinError("Invalid bulletin reply") from exc
     if isinstance(frame, dict) and frame.keys() == {"refused"}:
@@ -57,7 +61,7 @@ def read_bulletin(command: Sequence[str], source: bytes, *, timeout: float) -> d
                   | "html_cpu" | "html_allocation" | "html_recoveries" | "html_depth" | "html_unclosed"
                   | "weather_observation" | "traffic_source" | "traffic_status" | "traffic_content_type"
                   | "traffic_clock" | "traffic_encoding" | "traffic_size" | "traffic_freshness"
-                  | "traffic_observation" | "invalid_frame") as reason:
+                  | "traffic_observation" | "invalid_frame" | "article_unavailable") as reason:
                 raise BulletinError(f"Bulletin refused ({reason})")
     if not isinstance(frame, dict) or set(frame) != {"ok"} or not isinstance(frame["ok"], dict):
         raise BulletinError("Bulletin unavailable")

@@ -35,7 +35,7 @@ let traffic = {
 }
 
 let news = {
-  command = "radio-news"; field = "radio_news"; version = 1;
+  command = "radio-news"; field = "radio_news"; version = 2;
   documents = [ "news-sources.toml", Radio_data.News_sources.text ];
 }
 

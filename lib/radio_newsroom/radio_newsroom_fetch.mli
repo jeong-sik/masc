@@ -9,6 +9,12 @@ val editions :
 type 'a replies = (string * ('a, string) result) list
 type 'a collection = Complete of 'a replies | Deadline of 'a replies
 
+val article :
+  sw:Eio.Switch.t -> mono:_ Eio.Time.Mono.t ->
+  (unit -> ('a, string) result) -> ('a, string) result option
+(** Stop waiting for a page at the catalogue's per-request deadline.
+    [None] leaves the unfinished request, including DNS, on [sw]. *)
+
 val collect :
   sw:Eio.Switch.t -> mono:_ Eio.Time.Mono.t ->
   fetch:(Radio_reports.Feeds.t -> ('a, string) result) ->

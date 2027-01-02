@@ -2,15 +2,13 @@
 
 A server on this computer stands in for the weather service, the traffic centre,
 the publishers and the music services. It answers whole, in pieces, too much, with
-another status, half, or not at all. Check both bulletins against the observations
-that generated the replies. Compare the remaining requests with the Python client.
+another status, half, or not at all. The expected bulletins and publisher pages
+come from the fixture data. The Python search client also uses this server.
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections import Counter
-from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass, field, replace
 from email.utils import formatdate
@@ -27,13 +25,8 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
-from urllib.request import Request as WebRequest
+from urllib.request import ProxyHandler, Request as WebRequest, build_opener
 from xml.etree import ElementTree
-
-try:
-    import aiohttp
-except ImportError as missing:
-    raise unittest.SkipTest("aiohttp is not installed") from missing
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -51,7 +44,7 @@ STEPS = 200
 KIB = 1024
 # The most that is read of a page.
 MOST = {"weather": reports.PAGE_BYTES, "traffic": reports.TRAFFIC_BYTES,
-        "articles": 2048 * KIB, "summary": 2048 * KIB, "search": 512 * KIB}
+        "articles": feeds.PUBLISHER_BYTES, "summary": feeds.PUBLISHER_BYTES, "search": 512 * KIB}
 SOURCES = {"weather": (reports.URL, None), "traffic": (reports.TRAFFIC["source"], "no-cache")}
 # Nobody waits for a page that never comes as long as a station does.
 IMPATIENT = 1 / 40
@@ -73,6 +66,7 @@ class Page:
     headers: dict[str, str] = field(default_factory=dict)
     manner: str = "whole"
     report: dict[str, object] | None = None
+    summary: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +101,7 @@ class Everybody(ThreadingHTTPServer):
         self.over = threading.Event()
 
     def here(self, who: str, step: int) -> str:
+        # Both clients put the original destination in the path of this loopback URL.
         return f"http://127.0.0.1:{self.server_port}/{who}/{step}"
 
     def handle_error(self, request: object, client_address: object) -> None:
@@ -192,10 +187,12 @@ def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
             assert isinstance(text, str)
             return ["articles", key], Page(text.encode(), headers={"Content-Type": "application/rss+xml"})
         case "summary":
-            _, key, address, headline, text = feeds.page(rng)
-            assert isinstance(text, str) and isinstance(address, str) and isinstance(key, str)
-            asked = feeds.spoiled_address(rng, news_wire.FEEDS[key].publisher, address) if rng.random() < 0.15 else address
-            return ["summary", key, asked, headline], Page(text.encode(), headers={"Content-Type": "text/html"})
+            article = feeds.page(rng)
+            asked = article.address
+            if rng.random() < 0.15:
+                asked = feeds.spoiled_address(rng, news_wire.FEEDS[article.key].publisher, asked)
+            page = Page(article.text.encode(), headers={"Content-Type": "text/html"}, summary=article.summary(asked))
+            return ["summary", article.key, asked, article.headline], page
         case _:
             found = {"title": rng.choice(("팔레트", "밤편지")), "results": rng.sample(range(1_000), rng.randint(0, 9))}
             return (["search", rng.choice(SEARCHES), {}, None],
@@ -273,49 +270,49 @@ def edges(step: Step) -> list[tuple[bool, Step]]:
     return found
 
 
-@contextlib.contextmanager
-def instead_of_everybody(here: str, patience: float) -> Iterator[None]:
-    """The Python station asks the server of the test."""
-    get, timeout, opener = aiohttp.ClientSession.get, aiohttp.ClientTimeout, search._NO_REDIRECT_OPENER
-
-    def there(address: str) -> str:
-        return here + address.removeprefix("https:/")
+def expected_search(server: Everybody, number: int, address: str, patience: float) -> object:
+    """Only search still uses urllib. Disable ambient proxies and refuse redirects."""
+    opener = build_opener(ProxyHandler({}), search._NoRedirectHandler())
 
     def opened(request: WebRequest, *, timeout: float) -> object:
-        request.full_url = there(request.full_url)
+        if request.full_url != address or address not in SEARCHES:
+            raise AssertionError("Unexpected search destination")
+        request.full_url = server.here("python", number) + "/" + address.removeprefix("https://")
         return opener.open(request, timeout=timeout * patience)
 
-    with (mock.patch.object(aiohttp.ClientSession, "get", lambda client, url, **more: get(client, there(url), **more)),
-          mock.patch.object(aiohttp, "ClientTimeout", lambda total: timeout(total=total * patience)),
-          mock.patch.object(search, "_NO_REDIRECT_OPENER", mock.Mock(open=opened))):
-        yield
+    with mock.patch.object(search, "_NO_REDIRECT_OPENER", mock.Mock(open=opened)):
+        return search._http_get_json_sync(address)
 
 
-def found_by_python(question: list[object]) -> object:
-    """None when there is nothing to use."""
+def publisher_address(question: list[object]) -> str | None:
+    """An unsupported article URL must be refused before contacting the server."""
     match question:
         case ["articles", str() as key]:
-            raw = asyncio.run(news_wire._publisher_bytes(news_wire.FEEDS[key].url))
-            return feeds.expected_articles(key, raw)
-        case ["summary", str() as key, str() as address, str() as headline]:
-            item = {"source": {"url": address, "source_id": key}, "title": headline}
-            return asyncio.run(news_wire.read_summary(item))
-        case ["search", str() as address, *_]:
-            return search._http_get_json_sync(address)
+            return news_wire.FEEDS[key].url
+        case ["summary", str() as key, str() as address, _]:
+            return address if news_wire.FEEDS[key].article.fullmatch(address) else None
         case _:
-            raise AssertionError(f"not a question: {question}")
+            raise AssertionError(f"not a publisher question: {question}")
 
 
 def expected_reply(server: Everybody, number: int, step: Step) -> object:
     kind, page = str(step.question[0]), step.page
+    if kind == "search":
+        return expected_search(server, number, str(step.question[1]), step.patience)
+    if (page.status != 200 or page.manner not in ("whole", "in pieces", "until the end")
+            or not page.body or len(page.body) > MOST[kind]):
+        return None
     if kind in SOURCES:
-        complete = page.status == 200 and page.manner in ("whole", "in pieces", "until the end")
-        return page.report if complete and len(page.body) <= MOST[kind] else None
-    with instead_of_everybody(server.here("python", number), step.patience):
-        try:
-            return found_by_python(step.question)
-        except (ValueError, TypeError, TimeoutError, aiohttp.ClientError, ElementTree.ParseError):
-            return None
+        return page.report
+    if publisher_address(step.question) is None:
+        return None
+    try:
+        if kind == "articles":
+            return feeds.expected_articles(str(step.question[1]), page.body)
+        page.body.decode("utf-8-sig")
+        return page.summary
+    except (ValueError, TypeError, ElementTree.ParseError):
+        return None
 
 
 def replies_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[dict]:
@@ -399,6 +396,71 @@ class OutsideInOcaml(unittest.TestCase):
         self.assertEqual(second["ok"], [False, 2.0, [["seoul", edition], ["seoul-culture", None]]])
         self.assertEqual(third["ok"], [True, deadline, [["seoul", None], ["seoul-culture", []]]])
 
+    def test_a_blocked_resolver_cannot_extend_the_article_deadline(self) -> None:
+        limit = float(feeds.SOURCES["request_timeout_seconds"])
+        calls = [["article deadline", seconds] for seconds in (limit / 2, limit, 2 * limit)]
+        fast, edge, late = records.ask(self.folder() / "state", calls)
+        self.assertEqual(fast["ok"], [limit / 2, "confirmed"])
+        self.assertEqual(edge["ok"], [limit, None])
+        self.assertEqual(late["ok"], [limit, None])
+
+    def test_an_over_budget_head_never_publishes_partial_metadata(self) -> None:
+        from fed_program import BulletinError
+        from radio_fixture import observed_preview
+
+        url, title = "https://mediahub.seoul.go.kr/archives/42", "Friday"
+        head = (f'<!doctype html><html><head><meta property="og:url" content="{url}">'
+                f'<meta property="og:title" content="{title}">'
+                '<meta property="og:description" content="Morning edition">').encode()
+        tail = b"</head></html>"
+        def inspect(extra):
+            return observed_preview(head + extra + tail, title, url, "seoul")
+
+        self.assertEqual(inspect(b"")["summary"], "Morning edition")
+        for markup in (b'<meta name="a" name="b">' * (feeds.SOURCES["max_html_errors"] + 1),
+                       b"<template>" + b"<section>" * 110 + b"</section>" * 110 + b"</template>",
+                       b"<template>" + b"<b class=q>a<p>" * 2048 + b"</template>"):
+            with self.subTest(size=len(markup)), self.assertRaisesRegex(BulletinError, "article_unavailable"):
+                inspect(markup)
+        self.assertEqual(inspect(b"<template>template text</template>")["summary"], "Morning edition")
+
+    def test_only_the_requested_publisher_page_can_supply_the_preview(self) -> None:
+        key, title = "seoul", "주말 음악회"
+        url = feeds.PREFIX[news_wire.FEEDS[key].publisher] + "1234"
+        question = ["summary", key, url, title]
+
+        def article(description: str) -> bytes:
+            return (f'<html><head><meta property="og:url" content="{url}">'
+                    f'<meta property="og:title" content="{title}">'
+                    '<template><meta property="og:description" content="다른 기사"></template>'
+                    f'{description}</head><body><meta property="og:description" content="본문 광고">'
+                    '</body></html>').encode()
+
+        claim = '<meta property="og:description" content="피아노  &amp; 기타">'
+        same = '<meta property="og:description" content="피아노 &amp; 기타">'
+        other = '<meta property="og:description" content="다른 일정">'
+        good = article(claim + same)
+        made = [
+            Step(["summary", key, url + "?next=1", title], Page(good)),
+            Step(["summary", key, url + "0", title], Page(good)),
+            Step(question, Page(good, status=302, headers={"Location": "/redirect/0/elsewhere"})),
+            Step(question, Page(good + b"<!--\xff-->")),
+            Step(question, Page(article(claim + other))),
+            Step(question, Page(article(""))),
+            Step(question, Page(good, manner="in pieces")),
+        ]
+        server = self.everybody([step.page for step in made])
+        *refused, last = replies_by_ocaml(self.folder(), server, made)
+        self.assertEqual(len(refused), len(made) - 1)
+        for reply in refused:
+            self.assertEqual(set(reply), {"refused"})
+            self.assertIsInstance(reply["refused"], str)
+        self.assertEqual(last, {"ok": "피아노 & 기타"})
+        # No fetch for the query string, no redirect and one GET for each admitted address.
+        self.assertEqual([(r.by, r.step, r.method, r.address, r.body) for r in server.asked],
+                         [("ocaml", i, "GET", str(step.question[2]).removeprefix("https://"), b"")
+                          for i, step in enumerate(made[1:], 1)])
+
     def test_weather_rejects_invalid_utf8_in_the_http_body_before_markup_recovery(self) -> None:
         stamp, text = reports.january("2027.1.2.9:00")
         rows = text.encode()
@@ -458,17 +520,21 @@ class OutsideInOcaml(unittest.TestCase):
             with self.subTest(step=number, question=step.question, status=step.page.status, manner=step.page.manner,
                               size=len(step.page.body)):
                 self.assertEqual(answer, wanted, reply.get("refused"))
-                if step.patience < 1:
-                    # The time may be over before anything was sent.
-                    continue
                 python, ocaml = ([(one.method, one.address, one.headers.get("Cache-Control"), one.body)
                                   for one in server.asked if (one.by, one.step) == (who, number)]
                                  for who in ("python", "ocaml"))
+                if step.patience < 1 and (not ocaml or step.question[0] == "search"):
+                    # The time may be over before anything was sent.
+                    continue
                 if step.question[0] in SOURCES:
                     url, cache = SOURCES[step.question[0]]
                     self.assertEqual(ocaml, [("GET", url.removeprefix("https://"), cache, b"")])
+                elif step.question[0] in ("articles", "summary"):
+                    url = publisher_address(step.question)
+                    self.assertEqual(ocaml, [] if url is None else [("GET", url.removeprefix("https://"), None, b"")])
                 else:
                     self.assertEqual(ocaml, python)
+        self.assertTrue(all(one.by in ("python", "ocaml") for one in server.asked))
         self.assertEqual(len(done), 2 * len(MOST), done)
         self.assertGreater(min(done.values()), 5, done)
         self.assertEqual({one.headers["User-Agent"] for one in server.asked if one.by == "ocaml"}, {STATION})

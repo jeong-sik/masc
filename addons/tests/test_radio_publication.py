@@ -685,7 +685,7 @@ class PublishTests(PublicationFixture):
                             documents=("weather-bulletin.toml", "weather-points.toml"))
         self.check_bulletin(package, "radio-traffic", field="radio_traffic", version=1,
                             documents=("traffic-bulletin.toml",))
-        self.check_bulletin(package, "radio-news", field="radio_news", version=1,
+        self.check_bulletin(package, "radio-news", field="radio_news", version=2,
                             documents=("news-sources.toml",))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
 
@@ -729,7 +729,7 @@ class PublishTests(PublicationFixture):
             ),
             "radio-news": (
                 "exit 2",
-                answer({**news, "radio_news": 2}),
+                answer({**news, "radio_news": 1}),
                 "printf '\\n# another edition\\n' >> news-sources.toml",
             ),
         }

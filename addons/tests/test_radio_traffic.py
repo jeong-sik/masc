@@ -4,8 +4,10 @@ from datetime import datetime
 from email.utils import formatdate
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -13,6 +15,8 @@ ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
+from fed_program import run_fed
+import test_radio_store_in_ocaml as records
 from clock_state import world
 from models import LiveConfig, PlaybackMode, SegmentStatus
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -21,7 +25,7 @@ from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
 from voice_buffer import VoiceBuffer
 from weather_audio import ObservationAudio
 from weather_desk import Edition
-from weather_kma import VALID_FOR as WEATHER_VALID_FOR, Report as WeatherReport
+from weather_desk import VALID_FOR as WEATHER_VALID_FOR, Report as WeatherReport
 
 AT = datetime(2026, 12, 15, 15, 47, 13, tzinfo=KST).timestamp()
 ROAD = {"val1": "20.2", "val2": "14.2", "trfClsCd1": "2", "trfClsCd2": "3"}
@@ -37,14 +41,35 @@ def current(at=AT):
 
 
 class Source(unittest.TestCase):
+    def test_the_published_traffic_document_controls_the_source_and_each_time_limit(self):
+        raw = (ADDONS / "radio" / "traffic-bulletin.toml").read_text()
+        policy = tomllib.loads(raw)
+        changed = dict(source="https://example.org/traffic", valid_seconds=127, ahead_seconds=0,
+                       behind_seconds=47, retry_seconds=19, demand_seconds=23)
+
+        def encode(fields):
+            return "".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items())
+
+        wrong = [encode({k: v for k, v in policy.items() if k != key}) for key in policy]
+        wrong.extend(encode({**policy, key: value}) for key, value in (
+            ("source", "http://example.org/data"), ("valid_seconds", 0), ("ahead_seconds", -1),
+            ("behind_seconds", False), ("retry_seconds", 0), ("demand_seconds", -1), ("unknown", 4)))
+        with tempfile.TemporaryDirectory() as folder:
+            original, revised, *rejected = records.ask(Path(folder), [
+                ["traffic policy", text] for text in (raw, encode(changed), *wrong)])
+        self.assertEqual(original, {"ok": policy})
+        self.assertEqual(revised, {"ok": changed})
+        for reply in rejected:
+            self.assertEqual(set(reply), {"refused"})
+
     def test_two_distinct_measures_and_time_of_lookup(self):
         report = current()
-        self.assertEqual(report.city.tenths, 202)
-        self.assertEqual(report.centre.tenths, 142)
-        for words in ["오후 세 시 사십칠 분에", "확인", "서울 전체는 시속 이십 점 이 킬로미터로 서행",
-                      "도심 구간은 시속 십사 점 이 킬로미터로 정체"]:
-            self.assertIn(words, report.words())
-        self.assertNotIn("관측", report.words())
+        self.assertEqual((report.city, report.centre), (202, 142))
+        self.assertEqual((report.checked, report.expires), (AT, AT + LIFETIME))
+        self.assertEqual(report.title, "서울 교통 · 서울시 교통정보센터 15:47 확인")
+        self.assertEqual(report.words, "오후 세 시 사십칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
+                                      "서울 전체는 시속 이십 점 이 킬로미터로 서행입니다. "
+                                      "도심 구간은 시속 십사 점 이 킬로미터로 정체입니다.")
 
     def test_traffic_check_distinguishes_exact_noon_and_midnight_from_later_minutes(self):
         for hour, minute, spoken in (
@@ -53,15 +78,17 @@ class Source(unittest.TestCase):
         ):
             with self.subTest(hour=hour, minute=minute):
                 checked = datetime(2026, 12, 15, hour, minute, tzinfo=KST).timestamp()
-                self.assertTrue(current(checked).words().startswith(spoken + "에 "))
+                self.assertEqual(current(checked).words,
+                                 f"{spoken}에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
+                                 "서울 전체는 시속 이십 점 이 킬로미터로 서행입니다. "
+                                 "도심 구간은 시속 십사 점 이 킬로미터로 정체입니다.")
 
     def test_never_reads_upstream_text_or_a_placeholder(self):
         stamp = formatdate(AT, usegmt=True)
         good = parse(response(val1="23", val2="23.0", trfClsCd1="1", trfClsCd2="1",
                               more="not for air"), stamp, "0", AT)
-        self.assertIn("두 곳 모두 원활", good.words())
-        self.assertNotIn("not for air", good.words())
-        self.assertNotIn("점 영", good.words())
+        self.assertEqual(good.words, "오후 세 시 사십칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
+                                    "서울 전체는 시속 이십삼 킬로미터, 도심은 시속 이십삼 킬로미터입니다. 두 곳 모두 원활입니다.")
         for bad in [b"{}", b"[]", b'{"rows":[0]}', b'{"rows":[],"rows":[]}', b"broken",
                     response(val1="0.0"), response(val2="5 km/h"), response(val1="88.99"),
                     response(val2="-2"), response(trfClsCd1=0), response(trfClsCd2="alert")]:
@@ -142,6 +169,40 @@ name = "Other"
         self.assertIsNone(self.pick())
         await self.refresh()
         self.assertEqual(self.pick().rotation.kind, "traffic")
+
+    async def test_traffic_only_fetches_when_requested_and_rechecks_the_result_before_recording(self):
+        data = json.dumps(["observe", self.now, response().decode(), formatdate(self.now, usegmt=True), "0"])
+        frame = run_fed(["masc-addon-worker", "radio-traffic"], (data + "\n").encode(), timeout=15, check=True)
+        command = ["station-companion", "radio-traffic", "--fetch"]
+        self.desk.program = command[0]
+        with patch("fed_program.run_fed", return_value=frame) as run:
+            await self.desk.refresh(self.air, self.home)
+            run.assert_not_called()
+            self.assertIsNone(self.pick())
+            await self.desk.refresh(self.air, self.home)
+            run.assert_called_once_with(command, b"", timeout=30)
+        report = current(self.now)
+        self.voice.synthesize.assert_awaited_once()
+        self.assertEqual(self.voice.synthesize.await_args.args, ("station", report.words))
+        self.assertEqual(self.pick().rotation.end, report.expires)
+        self.assertEqual(self.pick().title, report.title)
+
+    async def test_invalid_live_traffic_reply_never_reaches_the_synthesizer(self):
+        data = json.dumps(["observe", self.now, response().decode(), formatdate(self.now, usegmt=True), "0"])
+        raw = run_fed(["masc-addon-worker", "radio-traffic"], (data + "\n").encode(), timeout=15, check=True)
+        fields = json.loads(raw.stdout)["ok"]
+        for invalid in ({"centre": True}, {"city": 0}, {"expires": None},
+                        {"title": None}, {"source": "https://example.org"}, {"words": ""}):
+            with self.subTest(keys=list(invalid)):
+                self.now += 61
+                await self.refresh()
+                self.assertIsNone(self.pick())
+                fresh = {**fields, "checked": self.now, "expires": self.now + LIFETIME}
+                result = subprocess.CompletedProcess([], 0, stdout=json.dumps({"ok": {**fresh, **invalid}}).encode())
+                with patch("fed_program.run_fed", return_value=result), self.assertRaises(ValueError):
+                    await self.desk.refresh(self.air, self.home)
+                self.voice.synthesize.assert_not_awaited()
+                self.assertIsNone(self.desk.latest)
 
     def prepare_weather(self):
         desk = self.air.weather

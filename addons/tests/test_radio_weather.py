@@ -31,7 +31,7 @@ from weather_desk import (
     next_weather_retry_delay_s,
     weather_loop,
 )
-from weather_kma import KST, VALID_FOR, parse_observations
+from weather_desk import KST, VALID_FOR, parse_observations
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -79,14 +79,14 @@ class KmaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             checkout = Path(folder) / "radio"
             checkout.mkdir()
-            for name in ("weather_kma.py", "weather-bulletin.toml"):
+            for name in ("weather_desk.py", "weather-bulletin.toml"):
                 shutil.copyfile(ADDONS / "radio" / name, checkout / name)
                 (checkout / name).chmod(0o664)
             checkout.chmod(0o775)
             probe = subprocess.run(
                 [sys.executable, "-I", "-B", "-c",
                  "import json, sys\nsys.path[:0] = sys.argv[2:]\n"
-                 "from weather_kma import parse_observations\n"
+                 "from weather_desk import parse_observations\n"
                  "report = parse_observations(sys.stdin.buffer.read(), float(sys.argv[1]))\n"
                  "print(json.dumps(report.readings[251]))",
                  str(AT), str(checkout), str(ADDONS / "radio"), str(ADDONS)],
@@ -219,7 +219,7 @@ class KmaTests(unittest.TestCase):
             bad[fault] = json.dumps({"ok": {**edition, **changed}}).encode()
         for fault, answer in bad.items():
             result = subprocess.CompletedProcess([], 0, stdout=answer)
-            with (self.subTest(fault=fault), patch("weather_kma.run_fed", return_value=result),
+            with (self.subTest(fault=fault), patch("fed_program.run_fed", return_value=result),
                   self.assertRaises(ValueError)):
                 parse_observations(raw, AT)
 
@@ -302,7 +302,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             ("timed out", subprocess.TimeoutExpired(command, 15)),
             ("incomplete output", subprocess.CompletedProcess(command, 0, stdout=b'{"ok":{}}')),
         ):
-            with self.subTest(fault=fault), patch("weather_kma.run_fed", side_effect=[failure]) as worker:
+            with self.subTest(fault=fault), patch("fed_program.run_fed", side_effect=[failure]) as worker:
                 with self.assertRaises(ValueError):
                     await refresh()
                 worker.assert_called_once()
@@ -316,6 +316,16 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         await refresh()
         self.render.assert_awaited_once()
         self.assertEqual(desk.latest.report.observed, AT + 3600)
+
+    async def test_live_weather_uses_the_selected_companion_and_never_takes_a_source_from_a_listener(self):
+        reply = worker_reply(table(), self.now)
+        self.desk.program = "station-companion"
+        with patch("fed_program.run_fed", return_value=subprocess.CompletedProcess([], 0, reply)) as run:
+            await self.desk.refresh(self.air, self.home, render=self.render)
+            await self.desk.refresh(self.air, self.home, render=self.render)
+        run.assert_called_once_with(["station-companion", "radio-weather", "--fetch"], b"", timeout=30)
+        self.render.assert_awaited_once()
+        self.assertEqual(self.desk.latest.report.observed, AT)
 
     async def test_national_report_can_air_before_the_last_local_recording(self):
         ready = asyncio.Event()

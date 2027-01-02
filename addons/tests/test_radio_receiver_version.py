@@ -109,9 +109,9 @@ class ReportTests(unittest.TestCase):
 
     def test_only_tables_read_by_loaded_modules_change_the_receiver_identity(self):
         for root in (self.package, self.release):
-            (root / "weather_kma.py").write_bytes(b"# observation reader\n")
+            (root / "weather_desk.py").write_bytes(b"# observation reader\n")
             (root / "weather-bulletin.toml").write_bytes(b'valid_seconds = 4500\n')
-        modules = [*self.modules, module(self.release / "weather_kma.py")]
+        modules = [*self.modules, module(self.release / "weather_desk.py")]
         watch = ReceiverWatch(self.package)
         watch.observe(self.report(modules=modules), NOW, page=self.site)
         self.assertEqual(watch.fields(NOW)["receiver_code"], "same")
@@ -123,7 +123,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(current.fields(NOW)["receiver_code"], "same")
 
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
-        for name, inputs in (("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
+        for name, inputs in (("traffic", ("traffic-bulletin.toml",)),
+                             ("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
                              ("script_desk", ("recording-approval.sql",)),
                              ("receiver_version", ("receiver-inputs.toml",))):
             modules = [*self.modules, module(self.release / f"{name}.py")]

@@ -149,7 +149,7 @@ export interface FrontPage {
 }
 
 /** What is told of the drawing of a draft: its pictures, or why there are none. */
-type Drawing = Pick<Draft, 'state' | 'why' | 'shots'>
+export type Drawing = Pick<Draft, 'state' | 'why' | 'shots'>
 
 /** What the designs of a project have in common, and the draft that stands for each of them. Nobody writes it down: the
  *  worker reads it off those drafts. */
@@ -567,6 +567,7 @@ export interface Results {
   readonly unlink_implementation: null
   readonly set_element_sources: SourceSnapshot
   readonly reader: Pick<DesignPage, 'readers'>
+  readonly arrange: null
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
@@ -595,4 +596,5 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   unlink_implementation: () => null,
   set_element_sources: Schema.decodeUnknownSync(SourceLinks),
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),
+  arrange: () => null,
 }

@@ -1,15 +1,14 @@
-/** 「볼 것」: the questions that wait for a person, and below them every design there is. */
+/** 「볼 것」: the questions that wait for a person, and below them the projects, and every design that is in none. */
 
 import { useEffect, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
-import { designBoardPath, designGuideLink, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
+import { designBoardPath, designGatherLink, designGuideLink, designQuestionLink, entityPath, ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
-import { faceOf, frameLike, framesOf, shotOf } from './design-frames'
-import { Leaf, useNear, useTable } from './design-leaf'
+import { Bundle, Folder, Kept, projectsIn } from './design-cards'
+import { useNear, useTable } from './design-leaf'
 import { DesignStart } from './design-start'
 import { troubleIn } from './design-store'
 
@@ -21,12 +20,14 @@ const FILTER_TABS: readonly { readonly id: WaitingFilter; readonly label: string
   { id: 'drawing', label: '그리는 중' },
 ]
 
-function matchesQuery(needle: string, fields: readonly (string | undefined)[]): boolean {
+const needleOf = (query: string) => query.trim().toLocaleLowerCase('ko')
+
+function matchesQuery(needle: string, fields: readonly (string | null | undefined)[]): boolean {
   if (needle === '') return true
-  return fields.some(field => field !== undefined && field.toLocaleLowerCase('ko').includes(needle))
+  return fields.some(field => field?.toLocaleLowerCase('ko').includes(needle))
 }
 
-/** Filters waiting rounds and design cards by text query (name, brief, owner) and status tab. */
+/** Filters waiting rounds and design cards by text query (name, project, brief, owner) and status tab. */
 export function filterWaiting(
   waiting: readonly Round[],
   designs: readonly Card[],
@@ -34,59 +35,24 @@ export function filterWaiting(
   query: string,
   filter: WaitingFilter,
 ): { readonly waiting: readonly Round[]; readonly designs: readonly Card[] } {
-  const needle = query.trim().toLocaleLowerCase('ko')
+  const needle = needleOf(query)
   const waitingDesigns = new Set(waiting.map(round => round.design))
   const filteredWaiting = filter === 'drawing'
     ? waiting.filter(round => {
         const card = cards[round.design]
         return card?.last.state === 'drawing'
-          && matchesQuery(needle, [round.design, card.brief, card.owner, round.question, round.who])
+          && matchesQuery(needle, [round.design, card.project, card.brief, card.owner, round.question, round.who])
       })
     : waiting.filter(round => {
         const card = cards[round.design]
-        return matchesQuery(needle, [round.design, card?.brief, card?.owner, round.question, round.who])
+        return matchesQuery(needle, [round.design, card?.project, card?.brief, card?.owner, round.question, round.who])
       })
   const filteredDesigns = designs.filter(card => {
     if (filter === 'waiting' && !waitingDesigns.has(card.design)) return false
     if (filter === 'drawing' && card.last.state !== 'drawing') return false
-    return matchesQuery(needle, [card.design, card.brief, card.owner])
+    return matchesQuery(needle, [card.design, card.project, card.brief, card.owner])
   })
   return { waiting: filteredWaiting, designs: filteredDesigns }
-}
-
-/** Use the same frame for the card and the question it opens. */
-const firstFrame = (round: Round) => frameLike(framesOf(round), window.innerWidth)
-
-/** The drafts of one question, clipped together, the way they come to a meeting. */
-function Bundle({ board, round, card }: { board: Board; round: Round; card: Card | undefined }) {
-  const frame = firstFrame(round)
-  return html`
-    <a className="db-bundle" href=${`#${designQuestionLink(board.installationId, round)}`}>
-      <span className="db-leaves">
-        ${round.order.map(draft => html`
-          <${Leaf} key=${draft} shelf=${board.shelf} shot=${frame && shotOf(round, draft, frame.name)} />`)}
-      </span>
-      <strong>${round.question}</strong>
-      <span className="db-quiet">
-        ${card !== undefined && card.brief !== '' && html`<span>${card.brief}</span>`}
-        <span>${round.who} · ${formatRelativeTime(round.at)}</span>
-      </span>
-    </a>`
-}
-
-/** A design by its last draft. */
-function Kept({ board: { installationId, shelf }, card: { design, brief, drafts, last, release, at } }: { board: Board; card: Card }) {
-  return html`
-    <a className="db-bundle" href=${`#${designStoryLink(installationId, design)}`}>
-      <span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(last)} /></span>
-      <strong>${design}</strong>
-      <span className="db-quiet">
-        ${brief !== '' && html`<span>${brief}</span>`}
-        <span>시안 ${drafts}개 · ${formatRelativeTime(at)}</span>
-        ${last.state === 'drawing' && html`<span>그리는 중</span>`}
-        ${release !== null && html`<span>${release} 내보냄</span>`}
-      </span>
-    </a>`
 }
 
 export function DesignWaiting({ board }: { board: Board }) {
@@ -107,6 +73,10 @@ export function DesignWaiting({ board }: { board: Board }) {
   const filtered = filterWaiting(waiting, designs, cards, query, filter)
   useNear(table, shelf)
   const activeFilter = query.trim() !== '' || filter !== 'all'
+  // A search looks into every project, and what it finds lies side by side.
+  const folders = projectsIn(designs).filter(({ name }) => !activeFilter || (filter === 'all' && matchesQuery(needleOf(query), [name])))
+  const loose = activeFilter ? filtered.designs : designs.filter(({ project }) => project === undefined)
+  const gather = !activeFilter && html`<a className="db-key db-soft" href=${`#${designGatherLink(installationId)}`}>프로젝트로 묶기</a>`
   const counts: Readonly<Record<WaitingFilter, number>> = {
     all: new Set([...designs.map(card => card.design), ...waiting.map(round => round.design)]).size,
     waiting: waiting.length,
@@ -136,7 +106,7 @@ export function DesignWaiting({ board }: { board: Board }) {
         <div className="db-waiting-controls">
           <input
             type="search" enterKeyHint="search" className="db-search" aria-label="디자인 검색"
-            placeholder="디자인 이름, 설명, 담당 Keeper 검색" value=${query}
+            placeholder="디자인 이름, 프로젝트, 담당 Keeper 검색" value=${query}
             onChange=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => setQuery(currentTarget.value)}
             onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
               if (isDismissEscape(e) && query !== '') {
@@ -175,12 +145,20 @@ export function DesignWaiting({ board }: { board: Board }) {
         </div>`}
       ${filtered.waiting.length > 0 && html`
         <div className="db-bundles">
-          ${filtered.waiting.map(round => html`<${Bundle} key=${round.ask} board=${board} round=${round} card=${cards[round.design]} />`)}
+          ${filtered.waiting.map(round => html`<${Bundle} key=${round.ask} board=${board} round=${round} card=${cards[round.design]} away />`)}
         </div>`}
-      ${filtered.designs.length > 0 && html`
-        <h2>디자인</h2>
+      ${folders.length > 0 && html`
+        <div className="db-heads"><h2>프로젝트</h2>${loose.length === 0 && gather}</div>
+        <div className="db-folders">
+          ${folders.map(project => html`<${Folder}
+            key=${project.name} board=${board} project=${project}
+            waiting=${waiting.filter(({ design }) => cards[design]?.project === project.name).length}
+          />`)}
+        </div>`}
+      ${loose.length > 0 && html`
+        <div className="db-heads"><h2>${folders.length > 0 && !activeFilter ? '그 밖의 디자인' : '디자인'}</h2>${gather}</div>
         <div className="db-designs">
-          ${filtered.designs.map(card => html`<${Kept} key=${card.design} board=${board} card=${card} />`)}
+          ${loose.map(card => html`<${Kept} key=${card.design} board=${board} design=${card.design} face=${card.last} card=${card} away />`)}
         </div>`}
       ${front.kind === 'known' && !front.whole && trouble === undefined && html`<p role="status">더 있는지 확인하고 있습니다.</p>`}
     </div>`

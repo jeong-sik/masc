@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { selectWorkspace } from '../../core/auth'
 import { html } from '../../lib/html'
-import { designBoardPath, designDraftLink, keeperPath } from '../../routes/paths'
-import { resetRouterForTests } from '../../routes/router'
+import { designBoardPath, designDraftLink, designProjectLink, keeperPath } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, designStudio } from '../../test-support/design-worker'
 import { graphqlOperation } from '../../test-support/graphql-request'
@@ -84,8 +84,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function open() {
-  resetRouterForTests(designBoardPath(installation))
+function open(link = designBoardPath(installation)) {
+  resetRouterForTests(link)
   render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
 }
 
@@ -234,6 +234,30 @@ it('opens the existing revision on an explicit version and sends only its select
   for (const included of ['poster/1', edit, pin.say]) expect(messages[0]?.message).toContain(included)
   expect(messages[0]?.message).not.toContain('다른 시안 메모')
   expect(studio.answers).toEqual([])
+})
+
+it('tells the Keeper to go on from a project when it is asked there, and keeps that brief apart from the others', async () => {
+  const project = '동네 빵집'
+  studio = designStudio({ installation, designs: [{
+    design: 'poster', project, owner: 'artist', frames: ['390'], brief: '봄 소식', drafts: [aDraft(1, [])], rounds: [],
+  }] })
+  const go = (link: string) => { act(() => { navigate(link) }) }
+  open(designProjectLink(installation, project))
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'artist' })
+  write(brief)
+  choose(keeper(), 'artist')
+  go(designBoardPath(installation))
+  await press('새 디자인 요청')
+  expect(text().value).toBe('')
+
+  go(designProjectLink(installation, project))
+  await press('새 디자인 요청')
+  expect(text().value).toBe(brief)
+  fireEvent.click(send())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toHaveLength(1)
+  for (const part of [brief, 'design_read ' + JSON.stringify({ project })]) expect(messages[0]?.message).toContain(part)
 })
 
 it('offers accessible Goal assignees first, keeps other designers available and asks for a new choice', async () => {

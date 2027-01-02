@@ -1,9 +1,10 @@
 import type {
-  Answer, Card, Code, Draft, ElementSources, Facet, Piece, Pin, Release, ReleasedFile, Round, Shot, SourceSnapshot, Start, Unread,
+  Answer, Card, Code, Draft, ElementSources, Facet, MeasuredElement, Piece, Pin, ProjectPage, Release, ReleasedFile, Round, Shot,
+  SourceSnapshot, Start, Unread,
 } from '../workspaces/design-board/design-answers'
 import { isRecord } from '../lib/type-guards'
 import { readFlowFile, type FlowFile } from '../workspaces/design-board/design-flow'
-import type { Readings } from '../workspaces/design-board/design-line'
+import type { Acts, Readings } from '../workspaces/design-board/design-line'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -108,7 +109,10 @@ export type Between = (path: string, body: Record<string, unknown>) => Promise<R
  * the contract between the board and the worker. `calls` lists what the worker was asked and `answers` what the host was
  * told, oldest first.
  */
-export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined, pinTarget, pack = () => undefined }: {
+export function designStudio({
+  designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined, pinTarget,
+  pack = () => undefined, boxes = new Map(), shared = () => ({ foundations: [], parts: [] }),
+}: {
   readonly designs: readonly KeptDesign[]
   readonly files?: ReadonlyMap<string, KeptFile>
   readonly installation?: string
@@ -118,6 +122,10 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   pinTarget?: (shot: Shot, x: number, y: number) => Pick<Pin, 'mark' | 'on'>
   /** The tar that the studio makes of a draft, which is one of the files. It is still packing while there is none. */
   pack?: (design: KeptDesign, draft: number) => string | undefined
+  /** What was measured in a picture, by the SHA-256 of its bytes. */
+  readonly boxes?: ReadonlyMap<string, readonly MeasuredElement[]>
+  /** What these designs of one project have in common. The studio reads that off their drafts. */
+  shared?: (designs: readonly string[]) => Pick<ProjectPage, 'foundations' | 'parts'>
 }) {
   const calls: Readonly<Record<string, unknown>>[] = []
   const sources = new Map<string, SourceSnapshot>()
@@ -151,6 +159,13 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     const one = designs.find(({ design }) => design === name)
     if (one === undefined) throw new Refused('그런 디자인이 없습니다.', 'missing')
     return one
+  }
+
+  /** The draft that stands for a design: the last one that a person chose, or the newest. */
+  function standsFor({ design, drafts, rounds }: KeptDesign): ProjectPage['designs'][number] {
+    const chosen = rounds.flatMap(({ answer }) => (answer?.answer === 'this' ? [answer] : [])).sort((one, other) => other.at - one.at)[0]
+    const { n, state, why, shots } = drafts.find(draft => draft.n === chosen?.draft) ?? drafts[0]!
+    return { design, draft: n, state, why, shots }
   }
 
   function pieceOf(sha: unknown, start: unknown, orElse: string, most?: unknown): Piece {
@@ -200,6 +215,20 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         }
       case 'design':
         return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
+      case 'project': {
+        const inside = designs.filter(({ project }) => project === action.project)
+        return { project: action.project, designs: inside.map(standsFor), ...shared(inside.map(({ design }) => design)) }
+      }
+      case 'arrange': {
+        const { project, was = project, into, out } = action as unknown as Acts['arrange']
+        const named = into.map(designOf)
+        out.forEach(designOf)
+        const inside = designs.filter(one => one.project === was)
+        if (action.was !== undefined && inside.length === 0) throw new Refused('그 프로젝트는 이제 없습니다.', 'missing')
+        for (const one of inside) one.project = out.includes(one.design) ? undefined : project
+        for (const one of named) one.project = project
+        return {}
+      }
       case 'flows':
         return { entries: flows.filter(({ flow }) => flow.design === action.design && flow.draft === action.draft)
           .map(({ flow, revision }) => ({ name: flow.name, revision })) }
@@ -220,7 +249,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         const one = designOf(action.design)
         const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)
         if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
-        return { elements: [], colours: [], sizes: [] }
+        return { elements: boxes.get(shot.picture) ?? [], colours: [], sizes: [] }
       }
       // It draws nothing. A test that looks at a changed page gives its picture and its boxes itself.
       case 'hand_preview': {

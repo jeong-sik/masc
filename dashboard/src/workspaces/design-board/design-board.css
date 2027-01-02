@@ -207,7 +207,7 @@
   row-gap: var(--sp-2);
 }
 
-.db-title > .db-key {
+.db-title .db-key {
   flex: none;
   white-space: nowrap;
 }
@@ -217,7 +217,7 @@
 }
 
 @container db-room (width < 720px) {
-  .db-title > .db-key {
+  .db-title .db-key {
     padding-inline: var(--sp-3);
   }
 }

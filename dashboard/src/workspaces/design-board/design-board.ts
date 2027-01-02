@@ -23,11 +23,13 @@ import { openHands, type Hands } from './design-by-hand'
 import { DesignChoose } from './design-choose'
 import { DesignDraft } from './design-draft'
 import { openElements, type Elements } from './design-elements'
+import { DesignGather } from './design-gather'
 import { openCounter, type Counter } from './design-hand-in'
 import { openLine, type Line } from './design-line'
 import { openMail, type Mail } from './design-mail'
 import { openShelf, type Shelf } from './design-pictures'
 import { openPins, type Pins } from './design-pins'
+import { DesignProject } from './design-project'
 import { openStore, type DesignStore } from './design-store'
 import { DesignStory } from './design-story'
 import { designStudioAt, isTakenAway } from './design-studio'
@@ -161,6 +163,7 @@ const guide = createPreloadableLazy(async () => (await import('./design-guide'))
 
 function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
   const { ask, design } = query
+  const project = query.project || undefined
   if (query.guide !== undefined) return html`
     <${ErrorBoundary} label="디자인 스튜디오 설명서" severity="recoverable">
       <${Suspense} fallback=${html`<div className="db-alone"><p role="status">설명서를 여는 중입니다.</p></div>`}>
@@ -168,7 +171,11 @@ function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['qu
       <//>
     <//>`
   if (ask !== undefined) return html`<${DesignAsked} key=${ask} board=${board} ask=${ask} />`
-  if (design === undefined) return html`<${DesignWaiting} board=${board} />`
+  if (design === undefined) {
+    if (query.gather !== undefined) return html`<${DesignGather} key=${project ?? ''} board=${board} project=${project} />`
+    if (project !== undefined) return html`<${DesignProject} key=${project} board=${board} project=${project} />`
+    return html`<${DesignWaiting} board=${board} />`
+  }
   const round = numberIn(query.round)
   if (round !== undefined) return html`<${DesignChoose} key=${`${design}:${round}`} board=${board} design=${design} round=${round} />`
   return html`<${Reading} key=${design} board=${board} design=${design} query=${query} />`

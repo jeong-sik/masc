@@ -318,31 +318,6 @@
   background: var(--db-metal);
 }
 
-/* ── Every design there is, below the questions ── */
-
-.db-table > h2 {
-  margin-top: 72px;
-  font-size: var(--fs-28);
-  font-weight: 700;
-}
-
-.db-designs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(44%, 220px), 1fr));
-  gap: var(--sp-6) var(--sp-4);
-  margin-top: var(--sp-4);
-}
-
-.db-designs .db-leaf {
-  max-height: 200px;
-}
-
-.db-designs .db-bundle > strong {
-  margin-top: var(--sp-3);
-  font-size: var(--fs-16);
-  overflow-wrap: anywhere;
-}
-
 @container db-room (width >= 860px) {
   .db-put {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);

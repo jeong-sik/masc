@@ -77,6 +77,14 @@ PANEL_REPORT = closed({
 SCRIPT_SOURCE = closed({
     **CITATION, "checked_on": {**STR, "maxLength": 10, "description": "Date read, YYYY-MM-DD in station time."},
 }, (*CITATION, "checked_on"))
+# The store's Script_form has the same bound. In a week of news the most that
+# one script named was three publications.
+SCRIPT_SOURCES_MAX = 4
+SCRIPT_SOURCES = {
+    "type": "array", "maxItems": SCRIPT_SOURCES_MAX, "items": SCRIPT_SOURCE,
+    "description": "Every article or document behind the facts in these words, one entry each. "
+                   "Private to the reviewing desk.",
+}
 SHIFT_ACTIONS = ("list", "report", "reflect", "book", "accept", "decline", "release")
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
 RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"}
@@ -153,7 +161,7 @@ TOOL_SPECS = {
         "chart event. Give the editorial reason either way. If the last answer would also settle this "
         "question, identify one missing detail or suggest a close. An observation can invite a response. "
         "Prepared invitations and panel replies require feedback on what they add. "
-        "For wire_source, script_source or panel_report check the original, date and limits against the words, "
+        "For wire_source, each of script_sources or panel_report check the original, date and limits against the words, "
         "distinguish fact, attributed claim and commentary, "
         "then approve with verified_source=true and feedback, or return revise if unsupported. "
         "Check the revision against that feedback. On approval only, confirm an attached excerpt with its "
@@ -182,14 +190,15 @@ TOOL_SPECS = {
         "and renew consent even for unchanged words. Keep listener requests. "
         "Omit listen_for to keep the cue or supply a replacement. "
         "To remove an existing cue, set drop_listen_for=true and omit listen_for. "
-        "Add or replace script_source on a presenter draft, including an invitation. "
-        "If it has a panel_report, correct that report instead. "
-        "An omitted citation stays with the draft. "
+        "Supply the whole list of script_sources to add or replace them on a presenter draft, including an invitation, "
+        "or an empty list to remove them. "
+        "If it has a panel_report, you can correct that report too. "
+        "Omitted citations stay with the draft. "
         "You can revise the private break_note and a presenter's or guest's self_review. Removing a guest or "
         "changing the song clears the old self_review. For reselect submit replacement_track_id, fresh "
         "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
-                "panel_report": PANEL_REPORT, "script_source": SCRIPT_SOURCE,
+                "panel_report": PANEL_REPORT, "script_sources": SCRIPT_SOURCES,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
                 "break_note": BREAK_NOTE, "drop_invitation": BOOL, "drop_track": BOOL, "replacement_track_id": STR,
                 "allow_station_music": ALLOW_STATION_MUSIC, "self_review": SELF_REVIEW},
@@ -328,8 +337,9 @@ TOOL_SPECS = {
     ),
     "radio_speak": (
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
-        "For a factual scripted line, even when inviting a guest, cite the original privately in script_source. "
-        "Use checked_on for the day you read it. Omit script_source when panel_report is required. "
+        "For a factual scripted line, even when inviting a guest, cite the originals privately in script_sources. "
+        "If the words name several articles, attach each of them. "
+        "Use checked_on for the day you read it. Beside a required panel_report, script_sources takes the other articles. "
         "For public service information check exceptions and local dates before recommending an alternative. "
         "To reference an optional video passage, check show.preparation.excerpt and pass its id as excerpt_id "
         "with scripted copy. Explain the report for audio-only listeners. Never register footage as a track. "
@@ -376,7 +386,7 @@ TOOL_SPECS = {
             "self_review": SELF_REVIEW,
             "allow_station_music": ALLOW_STATION_MUSIC,
             "ask_guest": {**STR, "description": "Offer the guest a turn. A spoken observation can invite a response."},
-            "panel_report": PANEL_REPORT, "script_source": SCRIPT_SOURCE,
+            "panel_report": PANEL_REPORT, "script_sources": SCRIPT_SOURCES,
             "no_reply": {**BOOL, "description": "Speak for yourself in this thread without inviting a new turn."},
             "panel_reply_id": {
                 **STR, "maxLength": 64,

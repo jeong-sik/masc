@@ -16,7 +16,7 @@ type request = {
   note : string option;
   music : bool option;
   replacement : Track.t option;
-  citation : Form.citation option;
+  references : Form.references;
   reflection : Copy.reflection option;
   drop_invitation : bool;
   drop_track : bool;
@@ -29,7 +29,7 @@ let parse fields =
   let* () = Fields.only
       [ "script_id"; "revision"; "text"; "consent"; "listen_for"; "break_note"; "allow_station_music";
         "replacement_track_id"; "drop_invitation"; "drop_track"; "drop_listen_for"; "panel_report";
-        "script_source"; "self_review" ]
+        "script_sources"; "self_review" ]
       fields in
   let choice = Form.optional Fields.as_choice fields in
   let flag key = Result.map (Option.value ~default:false) (choice key) in
@@ -42,12 +42,12 @@ let parse fields =
     let* note = Form.optional (field Form.private_note) fields "break_note" in
     let* music = choice "allow_station_music" in
     let* replacement = Form.optional (field Track.of_string) fields "replacement_track_id" in
-    let* citation = Form.reference fields in
+    let* references = Form.references fields in
     let* reflection = Form.optional (Fields.as_object Form.reflection) fields "self_review" in
     let* drop_invitation = flag "drop_invitation" in
     let* drop_track = flag "drop_track" in
     let+ drop_listen_for = flag "drop_listen_for" in
-    { target; words; listen_for; note; music; replacement; citation; reflection;
+    { target; words; listen_for; note; music; replacement; references; reflection;
       drop_invitation; drop_track; drop_listen_for }
 
 let request args =
@@ -143,18 +143,20 @@ let selection ctx req (change : Laws.adjustment) copy ~changed =
 
 let stale () = Command.refused "stale_self_review" "Choose your own current completed line"
 
-let reference ~today (prior : Copy.presenter) = function
-  | None -> Ok prior.citation
-  | Some input ->
-    let* fresh = checked (Form.citation ~today input) in
-    match fresh, prior.citation with
-    | Copy.Panel _, Some (Panel _)
-    | Copy.Checked _, (None | Some (Checked _)) -> Ok (Some fresh)
-    | Panel _, _ -> invalid "Only a sourced opening can revise its panel report"
-    | Checked _, Some (Panel _) -> invalid "A private source cannot replace a panel report"
+(* What the author leaves out stays as it was. *)
+let references ~today (prior : Copy.presenter) (given : Form.references) =
+  let by source = checked (Form.by ~today source) in
+  let* report = match given.report, prior.report with
+    | None, kept -> Ok kept
+    | Some _, None -> invalid "Only a sourced opening can revise its panel report"
+    | Some fresh, Some _ -> Result.map Option.some (by fresh) in
+  let+ sources = match given.checked with
+    | None -> Ok prior.checked
+    | Some fresh -> Masc_result_list.map by fresh in
+  report, sources
 
 let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~words ~song =
-  let* citation = reference ~today:ctx.today prior req.citation in
+  let* report, sources = references ~today:ctx.today prior req.references in
   let* invites =
     if not req.drop_invitation then Ok prior.invites
     else if Option.is_none prior.invites then invalid "The draft has no guest invitation to remove"
@@ -164,7 +166,7 @@ let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~wo
     | Some note ->
       let* heard = Command.failed (ctx.heard note.heard) in
       if heard then Ok (Some note) else stale () in
-  let about = { prior with song; citation; invites; repeats = None } in
+  let about = { prior with song; report; checked = sources; invites; repeats = None } in
   Copy.Presents { words; reflection; about }
 
 let guest ctx req (prior : Copy.answer) reflection ~words =
@@ -193,7 +195,7 @@ let revise ctx (kept : Script.kept) req =
   let* song = selection ctx req changed copy ~changed:changed_words in
   let* revised = match copy with
     | Presents { about; reflection; _ } -> presenter ctx req changed about reflection ~words ~song
-    | (Answers _ | Reads _) when req.drop_invitation || Option.is_some req.citation ->
+    | (Answers _ | Reads _) when req.drop_invitation || Form.supplied req.references ->
       invalid "Guest invitations and private references belong to the presenter"
     | Answers { words = None; _ } -> invalid "The guest withdrew the answer"
     | Answers { about; reflection; words = Some _ } -> guest ctx req about reflection ~words
@@ -203,11 +205,11 @@ let revise ctx (kept : Script.kept) req =
   let editing = function
     | Copy.Presents { about; reflection; _ } ->
       let music = Option.map (fun (s : Copy.song) -> s.recording, s.listen_for, s.note, s.station_music) about.song in
-      music, about.invites, about.citation, reflection
-    | Answers { reflection; _ } -> None, None, None, reflection
-    | Reads _ -> None, None, None, None in
+      music, about.invites, (about.report, about.checked), reflection
+    | Answers { reflection; _ } -> None, None, (None, []), reflection
+    | Reads _ -> None, None, (None, []), None in
   let comparable version =
-    let music, invitation, citation, note = editing version in
-    music, invitation, citation, (if Option.is_some req.reflection then note else None) in
+    let music, invitation, cited, note = editing version in
+    music, invitation, cited, (if Option.is_some req.reflection then note else None) in
   if changed_words || comparable copy <> comparable revised then Ok revised
   else invalid "Change the wording or editorial choices before resubmitting"

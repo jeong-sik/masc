@@ -145,9 +145,7 @@ let changed what result =
   if Int.equal rows 1 then Ok () else Error what
 
 let accounts_for copy sources =
-  match Copy.source copy with
-  | None -> true
-  | Some cited -> List.exists (fun source -> String.equal source.url cited) sources
+  List.for_all (fun cited -> List.exists (fun source -> String.equal source.url cited) sources) (Copy.sources copy)
 
 let name (kept : Script.kept) ~round = Printf.sprintf "%s-%d-%d" kept.script.sc_id kept.script.sc_revision round
 let widest_request kept text = request ~request_id:(name kept ~round:max_int) text
@@ -203,7 +201,7 @@ let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let request = request ~request_id text in
   let* () =
     if accounts_for kept.version.copy sources then Ok ()
-    else Error "The question says nothing of the source that the script cites" in
+    else Error "The question does not say anything of a source that the script cites" in
   let* words = written request in
   let* listed = written (sources_json sources) in
   let* () = Script.recall_notices db kept ~at in

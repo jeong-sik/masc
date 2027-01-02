@@ -1850,18 +1850,18 @@ class PanelTurns(ScriptDeskCase):
         words = "이 음반에서 두 악기를 맡은 사람이 한 명이에요. 전 그 이름에서 멈췄어요."
         source = dict(publisher="Archive", checked_on="2026-06-15",
                       url="https://archive.example/session", fact="Both credits are for the same musician.")
-        ref = await self.draft(track_id=None, text=words, ask_guest="guest-c", script_source=source)
+        ref = await self.draft(track_id=None, text=words, ask_guest="guest-c", script_sources=[source])
         first = self.event(ref)
         await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="revise", feedback="초판 연주자 명단도 확인해 주세요.")
         original = {**source, "url": "https://archive.example/first-pressing"}
         revised = await self.call("host-a", "radio_script_revise", **ref, text=words, consent=True,
-                                  script_source=original)
+                                  script_sources=[original])
         ref["revision"] = revised["revision"]
         approve = dict(decision="approve", feedback="초판에서 같은 이름을 확인했습니다.", verified_source=True)
         await self.call(EDITOR, "radio_script_review", **ref, **approve, grant=first, rejected=True)
         view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
-        self.assertEqual([v["copy"]["script_source"] for v in view["history"]], [original, source])
+        self.assertEqual([v["copy"]["script_sources"] for v in view["history"]], [[original], [source]])
         self.assertFalse(self.voice.calls)
         self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
         await self.review(EDITOR, **ref, **approve)
@@ -1884,12 +1884,11 @@ class PanelTurns(ScriptDeskCase):
         self.assertEqual(missing["question_fields"]["panel_report"], "required")
         private = dict(publisher="Minutes", checked_on="2026-06-15", url="https://minutes.example/notes",
                        fact="Item four remains on the agenda.")
-        for proposal in (speech, {k: v for k, v in speech.items() if k != "panel_report"}):
-            refused = await self.call("host-a", "radio_speak", **proposal, delivery="scripted",
-                                      script_source=private, rejected=True)
-            self.assertEqual(refused["question_fields"]["panel_report"], "required")
-            self.assertEqual(refused["question_fields"]["script_source"], "omit")
-            self.assertNotIn(private["url"], str(refused))
+        refused = await self.call("host-a", "radio_speak",
+                                  **{k: v for k, v in speech.items() if k != "panel_report"},
+                                  delivery="scripted", script_sources=[private], rejected=True)
+        self.assertEqual(refused["question_fields"]["panel_report"], "required")
+        self.assertNotIn(private["url"], str(refused))
         with_note = await self.call("host-a", "radio_speak", **speech, delivery="scripted",
                                     break_note="We have no track.", rejected=True)
         self.assertEqual(with_note["question_fields"]["break_note"], "omit")
@@ -1922,7 +1921,7 @@ class PanelTurns(ScriptDeskCase):
         ref = await self.draft(track_id=None, **follow)
         await self.review(EDITOR, **ref, decision="revise", feedback="어떤 자료가 남았는지 근거를 첨부하세요.")
         changed = await self.call("host-a", "radio_script_revise", **ref, text=follow["text"], consent=True,
-                                  script_source=private)
+                                  script_sources=[private])
         ref["revision"] = changed["revision"]
         await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback="남은 의제 확인")
@@ -1939,9 +1938,6 @@ class PanelTurns(ScriptDeskCase):
         ref = await self.draft(track_id=None, **speech)
         grant = self.event(ref)
         await self.review(EDITOR, **ref, decision="revise", feedback="Use the update for the vote.")
-        await self.call("host-a", "radio_script_revise", **ref, text=speech["text"], consent=True, rejected=True,
-                        script_source=dict(publisher="Desk", checked_on="2026-06-15",
-                                           url="https://minutes.example/notes", fact="Unpublished."))
         newer = {**speech["panel_report"], "url": "https://press.example/politics/2"}
         await self.call("host-a", "radio_script_revise", **ref, text=speech["text"], panel_report=newer, consent=True)
         ref["revision"] += 1
@@ -1951,6 +1947,25 @@ class PanelTurns(ScriptDeskCase):
         ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.assertEqual(ask["panel_report"]["url"], newer["url"])
         self.assertNotIn(speech["panel_report"]["url"], str(ask))
+
+    async def test_an_opening_cites_more_articles_than_its_guest_gets(self):
+        speech = self.current_affairs()
+        second, third = (dict(publisher=name, checked_on="2026-06-15", url=f"https://{name}.example/vote", fact=fact)
+                         for name, fact in (("morning", "The chair wanted a vote."), ("evening", "Two members left.")))
+        ref = await self.draft(track_id=None, delivery="scripted", **speech, script_sources=[second])
+        await self.review(EDITOR, **ref, decision="revise", feedback="Who left the room? Attach that article too.")
+        changed = await self.call("host-a", "radio_script_revise", **ref, text=speech["text"], consent=True,
+                                  script_sources=[second, third])
+        ref["revision"] = changed["revision"]
+        current = (await self.call(EDITOR, "radio_scripts", grant=self.event(ref)))["history"][0]["copy"]
+        self.assertEqual((current["panel_report"], current["script_sources"]), (speech["panel_report"], [second, third]))
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", feedback="Compared all three.", verified_source=True)
+        question, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(question["panel_report"], {**speech["panel_report"], "untrusted_content": True})
+        for private in (second, third):
+            self.assertNotIn(private["url"], str(question))
+            self.assertNotIn(private["fact"], str(question))
 
     async def test_panel_report_source_check_only_guides_the_current_editor_view(self):
         speech = self.current_affairs()

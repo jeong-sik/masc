@@ -967,6 +967,7 @@ let () =
         station "a script that is given up" Radio_verdict_cases.withdrawn;
         station "a question holds all that belongs to the script" Radio_question_cases.whole;
         station "a source goes along whole or not at all" Radio_question_cases.room;
+        station "one source without room does not take the others with it" Radio_question_cases.several;
         station "an approved script is recorded and queued" Radio_release_cases.from_a_patch;
         station "an invited editor can share a name with the patch output" Radio_release_cases.from_an_invitation;
         station "a review alone cannot start a recording" Radio_release_cases.no_evidence;
@@ -1043,6 +1044,8 @@ let () =
         station "a correction leaves the earlier source with its version"
           (Radio_citation_cases.amend ~previous:(Some "Eight daily"));
         station "a citation added in review stays private when inviting a guest" Radio_citation_cases.invitation;
+        station "an opening names more articles than its guest gets" Radio_citation_cases.opening;
+        station "a revision can take the sources away" Radio_citation_cases.removal;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
       "approved reading", [
         station "a cancelled answer interrupts recording before installation" Radio_approved_cases.interrupted;

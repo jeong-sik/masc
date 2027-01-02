@@ -33,12 +33,14 @@ let heard db n speaker at words =
 
 let url = "https://transit.example/bus"
 
-let copy ?request words =
-  let source =
+let holidays = "https://transit.example/holidays"
+
+let copy ?request ?(urls = [ url ]) words =
+  let source url =
     `Assoc [ "publisher", `String "Transit"; "checked_on", `String "1970-01-01"; "url", `String url;
              "fact", `String "Eight on weekdays" ] in
   let request = Option.fold ~none:[] ~some:(fun id -> [ "request_id", `String id ]) request in
-  Yojson.Safe.to_string (`Assoc ([ "text", `String words; "script_source", source ] @ request))
+  Yojson.Safe.to_string (`Assoc ([ "text", `String words; "script_sources", `List (List.map source urls) ] @ request))
 
 let page = { Question.title = Some "Timetable"; text = String.make 4000 'x' ^ " weekdays until eight" }
 
@@ -111,3 +113,19 @@ let room db =
     (Result.is_error (compose db kept ~fits:(at_most 10)));
   let closed = ok (compose db kept ~fetched:(fun _ -> Error "the server answered with HTTP 404")) in
   sources "why there is no text" [ url, Some "the server answered with HTTP 404" ] (not_fetched closed.sources)
+
+let several db =
+  let kept = Radio_verdict_cases.script db ~copy:(copy ~urls:[ url; holidays ] "The last bus leaves at eight") () in
+  let fetched address =
+    if String.equal address url then Ok page else Ok { Question.title = None; text = String.make 3000 'y' } in
+  let whole = ok (compose db kept ~fetched) in
+  sources "in the order of the script" [ url, None; holidays, None ] (not_fetched whole.sources);
+  let size = String.length (Yojson.Safe.to_string (Verdict.widest_request kept whole.text)) in
+  let fits request = String.length (Yojson.Safe.to_string request) <= size - 1000 in
+  let tight = ok (compose db kept ~fetched ~fits) in
+  Alcotest.(check (list (pair string bool))) "only the one without room is left out"
+    [ url, true; holidays, false ]
+    (List.map (fun (address, why) -> address, Option.is_none why) (not_fetched tight.sources));
+  let read row = match Json.member "text" row with `Null -> None | text -> Some (Json.to_string text) in
+  Alcotest.(check (list (option string))) "the other one is there whole" [ Some page.text; None ]
+    (List.map read (list "sources" (shown tight)))

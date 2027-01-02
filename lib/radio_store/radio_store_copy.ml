@@ -31,16 +31,19 @@ type reflection = {
   change : string;
 }
 
+type checked = {
+  publisher : string;
+  checked_on : string;
+  url : string;
+  fact : string;
+}
+
 type report = {
   publisher : string;
   published_on : string;
   url : string;
   fact : string;
 }
-
-type citation =
-  | Panel of report
-  | Checked of { publisher : string; checked_on : string; url : string; fact : string }
 
 type proposal = {
   edition : string;
@@ -71,7 +74,8 @@ type presenter = {
   request : string option;
   thread : string option;
   invites : invitation option;
-  citation : citation option;
+  report : report option;
+  checked : checked list;
   excerpt : string option;
   continues : string option;
   repeats : string option;
@@ -121,10 +125,18 @@ let of_presenter read copy = Option.bind (presenter copy) read
 let song = of_presenter (fun about -> about.song)
 let request = of_presenter (fun about -> about.request)
 let follows = of_presenter (fun about -> about.follows)
-let report = of_presenter (fun about ->
-    match about.citation with Some (Panel report) -> Some report | Some (Checked _) | None -> None)
-let source = of_presenter (fun about ->
-    Option.map (function Panel { url; _ } | Checked { url; _ } -> url) about.citation)
+let report = of_presenter (fun about -> about.report)
+let cites about = Option.is_some about.report || not (List.is_empty about.checked)
+
+let sources copy =
+  let once urls url = if List.mem url urls then urls else url :: urls in
+  match presenter copy with
+  | None -> []
+  | Some about ->
+    Option.to_list (Option.map (fun (report : report) -> report.url) about.report)
+    @ List.map (fun (source : checked) -> source.url) about.checked
+    |> List.fold_left once [] |> List.rev
+
 let excerpt = of_presenter (fun about -> about.excerpt)
 
 let guest = of_presenter (fun about -> about.invites)
@@ -167,12 +179,14 @@ let reflection_json { heard; observation; change } =
 let report_to_json { publisher; published_on; url; fact } =
   `Assoc [ "publisher", text publisher; "published_on", text published_on; "url", text url; "fact", text fact ]
 
-let references = function
-  | None -> []
-  | Some (Panel report) -> [ "panel_report", report_to_json report ]
-  | Some (Checked { publisher; checked_on; url; fact }) ->
-    [ "script_source",
-      `Assoc [ "publisher", text publisher; "checked_on", text checked_on; "url", text url; "fact", text fact ] ]
+let checked_to_json ({ publisher; checked_on; url; fact } : checked) =
+  `Assoc [ "publisher", text publisher; "checked_on", text checked_on; "url", text url; "fact", text fact ]
+
+let references about =
+  if_there "panel_report" report_to_json about.report
+  @ (match about.checked with
+     | [] -> []
+     | sources -> [ "script_sources", `List (List.map checked_to_json sources) ])
 
 let offer_json { proposals; deadline } =
   let proposal { edition; curator } = `Assoc [ "edition", text edition; "curator", text curator ] in
@@ -188,7 +202,7 @@ let presents words reflection about =
     "ask_guest", or_null text (invited (fun { guest; _ } -> Some guest));
     "question", or_null text (invited (fun { question; _ } -> question));
     "thread_id", or_null text about.thread; "request_id", or_null text about.request ]
-  @ references about.citation
+  @ references about
   @ if_there "allow_station_music" (fun may -> `Bool may) (of_song_or_nothing (fun song -> song.station_music))
   @ if_there "break_note" text (of_song_or_nothing (fun song -> song.note))
   @ if_there "self_review" reflection_json reflection
@@ -254,23 +268,23 @@ let reflection_of fields =
   let* change = need as_text "change" fields in
   Ok { heard; observation; change }
 
-let citation_of fields =
-  let read key date make =
-    let entry row =
-      let* () = only [ "publisher"; date; "url"; "fact" ] row in
-      let* publisher = need as_text "publisher" row in
-      let* stamp = need as_text date row in
-      let* url = need as_text "url" row in
-      let+ fact = need as_text "fact" row in
-      Some (make publisher stamp url fact) in
-    need (as_object entry) key fields in
-  match List.mem_assoc "panel_report" fields, List.mem_assoc "script_source" fields with
-  | false, false -> Ok None
-  | true, true -> Error "Use either a published panel report or a private presenter source"
-  | true, false -> read "panel_report" "published_on" (fun publisher published_on url fact ->
-      Panel { publisher; published_on; url; fact })
-  | false, true -> read "script_source" "checked_on" (fun publisher checked_on url fact ->
-      Checked { publisher; checked_on; url; fact })
+let references_of fields =
+  let entry date make row =
+    let* () = only [ "publisher"; date; "url"; "fact" ] row in
+    let* publisher = need as_text "publisher" row in
+    let* stamp = need as_text date row in
+    let* url = need as_text "url" row in
+    let+ fact = need as_text "fact" row in
+    make publisher stamp url fact in
+  let published = entry "published_on" (fun publisher published_on url fact ->
+      ({ publisher; published_on; url; fact } : report)) in
+  let privately = entry "checked_on" (fun publisher checked_on url fact ->
+      ({ publisher; checked_on; url; fact } : checked)) in
+  let given read key =
+    if List.mem_assoc key fields then Result.map Option.some (need read key fields) else Ok None in
+  let* report = given (as_object published) "panel_report" in
+  let+ checked = given (as_list (as_object privately)) "script_sources" in
+  report, checked
 
 let offer_of fields =
   let proposal fields =
@@ -319,13 +333,14 @@ let presenter_of fields =
   let* request = may as_text "request_id" fields in
   let* thread = may as_text "thread_id" fields in
   let* invites = invites_of fields in
-  let* citation = citation_of fields in
+  let* report, checked = references_of fields in
   let* excerpt = may as_text "excerpt_id" fields in
   let* continues = may as_text "panel_reply_id" fields in
   let* repeats = may as_text "repeat_of_ask_id" fields in
   Ok (Presents
         { words; reflection;
-          about = { song; follows; request; thread; invites; citation; excerpt; continues; repeats } })
+          about = { song; follows; request; thread; invites; report; checked = Option.value checked ~default:[];
+                  excerpt; continues; repeats } })
 
 let aside_of fields =
   let* says = need as_text "text" fields in
@@ -366,8 +381,8 @@ let of_json : Yojson.Safe.t -> (t, string) result = function
   | `Assoc fields ->
     (match List.assoc_opt "panel_reply" fields, List.assoc_opt "newsroom" fields with
      | None, None -> presenter_of fields
-     | (Some _, None | None, Some _) when List.mem_assoc "script_source" fields ->
-       Error "Only a presenter can supply a private source"
+     | (Some _, None | None, Some _) when List.mem_assoc "script_sources" fields ->
+       Error "Only a presenter can supply private sources"
      | Some reply, None -> as_object (answer_of fields) "panel_reply" reply
      | None, Some newsroom -> as_object (story_of fields) "newsroom" newsroom
      | Some _, Some _ -> refused "panel_reply" "a story of the newsroom")

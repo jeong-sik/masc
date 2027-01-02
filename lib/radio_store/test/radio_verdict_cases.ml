@@ -19,7 +19,7 @@ let ask db ?(text = "Judge this") ?(sources = []) kept =
 
 (* A question that holds the text of whatever the script cites. *)
 let question (kept : Script.kept) =
-  { Verdict.text = "Judge this"; sources = List.map held (Option.to_list (Copy.source kept.version.copy)) }
+  { Verdict.text = "Judge this"; sources = List.map held (Copy.sources kept.version.copy) }
 
 let answer ?(note = "It says something new") ?(sources = []) ?excerpt verdict =
   let excerpt = match excerpt with None -> [] | Some id -> [ "excerpt", `String id ] in
@@ -151,28 +151,30 @@ let faults db =
 
 let cited =
   Printf.sprintf
-    {|{"text":"The last bus leaves at eight.","script_source":{"publisher":"Transit","checked_on":"1970-01-01","url":"%s","fact":"Eight on weekdays"}}|}
-    source
+    {|{"text":"The last bus leaves at eight.","script_sources":[
+        {"publisher":"Transit","checked_on":"1970-01-01","url":"%s","fact":"Eight on weekdays"},
+        {"publisher":"Transit","checked_on":"1970-01-01","url":"%s","fact":"None on holidays"}]}|}
+    source other
 
-(* Whoever builds the question cannot forget the source of the script. *)
+(* Whoever builds the question cannot forget a source of the script. *)
 let sourced db =
   let kept = script db ~copy:cited () in
   let without sources =
     Alcotest.(check bool) "not asked without the source" true
       (Result.is_error (Database.transaction db (fun w -> Verdict.ask w kept { text = "Judge"; sources } ~at:101.))) in
-  without [];
-  without [ held other ];
+  List.iter without [ []; [ held other ]; [ held source ] ];
   open_ "nothing was asked" [] (open_ids db);
   let unread = { Verdict.url = source; not_fetched = Some "the server answered with HTTP 404" } in
-  let first = ask db ~sources:[ unread ] kept in
+  let first = ask db ~sources:[ unread; held other ] kept in
   let again = require "the question" (ok (Verdict.find db first.request_id)) in
-  Alcotest.(check (list (option string))) "why its text is missing" [ unread.not_fetched ]
+  Alcotest.(check (list (option string))) "why its text is missing" [ unread.not_fetched; None ]
     (List.map (fun (one : Verdict.source) -> one.not_fetched) again.sources);
-  let asked, kept = settle db first (answer "approve" ~sources:[ source ]) in
+  let both = answer "approve" ~sources:[ source; other ] in
+  let asked, kept = settle db first both in
   ended "nobody can confirm what was not sent" (Some "source_not_held") (ending asked);
   let second = write db (fun w ->
-    Verdict.ask_again w kept { text = "Judge this"; sources = [ held source ] } ~at:103.) in
-  let _, kept = settle db second (answer "approve" ~sources:[ source ]) in
+    Verdict.ask_again w kept { text = "Judge this"; sources = [ held source; held other ] } ~at:103.) in
+  let _, kept = settle db second both in
   Alcotest.(check bool) "sent and confirmed" true (Laws.to_record kept.script)
 
 (* The question is open, but the script was decided elsewhere by then. *)

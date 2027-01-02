@@ -201,7 +201,7 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
   else
     let* () = if planned then check_break db ~channel:ctx.place.channel.id ~scripted ~has_note ~question about
       else Ok () in
-    let* () = match Form.eligible ~scripted ~needs_report about.citation with
+    let* () = match Form.eligible ~scripted ~needs_report about.report about.checked with
       | Error why -> invalid why
       | Ok () -> Ok () in
     let* about = credit db desk about in
@@ -210,7 +210,7 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
     let* words = Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason })
         (Form.spoken draft words) in
     let* about = Command.failed (Receipts.prepare db ctx ~author ~words ~reflection about) in
-    match Laws.destination_for scripted offered (Option.is_some about.citation) (Option.is_some about.repeats) with
+    match Laws.destination_for scripted offered (Copy.cites about) (Option.is_some about.repeats) with
     | Microphone ->
       let+ () = check_follow desk about in
       No_review

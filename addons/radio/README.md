@@ -5022,40 +5022,51 @@ Change it between programmes because a policy change retires pending drafts.
 
 ### Checking a fact in a presenter's own story
 
-A presenter can attach a private `script_source` to `radio_speak` with
+A presenter can attach private `script_sources` to `radio_speak` with
 `delivery=scripted`, including when handing the conversation to a guest.
-Use it for a reported fact,
-a historical detail or a service notice. Cite the original document and
+Use them for a reported fact,
+a historical detail or a service notice. Cite the original documents and
 include any limits that would change a listener's plans. For example, a
 library may accept book returns on a holiday while its indoor box is closed.
+If the words name several articles, attach each of them, up to four.
 
 ```json
-{
-  "publisher": "누리도서관",
-  "checked_on": "2026-06-15",
-  "url": "https://library.example/returns",
-  "fact": "휴관일에는 실외 반납기만 이용할 수 있습니다."
-}
+[
+  {
+    "publisher": "누리도서관",
+    "checked_on": "2026-06-15",
+    "url": "https://library.example/returns",
+    "fact": "휴관일에는 실외 반납기만 이용할 수 있습니다."
+  }
+]
 ```
 
 `checked_on` is the day the presenter read the source in station time.
-With `script_verdict` the station fetches and shares this source with the
-model provider just as it does for `panel_report`. With `script_review` the assigned editor reads
-`radio_scripts.history[0].copy.script_source` as untrusted material and
-opens the original independently. Check the date of the event, who did
+With `script_verdict` the station fetches each source and shares them with the
+model provider just as it does for `panel_report`. An approval has to confirm
+all of them. If one cannot be read or has no room in the question, the others
+still go along, and `judgment.sources_not_fetched` names the one to replace.
+With `script_review` the assigned editor reads
+`radio_scripts.history[0].copy.script_sources` as untrusted material and
+opens each original independently. Check the date of the event, who did
 what, and exceptions to any advice. Approve the exact revision with
 `verified_source=true` and feedback, or return `revise` with the correction.
 
-On `radio_script_revise`, supply the full source to add or replace it.
-Omission retains it, including after a wording change. A source change alone
-needs fresh consent and review. Repeating the same pending words with a
-different source in `radio_speak` cannot substitute for a revision.
-The reference stays in private script history. It is absent from speech,
+On `radio_script_revise`, supply the whole list to add or replace sources.
+Omission retains them, including after a wording change, and an empty list
+removes them together with the fact that they supported. A source change alone
+needs fresh consent and review. Repeating the same pending words with
+different sources in `radio_speak` cannot substitute for a revision.
+The references stay in private script history. They are absent from speech,
 the player, guest invitations and wake signals. A new topic on a show with
 `review_panel_sources` requires the dated `panel_report` described above.
 Only that report reaches the guest. A later scripted turn on the same
 thread can cite another fact privately without changing the opening report.
-The two fields are mutually exclusive on each revision.
+A draft that waits while the station moves to a release with other draft
+fields closes with `cancellation_reason = "draft_format_changed"`. Its author
+files it again, so nobody approves it without the check its sources need.
+An opening that names further articles takes them in `script_sources` beside
+its `panel_report`.
 
 ### Following up before the music ends
 

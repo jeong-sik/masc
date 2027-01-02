@@ -591,6 +591,9 @@ class PublishTests(PublicationFixture):
         greeting = subprocess.check_output([shipped, "radio-patchbay", "--protocol"],
                                            cwd=self.base, env=self.env, text=True, timeout=10)
         self.assertTrue(patchbay_signal.compatible(greeting))
+        library = subprocess.check_output([shipped, "radio-library", "--protocol"],
+                                          cwd=self.base, env=self.env, text=True, timeout=10)
+        self.assertTrue(patchbay_signal.has_protocol(library, "radio_library", 1))
         for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 9, "radio_patchbay": 9}',
                       '{"radio_patchbay": 1}', '{"radio_patchbay": 2}', '{"radio_patchbay": 3}',
                       '{"radio_patchbay": 4}', '{"radio_patchbay": 5}', '{"radio_patchbay": 7}',

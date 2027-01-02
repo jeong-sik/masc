@@ -4,6 +4,8 @@ module Tracks = Radio_store.Tracks
 
 open Result.Syntax
 
+let protocol : Yojson.Safe.t = `Assoc [ "radio_library", `Int 1 ]
+
 type inputs = {
   seed_file : string option;
   music_dir : string option;

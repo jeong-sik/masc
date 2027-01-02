@@ -108,7 +108,7 @@ describe('Timeline lines folded by the clock', () => {
     const [complete, edge, before] = windows(view)
     expect(cell(complete!, 'Atlassian')).toBeUndefined()
     expect(cell(edge!, 'Atlassian')).toMatch(/1.*이상/)
-    expect(cell(before!, 'Atlassian')).toMatch(/아직 읽지 않음/)
+    expect(cell(before!, 'Atlassian')).toMatch(/확인하지 못함/)
     expect(cell(before!, 'Discord')).toMatch(/ 1$/)
     expect(totals(view)).toEqual(['1건', '1건 이상', '1건 이상'])
     view.unmount()

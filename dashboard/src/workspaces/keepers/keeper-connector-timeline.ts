@@ -434,10 +434,16 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     const gaps = decisionGaps(decisions.pages, new Set(sources.flatMap(source => source.connections.map(c => c.providerId))))
     // Whose calls are missing is not known until the connections are.
     if (props.resolving || props.unavailable) gaps.push({ kind: 'tool', until: Infinity })
+    // The log begins at one moment for everyone.
+    const keptFrom = Math.max(...Array.from(earlier.values(), calls => calls.keptFrom ?? -Infinity))
     for (const { name, connections } of sources) {
       const page = pages?.get(name)
-      const until = !page || page.failed ? Infinity : page.full ? earlier.get(name)?.from ?? page.from ?? Infinity : -Infinity
-      if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services: new Set(connections.map(c => c.providerId)) })
+      const before = earlier.get(name)
+      const services = new Set(connections.map(c => c.providerId))
+      const unreadUntil = !page || page.failed ? Infinity : page.full ? before?.from ?? page.from ?? Infinity : keptFrom
+      // Calls the log lost can be anywhere before this, also among the ones read since.
+      const lostUntil = page?.lost ? Infinity : before?.lostUntil ?? -Infinity
+      for (const until of new Set([unreadUntil, lostUntil])) if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services })
     }
     const ends = [...pages?.values() ?? []].flatMap(page => page.from ?? [])
     if (Number.isFinite(receiptRead.unread.readFrom)) ends.push(receiptRead.unread.readFrom)
@@ -523,6 +529,10 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       <span role="alert">수발신 기록을 읽지 못했습니다.</span>
       <button type="button" onClick=${external.requestMore}>수발신 다시 시도</button>
     </span>`}
+    ${receiptRead.refused && html`<span className="ct-partial">
+      <span role="alert">읽지 않은 수발신의 건수를 세지 못했습니다.</span>
+      <button type="button" onClick=${receiptRead.retry}>다시 세기</button>
+    </span>`}
     ${external.next && !external.failed && html`
       <button type="button" disabled=${!!external.pending} onClick=${external.requestMore}>이전 수발신 더 보기</button>
     `}
@@ -551,7 +561,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     slackMentionChecks=${slackMentionChecks} refreshReceipts=${external.pending ? undefined : external.refresh}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || clockReversed || props.unavailable || (failureLookup ? partialCalls
-      : decisions.incomplete || issues.length > 0 || !!external.failed || !!patchIssue)} notice=${notice}
+      : decisions.incomplete || issues.length > 0 || !!external.failed || receiptRead.refused || !!patchIssue)} notice=${notice}
     onResetTarget=${() => navigate(connectorTimelinePath(RECORDS, personal), { replace: true })}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`

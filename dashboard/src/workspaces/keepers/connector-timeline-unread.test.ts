@@ -48,6 +48,12 @@ describe('What the lists of decisions leave out', () => {
     expect(gaps[1]!.services).toBeUndefined()
   })
 
+  it('expects more behind a Gate list that was cut short, even one that holds no decision', () => {
+    const gate = { scope: 'all', windowMinutes: 1440, returned: 0 } as const
+    expect(gapsIn({ gate: { rows: [], reached: 600, gateHistory: { ...gate, partial: false } } })).toEqual([])
+    expect(gapsIn({ gate: { rows: [], reached: Infinity, gateHistory: { ...gate, partial: true } } })).toMatchObject([{ until: Infinity }])
+  })
+
   it('takes an unread list for one that can have left anything out', () => {
     const gaps = gapsIn({ gate: null, approvals: { rows: [], issue: 'x' } })
     expect(gaps.map(gap => gap.until)).toEqual([Infinity, Infinity])

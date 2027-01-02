@@ -4,7 +4,7 @@ import { useFollowedReads } from '../../core/followed-reads'
 import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { workScopes } from './connector-timeline-scope'
-import { callWindowParams, readCallWindow, type CallRange } from './connector-call-window'
+import { callWindowParams, NOT_KEPT, readCallWindow, type CallRange } from './connector-call-window'
 import { connectorTemplate } from './connector-results'
 import { matchedService, calendarDay, normalizeActivity, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
 import type { KeeperCalls } from './connector-timeline-read'
@@ -63,8 +63,8 @@ export async function readPersonalCalls(
     || !Array.isArray(body.entries) || typeof body.scanned !== 'number' || !Number.isInteger(body.scanned)
     || body.scanned < body.entries.length || body.scanned > limit) return invalid()
   // 'stale' reports only the age of the newest row; rows the log lost arrive as 'coverage_gap'.
-  const warning = body.health === 'coverage_gap' ? '기록 공백'
-    : body.health === 'ok' || body.health === 'empty' || body.health === 'stale' ? undefined : invalid()
+  const lost = body.health === 'coverage_gap'
+  if (!lost && body.health !== 'ok' && body.health !== 'empty' && body.health !== 'stale') return invalid()
   const rows: TimelineCallSummary[] = []
   const occurrences = new Map<string, number>()
   let from = Infinity
@@ -101,5 +101,6 @@ export async function readPersonalCalls(
   }
   const window = readCallWindow(body.window, period)
   if (period?.kind === 'failures' && rows.length !== body.scanned) return invalid()
-  return { name, rows, warning, from: Number.isFinite(from) ? from : undefined, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
+  const keptFrom = window?.partial ? window.ledgerFrom : undefined
+  return { name, rows, lost, warning: lost ? '기록 공백' : window?.partial ? NOT_KEPT : undefined, keptFrom, from: Number.isFinite(from) ? from : undefined, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
 }

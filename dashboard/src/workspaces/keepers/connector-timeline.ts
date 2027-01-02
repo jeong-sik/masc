@@ -550,7 +550,10 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
     const until = unreadReceipts && (countable ? unreadReceipts.countedFrom : unreadReceipts.readFrom)
     const all: readonly Gap[] = until === undefined || until === -Infinity ? unread.gaps
       : [...unread.gaps, { kind: 'receipt', until, services: receiptServices }]
-    return gapsFor(all, later).filter(gap => askView !== 'hidden' || !gap.services?.has(decisionConnections.asks.providerId))
+    // What is missing from before the chosen dates is not missing from the list.
+    const begins = later.from ? dayStart(later.from) : -Infinity
+    return gapsFor(all, later).filter(gap => gap.until > begins
+      && (askView !== 'hidden' || !gap.services?.has(decisionConnections.asks.providerId)))
   }, [stretch, unread, unreadReceipts, countable, receiptServices, later, askView])
   const readGaps = useMemo(() => gaps.filter(gap => gap.kind !== 'receipt'), [gaps])
   const lines = useMemo(() => timelineLines(ordered, stretch, span =>
@@ -666,7 +669,7 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
   const grouped = stretch !== undefined || lineCount < results.length
   const unreadCount = useMemo(() => unreadCounts.reduce((sum, { count }) => sum + count, 0), [unreadCounts])
   // Every line is on the page and the list still does not reach its beginning.
-  const readBackTo = remaining === 0 && reach?.from !== undefined && !later.oldest
+  const readBackTo = remaining === 0 && reach?.from !== undefined
     && reach.from > (later.from ? dayStart(later.from) : 0) && gaps.some(gap => gap.until <= reach.from! && gap.until > -Infinity) ? reach.from : undefined
   const columns = useMemo(() => windowColumns(lines), [lines])
   // Each day names the columns above its first window.
@@ -927,6 +930,10 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
     더 보기 · ${remaining}${grouped ? '줄' : '건'} 남음
   </button>`
+  // Earlier stretches come in where the list has its oldest line.
+  const readBack = readBackTo !== undefined && html`<button type="button" className="ct-next" onClick=${loadMore}>
+    ${momentLabel.format(readBackTo * 1000)} 이전 더 보기
+  </button>`
   const messagesOnlyRead = channelsOnly(later)
   const renderWindow = (span: TimeWindow, open: boolean) => {
     const uncounted = gaps.some(gap => gap.kind === 'receipt' && gap.until > span.from)
@@ -949,6 +956,7 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
           mark=${(id: string, label: string) => html`<${ServiceMark} id=${id} label=${label} />`} />
       ` : html`
         <div className="ct-stream">
+        ${later.oldest && readBack}
         <div className="ct-list">
           ${items.map((line, i) => {
             const { item, nested, open: openWindow } = line
@@ -973,9 +981,7 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
           })}
         </div>
         ${more}
-        ${readBackTo !== undefined && html`<button type="button" className="ct-next" onClick=${loadMore}>
-          ${momentLabel.format(readBackTo * 1000)} 이전 더 보기
-        </button>`}
+        ${!later.oldest && readBack}
         </div>
       `
   return html`
@@ -1364,7 +1370,7 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
               : failureSearch?.kind === 'failures' && !filters.query && !filters.tool && !filters.services?.length && !filters.scopes?.length
                 ? '이 기간에 보관된 기록에서 현재 연결된 도구의 실패를 찾지 못했습니다.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
-              : gaps.length > 0 ? '불러온 기록에 일치하는 활동이 없습니다. 아직 읽지 않은 기록이 남아 있습니다.'
+              : gaps.length > 0 ? '불러온 기록에 일치하는 활동이 없습니다. 확인하지 못한 기록이 있습니다.'
                 : active ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
       ${outsideSource && html`<section className="ct-cited-outside"><strong>현재 필터 밖 원본</strong>

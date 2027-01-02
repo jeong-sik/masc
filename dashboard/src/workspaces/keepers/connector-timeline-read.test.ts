@@ -291,6 +291,15 @@ describe('Personal connector reads', () => {
     expect(page.full).toBe(true)
     reply = { ...reply, window: undefined }
     await expect(readPersonalCalls(art, 50, new AbortController().signal, period)).rejects.toThrow()
+
+    // The log itself begins within the period.
+    const range = { kind: 'calls', keeper: 'art', ...period } as const
+    reply = { ...reply, scanned: 0, window: { ...period, scope: 'connector_calls', truncated: false, ledger_from: 150 } }
+    const begun = await readPersonalCalls(art, 50, new AbortController().signal, range)
+    expect(begun.keptFrom).toBe(150)
+    expect(begun.warning).toBeTruthy()
+    reply = { ...reply, window: { ...period, scope: 'connector_calls', truncated: false, ledger_from: 90 } }
+    expect(await readPersonalCalls(art, 50, new AbortController().signal, range)).toMatchObject({ keptFrom: undefined, warning: undefined })
   })
 })
 

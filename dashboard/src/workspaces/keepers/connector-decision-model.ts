@@ -173,8 +173,9 @@ export function decisionGaps(pages: DecisionPages, connected: ReadonlySet<string
         if (count > 0) gaps.push({ kind: 'decision', until: page.reached, services, keeper })
       }
     // A Gate that decided nothing in its whole window gives no reason to expect
-    // more before it. How far back its list goes stands above the list.
-    } else if (page.rows.some(row => row.decision.kind === 'resolved')) gaps.push({ kind: 'decision', until: page.reached, services })
+    // more before it. How far back its list goes stands above the list. A list
+    // that was cut short left decisions out even when it holds none.
+    } else if (page.gateHistory?.partial || page.rows.some(row => row.decision.kind === 'resolved')) gaps.push({ kind: 'decision', until: page.reached, services })
   }
   const { history } = pages
   // A settled tool call stands under its own service, which the list does not say.

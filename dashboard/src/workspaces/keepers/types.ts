@@ -554,6 +554,8 @@ export interface KeeperToolCallsData {
     readonly clockReversed?: boolean
     readonly scope?: 'connector_failures' | 'connector_calls'
     readonly partial?: boolean
+    /** When the oldest call the whole log still keeps was made. */
+    readonly ledgerFrom?: number
   }
 }
 

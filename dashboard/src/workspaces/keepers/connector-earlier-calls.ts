@@ -14,6 +14,10 @@ export interface EarlierCalls {
   readonly from: number
   readonly failed: boolean
   readonly warning?: string
+  /** The log keeps no call of any Keeper from before this. */
+  readonly keptFrom?: number
+  /** The log lost calls from somewhere before this. */
+  readonly lostUntil?: number
 }
 
 type ReadRange = (source: TimelineSource, from: number, until: number, signal: AbortSignal) => Promise<KeeperCalls>
@@ -54,13 +58,16 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
       page = { name: source.name, rows: [], failed: true }
     }
     if (signal.aborted || currentSessionEpoch() !== epoch) return
-    const reached = page.full ? page.from ?? held.from : from
+    // Nothing says there were no calls before the log begins.
+    const reached = page.failed ? held.from
+      : Math.min(held.from, page.full ? page.from ?? held.from : page.keptFrom ?? from)
+    // A full page that gets no further would be read for ever.
+    const stuck = page.full === true && reached >= held.from
     const known = new Set([...pages.get(source.name)?.rows ?? [], ...held.rows].map(row => row.id))
     const next: EarlierCalls = {
       name: source.name, rows: [...held.rows, ...page.rows.filter(row => !known.has(row.id))],
-      // A full page that gets no further would be read for ever.
-      from: page.failed ? held.from : reached, failed: page.failed === true || reached >= held.from,
-      warning: page.warning ?? held.warning,
+      from: reached, failed: page.failed === true || stuck, warning: page.warning ?? held.warning,
+      keptFrom: page.keptFrom ?? held.keptFrom, lostUntil: held.lostUntil ?? (page.lost ? held.from : undefined),
     }
     calls.set(source.name, next)
     publish(next)
@@ -69,7 +76,7 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
     for (const source of sources) {
       if (reading.size >= TAIL_READ_WIDTH || signal.aborted) return
       const held = calls.get(source.name)
-      if (!held || held.failed || held.from <= wanted || reading.has(source.name) || !chosen(source)) continue
+      if (!held || held.failed || held.from <= Math.max(wanted, held.keptFrom ?? -Infinity) || reading.has(source.name) || !chosen(source)) continue
       reading.add(source.name)
       void extend(source, held).finally(() => {
         reading.delete(source.name)

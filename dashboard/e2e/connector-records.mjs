@@ -224,7 +224,7 @@ async function checkUnreadStretches({ page, origin, activity, list, size, captur
   assert.equal(await cell(2, 'Webhook').getAttribute('data-partial'), null, 'Counted webhooks look unread')
   assert.equal(await github(0).getAttribute('data-partial'), null, 'A stretch after the oldest read call is complete')
   assert.equal(await github(1).getAttribute('data-partial'), 'true', 'A stretch read in part looks complete')
-  assert.match(await github(2).getAttribute('title'), /아직 읽지 않음/, 'Unread calls look like no calls')
+  assert.match(await github(2).getAttribute('title'), /확인하지 못함/, 'Unread calls look like no calls')
   for (const line of await windows.all()) {
     assert(await line.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'A counted stretch runs off its line')
   }

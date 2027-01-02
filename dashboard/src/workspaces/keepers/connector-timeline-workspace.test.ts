@@ -3655,8 +3655,8 @@ describe('Keeper workspace connector timeline', () => {
     const lines = (view: ReturnType<typeof render>) => Array.from(view.container.querySelectorAll<HTMLElement>('.ct-window'))
     const totals = (view: ReturnType<typeof render>) => Object.fromEntries(lines(view).map(line =>
       [line.querySelector('.ct-window-range')!.textContent, line.querySelector('.ct-window-state')!.lastElementChild!.textContent]))
-    const fold = (filters: object = {}) => window.localStorage.setItem(timelinePreferenceKey(authSession.value)!,
-      JSON.stringify({ compact: false, webhooks: 'all', window: 15, filters }))
+    const fold = (filters: object = {}, minutes = 15) => window.localStorage.setItem(timelinePreferenceKey(authSession.value)!,
+      JSON.stringify({ compact: false, webhooks: 'all', window: minutes, filters }))
     let made = 0
     const arrival = (ts: number) => ({ id: (++made).toString(16).padStart(64, '0'), ts, keeper: null, service: 'webhook', kind: 'webhook_in',
       state: 'received', label: 'review', installation: 'builds', http_status: null })
@@ -3742,8 +3742,9 @@ describe('Keeper workspace connector timeline', () => {
       const server = receiptServer([...Array.from({ length: 101 }, (_, i) => arrival(at(21, 10) - i)),
         { ...incoming, keeper: 'studio', ts: at(20, 50) }])
       fold()
+      let broken = true
       const refused = vi.fn(() => Response.json({}, { status }))
-      network({ roster: studio, extra: (url, init) => url.pathname.endsWith('/counts') ? refused() : server.answer(url) ?? noCalls(url, init) })
+      network({ roster: studio, extra: (url, init) => broken && url.pathname.endsWith('/counts') ? refused() : server.answer(url) ?? noCalls(url, init) })
       resetRouterForTests(records)
       const view = render(html`<${route} />`)
       await waitFor(() => expect(refused).toHaveBeenCalled())
@@ -3751,17 +3752,23 @@ describe('Keeper workspace connector timeline', () => {
       const asked = refused.mock.calls.length
       await new Promise(resolve => setTimeout(resolve, 50))
       expect(refused).toHaveBeenCalledTimes(asked)
+
+      broken = false
+      fireEvent.click(view.getByRole('button', { name: '다시 세기' }))
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '101건', '20:45–21:00': '1건' }))
+      expect(view.queryByRole('button', { name: '다시 세기' })).toBeNull()
     })
 
     it('reads the connected calls behind a busy Keeper’s newest page, as far back as the list shows', async () => {
       const call = (ts: number) => ({ tool: 'github_get_pr_info', ts, executionId: 'pr-' + ts, turnRef: 'trace#studio#' + Math.floor(ts) })
       const earlier = [at(20, 50), at(20, 35)]
       const reads: ToolCallsRead[] = []
+      const server = receiptServer([{ ...incoming, keeper: 'studio', ts: at(20, 10) }])
       let broken = true
       fold()
       network({ roster: studio, extra: (url, init) => {
         const read = toolCallsRead(url, init)
-        if (!read) return
+        if (!read) return server.answer(url)
         if (read.kind === 'recent') return toolCallsReply(read, {
           calls: [call(at(21, 10)), ...Array.from({ length: 49 }, (_, i) => ({ tool: 'read', ts: at(21, 9) - i }))] })
         reads.push(read)
@@ -3771,18 +3778,30 @@ describe('Keeper workspace connector timeline', () => {
       resetRouterForTests(records)
       const view = render(html`<${route} />`)
       await waitFor(() => expect(reads).not.toHaveLength(0))
-      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건 이상' }))
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건 이상', '20:00–20:15': '1건 이상' }))
       const troubled = () => Array.from(view.container.querySelectorAll('details bdi'), name => name.textContent)
       await waitFor(() => expect(troubled()).toEqual(['studio']))
       broken = false
       fireEvent.click(view.getByRole('button', { name: '새로고침' }))
-      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건', '20:45–21:00': '1건', '20:30–20:45': '1건' }))
+      // The log itself begins at 20:30, and nothing says there were no calls before it.
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건', '20:45–21:00': '1건', '20:30–20:45': '1건', '20:00–20:15': '1건 이상' }))
       // It asks from the oldest row of any tool, not from the oldest connected call.
       expect(reads.at(-1)).toMatchObject({ kind: 'calls', keeper: 'studio' })
       expect(reads.at(-1)!.until).toBeCloseTo(at(21, 9) - 48, 1)
       expect(reads.at(-1)!.from).toBe(at(21, 15) - 40 * 15 * 60)
-      // The log itself begins later than that.
       expect(troubled()).toEqual(['studio'])
+    })
+
+    it('marks every line of a Keeper whose log lost calls', async () => {
+      fold()
+      network({ roster: studio, extra: (url, init) => {
+        const read = toolCallsRead(url, init)
+        return read ? toolCallsReply(read, { health: 'coverage_gap',
+          calls: [{ tool: 'github_get_pr_info', ts: at(21, 10), executionId: 'pr', turnRef: 'trace#studio#1' }] }) : undefined
+      } })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건 이상' }))
     })
 
     const hour = 3600
@@ -3822,6 +3841,27 @@ describe('Keeper workspace connector timeline', () => {
       for (const read of reads) expect(read.until).toBeLessThan(midnight + 1)
       const counts = server.asked.filter(url => url.pathname.endsWith('/counts'))
       expect(counts.map(url => [url.searchParams.get('until'), url.searchParams.get('before')])).toEqual([[String(midnight), null]])
+    })
+
+    it('says a day that was read whole is empty', async () => {
+      const reads: ToolCallsRead[] = []
+      fold({ from: '2026-12-18', to: '2026-12-18' }, 60)
+      network({ roster: studio, extra: busy(reads, [at(20, 50)]) })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(view.container.querySelector('.ct-count')!.textContent).toMatch(/0건/))
+      expect(reads.at(-1)!.from).toBe(at(0, 0) - 24 * hour)
+    })
+
+    it('reads further back from a list that begins with the oldest', async () => {
+      const reads: ToolCallsRead[] = []
+      fold({ oldest: true })
+      network({ roster: studio, extra: busy(reads, [at(20, 50), at(8, 5)]) })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(totals(view)).toEqual({ '20:45–21:00': '1건' }))
+      fireEvent.click(await view.findByRole('button', { name: /이전 더 보기$/ }))
+      await waitFor(() => expect(Object.keys(totals(view))).toEqual(['08:00–08:15', '20:45–21:00']))
     })
 
     it('does not read a month of records to reach one old match', async () => {

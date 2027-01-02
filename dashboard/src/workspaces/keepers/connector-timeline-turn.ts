@@ -81,7 +81,7 @@ function WindowCount({ service, of: { count, partial }, children }: {
   if (count > 0) return html`<span className="ct-window-count" title=${service} data-partial=${partial || undefined}>${children}<span className="sr-only">${service} </span>
     <b>${count.toLocaleString()}</b>${partial && html`<span aria-hidden="true">+</span><span className="sr-only"> 이상</span>`}</span>`
   return partial
-    ? html`<span className="ct-window-count" data-empty="true" title=${service + ' · 아직 읽지 않음'}><span aria-hidden="true">?</span><span className="sr-only">${service} 아직 읽지 않음</span></span>`
+    ? html`<span className="ct-window-count" data-partial=${true} title=${service + ' · 확인하지 못함'}>${children}<span aria-hidden="true">?</span><span className="sr-only">${service} 확인하지 못함</span></span>`
     : html`<span className="ct-window-count" data-empty="true" aria-hidden="true">–</span>`
 }
 
@@ -90,7 +90,7 @@ const gapLabels: Readonly<Record<Gap['kind'], string>> = { tool: '도구 호출'
 function WindowTotal({ of: { count, partial }, missing, signals }: {
   readonly of: Count; readonly missing: ReadonlySet<Gap['kind']>; readonly signals: number
 }) {
-  if (partial) return html`<span title=${'아직 읽지 않은 기록: ' + Array.from(missing, kind => gapLabels[kind]).join(', ')}>
+  if (partial) return html`<span title=${'확인하지 못한 기록: ' + Array.from(missing, kind => gapLabels[kind]).join(', ')}>
     ${count > 0 ? count.toLocaleString() + '건 이상' : '일부만 읽음'}</span>`
   // The line is here for a signal alone, which the columns leave out.
   return count === 0 && signals > 0

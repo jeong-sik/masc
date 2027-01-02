@@ -65,6 +65,30 @@ describe('Connector calls behind the newest page', () => {
     expect(read.mock.calls.map(([owner]) => owner.name)).toEqual(['studio'])
   })
 
+  it('reaches no further back than the log does, and remembers where calls were lost', async () => {
+    const seen: EarlierCalls[] = []
+    const begun = vi.fn(async (): Promise<KeeperCalls> => ({ name: 'studio', rows: calls(studio, 60), full: false, from: 60, keptFrom: 50 }))
+    const reader = earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), begun, next => seen.push(next))
+    reader.want(10, all)
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0]).toMatchObject({ from: 50, keptFrom: 50, failed: false })
+    reader.want(5, all)
+    await Promise.resolve()
+    expect(begun).toHaveBeenCalledTimes(1)
+
+    const holed: EarlierCalls[] = []
+    const losing = vi.fn(async (_: TimelineSource, from: number): Promise<KeeperCalls> =>
+      ({ name: 'studio', rows: calls(studio, from + 1), full: false, from: from + 1, lost: from === 50 }))
+    const onward = earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), losing, next => holed.push(next))
+    onward.want(50, all)
+    await vi.waitFor(() => expect(holed).toHaveLength(1))
+    expect(holed[0]).toMatchObject({ from: 50, lostUntil: 100, failed: false })
+    onward.want(10, all)
+    await vi.waitFor(() => expect(holed).toHaveLength(2))
+    expect(holed[1]).toMatchObject({ from: 10, lostUntil: 100 })
+    expect(holed[1]!.rows.map(row => row.entry.ts)).toEqual([51, 11])
+  })
+
   it('keeps what it has and stops when a read fails or gets no further', async () => {
     const broken: EarlierCalls[] = []
     const failing = vi.fn(async (): Promise<KeeperCalls> => ({ name: 'studio', rows: [], failed: true }))

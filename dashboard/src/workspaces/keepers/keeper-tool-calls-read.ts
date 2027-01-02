@@ -230,6 +230,7 @@ async function readConnector(
   const page = readInlineData<KeeperToolCallsRead_window$key>(windowFragment, answer.value.keeperConnectorCalls)
   return windowOf(keeper, page, {
     truncated: page.truncated, scope: 'connector_calls', partial: page.ledgerFrom != null && page.ledgerFrom > from,
+    ledgerFrom: page.ledgerFrom ?? undefined,
   })
 }
 

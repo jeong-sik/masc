@@ -136,6 +136,7 @@
 }
 @container connector-feed (max-width: 46rem) {
   .ct-window-did { margin-inline-start: 0; column-gap: var(--sp-2); }
+  .ct-window-left { margin-inline-start: 0; }
 }
 @container connector-feed (max-width: 46rem) {
   .ct-display .ct-layout { flex-wrap: wrap; }

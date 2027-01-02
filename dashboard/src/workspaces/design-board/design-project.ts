@@ -9,7 +9,7 @@ import { Bundle, Kept } from './design-cards'
 import { narrowestOf, whyNoPicture } from './design-frames'
 import { Leaf, received, useNear, useTable } from './design-leaf'
 import { DesignStart } from './design-start'
-import { troubleIn } from './design-store'
+import { latestIn, troubleIn } from './design-store'
 
 type Standing = ProjectPage['designs'][number]
 type Foundation = ProjectPage['foundations'][number]
@@ -182,7 +182,8 @@ export function DesignProject({ board, project: name }: { board: Board; project:
           </div>`}
       </header>
       ${starting && front.kind === 'known' && page !== undefined && html`
-        <${DesignStart} board=${board} into=${page} designs=${front.value.designs.filter(({ project }) => project === name)} />`}
+        <${DesignStart} board=${board} into=${{ project: name, keepers: latestIn(known)?.keepers ?? [] }}
+          designs=${front.value.designs.filter(({ project }) => project === name)} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}

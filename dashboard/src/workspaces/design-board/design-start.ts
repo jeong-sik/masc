@@ -102,7 +102,7 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
-/** What the new design belongs to, and who can read what is there. */
+/** What the new design belongs to, and who is known to come into all that is there. Anybody else is let in. */
 type Into = Pick<ProjectPage, 'project' | 'keepers'>
 
 interface StartProps {

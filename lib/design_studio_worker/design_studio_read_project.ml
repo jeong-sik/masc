@@ -70,11 +70,12 @@ let some_of line rest all = match List.drop most_told all with
 let designs_of shared =
   Reply.some (List.map (fun (one : In_common.one) -> one.design.name) (In_common.all_of shared))
 
-(* A design that this Keeper may not read can have one all the same. *)
+(* A design that this Keeper may not enter can have one all the same. What went
+   out of it may be older than that. *)
 let without_a_foundation members ~unread =
   let owner_of_a_closed_one { design; there; _ } = match there with
-    | Nothing -> Some design.Designs.owner
-    | Its_drafts _ | A_release _ -> None in
+    | Nothing | A_release _ -> Some design.Designs.owner
+    | Its_drafts _ -> None in
   match List.filter_map owner_of_a_closed_one members, unread with
   | [], [] -> [ "None of its designs has a foundation." ]
   | [], _ :: _ -> []

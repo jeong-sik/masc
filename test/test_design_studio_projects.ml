@@ -172,7 +172,10 @@ let one_that_is_outside_hears_whom_to_ask ~sw folder =
   ignore (does run "design_invite" [ "design", string "slow-bread"; "keeper", string "miller" ] : told);
   tells (reads ~keeper:"miller" bakery) [ "\"foundation\":\"slow-bread/1\"" ];
   ignore (begins run "old-leaflet" [ a_page; inside "전단" ] : told);
-  is "nobody has to let it in to its own" false (String_util.contains_substring (reads "전단") "design_invite")
+  is "nobody has to let it in to its own" false (String_util.contains_substring (reads "전단") "design_invite");
+  ignore (does run "design_release" [ "draft", string "old-leaflet/1" ] : told);
+  ignore (does run "design_draw" [ "design", string "old-leaflet"; "page", string "<p>전단</p>"; wears foundation ] : told);
+  tells (reads ~keeper:"miller" "전단") [ "design_invite"; "bakery" ]
 
 (* All answers to a reading. Each says how its list goes on. *)
 let rec to_its_end ?(most = 40) run text =

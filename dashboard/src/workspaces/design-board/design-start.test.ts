@@ -236,12 +236,15 @@ it('opens the existing revision on an explicit version and sends only its select
   expect(studio.answers).toEqual([])
 })
 
+const project = '동네 빵집'
+const inProject = (design: string, readers?: readonly string[]): KeptDesign =>
+  ({ design, project, owner: 'artist', readers, frames: ['390'], brief: '봄 소식', drafts: [aDraft(1, [])], rounds: [] })
+const go = (link: string) => { act(() => { navigate(link) }) }
+const isToldOf = (name: string) => screen.queryAllByRole('status').some(said => said.textContent?.includes(name))
+const unheard = () => Response.json({ status: 'unconfirmed' })
+
 it('tells the Keeper to go on from a project when it is asked there, and keeps that brief apart from the others', async () => {
-  const project = '동네 빵집'
-  studio = designStudio({ installation, designs: [{
-    design: 'poster', project, owner: 'artist', frames: ['390'], brief: '봄 소식', drafts: [aDraft(1, [])], rounds: [],
-  }] })
-  const go = (link: string) => { act(() => { navigate(link) }) }
+  studio = designStudio({ installation, designs: [inProject('poster')] })
   open(designProjectLink(installation, project))
   await press('새 디자인 요청')
   await screen.findByRole('option', { name: 'artist' })
@@ -261,10 +264,7 @@ it('tells the Keeper to go on from a project when it is asked there, and keeps t
 })
 
 it('lets a Keeper in to all that a project has before it is asked to draw there, and asks nothing where that fails', async () => {
-  const project = '동네 빵집'
-  const design = (name: string, readers?: readonly string[]): KeptDesign =>
-    ({ design: name, project, owner: 'artist', readers, frames: ['390'], brief: '', drafts: [aDraft(1, [])], rounds: [] })
-  const designs = [design('poster'), design('leaflet', ['court'])]
+  const designs = [inProject('poster'), inProject('leaflet', ['court'])]
   const cannot = { status: 'failed_before_effect', result: { code: 'unavailable', message: '저장하지 못했습니다.' } }
   let fails = true
   studio = designStudio({ installation, designs, between: (_, body) =>
@@ -273,7 +273,6 @@ it('lets a Keeper in to all that a project has before it is asked to draw there,
   const then: boolean[][] = []
   const accept = answer
   answer = body => { then.push(inside()); return messages.length === 1 ? chatResponse([]) : accept(body) }
-  const isToldOf = (name: string) => screen.queryAllByRole('status').some(said => said.textContent?.includes(name))
 
   open(designProjectLink(installation, project))
   await press('새 디자인 요청')
@@ -296,6 +295,55 @@ it('lets a Keeper in to all that a project has before it is asked to draw there,
   fireEvent.click(again)
   await screen.findByText(/서버가 접수했습니다/)
   expect(messages).toMatchObject([{ name: 'court' }, { name: 'court' }])
+})
+
+it('tells of a Keeper that came in once that can be read, where nothing was heard of it and nothing was sent', async () => {
+  studio = designStudio({ installation, designs: [inProject('poster'), inProject('leaflet')] })
+  const does = studio.fetch.bind(studio)
+  let isHeard = true
+  vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
+    if (String(init?.body).includes('"kind":"let_in"')) isHeard = false
+    const done = await does(url, init)
+    return isHeard || done === undefined ? done : unheard()
+  })
+  open(designProjectLink(installation, project))
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'artist' })
+  write(brief)
+  choose(keeper(), 'court')
+  fireEvent.click(send())
+  await waitFor(() => expect(screen.getAllByRole('alert').some(said => said.textContent?.includes('court'))).toBe(true))
+  expect(messages).toEqual([])
+  // Nobody knows who is inside by now, so whoever is asked would be let in.
+  choose(keeper(), 'artist')
+  expect([isToldOf('artist'), isToldOf('court')]).toEqual([true, false])
+
+  isHeard = true
+  await press('다시 읽기')
+  await waitFor(() => expect([isToldOf('artist'), isToldOf('court')]).toEqual([false, true]))
+  expect(text().value).toBe(brief)
+})
+
+it('does not go by a list of a project that could not be read again', async () => {
+  const designs = [inProject('poster', ['court'])]
+  let isDown = false
+  studio = designStudio({ installation, designs, between: (_, body) =>
+    isDown && JSON.stringify(body).includes('"kind":"project"') ? Promise.resolve(unheard()) : undefined })
+  open(designProjectLink(installation, project))
+  await screen.findByRole('button', { name: '새 디자인 요청' })
+  go(designBoardPath(installation))
+  designs.push(inProject('leaflet'))
+  isDown = true
+  go(designProjectLink(installation, project))
+  await screen.findByRole('button', { name: '다시 읽기' })
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'court' })
+  write(brief)
+  choose(keeper(), 'court')
+  expect(isToldOf('court')).toBe(true)
+  fireEvent.click(send())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(designs.map(({ readers }) => readers)).toEqual([['court'], ['court']])
 })
 
 it('offers accessible Goal assignees first, keeps other designers available and asks for a new choice', async () => {

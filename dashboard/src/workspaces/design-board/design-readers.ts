@@ -12,7 +12,7 @@ import type { ProjectPage } from './design-answers'
 import type { Board } from './design-board'
 import type { Became } from './design-line'
 import type { RequestState, Writing } from './design-request'
-import type { Design, DesignStore, Known } from './design-store'
+import { latestIn, type Design, type DesignStore, type Known } from './design-store'
 
 /** The Keepers that a design can be opened to, beside these. A personal one is left out: its name is for its owner. */
 export const guestsFor = (rows: readonly KeeperRosterItem[], beside: readonly string[]): readonly KeeperRosterItem[] => rows
@@ -26,8 +26,7 @@ const validList = (names: readonly string[]) =>
 // the recipients of a new message or confirm an unanswered change.
 async function fresh<T>(reading: Promise<void>, known: ReadonlySignal<Known<T>>): Promise<T | null> {
   await reading
-  const now = known.peek()
-  return now.kind === 'known' && now.whole && now.trouble === undefined ? now.value : null
+  return latestIn(known.peek())
 }
 async function freshDesign(store: DesignStore, name: string): Promise<Design | null> {
   const now = await fresh(store.readDesign(name), store.design(name))
@@ -41,10 +40,18 @@ export async function lookAgain(store: DesignStore, name: string, trouble: (now:
 }
 export const notFor = (keeper: string) => `${keeper}에게는 이 디자인을 보낼 수 없습니다.`
 
-/** Changes who is inside, and says why if that was not done. Where no answer comes, `read` tells who is there now. */
-async function change<T>(
-  act: () => Promise<Became<T>>, isDone: (now: T) => boolean, keep: (now: T) => void, read: () => Promise<T | null>,
-): Promise<string | null> {
+interface Change<T> {
+  readonly act: () => Promise<Became<T>>
+  readonly isDone: (now: T) => boolean
+  readonly keep: (now: T) => void
+  /** Who is inside now, where no answer came. */
+  readonly read: () => Promise<T | null>
+  /** What somebody hears where that is not to be read either. */
+  readonly unsure: string
+}
+
+/** Changes who is inside, and says why if that was not done, or not for certain. */
+async function change<T>({ act, isDone, keep, read, unsure }: Change<T>): Promise<string | null> {
   try {
     const became = await act()
     if (became.kind === 'refused' || (became.kind === 'lost' && became.discardPrevious)) return became.say
@@ -54,29 +61,34 @@ async function change<T>(
       return null
     }
     const now = await read()
-    return now !== null && isDone(now) ? null : became.say
+    if (now === null) return `${became.say} ${unsure}`
+    return isDone(now) ? null : became.say
   } catch {
     return 'Keeper 권한을 변경하지 못했습니다.'
   }
 }
 
+const mayBeIn = (keeper: string) => `${keeper}도 이미 들어왔을 수 있습니다.`
+
 /** Lets a Keeper in to a design or takes it out. */
 export const admit = ({ line, store }: Pick<Board, 'line' | 'store'>, design: string, keeper: string, enabled: boolean) =>
-  change<Pick<Design, 'readers'>>(
-    () => line.act('reader', { design, keeper, enabled }),
-    ({ readers }) => validList(readers) && readers.includes(keeper) === enabled,
-    ({ readers }) => store.amend(design, had => ({ ...had, readers })),
-    () => freshDesign(store, design),
-  )
+  change<Pick<Design, 'readers'>>({
+    act: () => line.act('reader', { design, keeper, enabled }),
+    isDone: ({ readers }) => validList(readers) && readers.includes(keeper) === enabled,
+    keep: ({ readers }) => store.amend(design, had => ({ ...had, readers })),
+    read: () => freshDesign(store, design),
+    unsure: enabled ? mayBeIn(keeper) : '아직 빠지지 않았을 수 있습니다.',
+  })
 
 /** Lets a Keeper in to every design that the project has by now. */
 export const admitToProject = ({ line, store }: Pick<Board, 'line' | 'store'>, project: string, keeper: string) =>
-  change<Pick<ProjectPage, 'keepers'>>(
-    () => line.act('let_in', { project, keeper }),
-    ({ keepers }) => validList(keepers) && keepers.includes(keeper),
-    ({ keepers }) => store.amendProject(project, had => ({ ...had, keepers })),
-    () => fresh(store.readProject(project), store.project(project)),
-  )
+  change<Pick<ProjectPage, 'keepers'>>({
+    act: () => line.act('let_in', { project, keeper }),
+    isDone: ({ keepers }) => validList(keepers) && keepers.includes(keeper),
+    keep: ({ keepers }) => store.amendProject(project, had => ({ ...had, keepers })),
+    read: () => fresh(store.readProject(project), store.project(project)),
+    unsure: mayBeIn(keeper),
+  })
 
 /** What a Keeper comes in to, and where somebody takes it out again. */
 const PLACES = {

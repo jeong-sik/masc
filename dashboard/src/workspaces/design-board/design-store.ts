@@ -13,6 +13,10 @@ export type Known<T> =
   | { readonly kind: 'known'; readonly value: T; readonly whole: boolean; readonly trouble?: string }
   | { readonly kind: 'failed'; readonly say: string }
 
+/** What the latest reading says, once it has come to its end. What is shown can be older. */
+export const latestIn = <T>(known: Known<T>): T | null =>
+  known.kind === 'known' && known.whole && known.trouble === undefined ? known.value : null
+
 /** Why the latest reading failed. */
 export const troubleIn = (known: Known<unknown>): string | undefined =>
   known.kind === 'failed' ? known.say : known.kind === 'known' ? known.trouble : undefined

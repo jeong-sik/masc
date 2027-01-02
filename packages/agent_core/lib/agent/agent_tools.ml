@@ -50,6 +50,7 @@ type scheduled_tool_use =
   ; execution_mode : Tool_contract.execution_mode
   ; completion : Tool_contract.completion
   ; prepared_call : Tool.prepared_call option
+  ; validated_scoped_input : Yojson.Safe.t option
   ; preparation_exception : (exn * Printexc.raw_backtrace) option
   ; restored_invocation : restored_invocation option
   ; refused_alone : bool
@@ -408,7 +409,8 @@ let schedule_tool_use ~tool_index index (id, name, input) =
        [ Log.S ("requested", name); Log.S ("resolved", resolved) ]
    | _ -> ());
   { index; id; name = resolved; input; execution_mode; completion
-  ; prepared_call = None; preparation_exception = None; restored_invocation = None
+  ; prepared_call = None; validated_scoped_input = None
+  ; preparation_exception = None; restored_invocation = None
   ; refused_alone = false }
 ;;
 
@@ -488,20 +490,21 @@ let prepare_scheduled_tool ~sw ~tool_index (call : scheduled_tool_use) =
   | (None | Some (Unattempted_invocation _)), None -> call
   | (None | Some (Unattempted_invocation _)), Some tool when not (Tool.has_scoped_admission tool) -> call
   | (None | Some (Unattempted_invocation _)), Some tool ->
-    (* Invalid public input never reaches a producer's resource resolver. The
-       existing dispatch boundary still owns the canonical validation result. *)
+    (* Invalid public input never reaches a producer's resource resolver.
+       Dispatch still reports validation failures through its usual path. *)
     (match Tool_input_validation.validate tool.Tool.schema call.input with
      | Tool_input_validation.Invalid _ -> call
-     | Tool_input_validation.Valid _ ->
+     | Tool_input_validation.Valid exact_input ->
        try
-         let prepared_call = Tool.prepare_call ~sw tool ~input:call.input in
-         let execution_mode =
-           match call.restored_invocation, Tool.prepared_call_scopes prepared_call with
-           | None, Some _ -> Tool_contract.Concurrent
-           | (None | Some (Unattempted_invocation _ | Attempted_or_settled_invocation _)), None
-           | Some (Unattempted_invocation _ | Attempted_or_settled_invocation _), Some _ -> call.execution_mode
-         in
-         { call with prepared_call = Some prepared_call; execution_mode }
+         let prepared_call = Tool.prepare_call ~sw tool ~input:exact_input in
+         (match call.restored_invocation, Tool.prepared_call_scopes prepared_call with
+          | None, Some _ ->
+            { call with
+              prepared_call = Some prepared_call
+            ; validated_scoped_input = Some exact_input
+            ; execution_mode = Tool_contract.Concurrent
+            }
+          | None, None | Some _, _ -> { call with prepared_call = Some prepared_call })
        with
        | exception_ ->
          let backtrace = Printexc.get_raw_backtrace () in
@@ -675,6 +678,7 @@ let find_and_execute_tool_with_index
       ~publish_event_bus
       ~invocation
       ?prepared_call
+      ?validated_scoped_input
       name
       input
   =
@@ -803,7 +807,12 @@ let find_and_execute_tool_with_index
            model to correct in a later native ToolUse block. *)
       let validation_started_at = Unix.gettimeofday () in
       let validated_input =
-        match Tool_input_validation.validate tool.schema input with
+        let validation =
+          match validated_scoped_input with
+          | Some exact_input -> Tool_input_validation.Valid exact_input
+          | None -> Tool_input_validation.validate tool.schema input
+        in
+        match validation with
         | Tool_input_validation.Valid exact_input -> Ok exact_input
         | Tool_input_validation.Invalid errors ->
           let message =
@@ -1245,6 +1254,13 @@ let execute_scheduled_tool
               ; Log.S ("error", Printexc.to_string exn)
               ]))
   in
+  (* The batch fixes the tool index before preparation. Reuse its validated
+     input only when no durable invocation supplies the execution binding. *)
+  let validated_scoped_input =
+    match resolution with
+    | Ok None -> tool_use.validated_scoped_input
+    | Ok (Some _) | Error _ -> None
+  in
   let begin_effect ~publish_event_bus ~tool_name ~input =
     let pending =
       find_and_execute_tool_with_index
@@ -1260,6 +1276,7 @@ let execute_scheduled_tool
         ~publish_event_bus
         ~invocation
         ?prepared_call:tool_use.prepared_call
+        ?validated_scoped_input
         tool_name
         input
     in
@@ -1377,6 +1394,7 @@ let execute_scheduled_tool
     | Error error -> durability_failure error
   in
   let settle_gate ?settle_blocked execute_admitted =
+    let input = Option.value validated_scoped_input ~default:input in
     let decision =
       invoke_hook
         ?on_hook_invoked

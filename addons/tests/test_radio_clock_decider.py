@@ -779,7 +779,8 @@ name = "Waiting"
             self.assertEqual(question["state"], AskState.OPEN)
             deadline = playing["started_at"] + air.config.station.panel_ask_timeout_seconds
             # No tick retires the invitation between these two observations.
-            for at, panel in ((math.nextafter(deadline, -math.inf), Panel.WAITING), (deadline, Panel.NONE)):
+            for at, panel in ((playing["started_at"] - 1, Panel.WAITING),
+                              (math.nextafter(deadline, -math.inf), Panel.WAITING), (deadline, Panel.NONE)):
                 live = air.question_live(question, at)
                 self.assertIs(live, panel is Panel.WAITING)
                 observed = self.reading(air, at)
@@ -790,6 +791,33 @@ name = "Waiting"
             late = {**self.devices(), "live_questions": [[question["id"], True]]}
             cases.append((MULTI_CHANNEL_TOML, deadline, late, None))
         await self.compare_observations(archive, cases)
+
+    async def test_earlier_live_question_cannot_hide_a_missing_later_answer_or_an_off_air_station(self):
+        from models import PlaybackMode, SegmentKind
+        from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+
+        at = _kst_ts(16, 12)
+        for mode in (PlaybackMode.LIVE, PlaybackMode.OFF):
+            async with self.station_copy(MULTI_CHANNEL_TOML, at) as (archive, air):
+                store = air.store
+                questions = []
+                for name, start in (("one", at - 6), ("two", at - 3)):
+                    key = air._programme_key(air.config.station.channel("main"), start)
+                    store.enqueue_segment(channel="main", seg_id=name, kind=SegmentKind.VOICE, duration=1,
+                                          speaker="host-a", programme_key=key, thread_id=name, now=start)
+                    questions.append(store.create_panel_ask(ask_segment_id=name, guest="guest-c", prompt=name, now=start))
+                    self.assertIsNotNone(store.start_segment(name, start))
+                    store.finish_segment(name, now=start + 1)
+                store.set_mode(mode, now=at)
+                reported = [[q["id"], air.question_live(q, at)] for q in questions]
+                self.assertEqual([live for _, live in reported], [mode == PlaybackMode.LIVE] * 2)
+                observed = self.reading(air, at)
+            cases = [(MULTI_CHANNEL_TOML, at, {**self.devices(), "live_questions": reported}, observed),
+                     (MULTI_CHANNEL_TOML, at, {**self.devices(), "live_questions": reported[:1]}, None)]
+            if mode == PlaybackMode.OFF:
+                wrong = [reported[0], [questions[1]["id"], True]]
+                cases.append((MULTI_CHANNEL_TOML, at, {**self.devices(), "live_questions": wrong}, None))
+            await self.compare_observations(archive, cases)
 
     async def test_request_reservation_needs_the_current_script_and_revision(self):
         from models import Delivery, TrackSource

@@ -126,6 +126,7 @@ class ReportTests(unittest.TestCase):
         for name, inputs in (("traffic", ("traffic-bulletin.toml",)),
                              ("news_wire", ("news-sources.toml",)),
                              ("store", ("station-schema.sql",)),
+                             ("store_readings", ("playlist.sql",)),
                              ("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
                              ("script_desk", ("recording-approval.sql",)),
                              ("receiver_version", ("receiver-inputs.toml",))):

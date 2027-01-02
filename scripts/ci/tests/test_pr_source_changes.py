@@ -122,6 +122,7 @@ class BuildInputs(unittest.TestCase):
     def test_a_named_input_or_a_dune_file_in_those_folders_compiles(self) -> None:
         for path in (
             "addons/radio/media-assets.sql",
+            "addons/radio/playlist.sql",
             "addons/radio/playout-tail.sql",
             "addons/radio/queue-order.sql",
             "addons/radio/queue-songs.sql",

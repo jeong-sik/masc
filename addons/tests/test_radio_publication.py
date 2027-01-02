@@ -609,7 +609,7 @@ class PublishTests(PublicationFixture):
         previous = list(installed())
         releases = set(package.parent.iterdir())
         def probes():
-            for command, field in (("radio-daily", "radio_daily"), ("radio-receipts", "radio_receipts")):
+            for command, field in (("radio-daily", "radio_daily"), ("radio-archive", "radio_archive")):
                 yield command, "exit 2"
                 for body in (f'{{"{field}": true}}', f'{{"{field}": 1, "{field}": 1}}', f'{{"{field}": 2}}'):
                     yield command, f"echo {shlex.quote(body)}\nexit 0"

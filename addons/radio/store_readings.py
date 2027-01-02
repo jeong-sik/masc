@@ -19,7 +19,6 @@ from models import (
     slug,
 )
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
-from replay import AIRING, CREDIT
 
 from store_segments import PLAYOUT_TAIL
 from store_session import StoreSession
@@ -588,7 +587,7 @@ class ReadingsStoreMixin(StoreSession):
         ts = time.time() if now is None else now
         # Bound both indexed streams before combining them. Programme history
         # can outlive the audio by years and is read on every host handoff.
-        query = f"""
+        query = """
             WITH catalogue AS (
                 SELECT *, NULL AS music_at, started_at AS song_start, rowid AS insertion
                 FROM segments WHERE channel = ?1 AND kind = ?2 AND started_at < ?3
@@ -603,7 +602,10 @@ class ReadingsStoreMixin(StoreSession):
                 SELECT * FROM catalogue UNION ALL SELECT * FROM originals
                 ORDER BY song_start DESC, track_id, insertion LIMIT ?4
             )
-            SELECT s.*, {CREDIT} FROM played s {AIRING}
+            SELECT s.*, COALESCE(c.title, s.title) AS song_title, c.artist AS performer,
+                   t.id AS recording_id
+            FROM played s LEFT JOIN track_air_credits c ON c.segment_id=s.id
+            LEFT JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title
             ORDER BY s.song_start DESC, s.track_id, s.insertion
             """
         # Match and load the recordings in the same snapshot. The catalogue

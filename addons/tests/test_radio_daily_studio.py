@@ -109,9 +109,16 @@ class EditionTests(unittest.TestCase):
                        ["edition", 3, 2], ["edition", 1, 2]):
             raw = json.dumps(header).encode() + b"\nbody"
             with (self.subTest(header=header),
-                  patch("daily_page.subprocess.run", return_value=subprocess.CompletedProcess([], 0, raw)),
+                  patch("daily_page.run_fed", return_value=subprocess.CompletedProcess([], 0, raw)),
                   self.assertRaises(ValueError)):
                 _render("masc-addon-worker", self.edition())
+
+    def test_renderer_deadline_is_independent_of_the_refresh_interval(self):
+        with (patch("daily_page.run_fed", side_effect=subprocess.TimeoutExpired(["radio-daily"], 1)) as run,
+              self.assertRaises(ValueError)):
+            _render("the-installed-program", self.edition())
+        self.assertEqual(run.call_args.args[0], ["the-installed-program", "radio-daily"])
+        self.assertEqual(run.call_args.kwargs["timeout"], daily_studio.timing().render_timeout_seconds)
 
 
 class DailyTests(NewsDeskCase):

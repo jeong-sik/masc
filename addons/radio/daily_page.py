@@ -15,6 +15,7 @@ import subprocess
 import tomllib
 from urllib.parse import urlsplit
 
+from fed_program import run_fed
 from models import APPLE_SONG_RE, normalize_isrc, soundcloud_track_url, spotify_track_uri, video_id
 
 
@@ -721,8 +722,7 @@ def _render(program: str, request: dict) -> Publication:
     """One private snapshot in, one complete response out. The renderer has no station directory to open."""
     data = json.dumps(request, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     try:
-        run = subprocess.run([program, "radio-daily"], input=data, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=timing().render_timeout_seconds, check=False)
+        run = run_fed([program, "radio-daily"], data, timeout=timing().render_timeout_seconds)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Daily edition timed out") from exc
     if run.returncode:

@@ -891,8 +891,9 @@ timeout for an export. The worker gives the matching `masc-addon-worker
 radio-daily` a private snapshot over standard input. The native renderer builds
 the page and the ZIP together in memory. Only the local edition can play a
 station recording. Tomorrow's preview is a separate HTML-only request. These
-documents can exceed the limit for an operator reply, so this transfer uses
-its own pipe. The worker checks the declared byte counts and rechecks
+documents can exceed the limit for an operator reply. Standard input is
+a private temporary file so a full pipe cannot stall the deadline while
+the worker sends a large book. The worker checks the byte counts and rechecks
 withdrawals and programme assignments before replacing files.
 
 Open `daily-studio/index.html` on the station machine. Reload for the latest

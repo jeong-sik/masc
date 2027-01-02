@@ -111,45 +111,16 @@ let notes ?shelf db config ~now ~warn segment =
         "cover", optional text cover; "story", optional show page.introduction;
         "artist", optional Fun.id artist; "plays", plays ])
 
-(* A page of 32-digit submission IDs and a channel fits in the 4 KiB POST body. *)
-let most_receipts = 100
-
-let requested config sent =
-  let submission = function
-    | `String proof -> Requests.submission proof
-    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
-      Error "A submission ID must be text" in
-  match sent with
-  | [ "channel", `String name; "submission_ids", `List ids ]
-  | [ "submission_ids", `List ids; "channel", `String name ]
-    when name <> "" && ids <> [] && List.compare_length_with ids most_receipts <= 0 ->
-    let* channel = Pages.channel config (Some name) in
-    let+ submissions = Masc_result_list.map submission ids in
-    channel.id, submissions
-  | _ -> Error "Expected a channel and a list of submission IDs"
-
-let receipt (entry : Requests.receipt) =
-  let kind = function Requests.Song -> text "track" | Speech -> text "voice" in
-  let alone state = state, `Null, `Null, `Null in
-  let state, answer, started, ended = match entry.progress with
-    | Received -> alone "received"
-    | Declined -> alone "dismissed"
-    | Answered -> alone "replied"
-    | Unknown -> alone "unknown"
-    | Waiting what -> "queued", kind what, `Null, `Null
-    | On_air (what, at) -> "playing", kind what, seconds at, `Null
-    | Completed (what, at, until) -> "finished", kind what, seconds at, seconds until
-    | Interrupted (what, at, until) -> "interrupted", kind what, seconds at, seconds until in
-  (* This receiver has no replay route. Never advertise an unplayable recording. *)
-  `Assoc
-    [ "query", text entry.requested; "created_at", seconds entry.received_at;
-      "state", text state; "kind", answer; "started_at", started; "ended_at", ended; "replay", `Null ]
-
+(* This receiver has no replay route. It serves the same receipts
+   without links, even if an owner has kept a copy of a recording. *)
 let request_status db config ~warn sent =
+  let resolve name =
+    let+ channel = Pages.channel config (Some name) in
+    channel.id in
   Reply.either
-    (let* channel, submissions = theirs (requested config sent) in
+    (let* channel, submissions = theirs (Radio_web_receipts.requested ~resolve sent) in
      let+ rows = Reply.own ~warn (Requests.follow db ~channel submissions) in
-     Reply.json (`Assoc [ "channel", text channel; "items", `List (List.map (optional receipt) rows) ]))
+     Reply.json (Radio_web_receipts.response ~channel rows))
 
 let source (item : Story.source) =
   `Assoc

@@ -997,7 +997,7 @@ class ScriptDesk:
                 "earlier_wording": line, "untrusted_content": True}
 
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
-             file_ready: Callable[[dict, str | None], bool],
+             file_ready: Callable[[dict, str | None], bool], references=None,
              before_revision: int | None = None, include_closed: bool = False,
              before: str | None = None, grant: str | None = None, aired_phrase: str | None = None) -> dict:
         station = self.air.config.station
@@ -1094,8 +1094,9 @@ class ScriptDesk:
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 if before_revision is None and row["state"] in (State.REVIEW, State.CHANGES):
-                    if self.air.song_cards and (card := self.air.song_cards.card(song["id"], float(self.air.clock()))):
-                        detail["song_notes"] = card
+                    if references is not None and track:
+                        detail["song_notes"] = (references.card(track) if _recording(track) == song
+                                                else {"state": "unreadable"})
                     # The draft under review can itself account for song_reserved.
                     # An unrelated inbox entry does not reserve this song.
                     if station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE:
@@ -1111,8 +1112,8 @@ class ScriptDesk:
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             if grant and actor and actor != row["author"] and before_revision is None:
-                if (self.air.song_cards and not song and "newsroom" not in copy and row["state"] == State.REVIEW
-                        and (heard := self.air.song_cards.recent(row["channel"], float(self.air.clock())))):
+                if (references is not None and not song and "newsroom" not in copy and row["state"] == State.REVIEW
+                        and (heard := references.recent(row["channel"]))):
                     detail["recent_songs"] = heard
                 if "panel_reply" not in copy and "newsroom" not in copy and row["state"] == State.REVIEW:
                     now = float(self.air.clock())

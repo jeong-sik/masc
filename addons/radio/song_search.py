@@ -42,10 +42,10 @@ def _catalog_id(source: TrackSource, ref: str) -> str | None:
             return None
 
 
-def _look_up_songs(air: AirEngine, *pages: list[dict]) -> None:
+async def _look_up_songs(air: AirEngine, *pages: list[dict]) -> None:
     """Collects what is written about the songs a host is most likely to choose: the first of each list."""
     if air.song_cards:
-        air.song_cards.look_for([one["id"] for row in zip_longest(*pages) for one in row if one])
+        await air.song_cards.look_for([one["id"] for row in zip_longest(*pages) for one in row if one])
 
 
 async def _mirror_asset_to_catalog(
@@ -315,7 +315,7 @@ async def search_songs(
         if _can_cross_link(search):
             await _cross_link_top(air, search, tracks[:5], st.country)
         unified = unified_song_choices(air, tracks, files, ch_id)
-        _look_up_songs(air, unified)
+        await _look_up_songs(air, unified)
         result = {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
         return _presenter_result(air, hub, actor, revision, files, result)
     # The faster search may now have an obsolete label, play count
@@ -344,7 +344,7 @@ async def search_songs(
         await _cross_link_top(air, search, (first + second)[:6], st.country)
     first_choices = unified_song_choices(air, first, files, ch_id)
     second_choices = unified_song_choices(air, second, files, ch_id)
-    _look_up_songs(air, first_choices, second_choices)
+    await _look_up_songs(air, first_choices, second_choices)
 
     def response(query, rows, missed):
         return {"query": query, "count": len(rows), "tracks": rows, **missed.reply()}

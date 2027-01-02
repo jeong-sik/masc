@@ -35,7 +35,7 @@ def first_reply_window(air: AirEngine, actor: str, channel: str, now: float, *,
 
 
 def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, include_history: bool,
-                  *, question_offset: int = 0, ask_id: str | None = None) -> dict:
+                  *, question_offset: int = 0, ask_id: str | None = None, references=None) -> dict:
     st = air.config.station
     tz = st.tz()
     now = float(air.clock())
@@ -145,9 +145,9 @@ def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, inc
         items.append(entry)
     # What the guest can say about the songs they and the listeners just heard.
     heard = {}
-    if air.song_cards:
+    if references is not None:
         for channel in dict.fromkeys(one["channel"] for one in items):
-            if songs := air.song_cards.recent(channel, now):
+            if songs := references.recent(channel):
                 heard[channel] = songs
     if ask_id is not None:
         for one in items:
@@ -194,7 +194,7 @@ def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, inc
     }
 
 
-def panel_delivery(air: AirEngine, actor: str, event: str) -> dict:
+def panel_delivery(air: AirEngine, actor: str, event: str, *, references=None) -> dict:
     resolved = air.store.panel_invitation(air.installation, event, actor)
     if not resolved:
         raise Refusal("unknown_invitation", "No matching invitation to this guest")
@@ -219,7 +219,7 @@ def panel_delivery(air: AirEngine, actor: str, event: str) -> dict:
     if (output not in air.wired_outputs or not air.store.panel_context_current(
             ask["ask_segment_id"], air.clock())):
         return result
-    items = inbox_payload(air, actor, ask["channel"], True, ask_id=ask["id"])["questions"]
+    items = inbox_payload(air, actor, ask["channel"], True, ask_id=ask["id"], references=references)["questions"]
     if not items:
         return result
     question, = items

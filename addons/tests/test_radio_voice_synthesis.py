@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from models import (
     AskState,
@@ -555,7 +555,7 @@ models = ["supertonic"]
         return result["structuredContent"]["code"]
 
     async def test_fallback_skips_a_request_that_no_longer_fits_after_the_station_recording(self):
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         code = await self._presenter_fallback_across_fill(
@@ -580,7 +580,7 @@ models = ["supertonic"]
 
     async def test_fallback_stops_if_a_listener_request_was_handled(self):
         self._enable_speaker_fallback()
-        req = self.store.add_listener_request(channel="main", listener_name="청취자", query_text="편지를 읽어주세요.")
+        req = seed_request(self.store, channel="main", listener_name="청취자", query_text="편지를 읽어주세요.")
 
         def dismiss():
             self.store.update_listener_request(req["id"], status=RequestStatus.DISMISSED)

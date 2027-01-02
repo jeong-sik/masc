@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
 from clock_model import Head
 from clock_state import Deadline, world
@@ -157,7 +157,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
     async def approve_without_audio(self, song, *, requested):
         """The host's next song is approved, but no engine speaks for the host. Returns the request and the engine."""
         asked = self.now - self.config.station.request_hold_seconds
-        request = (self.store.add_listener_request(listener_name="청취자", query_text="신청", track_id=song,
+        request = (seed_request(self.store, listener_name="청취자", query_text="신청", track_id=song,
                                                    now=asked)["id"] if requested else None)
         draft = await self.air.speak(actor="host-a", channel="main", text="다음 곡입니다. {song}.", consent=True,
                                      delivery="scripted", listen_for="첫 소절을 들어 보세요.", track_id=song,
@@ -1438,7 +1438,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         _, track, question = self.store.queued_segments()
         expiry = self.config.station.request_hold_seconds
         created = self.now - expiry if at_expiry else self.now - expiry + 1
-        request = self.store.add_listener_request(listener_name="청취자", query_text="신청",
+        request = seed_request(self.store, listener_name="청취자", query_text="신청",
                                                   track_id=track["track_id"], now=created)
         self.store.attach_listener_request(request["id"], track)
         reading = self.observe()
@@ -1467,7 +1467,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.reel()
         self.campaign()
         self.now = _kst_ts(16, 28)
-        request = self.store.add_listener_request(listener_name="청취자", query_text="신청", track_id=self.track["id"],
+        request = seed_request(self.store, listener_name="청취자", query_text="신청", track_id=self.track["id"],
                                                   now=self.now)["id"]
         await self.air.speak(actor="host-a", channel="main", text="신청하신 {song}.", consent=True, delivery="scripted",
                              listen_for="첫 소절을 들어 보세요.", track_id=self.track["id"], request_id=request)

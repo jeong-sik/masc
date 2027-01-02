@@ -31,7 +31,7 @@ from hub import BroadcastHub  # noqa: E402
 from models import (  # noqa: E402
     PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind, StationConfig, TrackSource, binding_id, identity,
 )
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts  # noqa: E402
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts  # noqa: E402
 from radio_station_reference import read as read_station  # noqa: E402
 from stage import StageDirector  # noqa: E402
 from store import RadioStore  # noqa: E402
@@ -416,7 +416,7 @@ class QueuedChannel:
         return intro, song
 
     def request(self, song: dict) -> str:
-        request = self.store.add_listener_request(channel=self.channel, listener_name="Listener", query_text="Song",
+        request = seed_request(self.store, channel=self.channel, listener_name="Listener", query_text="Song",
                                                   track_id=song["track_id"], now=self.at)
         self.store.attach_listener_request(request["id"], song)
         return request["id"]

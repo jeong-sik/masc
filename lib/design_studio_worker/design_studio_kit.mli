@@ -56,6 +56,11 @@ val known : t -> keeper:string -> string -> (Designs.t * bool, Reply.refusal) re
 (** A design, and whether this Keeper comes into it. *)
 
 val entered : t -> keeper:string -> string -> (Designs.t, Reply.refusal) result
+
+val entered_in : Store.db -> keeper:string -> string -> ((Designs.t, Reply.refusal) result, string) result
+(** The same in the transaction of whoever writes: a moment later the operator
+    may have taken the Keeper out. *)
+
 val not_let_in : Designs.t -> Reply.refusal
 
 val release : t -> Designs.t -> Design_records_laws.version -> (Releases.t, Reply.refusal) result

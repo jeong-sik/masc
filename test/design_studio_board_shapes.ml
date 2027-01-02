@@ -80,10 +80,12 @@ let round = closed (that (function
      n, order, answer, withdrawn))
 
 let card = closed (
-    let+ design = need "design" text and+ _ = need "brief" any_text and+ _ = need "owner" any_text
-    and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ release = need "release" (or_null text)
-    and+ _ = need "at" number in
-    Printf.sprintf "%s: %d drafts, the last one is %d. Out: %s" design drafts last.n (Option.value release ~default:""))
+    let+ design = need "design" text and+ project = may "project" text and+ wears = may "wears" text
+    and+ _ = need "brief" any_text and+ _ = need "owner" any_text and+ drafts = need "drafts" from_one
+    and+ last = need "last" draft and+ release = need "release" (or_null text) and+ _ = need "at" number in
+    let told what = Option.fold ~none:"" ~some:(fun name -> what ^ name) in
+    Printf.sprintf "%s: %d drafts, the last one is %d. Out: %s%s%s" design drafts last.n
+      (Option.value release ~default:"") (told ". In: " project) (told ". Wears: " wears))
 
 let next = may "next_offset" from_one
 
@@ -91,6 +93,29 @@ let front = closed (
     let+ waiting = need "waiting" (many round) and+ cards = need "cards" (by_name card)
     and+ designs = need "designs" (many card) and+ next = next in
     waiting, cards, designs, next)
+
+(* What is told of a picture when nothing else of its draft is. *)
+let drawing =
+  let+ state = need "state" (word "state") and+ _ = may "why" text and+ frames = need "shots" (many shot) in
+  String.concat " " (state :: frames)
+
+type project = { designs : string list; foundations : string list; parts : string list }
+
+let project = closed (
+    let in_which = need "designs" (many ~least:1 text) in
+    let design = closed (
+        let+ design = need "design" text and+ draft = need "draft" from_one and+ drawing = drawing in
+        Printf.sprintf "%s/%d %s" design draft drawing) in
+    let foundation = closed (
+        let+ name = need "name" text and+ _ = need "about" (or_null any_text) and+ designs = in_which
+        and+ drawing = drawing in
+        Printf.sprintf "%s in %s: %s" name (String.concat ", " designs) drawing) in
+    let part = closed (
+        let+ name = need "name" text and+ designs = in_which and+ alike = need "alike" flag in
+        Printf.sprintf "%s in %s%s" name (String.concat ", " designs) (if alike then "" else ", not alike")) in
+    let+ _ = need "project" text and+ designs = need "designs" (many design)
+    and+ foundations = need "foundations" (many foundation) and+ parts = need "parts" (many part) in
+    { designs; foundations; parts })
 
 let pin = closed (
     let+ id = need "id" from_one and+ draft = need "draft" from_one and+ frame = need "frame" text
@@ -135,15 +160,15 @@ let code = closed (need "code" (or_null release_files))
 let readers = need "readers" (many any_text)
 
 type story = {
-  drafts : draft list; rounds : string list; pins : (int * string) list; releases : (string * (string * int)) list;
+  project : string option; drafts : draft list; rounds : string list; pins : (int * string) list; releases : (string * (string * int)) list;
   let_in : string list; next : int option }
 
 let story = closed (
-    let+ _ = need "design" text and+ _ = need "brief" any_text and+ _ = need "lang" any_text
-    and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ let_in = readers
+    let+ _ = need "design" text and+ project = may "project" text and+ _ = need "brief" any_text
+    and+ _ = need "lang" any_text and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ let_in = readers
     and+ drafts = need "drafts" (many draft) and+ rounds = need "rounds" (many round)
     and+ pins = need "pins" (many pin) and+ releases = need "releases" (many release) and+ next = next in
-    { drafts; rounds; pins; releases; let_in; next })
+    { project; drafts; rounds; pins; releases; let_in; next })
 
 type piece = { sha : string; media : string; bytes : int; from : int; base64 : string; next : int option }
 

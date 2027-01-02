@@ -192,6 +192,19 @@ let newest db ~most = Store.rows db (select "ORDER BY rounds.seq DESC LIMIT ?") 
 let newest_taken db ~most =
   Store.rows db (select "WHERE draft IS NOT NULL ORDER BY picks.seq DESC LIMIT ?") [ Store.number most ] of_row
 
+let last_taken db design =
+  Store.first db "SELECT draft, rounds.at FROM picks JOIN rounds USING (design, round) \
+                  WHERE design = ? AND draft IS NOT NULL ORDER BY picks.seq DESC LIMIT 1" [ Store.text design ]
+    (fun row ->
+       let* draft = Store.number_at row 0 in
+       let+ asked = Store.real_at row 1 in
+       draft, asked)
+
+let turned_down db design =
+  Result.map List.concat
+    (Store.rows db "SELECT lot FROM picks JOIN rounds USING (design, round) WHERE design = ? AND answer = ?"
+       [ Store.text design; Store.text (said_text None_of_them) ] (fun row -> Store.json_at lot_shape row 0))
+
 let taken (round : t) = match round.state with
   | Ended (Answered ({ said = This n; _ } as answer)) -> Some (n, answer)
   | Ended (Answered { said = Alike | None_of_them | In_words; _ } | Withdrawn _ | Reached_nobody _)

@@ -14,6 +14,9 @@ let tables = [
   "CREATE TABLE IF NOT EXISTS readers (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, keeper TEXT NOT NULL, \
    enabled INTEGER NOT NULL, at REAL NOT NULL) STRICT";
   "CREATE INDEX IF NOT EXISTS readers_of ON readers(design, keeper, seq)";
+  "CREATE TABLE IF NOT EXISTS projects (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, project TEXT, who TEXT, \
+   at REAL NOT NULL) STRICT";
+  "CREATE INDEX IF NOT EXISTS projects_of ON projects(design, seq)";
   "CREATE TABLE IF NOT EXISTS drafts (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, n INTEGER NOT NULL, \
    parent INTEGER, took TEXT NOT NULL, wears TEXT, words TEXT NOT NULL, frames TEXT NOT NULL, note TEXT NOT NULL, \
    change TEXT, who TEXT NOT NULL, call TEXT NOT NULL, at REAL NOT NULL, \

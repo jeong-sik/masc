@@ -3,7 +3,7 @@ rfc: "keepers-draw-designs-and-people-choose-them"
 title: "디자인은 Keeper 가 그리고 사람이 고른다. 그림은 엔진이 재고, 판정은 증명된 코드가 한다"
 status: Draft
 created: 2026-12-25
-updated: 2026-12-28
+updated: 2027-01-02
 author: claude
 related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs", "operator-quiz-lane", "design-studio-interactive-flow-prototypes"]
 ---
@@ -227,23 +227,38 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 
 다른 제품도 두 갈래다. [Lovable](https://lovable.dev/blog/visual-edits)과 [Replit](https://docs.replit.com/design/visual-editor)은 모델 없이 바로 소스에 적는다. [Cursor](https://cursor.com/blog/browser-visual-editor)는 모아서 에이전트에게 고치게 한다. 여기서는 앞의 것을 고르고, 말로 부탁하는 길도 그대로 둔다. 폭을 정하는 방법은 [Framer](https://framer.com/academy/lessons/breakpoints)에서, 크기의 세 가지는 [Figma](https://help.figma.com/hc/en-us/articles/360040451373)에서 배웠다. 모두 2026-12-30 에 읽었다.
 
+### D11. 프로젝트는 디자인이 가진 이름 하나다. 바탕과 부품은 시안에서 읽는다
+
+2027-01-02 에 운영자가 Keeper 마다 한 목록에 섞여 있어 무엇이 무엇인지 모르겠다고 했다. 디자인, 컴포넌트, 파운데이션이 프로젝트 안에 들어 있고 에이전트가 찾기 쉬운 구성을 부탁했다. 운영 기록을 세어 보니 디자인 21개 가운데 13개가 한 사이트의 화면이었다. 모두 앞 화면의 토대를 물려 썼는데, 목록에는 그 사이가 보이지 않았다.
+
+- 프로젝트는 함께 쓰이는 디자인을 묶는 이름이다. 디자인 하나는 프로젝트 하나에 들거나 어디에도 들지 않는다. 마지막에 한 말이 맞다. 프로젝트를 따로 만들거나 지우지 않는다. 디자인이 하나라도 들어 있는 동안 있다.
+- 다른 디자인의 토대를 물려받은 새 디자인은 그 디자인의 프로젝트에 든다. Keeper 가 `project` 로 다른 이름을 적으면 거기에 든다. 이미 있는 디자인은 이름을 적을 때만 옮겨진다. 디자인 이름의 앞말이나 만든 Keeper 로 짐작해서 묶지 않는다. 묶인 적 없는 옛 디자인도 사람이나 Keeper 가 묶을 때까지 그대로다.
+- 바탕과 부품의 목록은 저장하지 않는다. 디자인마다 시안 하나를 읽어 그때그때 만든다. 적어 두면 시안을 고칠 때마다 어긋난다.
+- 그 시안은 사람이 마지막으로 고른 시안이나, 물은 뒤에 거기서 이어 그린 것 가운데 가장 새것이다. 고른 시안만 읽으면 고른 뒤에 고친 것을 놓치고, 가장 새 시안만 읽으면 사람이 고르지 않은 제안을 따르게 된다. 물을 때 이미 있던 시안은 고른 시안에서 이어졌더라도 세지 않는다. 나란히 보여 주었는데 사람이 지나친 변주가 그 안에 있다. 운영 기록에서는 디자인 7개의 마지막 고르기 가운데 3개가 그랬다. 이어 그린 것을 나중에 보여 주었는데 사람이 모두 물렸으면 그것도 세지 않는다. 고른 것이 없으면 가장 새 시안이다.
+- Keeper 는 프로젝트를 한 번에 읽는다. 가장 많은 디자인이 쓰는 토대, 여러 디자인이 함께 가진 부품, 디자인마다 그 시안의 주소가 있다. 새 화면은 그 토대로 시작한다.
+- 들어갈 수 없는 디자인도 프로젝트에서는 이름, 만든 Keeper, 나간 판이 보인다. 그래야 같은 화면을 또 그리지 않고 만든 Keeper 에게 묻는다. 부탁과 시안은 보이지 않는다.
+- 부품은 읽어서 자기 시안에 옮겨 적는다. 다른 디자인의 부품을 주소로 가져오는 일은 [RFC-design-studio-codebase-lift-and-parts.md](RFC-design-studio-codebase-lift-and-parts.md) 의 `parts_from` 이 정한다.
+
+다른 제품도 이 층을 둔다. [Figma](https://www.figma.com/best-practices/team-file-organization/) 는 팀, 프로젝트, 파일로 나눈다. [Claude Design](https://support.claude.com/en/articles/14604397-set-up-your-design-system-in-claude-design) 에서는 새 프로젝트가 조직의 디자인 시스템을 물려받는다. [Stitch 의 MCP](https://glama.ai/mcp/connectors/com.googleapis.stitch/mcp) 는 에이전트에게 프로젝트를 먼저, 그 안의 화면을 다음에 나열한다. 모두 2027-01-02 에 읽었다.
+
 ## 3. Keeper 의 도구
 
 도구를 쓰기 전에 배울 것이 없어야 한다. 처음에는 평범한 HTML 한 장이면 된다. 토대는 나중에 붙여도 된다. 토대만 먼저 보내도 된다. 그러면 토대를 쓰는 모습을 견본으로 그려 준다. 견본은 그릴 때마다 토대의 줄에서 새로 만들고 저장하지 않는다. 사람이 색과 글자부터 고를 수 있다.
 
 | 도구 | 받는 것 | 답 |
 |---|---|---|
-| `design_draw` | `design`, `page` 와 `foundation` 가운데 하나 이상, 있으면 `brief parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
+| `design_draw` | `design`, `page` 와 `foundation` 가운데 하나 이상, 있으면 `project brief parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
 | `design_edit` | `draft`, 그리고 `page`(정확한 글 바꾸기, 넣기, 옮기기, 빼기), `foundation`(바꿀 줄), `take`(`{"colour":"slow-bread/2"}`) 가운데 하나 이상 | 새 번호, 깨진 약속, D2 의 네 갈래 |
-| `design_read` | 없으면 새로 고른 시안과 새 판, 쓰는 법, 내가 들어갈 수 있는 디자인. `of` 에 디자인, 시안, 요소(`slow-bread/4#e12`, 부품 안이면 `slow-bread/4#bread-day/e2`), 릴리스(`slow-bread@1.0.0`). 시안의 글 하나는 `what`, 그 글에서 찾을 말은 `find` | 글. `find` 가 있으면 그 말이 든 줄만. 릴리스는 파일로도 준다 |
+| `design_read` | 없으면 프로젝트와 프로젝트에 들지 않은 내 디자인, 새로 고른 시안과 새 판, 쓰는 법. `project` 에 프로젝트 이름. `of` 에 디자인, 시안, 요소(`slow-bread/4#e12`, 부품 안이면 `slow-bread/4#bread-day/e2`), 릴리스(`slow-bread@1.0.0`). 시안의 글 하나는 `what`, 그 글에서 찾을 말은 `find` | 글. `find` 가 있으면 그 말이 든 줄만. 릴리스는 파일로도 준다 |
 | `design_look` | `of` 하나 또는 여럿, `frame at scale state stress moments cases` | 그림 한 장과 설명 |
 | `design_show` | 시안 1~5개와 물음, 사람이 정할 것(`decides`: `look build parts words ready` 가운데 하나), 있으면 묻는 까닭(`because`). 또는 거둘 물음의 번호와 까닭 | 물음의 번호와 시안마다 그림 한 장. 사람이 답하면 그 사람의 메시지로 온다. 기다리거나 되묻지 않는다 |
 | `design_release` | 시안 | 판 번호, 올린 까닭, 파일 목록과 파일, 옮기며 잃은 것, 사람이 언제 골랐는지 |
 | `design_import` | 가져올 글이나 파일 | 토대와 첫 시안, 읽지 못한 것. 그림이면 쓸 만한 색 |
+| `design_project` | 내가 들어갈 수 있는 디자인들과 프로젝트 이름. 이름이 없으면 프로젝트에서 뺀다 | 프로젝트에 든 디자인. 하나라도 들어갈 수 없으면 아무것도 옮기지 않는다 |
 | `design_invite` | 내가 만든 디자인과 다른 Keeper 의 이름 | 그 Keeper 가 들어왔는지. 부탁은 `masc_keeper_delegate` 로 한다 |
 | `design_pin` | 요소(`slow-bread/4#e12`)와 말, 있으면 `frame` | 말이 놓인 자리. 요소의 가운데에 놓인다 |
 
-- 답은 12,000바이트를 넘지 않는다. 몇몇 클라이언트가 16KB 근처에서 자른다.
+- 답은 12,000바이트를 넘지 않는다. 몇몇 클라이언트가 16KB 근처에서 자른다. 인자 없는 `design_read` 는 프로젝트와 디자인부터 적는다. 쓰는 법이 이 길이를 거의 다 쓰던 때에는 그 목록이 한 줄도 나가지 않았다.
 - 거절에는 가장 가까운 올바른 글이 같이 간다. 거절은 언제나 「아무것도 저장하지 않았다」는 뜻이다.
 - `state` 는 마우스를 올렸을 때나 초점이 갔을 때의 모습이다. `stress` 는 긴 이름이나 빈 목록을 넣어 본 모습이다. `moments` 는 움직임을 정해진 순간에 멈춘 모습이다. `cases` 는 상태와 글을 여섯 가지까지, 가만히 있는 그림과 함께 한 장에 보여 준다.
 - Keeper 의 부름은 30초까지, 보드의 부름은 10초까지 기다린다. 기다리는 동안에도 다른 부름은 답을 받는다. 그보다 오래 걸리면 「4번을 저장했고 아직 그리는 중」이라고 답한다. 나중에 `design_look` 이 읽는다.
@@ -287,6 +302,7 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 |---|---|
 | `designs` | 디자인 하나: 이름, 부탁, 폭, 언어, 만든 Keeper |
 | `readers` | 그 디자인에 들어올 수 있는 Keeper |
+| `projects` | 디자인 하나가 든 프로젝트의 이름. 프로젝트에서 뺐으면 비어 있다. 디자인마다 마지막 줄을 읽는다 |
 | `drafts` | 시안 하나: 번호, 어디서 나왔는지, 무엇을 가져왔는지, 누구의 토대를 입었는지, 글의 해시, 부탁의 해시 |
 | `imports` | 밖에서 가져온 시안 하나: 무엇에서 읽었는지, 원본의 해시, 읽은 것을 알린 말, 따라오지 못한 것 |
 | `rounds` | 사람 앞에 함께 놓인 시안들과 놓인 차례, 물음, 그때 보여 준 그림의 해시 |

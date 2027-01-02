@@ -73,21 +73,24 @@ let not_let_in (design : Designs.t) =
   Reply.Wrong (Printf.sprintf "%s is a design of %s, and you were not let in: %s does that with %s. A design of your own \
                                needs another name." design.name design.owner design.owner Tools.invite_name)
 
-let known kit ~keeper name =
-  let* door = records kit (fun db -> Designs.door db ~keeper name) in
+let known_in db ~keeper name =
+  let* door = Designs.door db ~keeper name in
   match door with
-  | Designs.Open design -> Ok (design, true)
-  | Closed design -> Ok (design, false)
+  | Designs.Open design -> Ok (Ok (design, true))
+  | Closed design -> Ok (Ok (design, false))
   | Nothing_there ->
-    let* open_ = records kit (Designs.open_to ~keeper) in
+    let+ open_ = Designs.open_to db ~keeper in
     Error (Reply.Wrong (Printf.sprintf "There is no design %s. %s." name
         (match open_ with
          | [] -> "You have none yet; design_draw begins one"
          | _ :: _ -> "You may enter " ^ Reply.some (List.map (fun (design : Designs.t) -> design.name) open_))))
 
-let entered kit ~keeper name =
-  let* design, may_enter = known kit ~keeper name in
-  if may_enter then Ok design else Error (not_let_in design)
+let entered_in db ~keeper name =
+  let+ known = known_in db ~keeper name in
+  Result.bind known (fun (design, may_enter) -> if may_enter then Ok design else Error (not_let_in design))
+
+let known kit ~keeper name = Result.join (records kit (fun db -> known_in db ~keeper name))
+let entered kit ~keeper name = Result.join (records kit (fun db -> entered_in db ~keeper name))
 
 (* -- What an address stands for. -- *)
 

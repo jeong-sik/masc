@@ -160,7 +160,8 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
         | Some { source; _ } -> [ Printf.sprintf "It was read off %s." (Imports.called source) ])
     @ Option.to_list (Option.map (fun link -> "Implementation link supplied by the operator: " ^ Links.text link)
                         implementation)
-    @ named "Read these elements for their product code links" (List.map (Address.element address) linked)
+    @ named "Read these elements for their links to product code, and keep those out of the page and of a release"
+      (List.map (Address.element address) linked)
     @ [ "Read saved interactions and step comments with " ^ Tools.to_read address ~what:Tools.Flows ]
     @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)

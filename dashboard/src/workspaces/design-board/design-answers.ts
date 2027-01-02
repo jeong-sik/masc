@@ -116,6 +116,10 @@ export interface Pin extends Word {
 
 export interface Card {
   readonly design: string
+  /** What the design belongs to, once it was put anywhere. */
+  readonly project?: string
+  /** The design that its foundation came from, when that is another one. */
+  readonly wears?: string
   readonly brief: string
   readonly owner: string
   readonly drafts: number
@@ -144,8 +148,24 @@ export interface FrontPage {
   readonly next_offset?: number
 }
 
+/** What is told of the drawing of a draft: its pictures, or why there are none. */
+type Drawing = Pick<Draft, 'state' | 'why' | 'shots'>
+
+/** What the designs of a project have in common, and the draft that stands for each of them. Nobody writes it down: the
+ *  worker reads it off those drafts. */
+export interface ProjectPage {
+  readonly project: string
+  /** The draft goes on from the last one that a person chose, or is the newest. The design that was drawn last stands first. */
+  readonly designs: readonly (Drawing & { readonly design: string; readonly draft: number })[]
+  /** Each drawn as a specimen. The one that most designs wear stands first. */
+  readonly foundations: readonly (Drawing & { readonly name: string; readonly about: string | null; readonly designs: readonly string[] })[]
+  /** `alike`: it has the same markup in all of these designs. */
+  readonly parts: readonly { readonly name: string; readonly designs: readonly string[]; readonly alike: boolean }[]
+}
+
 export interface DesignPage {
   readonly design: string
+  readonly project?: string
   readonly brief: string
   readonly lang: string
   readonly frames: readonly string[]
@@ -248,6 +268,9 @@ const ShotShape: WireSchema<Shot> = Schema.Struct({
   frame: Schema.NonEmptyString, width: Schema.Positive, height: Schema.Positive, picture: Sha, glance: Sha, render: Schema.optional(Sha),
 })
 
+const drawing = {
+  state: Schema.Literal('drawn', 'drawing', 'not_drawn'), why: Schema.optional(Schema.String), shots: Schema.Array(ShotShape),
+}
 const DraftShape: WireSchema<Draft> = Schema.Struct({
   n: FromOne,
   implementation: Schema.optional(Schema.NonEmptyString),
@@ -257,9 +280,7 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   note: Schema.String,
   who: Schema.String,
   at: Seconds,
-  state: Schema.Literal('drawn', 'drawing', 'not_drawn'),
-  why: Schema.optional(Schema.String),
-  shots: Schema.Array(ShotShape),
+  ...drawing,
   page: Schema.optional(Sha),
   faults: Schema.NonNegativeInt,
   report: Schema.Array(Schema.String),
@@ -303,7 +324,8 @@ const PinShape: WireSchema<Pin> = Schema.Struct({
 })
 
 const CardShape: WireSchema<Card> = Schema.Struct({
-  design: Schema.NonEmptyString, brief: Schema.String, owner: Schema.String, drafts: FromOne, last: DraftShape,
+  design: Schema.NonEmptyString, project: Schema.optional(Schema.NonEmptyString), wears: Schema.optional(Schema.NonEmptyString),
+  brief: Schema.String, owner: Schema.String, drafts: FromOne, last: DraftShape,
   release: Schema.NullOr(Schema.NonEmptyString), at: Seconds,
 })
 
@@ -320,8 +342,19 @@ const FrontShape: WireSchema<FrontPage> = Schema.Struct({
   next_offset: Offset,
 })
 
+const DesignNames = Schema.Array(Schema.NonEmptyString)
+const ProjectShape: WireSchema<ProjectPage> = Schema.Struct({
+  project: Schema.NonEmptyString,
+  designs: Schema.Array(Schema.Struct({ design: Schema.NonEmptyString, draft: FromOne, ...drawing })),
+  foundations: Schema.Array(Schema.Struct({
+    name: Schema.NonEmptyString, about: Schema.NullOr(Schema.String), designs: DesignNames, ...drawing,
+  })),
+  parts: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, designs: DesignNames, alike: Schema.Boolean })),
+})
+
 const DesignShape: WireSchema<DesignPage> = Schema.Struct({
   design: Schema.NonEmptyString,
+  project: Schema.optional(Schema.NonEmptyString),
   brief: Schema.String,
   lang: Schema.String,
   frames: Schema.Array(Schema.NonEmptyString),
@@ -512,6 +545,7 @@ export interface Results {
   readonly flow: ReturnType<typeof readFlowFile>
   readonly save_flow: ReturnType<typeof readFlowSaved>
   readonly board: FrontPage
+  readonly project: ProjectPage
   readonly design: DesignPage
   readonly release_files: Code
   readonly code: typeof DraftCodeShape.Type
@@ -540,6 +574,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   flow: readFlowFile,
   save_flow: readFlowSaved,
   board: Schema.decodeUnknownSync(FrontShape),
+  project: Schema.decodeUnknownSync(ProjectShape),
   design: Schema.decodeUnknownSync(DesignShape),
   release_files: readRelease,
   code: Schema.decodeUnknownSync(DraftCodeShape),

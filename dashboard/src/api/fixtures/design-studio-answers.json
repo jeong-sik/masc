@@ -23,6 +23,8 @@
     "cards": {
       "slow-bread": {
         "design": "slow-bread",
+        "project": "동네 빵집",
+        "wears": "ferry-ticket",
         "brief": "나흘 쉬고 사흘 여는 동네 빵집의 첫 화면",
         "owner": "bakery",
         "drafts": 5,
@@ -47,6 +49,8 @@
     "designs": [
       {
         "design": "slow-bread",
+        "project": "동네 빵집",
+        "wears": "ferry-ticket",
         "brief": "나흘 쉬고 사흘 여는 동네 빵집의 첫 화면",
         "owner": "bakery",
         "drafts": 5,
@@ -66,12 +70,38 @@
         },
         "release": "2.0.0",
         "at": 1798243500.25
+      },
+      {
+        "design": "tide-table",
+        "brief": "오늘 물때",
+        "owner": "harbour",
+        "drafts": 1,
+        "last": { "n": 1, "from": null, "took": {}, "wears": null, "note": "", "who": "harbour", "at": 1798243000.25, "state": "drawing", "shots": [], "faults": 0, "report": [], "promises": [] },
+        "release": null,
+        "at": 1798243000.25
       }
     ],
     "next_offset": 20
   },
+  "project": {
+    "project": "동네 빵집",
+    "designs": [
+      { "design": "slow-bread", "draft": 5, "state": "drawing", "shots": [] },
+      { "design": "order-desk", "draft": 2, "state": "drawn", "shots": [{ "frame": "390", "width": 390, "height": 1240, "picture": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "glance": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b" }] },
+      { "design": "oven-note", "draft": 1, "state": "drawn", "shots": [{ "frame": "390", "width": 390, "height": 720, "picture": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a", "glance": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b" }] }
+    ],
+    "foundations": [
+      { "name": "slow-bread", "about": "하루 세 번 굽는 동네 빵집", "designs": ["order-desk", "slow-bread"], "state": "drawn", "shots": [{ "frame": "390", "width": 390, "height": 1680, "picture": "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a", "glance": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b" }] },
+      { "name": "night-oven", "about": null, "designs": ["oven-note"], "state": "not_drawn", "shots": [], "why": "페이지가 너무 무겁습니다." }
+    ],
+    "parts": [
+      { "name": "bread-day", "designs": ["order-desk", "slow-bread"], "alike": false },
+      { "name": "day-tag", "designs": ["slow-bread"], "alike": true }
+    ]
+  },
   "design": {
     "design": "slow-bread",
+    "project": "동네 빵집",
     "brief": "나흘 쉬고 사흘 여는 동네 빵집의 첫 화면",
     "lang": "ko",
     "frames": ["390"],

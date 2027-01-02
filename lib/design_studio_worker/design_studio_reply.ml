@@ -25,6 +25,15 @@ let some names =
   let more = List.length names - most_named in
   String.concat ", " (List.take most_named names) ^ if more > 0 then Printf.sprintf " and %d more" more else ""
 
+let lines_before at text =
+  String.fold_left (fun lines letter -> if Char.equal letter '\n' then lines + 1 else lines) 0 (String.sub text 0 at)
+
+let items title lines ~from ~call = match lines with
+  | [] -> []
+  | _ :: _ ->
+    let text = String.concat "\n" lines in
+    [ Long { title = Some title; text; from = 0; call = (fun at -> call (from + lines_before at text)) } ]
+
 let pictured = function
   | [] -> []
   | frames -> [ Printf.sprintf "Pictured: %s." (String.concat ", " frames) ]

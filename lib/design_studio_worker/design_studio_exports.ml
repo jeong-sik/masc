@@ -1,3 +1,4 @@
+module Projects = Design_studio_projects
 module Words = Design_studio_words
 open Argument_shape
 open Design_studio_tools
@@ -95,6 +96,9 @@ let parts = checked (fun parts ->
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
 let brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
+let project =
+  may "project" (told "The project that the design belongs to, such as 동네 빵집. Without one a new design that wears \
+                       the foundation of another comes into the project of that one" Projects.name)
 let frames =
   may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
 
@@ -105,6 +109,7 @@ let draw = closed (
         | asked, sent -> Ok (Draw (asked, sent)))
       (known_by (
           let+ design = need "design" of_a_design
+          and+ project = project
           and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, as long as \
                                         there is no page" text)
           and+ brief = brief
@@ -120,7 +125,7 @@ let draw = closed (
                                         and frames that you leave out are as in that one" from_one)
           and+ note = note
           and+ see = see_the_first in
-          { design; page; brief; foundation; parts; pictures; fonts; frames; lang; from; note; see })))
+          { design; project; page; brief; foundation; parts; pictures; fonts; frames; lang; from; note; see })))
 
 let where = one_of (List.map (fun where -> Protocol.where_text where, where) [ Protocol.Before; After; First; Last ])
 
@@ -161,17 +166,21 @@ let what = one_of (List.map (fun what -> what_text what, what)
 let words = at_most Design_studio_reply.longest_line
 
 let read = closed (
-    that (fun (subject, (what, find), file, from) ->
-        let read piece = Ok (Read { subject; piece; from = Option.value from ~default:0 }) in
-        match what, find, file with
-        | None, None, None -> read None
-        | Some what, None, None -> read (Some (Text what))
-        | Some what, Some find, None -> read (Some (Found { what; find }))
-        | None, None, Some file -> read (Some (File file))
-        | None, Some _, (None | Some _) -> Error "Give what along with find: the text of a draft to look in"
-        | Some _, (None | Some _), Some _ -> Error "Give what or file, and not both")
+    that (fun ((subject, project), (what, find), file, from) ->
+        let read piece = Ok (Read { subject; piece; from }) in
+        match project, subject, what, find, file with
+        | Some project, None, None, None, None -> Ok (Read_project { project; from })
+        | Some _, _, _, _, _ -> Error "Give project alone, or with from to go on"
+        | None, _, None, None, None -> read None
+        | None, _, Some what, None, None -> read (Some (Text what))
+        | None, _, Some what, Some find, None -> read (Some (Found { what; find }))
+        | None, _, None, None, Some file -> read (Some (File file))
+        | None, _, None, Some _, (None | Some _) -> Error "Give what along with find: the text of a draft to look in"
+        | None, _, Some _, (None | Some _), Some _ -> Error "Give what or file, and not both")
       (let+ subject = may "of" (told "A design, a draft such as slow-bread/4, a release such as slow-bread@1.0.0, or an \
                                       element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
+       and+ project = may "project" (told "Or a project, by its name: its designs, the foundations that they wear \
+                                           and their parts" Projects.name)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
                                      flows lists revisions of a numbered draft with step comments. \
@@ -180,7 +189,7 @@ let read = closed (
                                      letter. Each says where to read on from" words)
        and+ file = may "file" (told "A file of a release, such as DESIGN.md" text)
        and+ from = may "from" (told "Where to go on, as the last answer says" count) in
-       subject, (what, find), file, from))
+       (subject, project), (what, find), file, from))
 
 let most_beside = 6
 let most_moments = 12
@@ -332,12 +341,22 @@ let import = closed (
                                             nothing is fetched. css: a style sheet with custom properties. tailwind: \
                                             one with a @theme. tokens: design tokens as JSON. picture: a photograph \
                                             or a poster, for its colours" made_as)
-           and+ given = given and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang
-           and+ note = note
+           and+ given = given and+ project = project and+ brief = brief and+ frames = frames
+           and+ lang = may "lang" Words.lang and+ note = note
            and+ see = see "Frames to see. Unless you say, the widest of a page and else the first; none with []" in
-           let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
+           let made source given sent =
+             Import ({ design; project; source; given; brief; frames; lang; note; see }, sent) in
            (design, source, made), given)) in
     asked sent)
+
+(* -- What belongs together. -- *)
+
+let put_into = closed (
+    let+ designs = need "designs" (told "Designs that you may enter, such as slow-bread. All of them move, or none"
+                                     (many ~least:1 of_a_design))
+    and+ project = may "project" (told "The name of the project, as people read it. Leave it out to take the designs \
+                                        out of theirs" Projects.name) in
+    Put_into { project; designs })
 
 (* -- Another Keeper's eyes. -- *)
 
@@ -373,7 +392,7 @@ let all = [
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \
             new draft, and the old one stays." };
   { name = read_name; keeps = false; takes = read;
-    says = "Read how to draw here, designs, what people said, a draft or what went out.\n\
+    says = "Read how to draw here, projects, designs, drafts, answers and what went out.\n\
             Changes nothing. A release is open to every Keeper, a draft to those that come into its design." };
   { name = flow_name; keeps = true;
     takes = closed (let+ change = Design_studio_flows.fields in Save_flow change);
@@ -401,6 +420,11 @@ let all = [
             draft that looks the same and uses these names: change that one with design_edit. The answer says what did \
             not come along. Of a picture it tells the colours that could be paper, ink and accent, for you to choose \
             from, and makes no draft." };
+  { name = project_name; keeps = true; takes = put_into;
+    says = "Put designs into a project, where everybody finds what belongs together.\n\
+            Such as the screens of one site. design_read with project tells what is in one: the foundations, the parts \
+            and the designs. A design belongs to one project at most, and nothing else about it changes. A project is \
+            there as long as a design belongs to it." };
   { name = invite_name; keeps = true; takes = invite;
     says = "Let another Keeper in to a design of yours, for a second pair of eyes.\n\
             From then on it reads, looks at and changes the drafts as you do, and leaves words on them with \

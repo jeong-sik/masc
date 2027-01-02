@@ -189,6 +189,16 @@ let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 
 let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
 let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
 
+let lines = String.split_on_char '\n'
+
+(* What a line of an answer ends with: a call, with what it is given. *)
+let call_in line = match String_util.find_substring line "design_read {" with
+  | None -> None
+  | Some at ->
+    match Yojson.Safe.from_string (String.sub line (at + 12) (String.length line - at - 12)) with
+    | `Assoc arguments -> Some arguments
+    | _ -> Alcotest.fail "a call without arguments"
+
 let does ?keeper ?files run tool arguments =
   let told = call ?keeper ?files run tool arguments in
   if told.refused then Alcotest.fail told.text;

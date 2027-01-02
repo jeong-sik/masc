@@ -12,6 +12,7 @@ type font_file = { family : string; file : a_file; weight : string option; itali
 
 type draw = {
   design : string;
+  project : string option;
   page : string option;
   brief : string option;
   foundation : given_foundation option;
@@ -36,7 +37,7 @@ type edit = {
 
 type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses | Flows
 type piece = Text of what | Found of { what : what; find : string } | File of string
-type read = { subject : Address.t option; piece : piece option; from : int }
+type read = { subject : Address.t option; piece : piece option; from : int option }
 type look = { subjects : Address.t list; frame : string option; at : Address.place option; scale : int; how : Protocol.how }
 
 type show =
@@ -49,6 +50,7 @@ type given = Written_here of string | A_file of a_file
 
 type import = {
   design : string;
+  project : string option;
   source : Lift.source;
   given : given;
   brief : string option;
@@ -64,6 +66,7 @@ type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
+  | Read_project of { project : string; from : int option }
   | Save_flow of Design_studio_flows.save
   | Look of look
   | Show of show
@@ -71,6 +74,7 @@ type asked =
   | Import of import * (string * Yojson.Safe.t) list
   | Colours of { design : string; picture : a_file }
   | Invite of { design : string; keeper : string }
+  | Put_into of { project : string option; designs : string list }
   | Remark of remark
 
 (* -- Calls that an answer names. -- *)
@@ -85,6 +89,7 @@ let release_name = "design_release"
 let import_name = "design_import"
 let invite_name = "design_invite"
 let pin_name = "design_pin"
+let project_name = "design_project"
 
 let what_text = function
   | Brief -> "brief"
@@ -112,6 +117,9 @@ let to_read ?what ?find ?file ?from address =
 
 let to_read_on ?what ~from () =
   Design_studio_reply.call read_name (optional "what" what (fun what -> `String (what_text what)) @ read_from (Some from))
+
+let to_read_project ?from project =
+  Design_studio_reply.call read_name (("project", `String project) :: read_from from)
 
 let to_look ?frame addresses =
   Design_studio_reply.call look_name (

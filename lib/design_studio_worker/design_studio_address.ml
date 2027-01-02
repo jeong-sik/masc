@@ -120,6 +120,9 @@ let draft_of_text text = match split '/' text, split '@' text with
     Option.map (fun version -> design, Version version) (version_of_text version)
   | _, _ -> None
 
+let design_in = function
+  | Design design | Draft (design, _) | Element (design, _, _) -> design
+
 let of_text text =
   let before, mark = split '#' text in
   match draft_of_text before, Option.map element_of_text mark with

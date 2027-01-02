@@ -202,8 +202,9 @@ let frame ?db studio asked name =
 
 (* -- Drawing while nobody waits. -- *)
 
+(* One draft can be asked for with other words: a specimen has its foundation alone. *)
 let newest_first (one : asked) (other : asked) =
-  let turn { draft = { at; design; n; _ }; brief = _ } = at, design, n in
+  let turn { draft = { at; design; n; words; frames; _ }; brief = _ } = at, design, n, words, frames in
   Stdlib.compare (turn other) (turn one)
 
 let comes_first studio answer =

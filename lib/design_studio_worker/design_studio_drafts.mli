@@ -59,11 +59,24 @@ val of_design : Store.db -> string -> (t list, string) result
 val newest_of : Store.db -> string -> (int option, string) result
 (** The number of the newest draft of a design. *)
 
+val standing :
+  Store.db -> design:string -> chosen:(int * float) option -> turned_down:int list -> (t option, string) result
+(** The draft that stands for a design. [chosen] is the one that a person chose
+    last, and when they were asked: the newest of those that go on from it since
+    then stands for the design. Of the others that were there already the person
+    passed some over, and those can go on from the same draft. One that they
+    turned down when they saw it later does not stand for it, either. Without a
+    choice it is the newest of all. *)
+
 val newest : Store.db -> most:int -> (t list, string) result
 (** Of all designs, the newest first. *)
 
 val newest_of_each : Store.db -> ((t * int) list, string) result
 (** Of each design that has a draft, with how many it has. The newest first. *)
+
+val worn_by_each : Store.db -> ((string * string) list, string) result
+(** The designs of which a draft was given the whole foundation of another
+    design, and that other one: the last, whatever became of it since. *)
 
 val also_from : Store.db -> design:string -> parent:int -> int -> (int list, string) result
 (** The other drafts that came from the same one. *)

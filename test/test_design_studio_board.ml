@@ -36,7 +36,7 @@ let the_example_fits () =
   let fits shape kind = match Argument_shape.read shape kind (get kind Board.example) with
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
-  fits Board.front "board"; fits Board.story "design"; fits Board.pictures "pictures"; fits Board.pin "pin";
+  fits Board.front "board"; fits Board.project "project"; fits Board.story "design"; fits Board.pictures "pictures"; fits Board.pin "pin";
   fits Argument_shape.(closed Board.readers) "reader"; fits Board.release_files "release_files";
   fits Board.code "code";
   fits Protocol.measurements "elements"; fits Protocol.trial "hand_preview"; fits Board.kept "hand_apply"

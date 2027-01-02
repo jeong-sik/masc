@@ -223,6 +223,45 @@ class Worker(BroadcastCase):
         self.assertEqual(self.store.list_channel_slots(), {})
         self.assertEqual(presenters(), ("guest-c", "host-b"))
 
+    async def test_the_station_reads_every_label_accepted_by_the_programme_desk(self):
+        await self._schedule_host()
+        live = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels,
+                          schedule_provider=self.store.list_channel_slots)
+        # Assigned in Unicode 16 and 17, after the tables in Python 3.12.
+        name = "밤 \U0001fae9"
+        title = "극장 \U0001faea"
+        show = {"start_hour": 9, "end_hour": 12, "title": "Morning"}
+
+        async def write(channel, action, **details):
+            reply = await self._call_op("radio_configure", {
+                "action": action, "channel_id": channel, **details})
+            self.assertEqual(reply["structuredContent"]["status"], "confirmed", reply)
+
+        await write("first", "open_channel", name="First")
+        await write("first", "set_schedule", slots=[show])
+        await write("second", "open_channel", name=name, title=title, topic=name, description=title)
+        await write("cinema", "set_schedule", slots=[{**show, "title": title, "topic": name}])
+
+        def check():
+            station = live.station
+            self.assertIsNone(live.last_error)
+            self.assertEqual(station.channel("first").shows[0].title, "Morning")
+            second = station.channel("second")
+            self.assertEqual((second.name, second.description), (name, title))
+            for cid in ("second", "cinema"):
+                slot, = station.channel(cid).shows
+                self.assertEqual((slot.title, slot.topic), (title, name))
+            return station.revision
+
+        revision = check()
+        # Controls and unassigned noncharacters are still denied at the writer.
+        for bad in ("bad\nlabel", "bad\u202elabel", "bad\ufdd0label"):
+            reply = await self._call_op("radio_configure", {
+                "action": "open_channel", "channel_id": "second", "name": bad})
+            self.assertEqual(reply["structuredContent"]["status"], "failed_before_effect", reply)
+        live.reload_strict()
+        self.assertEqual(check(), revision)
+
     async def test_schedule_replacement_must_fit_the_confirmed_operator_frame_before_commit(self):
         slots = [{"index": 4, "start_hour": 9, "end_hour": 12, "title": "아침 극장", "host": "host-b", "panelists": []},
                  {"index": 6, "start_hour": 17, "end_hour": 19, "title": "영화 속 음악", "host": "guest-c", "panelists": []}]

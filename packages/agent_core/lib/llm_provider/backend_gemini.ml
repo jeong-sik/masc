@@ -291,7 +291,43 @@ let validate_projected_thought_signatures (messages : message list) =
 
 module String_map = Map.Make (String)
 
+(* What Google's guide to thought signatures has a [functionCall] carry when it
+   has no signature of its own. *)
+let skip_thought_signature_validator = "skip_thought_signature_validator"
+
+(* Of several calls made together only the first is signed, and Gemini 3 answers
+   400 when the first [functionCall] of a step carries no signature. A call that
+   was refused is not in the history, but its signature still is. So a signature
+   of another call in front of the first one left says that this one came after
+   it, unsigned. The signature itself belongs to the call that is gone. *)
+let first_call_left_unsigned blocks =
+  let rec first ~signed = function
+    | ToolUse { id; _ } :: _ ->
+      if signed <> [] && not (List.mem id signed) then Some id else None
+    | RedactedThinking data :: rest ->
+      (match gemini_thought_signature_of_redacted data with
+       | Some (tool_use_id, _) -> first ~signed:(tool_use_id :: signed) rest
+       | None -> first ~signed rest)
+    | ( Text _
+      | Thinking _
+      | ReasoningDetails _
+      | ToolReference _
+      | ToolResult _
+      | Image _
+      | Document _
+      | Audio _ )
+      :: rest -> first ~signed rest
+    | [] -> None
+  in
+  first ~signed:[] blocks
+;;
+
 let gemini_tool_signatures_of_blocks blocks =
+  let signatures =
+    match first_call_left_unsigned blocks with
+    | Some id -> String_map.singleton id skip_thought_signature_validator
+    | None -> String_map.empty
+  in
   List.fold_left
     (fun acc -> function
       | RedactedThinking data ->
@@ -307,7 +343,7 @@ let gemini_tool_signatures_of_blocks blocks =
       | Image _
       | Document _
       | Audio _ -> acc)
-    String_map.empty
+    signatures
     blocks
 ;;
 
@@ -1229,12 +1265,12 @@ let stop_reason_of_finish_reason ~has_tool_use finish_reason =
   | other -> Unknown other
 ;;
 
-(* What one part of an answer becomes: blocks of the history, or a call that
-   cannot run. A signature is a sealed block right before the block it signs,
-   so a call that stays out of the history takes its signature with it. *)
+(* What one part of an answer becomes: blocks of the history, and the call when
+   it cannot run. The signature of such a call stays, as it does in a stream:
+   [first_call_left_unsigned] reads from it that the next call lost its signer. *)
 let read_part ~ordinal (part : Gemini_part.t) =
   let signed target block =
-    Either.Left (blocks_with_part_signature ~target ~block part.signature)
+    blocks_with_part_signature ~target ~block part.signature, None
   in
   match part.payload with
   | Gemini_part.Text { thought = true; text } ->
@@ -1253,13 +1289,15 @@ let read_part ~ordinal (part : Gemini_part.t) =
       | Some id -> id
       | None -> Api_common.fresh_tool_use_id ()
     in
-    Either.map_left
-      (fun call ->
-         match part.signature with
-         | Some thought_signature ->
-           [ gemini_thought_signature_carrier ~tool_use_id:id ~thought_signature; call ]
-         | None -> [ call ])
-      (Api_common.tool_call_of_json_arguments ~ordinal ~id ~name args)
+    let carrier =
+      match part.signature with
+      | Some thought_signature ->
+        [ gemini_thought_signature_carrier ~tool_use_id:id ~thought_signature ]
+      | None -> []
+    in
+    (match Api_common.tool_call_of_json_arguments ~ordinal ~id ~name args with
+     | Either.Left call -> carrier @ [ call ], None
+     | Either.Right unreadable -> carrier, Some unreadable)
 ;;
 
 let content_of_candidate candidate =
@@ -1288,8 +1326,8 @@ let content_of_candidate candidate =
       0
       parts
   in
-  let blocks, unreadable_tool_uses = List.partition_map Fun.id read in
-  List.concat blocks, unreadable_tool_uses
+  let blocks, unreadable_tool_uses = List.split read in
+  List.concat blocks, List.filter_map Fun.id unreadable_tool_uses
 ;;
 
 let is_tool_use = function

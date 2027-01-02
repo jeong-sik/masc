@@ -35,6 +35,14 @@ from standby import Standby
 LOG = logging.getLogger("radio.air")
 
 
+class RecoveryFailure(RuntimeError):
+    """One of the stages explicitly reported by the recovery program."""
+
+    def __init__(self, stage: str):
+        self.stage = stage
+        super().__init__(f"Station queue recovery failed at {stage}")
+
+
 class AirSignalsMixin:
     @staticmethod
     def _shift_cue(phase: str, row: dict) -> str:
@@ -585,13 +593,18 @@ class AirSignalsMixin:
         try:
             result = run_fed(
                 [self.companion, "radio-patchbay", "--recover", "--state", str(self.store.state_dir)],
-                json.dumps(frame, allow_nan=False).encode(), timeout=HOST_PIPE_TIMEOUT_SECONDS, check=True,
+                json.dumps(frame, allow_nan=False).encode(), timeout=HOST_PIPE_TIMEOUT_SECONDS,
             )
             reply = decode_reply(result.stdout)
         except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
             raise RuntimeError("Station queue recovery was not confirmed") from exc
-        if not isinstance(reply, dict) or reply.keys() != {"recovered"} or reply["recovered"] is not True:
-            raise RuntimeError("Invalid station queue recovery receipt")
+        if (result.returncode == 0 and isinstance(reply, dict)
+                and reply.keys() == {"recovered"} and reply["recovered"] is True):
+            return
+        if (result.returncode != 0 and isinstance(reply, dict) and reply.keys() == {"failed_at"}
+                and reply["failed_at"] in ("request", "open_station", "transaction")):
+            raise RecoveryFailure(reply["failed_at"])
+        raise RuntimeError("Invalid station queue recovery receipt")
 
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now

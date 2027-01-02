@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import math
 import sqlite3
 import subprocess
 from unittest.mock import patch
 
 from radio_fixture import _kst_ts
+from air_signals import RecoveryFailure
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from models import ControlCommand, PlaybackMode, SegmentKind, SignalKind
 from patchbay_signal import event_id
@@ -59,7 +61,9 @@ class ReviewDelivery(ScriptDeskCase):
                 json.dumps(request).encode(), timeout=10,
             )
 
-        self.assertNotEqual((await recover(empty, frame)).returncode, 0)
+        missing = await recover(empty, frame)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(json.loads(missing.stdout), {"failed_at": "open_station"})
         self.assertEqual(list(empty.iterdir()), [])
         ref, _, earlier = await self._before_inbox_reset()
         for changes in ({"station_outputs": ["cue", "cue"]}, {"at": True}, {"installation": "../other"},
@@ -67,10 +71,52 @@ class ReviewDelivery(ScriptDeskCase):
             with self.subTest(changes=changes):
                 result = await recover(self.store.state_dir, {**frame, **changes})
                 self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(json.loads(result.stdout), {"failed_at": "request"})
                 stored = self.store.db.execute(
                     "SELECT review_event_id FROM radio_script_versions WHERE script_id=? AND revision=?",
                     (ref["script_id"], ref["revision"])).fetchone()[0]
                 self.assertEqual(stored, earlier)
+
+    async def test_only_an_expired_cancelled_voice_requires_the_script_copy(self):
+        ref = await self.draft(track_id=None, text="오늘의 첫 소식입니다.")
+        queued = await self.review(EDITOR, **ref, decision="approve")
+        key = ref["script_id"]
+        row = self.store.db.execute("SELECT copy_json FROM radio_script_versions WHERE script_id=?", (key,))
+        previous, = row.fetchone()
+
+        def state():
+            return tuple(self.store.db.execute(
+                "SELECT state, cancellation_reason FROM radio_scripts WHERE script_id=?", (key,),
+            ).fetchone())
+
+        # A station from before the joint transaction cancelled only the voice.
+        cutoff = self.now - 7 * 86400
+        self.store.db.execute(
+            "UPDATE segments SET status='cancelled', started_at=NULL, created_at=? WHERE id=?",
+            (cutoff, queued["voice_segment_id"]),
+        )
+        self.store.db.execute("UPDATE radio_script_versions SET copy_json='private broken copy' WHERE script_id=?", (key,))
+        self.air.reconcile_on_boot(self.now)
+        self.assertEqual(state(), ("queued", None))
+        later = math.nextafter(self.now, math.inf)
+        with self.assertRaises(RecoveryFailure) as failed:
+            self.air.reconcile_on_boot(later)
+        self.assertEqual(failed.exception.stage, "transaction")
+        self.assertEqual(state(), ("queued", None))
+        self.store.db.execute("UPDATE radio_script_versions SET copy_json=? WHERE script_id=?", (previous, key))
+        self.air.reconcile_on_boot(later)
+        self.assertEqual(state(), ("cancelled", "queue_expired"))
+
+    async def test_an_unrecognised_or_contradictory_receipt_cannot_name_a_failure_stage(self):
+        for status, frame in ((0, {"failed_at": "request"}), (1, {"recovered": True}),
+                              (1, {"failed_at": "private content"}),
+                              (1, {"failed_at": "open_station", "detail": "private content"})):
+            reply = subprocess.CompletedProcess([], status, json.dumps(frame).encode(), b"private content")
+            with self.subTest(status=status, frame=frame), patch("air_signals.run_fed", return_value=reply):
+                with self.assertRaises(RuntimeError) as failed:
+                    self.air.reconcile_on_boot()
+                self.assertNotIsInstance(failed.exception, RecoveryFailure)
+                self.assertNotIn("private content", str(failed.exception))
 
     async def test_a_lost_boot_receipt_does_not_run_recovery_again_or_send_the_invitation(self):
         from fed_program import run_fed
@@ -168,8 +214,9 @@ class ReviewDelivery(ScriptDeskCase):
             BEGIN SELECT RAISE(ABORT, 'cannot restore review'); END
         """)
         try:
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(RecoveryFailure) as failed:
                 self.air.reconcile_on_boot()
+            self.assertEqual(failed.exception.stage, "transaction")
             check("queued", ("open", None), before, earlier)
         finally:
             self.store.db.execute("DROP TRIGGER reject_restored_review")

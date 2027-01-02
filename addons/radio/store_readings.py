@@ -610,45 +610,6 @@ class ReadingsStoreMixin(StoreSession):
             songs.append(item)
         return songs
 
-    def script_history(
-        self,
-        channel: str = "main",
-        *,
-        limit: int = 30,
-        before: float | None = None,
-        before_id: str | None = None,
-        kind: str | None = None,
-    ) -> list[dict]:
-        """Read newest scripts first. Use the segment ID to continue within ties."""
-        cid = slug(channel, "channel")
-        lim = max(1, min(int(limit), 100))
-        kinds: tuple[str, ...] = (SegmentKind.VOICE.value, SegmentKind.SPOT.value)
-        if kind not in (None, "all"):
-            if kind not in kinds:
-                raise ValueError("kind must be 'all', 'voice', or 'spot'")
-            kinds = (kind,)
-        query = (
-            "SELECT * FROM segments WHERE channel = ? AND kind = ? "
-            "AND started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''"
-        )
-        cursor: list[object] = []
-        if before_id is not None:
-            if before is None or not before_id:
-                raise ValueError("before_id requires a timestamp and a non-empty segment ID")
-            query += " AND (started_at, id) < (?, ?)"
-            cursor.extend((float(before), before_id))
-        elif before is not None:
-            query += " AND started_at < ?"
-            cursor.append(float(before))
-        # Merge ordered index ranges. IN across both kinds needs a temporary sort.
-        sql = " UNION ALL ".join(query for _ in kinds)
-        params = [value for k in kinds for value in (cid, k, *cursor)]
-        rows = self.db.execute(
-            f"{sql} ORDER BY started_at DESC, id DESC LIMIT ?",
-            [*params, lim],
-        ).fetchall()
-        return [self._row_to_segment(r) for r in rows]
-
     def finished_voice_ids(self, channel: str) -> list[str]:
         """Certify only the current tail and one adjacent reply, newest first."""
         cid = slug(channel, "channel")

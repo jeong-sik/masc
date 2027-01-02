@@ -2023,9 +2023,17 @@ readers on demand for listings and for audio permissions. Both permission
 checks can finish while a long programme listing is pending. A receiver without
 replay routes can report the airing with the link omitted.
 
-The same read-only companion supplies the programme list, transcripts,
-recording permissions and song introductions. Each request opens the
-station's archive again. A programme title must belong to the same booking.
+The same read-only companion supplies the playlist, aired scripts, programme
+list, transcripts, recording permissions and song introductions. Each
+request opens the station's archive again. The receiver checks the channel
+before and after a history read. Script permissions require an enabled
+channel. A playlist remains available by name while a channel is off.
+The script page, presenter roles and published sources share one snapshot.
+To continue within a tie, send both `before` and `before_id` from the same
+page. A song's timestamp is its first note, including when it follows a
+spoken introduction. Missing artwork leaves the listing intact.
+
+A programme title must belong to the same booking.
 An artwork lookup is followed by a fresh check of published speech and
 credits. A recording must still be the same file on an enabled channel
 after the read, including for HEAD and byte ranges. An unavailable reader

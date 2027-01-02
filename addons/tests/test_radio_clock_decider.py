@@ -14,10 +14,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from clock_decider import Decider
 from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
                          Unanswered, World, answer, names_line, same_names, song_ending)
+from clock_state import Deadline
 
 
 TIMEOUT = 5
@@ -441,7 +442,7 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
         self.assertIsNot(await self.settle(decider), first)
 
-    async def test_a_silent_program_is_replaced_after_its_greeting_time(self):
+    async def test_a_silent_program_is_replaced_on_demand_after_its_greeting_time(self):
         body = ("again = os.path.exists(__file__ + '.once')\nopen(__file__ + '.once', 'w').close()\n"
                 "again and print(NAMES, flush=True)\nfor line in sys.stdin:\n"
                 "    print('{\"action\":\"song\"}', flush=True)")
@@ -450,6 +451,8 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(TIMEOUT):
             while not Path(decider.program + ".once").exists():
                 await asyncio.sleep(0.005)
+        self.assertIs(await self.settle(decider), Unanswered.EXITED)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
         await self.settle(decider)
         self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
 
@@ -471,10 +474,32 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_start_that_fails_for_now_is_tried_again(self):
         decider = self.decider(self.ANSWERS)
-        with patch("clock_decider.subprocess.Popen", side_effect=OSError(errno.EAGAIN, "busy")):
-            self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        with patch("clock_decider.subprocess.Popen", side_effect=OSError(errno.EAGAIN, "busy")) as launch:
+            self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+            for _ in range(40):
+                self.assertIs(decider.ready(), Unanswered.EXITED)
+            launch.assert_called_once()
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
         await self.settle(decider)
         self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+
+    async def test_a_greeting_alone_does_not_restart_a_program_on_idle_ticks(self):
+        for code in (0, 1):
+            with self.subTest(code=code):
+                decider = self.decider(f"print(NAMES, flush=True)\nsys.exit({code})")
+                self.assertIs(decider.ready(), Unanswered.STARTING)
+                child = decider._state.child
+                self.assertEqual(await asyncio.wait_for(asyncio.to_thread(child.process.wait), TIMEOUT), code)
+                with patch.object(decider, "_launch", wraps=decider._launch) as launch:
+                    for _ in range(40):
+                        self.assertIs(decider.ready(), Unanswered.EXITED)
+                    self.assertEqual(child.link.fileno(), -1)
+                    launch.assert_not_called()
+                    decider.program = self.program(self.ANSWERS)
+                    self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+                    await self.settle(decider)
+                    self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+                    launch.assert_called_once()
 
     async def test_closing_stops_the_program_and_no_later_question_starts_one(self):
         for starting in (True, False):
@@ -491,7 +516,6 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         from air import AirEngine
         from clock_decider import Greeting
         from models import LiveConfig, PlaybackMode
-        from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
         from store import RadioStore
 
         config = self.dir / "station.toml"
@@ -509,7 +533,6 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         question = SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,))
 
         async def prepared():
-            await air.tick(at)
             self.assertIsInstance(decider._state, Greeting)
             child = decider._state.child
             self.assertIs(await self.settle(decider), child)
@@ -520,12 +543,15 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         await air.tick(at)
         self.assertIsNone(decider._state)
         store.set_mode(PlaybackMode.LIVE)
-        with patch("clock_decider.socket.socketpair", side_effect=OSError(errno.EMFILE, "No descriptors")):
+        with patch("clock_decider.socket.socketpair", side_effect=OSError(errno.EMFILE, "No descriptors")) as link:
             await air.tick(at)
-        self.assertIsNone(decider._state)
+            await air.tick(at)
+            link.assert_called_once()
+        self.assertIs(decider.ask_song(question, TIMEOUT), Unanswered.STARTING)
         first = await prepared()
         first.process.terminate()
         await asyncio.wait_for(asyncio.to_thread(first.process.wait), TIMEOUT)
+        await air.tick(at)
         second = await prepared()
         self.assertIsNot(first, second)
         self.assertEqual(first.link.fileno(), -1)
@@ -670,7 +696,6 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(reply, {"ok": {**observed[channel], "deadline": deadline}})
 
     async def test_live_programmes_at_one_cut(self):
-        from clock_model import Deadline
         from models import REQUEST_HOLD_SECONDS, SegmentKind, programme_identity
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 
@@ -869,7 +894,6 @@ end_hour = 16
         await self.compare_observations(archive, cases)
 
     async def test_off_air_stops_playback_and_leaves_the_queue_alone(self):
-        from clock_model import Deadline
         from models import PlaybackMode, SegmentKind
         from radio_fixture import _kst_ts
 

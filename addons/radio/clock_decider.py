@@ -48,6 +48,12 @@ class Greeting:
 @dataclass(frozen=True, slots=True)
 class Ready:
     child: Child
+    answered: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AwaitingQuestion:
+    """A failed warm start may only be retried for an actual question."""
 
 
 def exchange(link: socket.socket, line: str, timeout: float) -> bytes:
@@ -80,20 +86,29 @@ class Decider:
         self.program = program
         self.greeting_timeout = greeting_timeout
         # `Unanswered` is final: the program is missing, has other names, or this worker closed it.
-        self._state: Greeting | Ready | Unanswered | None = None
+        self._state: Greeting | Ready | AwaitingQuestion | Unanswered | None = None
         # Killed, not yet reaped.
         self._ended: list[subprocess.Popen[bytes]] = []
 
     def ready(self) -> Child | Unanswered:
-        """The program if it can answer now, else why not. Starts one if there is none. Never waits."""
+        """Prepare between songs. A failed first start cannot spawn a child on every tick."""
+        return self._prepare(for_question=False)
+
+    def _prepare(self, *, for_question: bool) -> Child | Unanswered:
         self._ended = [process for process in self._ended if process.poll() is None]
         if isinstance(self._state, Greeting):
             self._state = self._greet(self._state)
         if isinstance(self._state, Ready) and (status := self._state.child.process.poll()) is not None:
             # The program can exit between songs. poll() has already reaped it.
             self._state.child.link.close()
+            if self._state.answered:
+                self._state = None
+                LOG.warning("masc-radio-decide exited (%d). Starting it again.", status)
+            else:
+                self._state = AwaitingQuestion()
+                LOG.warning("masc-radio-decide exited before its first answer (%d). Retry on demand.", status)
+        if isinstance(self._state, AwaitingQuestion) and for_question:
             self._state = None
-            LOG.warning("masc-radio-decide exited (%d). Starting it again.", status)
         if self._state is None:
             self._state = self._launch()
         match self._state:
@@ -101,7 +116,9 @@ class Decider:
                 return child
             case Unanswered():
                 return self._state
-            case Greeting() | None:
+            case AwaitingQuestion():
+                return Unanswered.EXITED
+            case Greeting():
                 return Unanswered.STARTING
 
     def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
@@ -111,7 +128,7 @@ class Decider:
         return self._ask(question.line(), song_ending, timeout)
 
     def _ask[T](self, line: str, read: Callable[[str], T], timeout: float) -> T | Unanswered:
-        child = self.ready()
+        child = self._prepare(for_question=True)
         if isinstance(child, Unanswered):
             return child
         try:
@@ -124,7 +141,9 @@ class Decider:
             missing = Unanswered.EXITED
         else:
             if reply.endswith(b"\n"):
-                return read(reply.decode("utf-8", "replace"))
+                value = read(reply.decode("utf-8", "replace"))
+                self._state = Ready(child, answered=True)
+                return value
             LOG.warning("masc-radio-decide stopped answering or wrote a line of its own. Starting it again.")
             missing = Unanswered.EXITED
         # Replies carry no number. What this program still sends would answer the next question.
@@ -132,22 +151,22 @@ class Decider:
         self._state = None
         return missing
 
-    def _launch(self) -> Greeting | Unanswered | None:
+    def _launch(self) -> Greeting | Unanswered | AwaitingQuestion:
         try:
             ours, theirs = socket.socketpair()
         except OSError as exc:
             LOG.warning("Cannot open a link to masc-radio-decide (%s).", type(exc).__name__)
-            return None
+            return AwaitingQuestion()
         with theirs:
             try:
                 process = subprocess.Popen([self.program], stdin=theirs.fileno(), stdout=theirs.fileno())
             except OSError as exc:
                 ours.close()
                 LOG.error("masc-radio-decide cannot run (%s).", type(exc).__name__)
-                return Unanswered.NOT_RUNNABLE if exc.errno in NOT_RUNNABLE else None
+                return Unanswered.NOT_RUNNABLE if exc.errno in NOT_RUNNABLE else AwaitingQuestion()
         return Greeting(Child(process, ours), time.monotonic() + self.greeting_timeout)
 
-    def _greet(self, greeting: Greeting) -> Greeting | Ready | Unanswered | None:
+    def _greet(self, greeting: Greeting) -> Greeting | Ready | Unanswered | AwaitingQuestion:
         """Read the part of the greeting that has arrived, without waiting for more."""
         child, received = greeting.child, greeting.received
         ended = False
@@ -162,11 +181,11 @@ class Decider:
                 return Greeting(child, greeting.until, received)
             LOG.warning("masc-radio-decide timed out naming its keys. A later question can retry.")
             self._end(child)
-            return None
+            return AwaitingQuestion()
         except OSError as exc:
             LOG.warning("masc-radio-decide greeting failed (%s). A later question can retry.", type(exc).__name__)
             self._end(child)
-            return None
+            return AwaitingQuestion()
         if not received.endswith(b"\n"):
             LOG.error("masc-radio-decide did not supply a complete greeting.")
             self._end(child)

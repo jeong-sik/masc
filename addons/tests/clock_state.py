@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 from functools import cache
 import math
 from pathlib import Path
@@ -17,7 +18,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
 import panel_fill
-from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
+from clock_model import Action, Air, Head, Occurrence, Panel, Regime, Slot, World
 from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import original_history
 from station_breaks import StationService
@@ -132,6 +133,30 @@ def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpo
         # start_segment records the source when the segment acquires the channel.
         return Air.TIMED
     return Air.QUEUE
+
+
+def action_of(started: Air) -> Action:
+    match started:
+        case Air.NOTHING:
+            return Action.SILENCE
+        case Air.AMBIENCE:
+            return Action.AMBIENCE
+        case Air.OPENING:
+            return Action.OPENING
+        case Air.QUEUE:
+            return Action.QUEUE
+        case Air.PANEL:
+            return Action.PANEL
+        case Air.SONG:
+            return Action.SONG
+        case Air.TIMED:
+            return Action.TIMED
+        case Air.NEWS:
+            return Action.NEWS
+        case Air.READING:
+            return Action.READ
+        case Air.REPORT:
+            return Action.REPORT
 
 
 class Choice(NamedTuple):
@@ -299,6 +324,15 @@ def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot, host: str, slot_
         return None
     cue = air.music.opening(ch, show, slot_start, slot_end, now, air._programme_tick_at.get(ch.id))
     return cue.seconds if cue else None
+
+
+class Deadline(StrEnum):
+    """Which end set `left` (RFC #60381 §3.1), for archive comparisons."""
+
+    DAY_END = "day_end"
+    SLOT_END = "slot_end"
+    TIMED_MINUTE = "timed_minute"
+    ANSWER_WINDOW = "answer_window"
 
 
 @dataclass(frozen=True, slots=True)

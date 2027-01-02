@@ -66,39 +66,6 @@ class Action(StrEnum):
     READ = "read"
 
 
-def action_of(started: Air) -> Action:
-    match started:
-        case Air.NOTHING:
-            return Action.SILENCE
-        case Air.AMBIENCE:
-            return Action.AMBIENCE
-        case Air.OPENING:
-            return Action.OPENING
-        case Air.QUEUE:
-            return Action.QUEUE
-        case Air.PANEL:
-            return Action.PANEL
-        case Air.SONG:
-            return Action.SONG
-        case Air.TIMED:
-            return Action.TIMED
-        case Air.NEWS:
-            return Action.NEWS
-        case Air.READING:
-            return Action.READ
-        case Air.REPORT:
-            return Action.REPORT
-
-
-class Deadline(StrEnum):
-    """Which end set `left` (RFC #60381 §3.1), for archive comparisons."""
-
-    DAY_END = "day_end"
-    SLOT_END = "slot_end"
-    TIMED_MINUTE = "timed_minute"
-    ANSWER_WINDOW = "answer_window"
-
-
 def _seconds(value: int | None, name: str) -> None:
     if value is not None and value < 0:
         raise ValueError(f"{name} is negative")
@@ -242,7 +209,7 @@ def _invalid_number(name: str) -> None:
 
 
 def decode(line: str) -> object:
-    """Use the same unambiguous JSON for the greeting, the answer and the log."""
+    """Use the same unambiguous JSON for the greeting and each answer."""
     return json.loads(line, object_pairs_hook=_unique, parse_constant=_invalid_number)
 
 

@@ -756,11 +756,14 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
     def test_subprocess_stdio_worker_handshake_and_observe(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"
-            # Start with the real settings reader but leave the desk offline.
+            # Start with the real settings reader and recovery, leaving the desk offline.
             reader = publication_companion(Path(tmp))
-            companion = Path(tmp) / "settings-only"
+            companion = Path(tmp) / "boot-only"
             companion.write_text("#!/bin/sh\n"
                                  f'if [ "$1" = radio-settings ]; then exec {shlex.quote(reader)} "$@"; fi\n'
+                                 'if [ "$1" = radio-patchbay ] && [ "$2" = --recover ]; then\n'
+                                 f'    exec {shlex.quote(reader)} "$@"\n'
+                                 'fi\n'
                                  "exit 2\n", encoding="utf-8")
             companion.chmod(0o700)
             reqs = [

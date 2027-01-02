@@ -74,6 +74,40 @@ let playlist ?notes db config ~now ~warn (asked : Server.asked) =
      let next = List.fold_left (fun _ (item : History.song) -> seconds item.started) `Null rows in
      Reply.json (`Assoc [ "channel", text ch.id; "items", `List (List.map (song covers) rows); "next_before", next ]))
 
+let public_page (page : Song_page.t) ~cover ~artist : Yojson.Safe.t =
+  let show (intro : Song_page.introduction) =
+    `Assoc [ "speaker", optional text intro.speaker; "text", text intro.words ] in
+  let play (prior : Song_page.play) =
+    `Assoc [ "title", text prior.title; "started_at", seconds prior.started ] in
+  let aired = page.broadcast in
+  let plays = `Assoc [ "count", `Int page.count; "recent", `List (List.map play page.recent) ] in
+  `Assoc
+    [ "segment", text aired.segment; "title", text aired.name; "performer", text aired.performer;
+      "cover", optional text cover; "story", optional show page.introduction;
+      "artist", optional Fun.id artist; "plays", plays ]
+
+let video (aired : Cards.airing) = Option.bind aired.current (fun song -> song.video)
+
+let videos aired =
+  let entry (item : Cards.airing) =
+    Option.map (fun id -> item.segment, text id) (video item) in
+  `Assoc (List.filter_map entry aired)
+
+let identifiers db segments =
+  let+ aired = Cards.airings db (List.sort_uniq String.compare segments) in
+  videos aired
+
+let song_page db ~now ~enabled segment =
+  let+ found = Song_page.read db ~now ~enabled segment in
+  let for_host (page : Song_page.t) =
+    let aired = page.broadcast in
+    let code = Option.bind aired.current (fun song -> song.code) in
+    `Assoc
+      [ "channel", text aired.channel; "video", optional text (video aired);
+        "isrc", optional (fun id -> text (Radio_recording.isrc_to_string id)) code;
+        "page", public_page page ~cover:None ~artist:None ] in
+  Option.map for_host found
+
 let notes ?shelf db config ~now ~warn segment =
   let enabled id = match Pages.channel (config ()) (Some id) with
     | Ok channel -> String.equal channel.id id
@@ -93,10 +127,6 @@ let notes ?shelf db config ~now ~warn segment =
     let at = match shelf with None -> first | Some _ -> Float.max first (now ()) in
     let+ page = Song_page.read db ~now:at ~enabled segment in
     page, additions in
-  let show (intro : Song_page.introduction) =
-    `Assoc [ "speaker", optional text intro.speaker; "text", text intro.words ] in
-  let play (prior : Song_page.play) =
-    `Assoc [ "title", text prior.title; "started_at", seconds prior.started ] in
   match Reply.own ~warn current with
   | Error reply -> reply
   | Ok (None, _) -> Reply.nothing_here
@@ -105,11 +135,7 @@ let notes ?shelf db config ~now ~warn segment =
     let cover, artist = match additions with
       | Some (original, extra) when original = aired -> extra
       | None | Some _ -> None, None in
-    let plays = `Assoc [ "count", `Int page.count; "recent", `List (List.map play page.recent) ] in
-    Reply.json (`Assoc
-      [ "segment", text aired.segment; "title", text aired.name; "performer", text aired.performer;
-        "cover", optional text cover; "story", optional show page.introduction;
-        "artist", optional Fun.id artist; "plays", plays ])
+    Reply.json (public_page page ~cover ~artist)
 
 (* This receiver has no replay route. It serves the same receipts
    without links, even if an owner has kept a copy of a recording. *)

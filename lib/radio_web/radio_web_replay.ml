@@ -48,13 +48,20 @@ let permitted t channel =
 let text value = `String value
 let optional f = function None -> `Null | Some value -> f value
 
-let programmes t (channel : Config.channel) =
-  let* entries = read t (fun db now -> Archive.programmes db ~now ~channel:channel.id) in
+let index ~channel ~title entries : Yojson.Safe.t =
   let show (item : Archive.episode) =
-    let title = match item.name with None | Some "" -> channel.name | Some name -> name in
-    `Assoc [ "id", text item.key; "title", text title;
+    `Assoc [ "id", text item.key; "title", title item.name;
              "started_at", `Float item.first; "seconds", `Float item.duration ] in
-  Ok (Reply.json (`Assoc [ "channel", text channel.id; "programmes", `List (List.map show entries) ]))
+  `Assoc [ "channel", text channel; "programmes", `List (List.map show entries) ]
+
+let listing archive ~now ~channel =
+  let+ entries = Archive.programmes archive ~now ~channel in
+  index ~channel ~title:(optional text) entries
+
+let programmes t (channel : Config.channel) =
+  let+ entries = read t (fun db now -> Archive.programmes db ~now ~channel:channel.id) in
+  let title = function None | Some "" -> text channel.name | Some name -> text name in
+  Reply.json (index ~channel:channel.id ~title entries)
 
 let item covers : Archive.item -> Yojson.Safe.t = function
   | Laws.Speech take ->
@@ -72,6 +79,16 @@ let item covers : Archive.item -> Yojson.Safe.t = function
               "started_at", `Float played.at; "duration", `Float played.piece.duration;
               "track", optional Song.public played.song ] @ cover)
 
+let transcript_fields ~channel ~covers items : (string * Yojson.Safe.t) list option =
+  match items with
+  | [] -> None
+  | _ :: _ -> Some [ "channel", text channel; "items", `List (List.map (item covers) items) ]
+
+let transcript archive ~now ~channel ~programme =
+  let+ items, credits = Archive.lines archive ~now ~channel ~programme in
+  Option.map (fun fields -> `Assoc (fields @ [ "videos", Radio_web_history.videos credits ]))
+    (transcript_fields ~channel ~covers:[] items)
+
 let lines t programme (channel : Config.channel) =
   let first = t.now () in
   let read_lines () =
@@ -88,11 +105,10 @@ let lines t programme (channel : Config.channel) =
          that I/O so expired or withdrawn speech cannot reach the reply. *)
       let+ current, current_credits = read_lines () in
       current, (if current_credits = credits then covers else []) in
-  let* items = Archive.retained ~now:(Float.max first (t.now ())) items in
-  match items with
-  | [] -> Ok Reply.nothing_here
-  | _ :: _ ->
-    Ok (Reply.json (`Assoc [ "channel", text channel.id; "items", `List (List.map (item covers) items) ]))
+  let+ items = Archive.retained ~now:(Float.max first (t.now ())) items in
+  match transcript_fields ~channel:channel.id ~covers items with
+  | None -> Reply.nothing_here
+  | Some fields -> Reply.json (`Assoc fields)
 
 let list_page t respond (asked : Server.asked) =
   if not (Visits.allows t.requests ~most:30 asked.client ~now:(t.elapsed ())) then

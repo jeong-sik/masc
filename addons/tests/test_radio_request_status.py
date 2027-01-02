@@ -1,8 +1,11 @@
-"""Follow a receipt through the public receiver to its actual public reply."""
+"""Follow listener receipts and replay public recordings through the receiver."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
+import json
 import math
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -12,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_radio_receiver_version as receiver
 from audio_files import MAX_VOICE_BYTES
-from models import NewsroomKind, NewsroomStatus, SegmentKind
+from models import NewsroomKind, NewsroomStatus, SegmentKind, SegmentStatus, ShiftStatus, TrackSource, programme_identity
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
 ORIGIN = "https://radio.example"
@@ -77,6 +80,299 @@ class FollowRequest(receiver.StationCase):
             "started_at": started, "ended_at": self.at, "replay": {"programme_id": PROGRAMME, "segment_id": line},
         }
 
+    async def assert_unpublished(self, *segments: str) -> None:
+        read = receiver.web_module._read_voice_safe
+        with patch.object(receiver.web_module, "_read_voice_safe", wraps=read) as disk:
+            for segment in segments:
+                refused = await self.receiver.get(f"/replays/voice/{segment}.mp3", headers=ADDRESS)
+                self.assertEqual(refused.status, 404, segment)
+            disk.assert_not_called()
+
+    async def test_a_past_programme_plays_only_finished_public_speech(self) -> None:
+        slot = int(self.at) - 2 * 3600
+        title = "The title it aired under"
+        shift = self.store.upsert_shift(channel="main", slot_start=slot, slot_end=slot + 7200, show_title=title,
+                                        host="host-a", status=ShiftStatus.COMMITTED, now=slot)
+        key = programme_identity("main", title, slot, slot + 7200, "host-a", shift["programme_booking_id"])
+        track = self.store.upsert_track(track_id="dQw4w9WgXcQ", source=TrackSource.YOUTUBE,
+                                        artist="Test artist", title="The song", seconds=240)
+
+        def aired(words, at, *, programme=key, kind=SegmentKind.VOICE, status=SegmentStatus.FINISHED):
+            name = f"replay_{words.replace(' ', '_')}.mp3"
+            voice = kind is SegmentKind.VOICE
+            seg = self.store.enqueue_segment(
+                channel="main", kind=kind, duration=5.0, speaker="host-a", speaker_name="Host Alpha", text=words,
+                title=words, audio_file=name if voice else None, track_id=None if voice else track["id"],
+                programme_key=programme, now=at,
+            )
+            self.assertIsNotNone(self.store.start_segment(seg["id"], at))
+            self.store.finish_segment(seg["id"], status, at + 5)
+            if voice:
+                (self.store.audio_dir / name).write_bytes(b"ID3" + words.encode())
+            return seg["id"]
+
+        hello = aired("hello there", slot + 10)
+        song = aired("the song", slot + 20, kind=SegmentKind.TRACK)
+        cut = aired("cut short", slot + 30, status=SegmentStatus.SKIPPED)
+        news = aired("news of the hour", slot + 40)
+        self.store.create_newsroom_item(
+            kind=NewsroomKind.SPOT, author="producer", title="News", body="news of the hour",
+            status=NewsroomStatus.AIRED, aired_segment_id=news, now=slot + 40,
+        )
+        taken_back = aired("taken back", slot + 50)
+        self.store.db.execute("UPDATE segments SET text=NULL WHERE id=?", (taken_back,))
+        bye = aired("good bye", slot + 60)
+        too_old = aired("last week", self.at - self.store.AUDIO_RETENTION_SECONDS - 60, programme=PROGRAMME)
+
+        listed = await self.receiver.get("/replays?ch=main", headers=ADDRESS)
+        self.assertEqual(await listed.json(), {"channel": "main", "programmes": [
+            {"id": key, "title": title, "started_at": slot + 10, "seconds": 10},
+        ]})
+        page = await (await self.receiver.get(f"/replays/{key}?ch=main", headers=ADDRESS)).json()
+        self.assertEqual(set(page), {"channel", "items"})
+        self.assertEqual(page["channel"], "main")
+        self.assertEqual([item["id"] for item in page["items"]], [hello, song, bye])
+        self.assertEqual(page["items"][1]["track"]["video"], track["id"])
+        for public in (*page["items"], page["items"][1]["track"]):
+            self.assertTrue({"audio_file", "file"}.isdisjoint(public))
+        self.assertEqual((await self.receiver.get(f"/replays/{PROGRAMME}?ch=main", headers=ADDRESS)).status, 404)
+
+        url = page["items"][0]["audio_url"]
+        self.assertEqual(url, f"/replays/voice/{hello}.mp3")
+        content = b"ID3hello there"
+        whole = await self.receiver.get(url, headers=ADDRESS)
+        self.assertEqual((whole.status, await whole.read()), (200, content))
+        self.assertEqual(whole.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(whole.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(whole.headers["Referrer-Policy"], "strict-origin-when-cross-origin")
+        policy = whole.headers["Content-Security-Policy"]
+        self.assertIn(["default-src", "'self'"], [rule.split() for rule in policy.split(";")])
+        head = await self.receiver.head(url, headers=ADDRESS)
+        self.assertEqual((head.status, await head.read()), (200, b""))
+        for response in (head, whole):
+            self.assertEqual((response.content_type, response.content_length), ("audio/mpeg", len(content)))
+            self.assertEqual(response.headers["Accept-Ranges"], "bytes")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        last = len(content) - 1
+        for bounds, start, end in (("3-7", 3, 7), ("9-999", 9, last), ("-2", last - 1, last)):
+            part = await self.receiver.get(url, headers={**ADDRESS, "Range": "bytes=" + bounds})
+            self.assertEqual((part.status, await part.read()), (206, content[start:end + 1]))
+            self.assertEqual(part.headers["Content-Range"], f"bytes {start}-{end}/{len(content)}")
+        past = await self.receiver.get(url, headers={**ADDRESS, "Range": f"bytes={len(content)}-"})
+        self.assertEqual((past.status, past.headers["Content-Range"]), (416, f"bytes */{len(content)}"))
+
+        # A retraction closes a URL the listener already has, before any disk read.
+        self.store.db.execute("UPDATE segments SET text=NULL WHERE id=?", (hello,))
+        await self.assert_unpublished(song, cut, news, taken_back, too_old, hello)
+        # The live route still opens nothing that is off the air.
+        self.assertEqual((await self.receiver.get("/voice/replay_good_bye.mp3", headers=ADDRESS)).status, 404)
+
+    async def test_a_retraction_during_the_disk_read_withholds_even_a_requested_range(self) -> None:
+        segment, finished = await self.completed()
+        lookup = StdioLineProcess.request_until
+        read = receiver.web_module._read_voice_safe
+        events = []
+
+        async def recording(reader, line, deadline):
+            answer = await lookup(reader, line, deadline)
+            events.append((json.loads(line), json.loads(answer)))
+            return answer
+
+        def withdraw(folder, name, **kwargs):
+            loaded = read(folder, name, **kwargs)
+            events.append((folder, name, loaded[1] if loaded else None))
+            # The media thread cannot use the playout thread's connection.
+            with closing(sqlite3.connect(self.store.db_path)) as db, db:
+                db.execute("UPDATE segments SET text=NULL WHERE id=?", (segment,))
+            return loaded
+
+        with (patch.object(StdioLineProcess, "request_until", recording),
+              patch.object(receiver.web_module, "_read_voice_safe", withdraw)):
+            failed = await self.receiver.get(f"/replays/voice/{segment}.mp3", headers={**ADDRESS, "Range": "bytes=1-"})
+        question = ["recording", self.at, segment]
+        self.assertEqual(events, [(question, {"ok": {"channel": "main", "file": SOUND}}),
+                                  (self.store.audio_dir, SOUND, RECORDING), (question, {"ok": None})])
+        self.assertEqual(failed.status, 404)
+        self.assertNotIn("Content-Range", failed.headers)
+        self.assertNotIn(RECORDING[1:], await failed.read())
+        self.assertEqual(await self.read(SUBMISSION), [{**finished, "replay": None}])
+
+    async def test_a_waiting_programme_listing_does_not_delay_replay_permissions(self) -> None:
+        import stdio_decider
+
+        segment, _ = await self.completed()
+        started, release = asyncio.Event(), asyncio.Event()
+        exchange = stdio_decider.exchange_line
+
+        async def hold_listing(process, line):
+            if json.loads(line)[0] == "programmes":
+                started.set()
+                await release.wait()
+            return await exchange(process, line)
+
+        # Hold the actual listing connection while both permission checks
+        # and a partial audio read must finish on the same receiver.
+        with patch.object(stdio_decider, "exchange_line", hold_listing):
+            listing = asyncio.ensure_future(self.receiver.get("/replays?ch=main", headers=ADDRESS))
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                response = await self.receiver.get(f"/replays/voice/{segment}.mp3",
+                                                   headers={**ADDRESS, "Range": "bytes=3-"})
+                self.assertEqual((response.status, await response.read()), (206, RECORDING[3:]))
+                self.assertFalse(listing.done())
+            finally:
+                release.set()
+                programmes = await listing
+        self.assertEqual(programmes.status, 200)
+        self.assertEqual((await programmes.json())["programmes"][0]["id"], PROGRAMME)
+
+    async def test_two_replays_share_only_the_bytes_and_each_checks_its_permission_again(self) -> None:
+        segment, _ = await self.completed()
+        url = f"/replays/voice/{segment}.mp3"
+        started, joined = asyncio.Event(), asyncio.Event()
+        reads = receiver.web_module.VoiceReads
+        share, lookup = reads.read, StdioLineProcess.request_until
+        questions = []
+
+        async def overlap(group, name, stamp, load):
+            if started.is_set():
+                joined.set()
+
+            async def blocked():
+                started.set()
+                await asyncio.wait_for(joined.wait(), 5)
+                return await load()
+
+            return await share(group, name, stamp, blocked)
+
+        async def capture(reader, line, deadline):
+            questions.append(json.loads(line))
+            return await lookup(reader, line, deadline)
+
+        with (patch.object(reads, "read", overlap),
+              patch.object(StdioLineProcess, "request_until", capture),
+              patch.object(receiver.web_module, "_read_voice_safe", wraps=receiver.web_module._read_voice_safe) as disk):
+            first = asyncio.ensure_future(self.receiver.get(url, headers=ADDRESS))
+            await asyncio.wait_for(started.wait(), 5)
+            whole, part = await asyncio.gather(first, self.receiver.get(url, headers={**ADDRESS, "Range": "bytes=3-"}))
+        self.assertEqual((whole.status, await whole.read()), (200, RECORDING))
+        self.assertEqual((part.status, await part.read()), (206, RECORDING[3:]))
+        self.assertEqual(questions, [["recording", self.at, segment]] * 4)
+        disk.assert_called_once()
+
+    async def test_disabling_a_channel_stops_a_replay_in_progress_and_prevents_new_reads(self) -> None:
+        segment, _ = await self.completed()
+        url = f"/replays/voice/{segment}.mp3"
+        station = self.config.station_path
+        original = station.read_text(encoding="utf-8")
+        read = receiver.web_module._read_voice_safe
+
+        def close_channel(*args, **kwargs):
+            loaded = read(*args, **kwargs)
+            station.write_text(original.replace('id = "main"', 'id = "main"\nenabled = false'), encoding="utf-8")
+            return loaded
+
+        try:
+            with patch.object(receiver.web_module, "_read_voice_safe", close_channel):
+                interrupted = await self.receiver.get(url, headers=ADDRESS)
+            self.assertEqual(interrupted.status, 400)
+            self.assertNotIn(RECORDING, await interrupted.read())
+            self.assertFalse(self.config.station.channel("main").enabled)
+            with patch.object(receiver.web_module, "_read_voice_safe", wraps=read) as disk:
+                for path in ("/replays?ch=main", f"/replays/{PROGRAMME}?ch=main", url):
+                    self.assertEqual((await self.receiver.get(path, headers=ADDRESS)).status, 400)
+                disk.assert_not_called()
+        finally:
+            station.write_text(original, encoding="utf-8")
+        again = await self.receiver.get(url, headers=ADDRESS)
+        self.assertEqual((again.status, await again.read()), (200, RECORDING))
+
+    async def test_replacing_the_same_name_on_either_side_of_the_read_invalidates_the_range(self) -> None:
+        segment, _ = await self.completed()
+        url = f"/replays/voice/{segment}.mp3"
+        sound = self.store.audio_dir / SOUND
+        other = self.store.audio_dir / "other_001.mp3"
+        replacement = b"ID3other"  # Same length, different file.
+        read = receiver.web_module._read_voice_safe
+        for before, bounds in ((True, "bytes=0-"), (False, "bytes=999-")):
+            with self.subTest(before=before):
+                sound.write_bytes(RECORDING)
+                other.write_bytes(replacement)
+                observed = []
+
+                def swap(*args, **kwargs):
+                    if before:
+                        other.replace(sound)
+                    loaded = read(*args, **kwargs)
+                    observed.append(loaded[1] if loaded else None)
+                    if not before:
+                        other.replace(sound)
+                    return loaded
+
+                with patch.object(receiver.web_module, "_read_voice_safe", swap):
+                    failed = await self.receiver.get(url, headers={**ADDRESS, "Range": bounds})
+                self.assertEqual(observed, [replacement if before else RECORDING])
+                self.assertEqual(failed.status, 404)
+                self.assertNotIn("Content-Range", failed.headers)
+                self.assertNotIn(observed[0], await failed.read())
+
+    async def test_failed_archive_reads_never_release_a_recording_or_echo_worker_data(self) -> None:
+        segment, _ = await self.completed()
+        url = f"/replays/voice/{segment}.mp3"
+        private = json.dumps({"unavailable": SOUND}).encode() + b"\n"
+        for path in ("/replays?ch=main", f"/replays/{PROGRAMME}?ch=main", url):
+            with (self.subTest(path=path), patch.object(StdioLineProcess, "request_until", return_value=private) as ask,
+                  patch.object(receiver.web_module, "_read_voice_safe") as disk,
+                  self.assertLogs("radio", level="WARNING") as logs):
+                failed = await self.receiver.get(path, headers=ADDRESS)
+                self.assertEqual(failed.status, 503)
+                self.assertEqual(await failed.json(), {"error": "Archive unavailable"})
+                ask.assert_awaited_once()
+                disk.assert_not_called()
+                self.assertNotIn(SOUND, str(logs.output))
+
+        # Stop this station's own reader after it authorizes the file. A new
+        # process can serve the next request, but cannot release these bytes.
+        lookup = StdioLineProcess.request_until
+        host = None
+
+        async def exit_before_recheck(reader, line, deadline):
+            nonlocal host
+            answer = await lookup(reader, line, deadline)
+            if host is None:
+                host = reader
+                child = reader._process
+                self.assertIsNotNone(child)
+                child.kill()
+                await asyncio.wait_for(child.wait(), 5)
+            return answer
+
+        with (patch.object(StdioLineProcess, "request_until", exit_before_recheck),
+              patch.object(receiver.web_module, "_read_voice_safe", wraps=receiver.web_module._read_voice_safe) as disk):
+            failed = await self.receiver.get(url, headers=ADDRESS)
+            disk.assert_called_once()
+        self.assertEqual(failed.status, 503)
+        self.assertEqual(await failed.json(), {"error": "Archive unavailable"})
+        await asyncio.wait_for(host._transition, 5)
+        recovered = await self.receiver.get(url, headers=ADDRESS)
+        self.assertEqual((recovered.status, await recovered.read()), (200, RECORDING))
+
+    async def test_private_fields_in_a_transcript_are_never_forwarded(self) -> None:
+        segment, _ = await self.completed()
+        url = f"/replays/{PROGRAMME}?ch=main"
+        public = await (await self.receiver.get(url, headers=ADDRESS)).json()
+        self.assertEqual(set(public), {"channel", "items"})
+        self.assertEqual(public["items"][0]["id"], segment)
+        for extra in ({"file": SOUND}, {"audio_url": "/private/" + SOUND}, {"kind": "unknown"}):
+            with self.subTest(extra=extra):
+                body = {**public, "videos": {}, "items": [{**public["items"][0], **extra}]}
+                answer = json.dumps({"ok": body}).encode() + b"\n"
+                with patch.object(StdioLineProcess, "request_until", return_value=answer):
+                    refused = await self.receiver.get(url, headers=ADDRESS)
+                self.assertEqual(refused.status, 503)
+                self.assertEqual(await refused.json(), {"error": "Archive unavailable"})
+        self.assertEqual(await (await self.receiver.get(url, headers=ADDRESS)).json(), public)
+
     async def test_a_full_page_preserves_duplicate_proofs_missing_entries_and_distinct_answers(self) -> None:
         _, finished = await self.completed()
         other, missing = "c" * 32, "d" * 32
@@ -127,7 +423,15 @@ class FollowRequest(receiver.StationCase):
         self.assertEqual(await self.read(SUBMISSION), [finished])
         url = f"/replays/voice/{line}.mp3"
         self.assertEqual(await (await self.receiver.get(url, headers=ADDRESS)).read(), RECORDING)
-        self.at = math.nextafter(self.at, math.inf)
+        read = receiver.web_module._read_voice_safe
+
+        def past_the_deadline(*args, **kwargs):
+            loaded = read(*args, **kwargs)
+            self.at = math.nextafter(self.at, math.inf)
+            return loaded
+
+        with patch.object(receiver.web_module, "_read_voice_safe", past_the_deadline):
+            self.assertEqual((await self.receiver.head(url, headers=ADDRESS)).status, 404)
         self.assertEqual(await self.read(SUBMISSION), [{**finished, "replay": None}])
         self.assertEqual((await self.receiver.get(url, headers=ADDRESS)).status, 404)
 
@@ -167,7 +471,7 @@ class FollowRequest(receiver.StationCase):
                 "query": QUERY, "created_at": aired, "state": "finished", "kind": "voice",
                 "started_at": aired, "ended_at": self.at, "replay": None,
             }])
-            self.assertEqual((await self.receiver.get(f"/replays/voice/{line}.mp3", headers=ADDRESS)).status, 404)
+            await self.assert_unpublished(line)
 
     async def test_an_unavailable_archive_recovers_on_a_new_request(self) -> None:
         await self.submit()
@@ -203,21 +507,21 @@ exec masc-addon-worker "$@"
 """, encoding="utf-8")
         program.chmod(0o700)
         readers = []
+        lookup = StdioLineProcess.request_until
 
-        def make(*args, **kwargs):
-            reader = StdioLineProcess(*args, **kwargs)
+        async def first_attempt(reader, line, deadline):
             readers.append(reader)
-            return reader
+            return await lookup(reader, line, deadline)
 
-        with patch.object(receiver.web_module, "StdioLineProcess", make):
-            app = receiver.build_app(self.store, self.config, self.worker.search, self.air,
-                                     allowed_origin=ORIGIN, companion=str(program))
+        app = receiver.build_app(self.store, self.config, self.worker.search, self.air,
+                                 allowed_origin=ORIGIN, companion=str(program))
         client = receiver.TestClient(receiver.TestServer(app))
         self.addAsyncCleanup(client.close)
         await client.start_server()
-        reader, = readers
         fail.touch()
-        self.assertEqual((await client.post(STATUS, headers=HEADERS, json=body)).status, 503)
+        with patch.object(StdioLineProcess, "request_until", first_attempt):
+            self.assertEqual((await client.post(STATUS, headers=HEADERS, json=body)).status, 503)
+        reader, = readers
         self.assertFalse(fail.exists())
         result = await client.post(STATUS, headers=HEADERS, json=body)
         self.assertEqual(result.status, 200)
@@ -242,6 +546,7 @@ exec masc-addon-worker "$@"
         async def close_before_delivery(process, line, deadline):
             answer = await lookup(process, line, deadline)
             self.assertIsInstance(answer, bytes)
+            self.assertEqual(json.loads(line), ["follow", self.at, body])
             station.write_text(original.replace('id = "main"', 'id = "main"\nenabled = false'), encoding="utf-8")
             return answer
 
@@ -304,10 +609,12 @@ exec masc-addon-worker "$@"
                    "started_at": None, "ended_at": None, "replay": None}
         queued = {**pending, "state": "queued", "kind": "voice"}
         self.assertEqual(await self.read(SUBMISSION, other), [queued, pending])
+        await self.assert_unpublished(line)
         self.at += 4
         self.store.start_segment(line, self.at)
         live = {**queued, "state": "playing", "started_at": self.at}
         self.assertEqual(await self.read(other, SUBMISSION), [pending, live])
+        await self.assert_unpublished(line)
         self.at += 5
         self.store.finish_segment(line, now=self.at)
         finished = {**live, "state": "finished", "ended_at": self.at}
@@ -333,6 +640,8 @@ exec masc-addon-worker "$@"
             "query": QUERY, "created_at": start, "state": "interrupted", "kind": "voice",
             "started_at": start, "ended_at": self.at, "replay": None,
         }])
+        await self.assert_unpublished(line)
+        self.assertEqual((await self.receiver.get(f"/replays/{PROGRAMME}?ch=main", headers=ADDRESS)).status, 404)
 
     async def test_replay_needs_both_the_recording_and_the_publication_window(self) -> None:
         line = self.answer(await self.submit())
@@ -344,6 +653,7 @@ exec masc-addon-worker "$@"
         self.assertIsNotNone(entry["replay"])
         (self.store.audio_dir / SOUND).write_bytes(b"")
         self.assertEqual(await self.read(SUBMISSION), [{**entry, "replay": None}])
+        self.assertEqual((await self.receiver.get(f"/replays/voice/{line}.mp3", headers=ADDRESS)).status, 404)
         (self.store.audio_dir / SOUND).write_bytes(RECORDING)
         self.at += self.store.AUDIO_RETENTION_SECONDS
         self.assertEqual(await self.read(SUBMISSION), [{**entry, "replay": None}])

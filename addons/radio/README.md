@@ -1995,8 +1995,21 @@ still be interrupted. The list refreshes while it is open and visible.
 returns to the channel. The station rechecks publication and the recording
 when you open it. A withdrawn line, news bulletin, song, expired recording
 or off-air answer has no replay button. The embedded station uses its
-published `masc-addon-worker radio-receipts` reader. A receiver without
+published `masc-addon-worker radio-archive` reader. It starts separate
+readers on demand for listings and for audio permissions. Both permission
+checks can finish while a long programme listing is pending. A receiver without
 replay routes can report the airing with the link omitted.
+
+The same read-only companion supplies the programme list, transcripts,
+recording permissions and song introductions. Each request opens the
+station's archive again. A programme title must belong to the same booking.
+An artwork lookup is followed by a fresh check of published speech and
+credits. A recording must still be the same file on an enabled channel
+after the read, including for HEAD and byte ranges. An unavailable reader
+returns 503. The next request can open a recovered archive.
+
+The private pipe carries metadata and transcripts up to 16 MiB per reply.
+Audio stays on disk and the receiver never sends a filename to a listener.
 
 An unconfirmed entry means the browser saved the attempt but cannot
 confirm acceptance. Refreshing the list cannot send a request. Only

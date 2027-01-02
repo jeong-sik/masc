@@ -60,7 +60,6 @@ from models import (
 )
 from patchbay_signal import decode_reply, has_protocol
 from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
-import replay
 import song_notes
 import studio
 from studio_output import Output, Permit
@@ -581,16 +580,57 @@ def build_app(
         broadcaster.close_all()
 
     app.on_shutdown.append(_shutdown_sse)
-    # Start lazily on the first POST. Each listener app owns one private
-    # reader process, separate from the controller and the playout clock.
-    receipts = StdioLineProcess(
-        companion, name="radio-receipts", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
-        same_names=lambda line: has_protocol(line, "radio_receipts", 1),
-        not_runnable="unavailable", other_names="incompatible",
-        arguments=("radio-receipts", "--state", str(store.state_dir)), stream_limit=512 * 1024,
-        retry_incomplete_greeting=True,
-    )
-    app.on_cleanup.append(lambda _: receipts.close())
+    # Keep the two permission checks of a voice request out of the
+    # programme listing queue. Both pipes start only on first use.
+    def reader(limit):
+        child = StdioLineProcess(
+            companion, name="radio-archive", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
+            same_names=lambda line: has_protocol(line, "radio_archive", 1),
+            not_runnable="unavailable", other_names="incompatible",
+            arguments=("radio-archive", "--state", str(store.state_dir)),
+            stream_limit=limit, retry_incomplete_greeting=True,
+        )
+        app.on_cleanup.append(lambda _: child.close())
+        return child
+
+    archive = reader(16 * 1024 * 1024)
+    permissions = reader(64 * 1024)  # Just the channel and recording name. Audio stays on disk.
+
+    async def archive_exchange(*question, connection=archive):
+        line = json.dumps(question, allow_nan=False, separators=(",", ":"))
+        answer = await connection.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
+        if isinstance(answer, ExchangeFailure):
+            LOG.warning("Station archive reader failed (%s)", answer.value)
+            return None
+        try:
+            return await asyncio.to_thread(decode_reply, answer) if isinstance(answer, bytes) else None
+        except (ValueError, RecursionError):
+            return None
+
+    def archive_error():
+        # The request can contain a submission proof and the reply can name
+        # a private file. Neither belongs in a diagnostic or an HTTP error.
+        LOG.warning("Station archive unavailable")
+        return web.HTTPServiceUnavailable(text=json.dumps({"error": "Archive unavailable"}),
+                                          content_type="application/json")
+
+    async def published(*question, connection=archive):
+        reply = await archive_exchange(*question, connection=connection)
+        if not isinstance(reply, dict) or reply.keys() != {"ok"}:
+            raise archive_error()
+        if reply["ok"] is None:
+            raise web.HTTPNotFound()
+        if not isinstance(reply["ok"], dict):
+            raise archive_error()
+        return reply["ok"]
+
+    def videos(identifiers) -> set[str]:
+        if (not isinstance(identifiers, dict)
+                or not all(HEX64_RE.fullmatch(key) and isinstance(value, str) and song_notes.VIDEO_ID.fullmatch(value)
+                           for key, value in identifiers.items())):
+            raise archive_error()
+        return set(identifiers.values())
+
     checks = interval_checks or IntervalChecks()
     if interval_checks is None:
         app.on_cleanup.append(lambda _: checks.close())
@@ -1613,29 +1653,46 @@ def build_app(
         songs = [item for item in items if item.get("track")]
         if not notes or not songs:
             return
-        found = await asyncio.to_thread(
-            song_notes.covers, store.db_path, notes, [item["id"] for item in songs], float(air.clock()))
+        try:
+            ids = await published("identifiers", [item["id"] for item in songs])
+            images, _ = await asyncio.to_thread(notes.artwork, videos(ids), None, float(air.clock()))
+        except web.HTTPServiceUnavailable:
+            # A playlist is still useful without its optional artwork.
+            return
         for item in songs:
-            if cover := found.get(item["id"]):
+            if cover := images.get(ids.get(item["id"])):
                 item["cover"] = cover
 
     async def handle_notes(request: web.Request) -> web.Response:
         if not notes_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
         segment = request.match_info["segment"]
-        now = float(air.clock())
-        since = store.queue_cutoff(now)
-        material = None
-        if notes is not None:
-            material = await asyncio.to_thread(
-                song_notes.artwork, store.db_path, notes, segment, since=since, now=now)
-        found = await asyncio.to_thread(
-            song_notes.read, store.db_path, segment, since=max(since, replay_since()), material=material,
-        )
-        if found is None:
-            raise web.HTTPNotFound()
-        channel, page = found
-        resolve_channel_id(channel, require_enabled=True)
+        first = float(air.clock())
+
+        async def current(now: float):
+            enabled = [ch.id for ch in config.station.channels if ch.enabled]
+            found = await published("song", now, segment, enabled)
+            if (found.keys() != {"channel", "video", "isrc", "page"} or found["channel"] not in enabled
+                    or not isinstance(found["page"], dict) or found["page"].get("segment") != segment
+                    or found["page"].keys() != {"segment", "title", "performer", "cover", "story", "artist", "plays"}
+                    or found["page"]["cover"] is not None or found["page"]["artist"] is not None):
+                raise archive_error()
+            resolve_channel_id(found["channel"], require_enabled=True)
+            song = song_notes.Song(found["video"], found["isrc"])
+            if ((song.video is not None and (not isinstance(song.video, str)
+                                             or not song_notes.VIDEO_ID.fullmatch(song.video)))
+                    or song.isrc != normalize_isrc(song.isrc)):
+                raise archive_error()
+            return found["channel"], song, found["page"]
+
+        channel, song, page = await current(first)
+        if notes is not None and (song.video or song.isrc):
+            images, artist = await asyncio.to_thread(
+                notes.artwork, {song.video} if song.video else set(), song.isrc, first)
+            # No introduction read before the shelf lookup survives that I/O.
+            latest, recording, page = await current(max(first, float(air.clock())))
+            if (channel, song) == (latest, recording):
+                page.update(cover=images.get(song.video), artist=artist)
         return web.json_response(page)
 
     async def handle_notes_picture(request: web.Request) -> web.Response:
@@ -1860,21 +1917,14 @@ def build_app(
                 or not isinstance(submissions, list)):
             raise ValueError("Expected a channel and a list of submission IDs")
         cid = resolve_channel_id(channel, require_enabled=True)
-        line = json.dumps(["follow", float(air.clock()), body], allow_nan=False, separators=(",", ":"))
-        answer = await receipts.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
-        try:
-            reply = decode_reply(answer) if isinstance(answer, bytes) else None
-        except (ValueError, RecursionError):
-            reply = None
+        reply = await archive_exchange("follow", float(air.clock()), body)
         if isinstance(reply, dict) and reply.keys() == {"invalid"} and reply["invalid"] is True:
             raise ValueError("Invalid request for submission status")
         result = reply.get("ok") if isinstance(reply, dict) and reply.keys() == {"ok"} else None
         if (not isinstance(result, dict) or result.keys() != {"channel", "items"} or result["channel"] != cid
                 or not isinstance(result["items"], list) or len(result["items"]) != len(submissions)):
             # Never log the line, a submission proof, or arbitrary child text.
-            if isinstance(answer, ExchangeFailure):
-                LOG.warning("Request status reader failed (%s)", answer.value)
-            elif reply == {"unavailable": "archive_open"}:
+            if reply == {"unavailable": "archive_open"}:
                 LOG.warning("Request status archive could not be opened")
             elif reply == {"unavailable": "receipt_read"}:
                 LOG.warning("Request status lookup failed")
@@ -1978,48 +2028,91 @@ def build_app(
             voice_cache.popitem(last=False)
         return voice_response(request, loaded[1])
 
-    def replay_since() -> float:
-        # An older recording may already be deleted.
-        return store.queue_cutoff(float(air.clock()))
-
     async def handle_replays(request: web.Request) -> web.Response:
         if not replay_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        result = await published("programmes", float(air.clock()), cid)
+        if (result.keys() != {"channel", "programmes"} or result["channel"] != cid
+                or not isinstance(result["programmes"], list)
+                or not all(isinstance(row, dict) and row.keys() == {"id", "title", "started_at", "seconds"}
+                           for row in result["programmes"])):
+            raise archive_error()
+        resolve_channel_id(cid, require_enabled=True)
         name = config.station.channel(cid).name
-        rows = await asyncio.to_thread(replay.airings, store.db_path, cid, replay_since())
-        return web.json_response({
-            "channel": cid, "programmes": [{**row, "title": row["title"] or name} for row in rows],
-        })
+        for row in result["programmes"]:
+            row["title"] = row["title"] or name
+        return web.json_response(result)
 
     async def handle_replay(request: web.Request) -> web.Response:
         if not replay_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         programme = request.match_info["programme"]
-        now = float(air.clock())
-        since = store.queue_cutoff(now)
-        covers: dict[str, str] = {}
-        if notes is not None:
-            covers = await asyncio.to_thread(
-                song_notes.replay_covers, store.db_path, notes, cid, programme, since=since, now=now)
-        items = await asyncio.to_thread(
-            replay.lines, store.db_path, cid, programme, max(since, replay_since()), covers)
-        if not items:
-            raise web.HTTPNotFound()
-        resolve_channel_id(cid, require_enabled=True)
+        first = float(air.clock())
+
+        async def current(now: float):
+            result = await published("transcript", now, cid, programme)
+            if (result.keys() != {"channel", "items", "videos"} or result["channel"] != cid
+                    or not isinstance(result["items"], list) or not result["items"]):
+                raise archive_error()
+            common = {"id", "kind", "title", "started_at", "duration"}
+            for item in result["items"]:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not HEX64_RE.fullmatch(item["id"]):
+                    raise archive_error()
+                match item.get("kind"):
+                    case "voice":
+                        if (item.keys() != common | {"speaker", "is_panel", "text", "audio_url"}
+                                or item["audio_url"] != f"/replays/voice/{item['id']}.mp3"):
+                            raise archive_error()
+                    case "track":
+                        if item.keys() != common | {"performer", "track"}:
+                            raise archive_error()
+                    case _:
+                        raise archive_error()
+            resolve_channel_id(cid, require_enabled=True)
+            return result["items"], result["videos"], videos(result["videos"])
+
+        items, _, asked = await current(first)
+        if notes is not None and asked:
+            images, _ = await asyncio.to_thread(notes.artwork, asked, None, first)
+            # Match artwork to the current credit. Do not repeat withdrawn
+            # speech, even if the station clock moved back during the lookup.
+            items, ids, _ = await current(max(first, float(air.clock())))
+            for item in items:
+                if item["kind"] == "track" and (cover := images.get(ids.get(item["id"]))):
+                    item["cover"] = cover
         return web.json_response({"channel": cid, "items": items})
 
     async def handle_replay_voice(request: web.Request) -> web.StreamResponse:
-        found = replay.recording(store.db, segment := request.match_info["segment"], replay_since())
-        if found is None:
-            raise web.HTTPNotFound()
-        channel, name = found
-        resolve_channel_id(channel, require_enabled=True)
+        segment = request.match_info["segment"]
+        first = float(air.clock())
+
+        async def recording(now: float):
+            result = await published("recording", now, segment, connection=permissions)
+            if (result.keys() != {"channel", "file"} or not isinstance(result["channel"], str)
+                    or not isinstance(result["file"], str)):
+                raise archive_error()
+            if not VOICE_FILE_RE.fullmatch(result["file"]):
+                raise web.HTTPNotFound()
+            resolve_channel_id(result["channel"], require_enabled=True)
+            return result["channel"], result["file"]
+
+        original = await recording(first)
+        _, name = original
         async with media_sem:
-            loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name)
-        # The line may be retracted while its file is read.
-        if loaded is None or replay.recording(store.db, segment, replay_since()) != found:
+            stamp = await asyncio.to_thread(_stat_voice_safe, store.audio_dir, name)
+            if stamp is None:
+                raise web.HTTPNotFound()
+            # Share only the disk read. Every listener must still independently
+            # qualify for publication and for their requested range.
+            loaded = await voice_reads.read(
+                name, stamp, lambda: asyncio.to_thread(_read_voice_safe, store.audio_dir, name),
+            )
+        if loaded is None:
+            raise web.HTTPNotFound()
+        if (await recording(max(first, float(air.clock()))) != original
+                or _stat_voice_safe(store.audio_dir, name) != stamp):
             raise web.HTTPNotFound()
         return voice_response(request, loaded[1])
 

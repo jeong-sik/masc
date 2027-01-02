@@ -88,7 +88,7 @@ let replace ~fsync ~temporary path text =
 
 (* An editor has no reserved staging name. The open channel owns this
    exclusively created file until it is closed, before publication. *)
-let replace_checked ~fsync ~check path text =
+let stage ~fsync ~check ~commit path text =
   let directory = Filename.dirname path in
   match Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o600 ~temp_dir:directory ".addon-" ".tmp" with
   | exception Sys_error why -> Error (`Io_error why)
@@ -104,11 +104,22 @@ let replace_checked ~fsync ~check path text =
       fsync (Unix.descr_of_out_channel channel);
       close_out channel;
       let* () = check () in
-      let* () = rename temporary path in
-      published := true;
-      sync_entry ~fsync directory in
+      commit (fun () ->
+        let* () = rename temporary path in
+        published := true;
+        sync_entry ~fsync directory) in
     match Fun.protect ~finally:clean publish with
     | result -> result
     | exception Sys_error why -> Error (`Io_error why)
     | exception Unix.Unix_error (error, call, _) -> Error (io call temporary error)
     | exception Fun.Finally_raised (Unix.Unix_error (error, call, _)) -> Error (io call temporary error)
+
+let replace_checked ~fsync ~check path text =
+  stage ~fsync ~check ~commit:(fun publish -> publish ()) path text
+
+let publish_checked writes ~check ~verify path text =
+  let commit publish =
+    Addon_records_writes.perform writes (fun ~fsync:_ ->
+      let* () = publish () in
+      verify ()) in
+  stage ~fsync:(Addon_records_writes.sync_staged writes) ~check ~commit path text

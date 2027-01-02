@@ -48,10 +48,14 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
     let changed = ref false in
     let settings_changed () = changed := true in
     let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
+    let operator ?equipment name previous_pending arguments =
+      Radio_worker.operator_settings ~connect ~station ~settings_changed ~max_reply_bytes
+        ~previous_pending ?equipment name (Some arguments) in
     let reply = match Addon_records.Json.of_string line with
       | Ok (`List [ `String name; `Bool previous_pending; arguments ]) ->
-        Radio_worker.operator_settings ~connect ~station ~settings_changed ~max_reply_bytes
-          ~previous_pending name (Some arguments)
+        operator name previous_pending arguments
+      | Ok (`List [ `String name; `Bool previous_pending; arguments; `Assoc [ "voice_equipment", equipment ] ]) ->
+        operator ~equipment name previous_pending arguments
       | Ok (`List [ `String name; arguments ]) ->
         (match Questions.tool name with None -> invalid () | Some tool -> question tool arguments)
       | Ok _ | Error _ -> invalid () in

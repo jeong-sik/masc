@@ -1,7 +1,8 @@
 """Compare operator visits through the worker and through the OCaml desks.
 
-The worker runs the settings desk in its native child alongside the Python
-voice desk. The voices use the local programs and server of test_radio_voices_in_ocaml.
+Both editors use the published host protocol. Compare them with calls
+to the desks directly. The process that renders the previews uses the
+local programs and server of test_radio_voices_in_ocaml.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ import tomllib  # noqa: E402
 import voice  # noqa: E402
 from voice_desk import VoiceDesk  # noqa: E402
 from air import AirEngine, LocalPlayback  # noqa: E402
-from radio_mcp import frame_bytes, response  # noqa: E402
+from radio_mcp import frame_bytes, response, tool_result  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from stdio_decider import ExchangeFailure  # noqa: E402
 from test_radio_station_in_ocaml import SOURCE, TIMETABLE  # noqa: E402
@@ -242,10 +243,25 @@ def some_visit(rng: random.Random, document: edits.Document, text: str, sounds: 
 # -- Both sides. --
 
 
-async def operator_settings(host: StationHost, path: Path, sent: dict[str, Json]) -> dict:
+def voice_limit(most: int) -> int:
+    """Give both desks the same page budget, including the largest host envelope on the pipe."""
+    receipt = tool_result({"status": "confirmed", "result": None,
+                           "io.github.jeong-sik/masc.observation-effect": "reads_only"},
+                          summary="Radio voice settings")
+    frame = {"jsonrpc": "2.0", "id": -2**62, "result": receipt}
+    return most + len(json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode()) + 1 - len(b"null")
+
+
+async def operator_page(host: StationHost, path: Path, tool: str, sent: dict[str, Json],
+                        *, renderer: VoiceDesk | None = None) -> dict:
     """Check the operator receipt against the file before comparing it with the direct desk."""
     before, original = path.stat(), path.read_bytes()
-    reply, changed = await host.operator({"tool": "radio_settings", "arguments": sent}, previous_pending=False)
+    try:
+        equipment = renderer.equipment() if renderer else None
+    except ValueError:
+        return {"refused": True, "changed": False}
+    reply, changed = await host.operator({"tool": tool, "arguments": sent},
+                                         previous_pending=False, equipment=equipment)
     after, raw = path.stat(), path.read_bytes()
     if reply["isError"] is not False:
         raise AssertionError(reply)
@@ -267,9 +283,10 @@ async def operator_settings(host: StationHost, path: Path, sent: dict[str, Json]
         raise AssertionError(("Invalid observation marker", sent, outcome))
     if reads_only != (sent["action"] in ("status", "programmes")):
         raise AssertionError(("Wrong observation effect", sent, outcome))
-    if result["revision"] != hashlib.sha256(raw).hexdigest():
+    revision = renderer._preview_inputs()[-1] if renderer else hashlib.sha256(raw).hexdigest()
+    if result["revision"] != revision:
         raise AssertionError(("Revision does not identify the file", sent, outcome))
-    if sent["action"] in ("status", "save"):
+    if tool == "radio_settings" and sent["action"] in ("status", "save"):
         values = edits.settings_of(tomllib.loads(raw.decode("utf-8")))
         expected = sorted((key, SETTING_KIND[type(value)], value) for key, value in values.items())
         actual = sorted((item["key"], item["kind"], item["value"]) for item in result["settings"])
@@ -296,18 +313,21 @@ async def python_visit(station: voices.Station, address: str, live: str | None, 
         station.log.write(f"turbo {url} {headers['xi-api-key']}")
         return voices.Conversation(station.log, said)
 
-    async def ask(page: VoiceDesk | StationHost, asked: dict[str, Json]) -> Json:
+    async def ask(tool: str, asked: dict[str, Json]) -> Json:
         sent = {key: last[key] if value == LAST else value for key, value in asked.items()}
-        if isinstance(page, StationHost):
-            response = await operator_settings(page, station.folder / "station.toml", sent)
+        path = station.folder / "station.toml"
+        if tool == "radio_settings":
+            response = await operator_page(settings, path, tool, sent)
+        elif sent.get("action") in ("status", "save"):
+            response = await operator_page(profiles, path, tool, sent, renderer=desk)
         else:
             changed: list[bool] = []
             try:
-                answer = await page.invoke(sent, lambda: changed.append(True))
+                answer = await desk.invoke(sent, lambda: changed.append(True))
             except (Refusal, KeyError, ValueError):
                 return {"refused": True, "changed": bool(changed)}
             response = {"ok": answer, "changed": bool(changed),
-                        "reads only": sent["action"] in ("status", "preview_result")}
+                        "reads only": sent["action"] in ("health", "preview_result")}
         if "ok" in response:
             answer = response["ok"]
             last.update({key: answer[key] for key in last if key in answer})
@@ -326,13 +346,12 @@ async def python_visit(station: voices.Station, address: str, live: str | None, 
         state = Path(folder).resolve()
         RadioStore(state).close()
         settings = StationHost(stations.PROGRAM, state, station.folder, 1_000_000)
+        profiles = StationHost(stations.PROGRAM, state, station.folder, voice_limit(most))
         try:
             for step in steps:
                 match step:
-                    case ["radio_voices", dict(asked)]:
-                        answers.append(await ask(desk, asked))
-                    case ["radio_settings", dict(asked)]:
-                        answers.append(await ask(settings, asked))
+                    case [("radio_voices" | "radio_settings") as tool, dict(asked)]:
+                        answers.append(await ask(tool, asked))
                     case ["frames", said]:
                         frames.append(said)
                         answers.append(None)
@@ -342,10 +361,11 @@ async def python_visit(station: voices.Station, address: str, live: str | None, 
                     case "hear":
                         if desk._preview:
                             await desk._preview
-                        answers.append(await ask(desk, {"action": "preview_result", "preview_id": LAST}))
+                        answers.append(await ask("radio_voices", {"action": "preview_result", "preview_id": LAST}))
                     case _:
                         raise AssertionError(step)
         finally:
+            await profiles.close()
             await settings.close()
     return answers
 
@@ -538,7 +558,8 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         try:
             fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with mock.patch.object(self.air, "notify_change") as changed:
-                await self.invoke("save", revision=revision, values=values, expected="failed_before_effect")
+                refusal = await self.invoke("save", revision=revision, values=values, expected="failed_before_effect")
+                self.assertEqual(refusal, {"code": "refused", "message": "Another station edit is in progress"})
                 changed.assert_not_called()
             self.assertEqual(self.path.read_text(), SOURCE)
         finally:

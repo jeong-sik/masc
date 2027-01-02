@@ -2,26 +2,29 @@
 
 import asyncio
 import base64
+import fcntl
 import json
+import os
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "radio")]
 
-from worker import RadioWorker
+from worker import RadioWorker, StationHost
 from air import AirEngine, LocalPlayback
-from models import LiveConfig, SpeechProfile
+from models import LiveConfig
 from radio_mcp import frame_bytes
 from search import TrackSearcher
 from store import RadioStore
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 from voice_health import Engine, Reason
-from voice_config import edit_profile, replace_station
+import test_radio_store_in_ocaml as records
 
 SOURCE = """# keep this note
 [station]
@@ -65,7 +68,10 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         self.air = AirEngine(self.store, self.config, self.voice, local_playback=LocalPlayback(enabled=False),
                              dialogue_voice=self.voices)
         self.addAsyncCleanup(self.air.shutdown)
-        self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store, allow_youtube=False), self.air)
+        self.host = StationHost("masc-addon-worker", self.root / "state", self.root, 524288)
+        self.addAsyncCleanup(self.host.close)
+        self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store, allow_youtube=False),
+                                  self.air, station_host=self.host)
         self.key = self.enterContext(patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fake-private-key"))
 
     async def invoke(self, action, *, expected="confirmed", **kwargs):
@@ -356,9 +362,12 @@ sys.exit(2 if code == b"provider_http_402" else 1)
         self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
         saved = await self.invoke("save", revision=saved["revision"], speaker="reporter", profile=PROFILE)
         self.assertEqual(self.config.station.speech["reporter"].document(), PROFILE)
+        updated = {**PROFILE, "direction": "뉴스는 천천히"}
+        saved = await self.invoke("save", revision=saved["revision"], speaker="reporter", profile=updated)
+        self.assertEqual(LiveConfig(self.root).station.speech["reporter"].document(), updated)
         await self.invoke("save", revision=saved["revision"], speaker="radio.dj", profile={})
         self.assertIsNone(self.air.speaker_voice("radio.dj"))
-        self.assertEqual(self.config.station.speech["reporter"].document(), PROFILE)
+        self.assertEqual(self.config.station.speech["reporter"].document(), updated)
 
     async def test_stale_invalid_and_unregistered_writes_never_edit_toml(self):
         original = await self.invoke("status")
@@ -369,19 +378,93 @@ sys.exit(2 if code == b"provider_http_402" else 1)
         self.assertEqual(self.path.read_text(), SOURCE)
         changed = SOURCE + "\n# operator saved this\n"
         self.path.write_text(changed)
-        await self.invoke("save", revision=original["revision"], speaker="radio.dj", profile=PROFILE,
-                          expected="failed_before_effect")
-        effect = Mock()
-        with self.assertRaises(ValueError):
-            replace_station(self.path, SOURCE.encode(), b"other", effect)
-        effect.assert_not_called()
+        with patch.object(self.air, "notify_change") as changed_file:
+            await self.invoke("save", revision=original["revision"], speaker="radio.dj", profile=PROFILE,
+                              expected="failed_before_effect")
+            changed_file.assert_not_called()
         self.assertEqual(self.path.read_text(), changed)
-        self.assertFalse(list(self.root.glob(".voice-*.tmp")))
+        self.assertFalse(list(self.root.glob("*.tmp")))
+
+    async def test_the_renderer_reports_capabilities_and_never_delegates_preview_or_secrets(self):
+        query = {"tool": "radio_voices", "arguments": {"action": "status"}}
+        self.config.voices_path.write_text('{"studio":"notForThePipe1"}')
+        with (patch.dict(self.voices.options, ffmpeg="ffmpeg"),
+              patch("voice_desk.engine_running", return_value=True),
+              patch.object(self.host, "_exchange", wraps=self.host._exchange) as sent):
+            page = await self.invoke("status")
+        frame, = sent.await_args.args
+        self.assertEqual(frame[:3], ["lane_operator", False, query])
+        equipment = frame[3]["voice_equipment"]
+        for secret in ("notForThePipe1", "fake-private-key", str(self.root)):
+            self.assertNotIn(secret, json.dumps(frame))
+        self.assertIs(equipment["elevenlabs_key"], True)
+        self.assertEqual(page["default_model"], "runtime")
+        self.assertEqual(equipment["local_running"], ["qwen"])
+        self.assertIs(next(m["available"] for m in page["models"] if m["model"] == "qwen"), True)
+        for invalid in (None, {}, {**equipment, "runtime": 1}, {**equipment, "local_running": ["unknown"]},
+                        {**equipment, "presets": ["../bad"]}, {**equipment, "voices": {"studio": "ab"}}):
+            with self.subTest(invalid=invalid):
+                answer, changed = await self.host.operator(query, equipment=invalid, previous_pending=False)
+                self.assertFalse(changed)
+                self.assertEqual(answer["structuredContent"]["status"], "failed_before_effect")
+        for action in ("health", "preview", "preview_result"):
+            reply, changed = await self.host.operator(
+                {"tool": "radio_voices", "arguments": {"action": action}},
+                previous_pending=False, equipment=equipment)
+            self.assertFalse(changed)
+            self.assertEqual(reply["structuredContent"]["status"], "failed_before_effect")
+        busy = await self.worker.call("lane_operator", query, previous_pending=True)
+        self.assertEqual(busy["structuredContent"]["result"]["code"], "controller_busy")
+        forged = await self.worker.call("lane_operator", {**query, "voice_equipment": equipment})
+        self.assertEqual(forged["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_only_a_published_profile_notifies_the_station(self):
+        revision = (await self.invoke("status"))["revision"]
+        with patch.object(self.air, "notify_change") as notify:
+            directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                refusal = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE,
+                                            expected="failed_before_effect")
+                self.assertEqual(refusal, {"code": "refused", "message": "Another station edit is in progress"})
+                notify.assert_not_called()
+                self.assertEqual(self.path.read_text(), SOURCE)
+            finally:
+                os.close(directory)
+            result = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE)
+            await self.invoke("save", revision=result["revision"], speaker="radio.dj", profile=PROFILE)
+            notify.assert_called_once_with(None, "channel_config", category="config")
+
+    async def test_reordering_aliases_preserves_the_revision_and_a_collision_refuses_the_save(self):
+        path = self.config.voices_path
+        voices = {"warm": "privateVoiceId1", "studio": "privateVoiceId2"}
+        path.write_text(json.dumps(voices))
+        revision = (await self.invoke("status"))["revision"]
+        path.write_text(json.dumps(dict(reversed(list(voices.items())))))
+        self.assertEqual((await self.invoke("status"))["revision"], revision)
+        path.write_text(json.dumps({**voices, " studio ": "privateVoiceId3"}))
+        result = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE,
+                                   expected="failed_before_effect")
+        self.assertEqual(result, {"code": "refused", "message": "Choose distinct names for voice mappings in voices.json"})
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_unreadable_voice_mapping_identifies_the_file_without_exposing_its_contents(self):
+        path = self.config.voices_path
+        path.write_text('{"studio":"privateVoiceId1"')
+        expected = {"code": "refused", "message": "Check the format and permissions of voices.json before editing"}
+        self.assertEqual(await self.invoke("status", expected="failed_before_effect"), expected)
+        path.unlink()
+        target = self.root / "other.json"
+        target.write_text('{"studio":"privateVoiceId2"}')
+        path.symlink_to(target)
+        self.assertEqual(await self.invoke("status", expected="failed_before_effect"), expected)
+        self.assertEqual(self.path.read_text(), SOURCE)
 
     async def test_oversize_alias_catalog_refuses_before_editing_or_exceeding_lane_frame(self):
         self.config.voices_path.write_text(json.dumps({f"studio{i}": "privateVoiceId1" for i in range(8000)}))
         await self.invoke("status", expected="failed_before_effect")
-        revision = self.worker._voice_desk._read()[-1]
+        revision = self.worker._voice_desk._preview_inputs()[-1]
         await self.invoke("save", speaker="radio.dj", revision=revision, profile=PROFILE,
                           expected="failed_before_effect")
         self.assertEqual(self.path.read_text(), SOURCE)
@@ -401,10 +484,33 @@ sys.exit(2 if code == b"provider_http_402" else 1)
         path = self.config.voices_path
         path.write_text('{"studio": "originalVoice1"}')
         revision = (await self.invoke("status"))["revision"]
-        with patch("voice_config.os.fsync", side_effect=lambda _: path.write_text('{"studio":"updatedVoice2"}')):
-            await self.invoke("save", speaker="radio.dj", revision=revision,
-                              profile=PROFILE, expected="failed_before_effect")
-        self.assertEqual(self.path.read_text(), SOURCE)
+        request = {"action": "save", "revision": revision, "speaker": "radio.dj", "profile": PROFILE}
+        equipment = self.worker._voice_desk.equipment()
+        for phase, effect in (("staged", "nothing"), ("published", "started")):
+            with self.subTest(phase=phase):
+                path.write_text('{"studio":"originalVoice1"}')
+                mapping = '{"studio":"updatedVoice2"}'
+                [receipt] = await asyncio.to_thread(records.ask, self.root / "driver", [
+                    ["observe profile", str(self.path), equipment, request, phase, mapping]])
+                self.assertEqual(receipt, {"ok": {"changed": effect, "failure": "invalid"}})
+                self.assertEqual(path.read_text(), mapping)
+                self.assertFalse(list(self.root.glob("*.tmp")))
+                if phase == "staged":
+                    self.assertEqual(self.path.read_text(), SOURCE)
+                else:
+                    self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
+
+    async def test_only_reordering_aliases_during_staging_keeps_the_approved_mappings(self):
+        path = self.config.voices_path
+        path.write_text('{"studio":"originalVoice1","warm":"otherVoice2"}')
+        revision = (await self.invoke("status"))["revision"]
+        request = {"action": "save", "revision": revision, "speaker": "radio.dj", "profile": PROFILE}
+        mapping = '{"warm":"otherVoice2","studio":"originalVoice1"}'
+        [receipt] = await asyncio.to_thread(records.ask, self.root / "driver", [
+            ["observe profile", str(self.path), self.worker._voice_desk.equipment(), request, "staged", mapping]])
+        self.assertEqual(receipt, {"ok": {"changed": "done", "failure": None}})
+        self.assertEqual(path.read_text(), mapping)
+        self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
 
     async def test_approved_preview_cannot_switch_to_another_paid_voice_after_validation(self):
         path = self.config.voices_path
@@ -484,7 +590,15 @@ sys.exit(2 if code == b"provider_http_402" else 1)
             self.assertEqual(result["state"], "failed")
             synth.assert_called_once()
 
-    def test_unsupported_inline_table_shape_is_preserved(self):
-        raw = b'[participants]\nspeech = { dj = { models = ["runtime"] } }\n'
-        with self.assertRaises(ValueError):
-            edit_profile(raw, "dj", SpeechProfile.parse({"models": ["supertonic"]}))
+    async def test_unsupported_inline_table_shape_is_preserved(self):
+        raw = b'[participants]\nhosts = ["dj", "new"]\nspeech = { dj = { models = ["runtime"] } }\n'
+        self.path.write_bytes(raw)
+        revision = (await self.invoke("status"))["revision"]
+        for speaker in ("dj", "new"):
+            with self.subTest(speaker=speaker), patch.object(self.air, "notify_change") as notify:
+                refusal = await self.invoke("save", speaker=speaker, profile={"models": ["supertonic"]},
+                                            revision=revision, expected="failed_before_effect")
+                self.assertEqual(refusal, {"code": "refused", "message":
+                                 "Use a separate participants.speech table for this speaker before editing"})
+                self.assertEqual(self.path.read_bytes(), raw)
+                notify.assert_not_called()

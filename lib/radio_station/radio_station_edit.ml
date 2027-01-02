@@ -64,6 +64,9 @@ let fields (before : Config.speech) (speech : Config.speech) =
 
 let nothing_said : Config.speech = { dialect = None; direction = None; models = []; backchannel_models = [] }
 
+let speaker_section text name =
+  Lines.has_table text ~path:(Lines.render_path [ "participants"; "speech"; name ])
+
 let speaker text name speech =
   let* station = Config.of_toml text in
   let before = Option.value (List.assoc_opt name station.speech) ~default:nothing_said in
@@ -234,6 +237,8 @@ let programmes text edits =
   let* text = all add text edits in
   checked text
 
+type problem = Invalid of string | Private of string
+
 (* Both operator desks edit station.toml. The directory, unlike the file
    replaced by rename, has a stable identity for their shared flock. *)
 let with_writer path save =
@@ -241,7 +246,10 @@ let with_writer path save =
   try
     let fd = Fs_compat_internal.Directory_descriptor.open_root directory in
     Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-      Fs_compat_internal.Stage_flock.lock_exclusive_fd fd ~path:directory;
+      let* () =
+        try Ok (Fs_compat_internal.Stage_flock.lock_exclusive_fd fd ~path:directory)
+        with Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) ->
+          Error (Invalid "Another station edit is in progress") in
       let held = Unix.fstat fd in
       let current expected =
         let* now = Radio_station_file.read path ~most:Config.most_bytes in
@@ -249,17 +257,16 @@ let with_writer path save =
         if now = Some expected && parent.st_kind = Unix.S_DIR &&
            held.st_dev = parent.st_dev && held.st_ino = parent.st_ino
         then Ok () else Table.error "%s was changed meanwhile" path in
-      save current)
-  with Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+      save (fun expected -> Result.map_error (fun why -> Private why) (current expected)))
+  with Unix.Unix_error (error, _, _) -> Error (Private (Unix.error_message error))
 
-let save writes path ~was text =
+let save ?(guard = fun () -> Ok ()) writes path ~was text =
   with_writer path (fun current ->
     let* () = current was in
-    if String.equal was text then Ok ()
+    if String.equal was text then guard ()
     else
-      let verify expected = Result.map_error (fun why -> `Changed why) (current expected) in
-      let check () = verify was in
-      Addon_records.Writes.perform writes (fun ~fsync ->
-        let* () = Addon_records.Disk.replace_checked ~fsync ~check path text in
-        verify text)
-      |> Result.map_error (function `Io_error why | `Changed why -> why))
+      let matches expected () =
+        let check = let* () = current expected in guard () in
+        Result.map_error (fun why -> `Changed why) check in
+      Addon_records.Disk.publish_checked writes ~check:(matches was) ~verify:(matches text) path text
+      |> Result.map_error (function `Io_error why -> Private why | `Changed problem -> problem))

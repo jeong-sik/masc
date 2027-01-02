@@ -144,18 +144,30 @@ let send ~max_reply_bytes ?id port target what run =
   let+ answer = run change ~fits in
   confirmed answer
 
-let settings ~connect ~station ~settings_changed send fields =
-  let* request = invalid (Settings.request fields) in
+let editor ~connect ~station =
   match station with
   | None -> Command.refused "refused" "Configure a radio data directory and station.toml first"
   | Some path ->
     let* db = match connect () with
       | Ok db -> Ok db
       | Error _ -> Command.refused "unavailable" "Check that the station has opened its records." in
-    let on_air = Configure.check_edit db in
-    send (Settings.edit request) (fun change ~fits ->
-      edit ~settings_changed ~desk:"settings" change (fun writes ->
-        Settings.perform ~fits ~on_air (Some writes) path request))
+    Ok (path, Configure.check_edit db)
+
+let settings ~connect ~station ~settings_changed send fields =
+  let* request = invalid (Settings.request fields) in
+  let* path, on_air = editor ~connect ~station in
+  send (Settings.edit request) (fun change ~fits ->
+    edit ~settings_changed ~desk:"settings" change (fun writes ->
+      Settings.perform ~fits ~on_air (Some writes) path request))
+
+let profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields =
+  let* page = invalid (Voices.page ~equipment fields) in
+  let* station, on_air = editor ~connect ~station in
+  let numbers () = Radio_voices.Reading.numbers (Filename.concat (Filename.dirname station) "voices.json") in
+  let most_bytes = Reply.voice_room ~max_reply_bytes in
+  send (Voices.page_edit page) (fun change ~fits ->
+    edit ~settings_changed ~desk:"voices" change (fun writes ->
+      Voices.perform_page ~station ~on_air ~numbers ~most_bytes ~fits writes page))
 
 let respond worker ?id port target ~by fields =
   let send = send ~max_reply_bytes:worker.max_reply_bytes ?id port target in
@@ -231,12 +243,17 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let operator_settings ~connect ~station ~settings_changed ~max_reply_bytes ~previous_pending ?id name arguments =
+let operator_settings ~connect ~station ~settings_changed ~max_reply_bytes ~previous_pending
+    ?equipment ?id name arguments =
   let respond (port : Reply.port) (target : Laws.desk) ~by:_ fields =
-    match port, target with
-    | Operator, Settings ->
-      settings ~connect ~station ~settings_changed (send ~max_reply_bytes ?id port target) fields
-    | Keeper, Settings
-    | (Operator | Keeper), (Voices | Configure | Listeners | Shifts | Request_reply | Newsroom) ->
-      unknown_tool () in
+    let send = send ~max_reply_bytes ?id port target in
+    match port, target, equipment with
+    | Operator, Settings, None ->
+      settings ~connect ~station ~settings_changed send fields
+    | Operator, Voices, Some equipment ->
+      profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields
+    | Operator, Settings, Some _ | Operator, Voices, None ->
+      Command.refused "invalid_input" "Expected voice equipment only for the voice editor"
+    | Keeper, _, _
+    | Operator, (Configure | Listeners | Shifts | Request_reply | Newsroom), _ -> unknown_tool () in
   answer ~max_reply_bytes ?id arguments (at_a_desk respond ~previous_pending name)

@@ -15,7 +15,7 @@ val request : Yojson.Safe.t -> (request, string) result
 val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
 
-type problem = Invalid of string | Private of string
+type problem = Radio_station_edit.problem = Invalid of string | Private of string
 (** Only [Invalid] may go to the caller. A file operation, the station's
     own configuration and voice service failures can name private data. *)
 

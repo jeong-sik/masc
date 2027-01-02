@@ -31,6 +31,17 @@ let speech text profile =
    No scheduling, timeout or polling determines which edit wins. *)
 type event = Another of string | After_rename of string | File_sync | Directory_sync | Observe
 
+let recorded transfer answer =
+  let changed = match transfer with
+    | Lane_action_laws.Not_attempted -> "nothing"
+    | Started -> "started"
+    | Completed -> "done" in
+  let failure = match answer with
+    | Ok _ -> `Null
+    | Error (Edit.Invalid _) -> `String "invalid"
+    | Error (Edit.Private _) -> `String "private" in
+  Ok (`Assoc [ "changed", `String changed; "failure", failure ])
+
 let observed path ~was text event =
   let* event = match event with
     | `List [ `String "another"; `String text ] -> Ok (Another text)
@@ -66,11 +77,31 @@ let observed path ~was text event =
     | File_sync | Directory_sync | Observe | Another _ | After_rename _ -> Unix.fsync descriptor in
   let transfer, answer = Addon_records.Writes.observe ~fsync (fun writes -> Edit.save (Some writes) path ~was text) in
   let* () = !intervention in
-  let changed = match transfer with
-    | Lane_action_laws.Not_attempted -> "nothing"
-    | Started -> "started"
-    | Completed -> "done" in
-  Ok (`Assoc [ "changed", `String changed; "saved", `Bool (Result.is_ok answer) ])
+  recorded transfer answer
+
+(* Reassign an alias at an exact sync point in the real profile editor. *)
+let profile station equipment args phase mapping =
+  let module Desk = Radio_voices.Desk in
+  let* request = Desk.page ~equipment args in
+  let folder = Filename.dirname station in
+  let path = Filename.concat folder "voices.json" in
+  let parent = Unix.stat folder in
+  let changed = ref false in
+  let numbers () = Radio_voices.Reading.numbers path in
+  let fsync fd =
+    Unix.fsync fd;
+    let target = Unix.fstat fd in
+    let at_boundary = match phase with
+      | "staged" -> target.st_kind = Unix.S_REG
+      | "published" -> parent.st_dev = target.st_dev && parent.st_ino = target.st_ino
+      | _ -> false in
+    if at_boundary && not !changed then (
+      Out_channel.with_open_bin path (fun file -> Out_channel.output_string file mapping);
+      changed := true) in
+  let transfer, answer = Addon_records.Writes.observe ~fsync (fun writes ->
+    Desk.perform_page ~station ~on_air:Result.ok ~numbers ~most_bytes:max_int
+      ~fits:(Fun.const true) writes request) in
+  if !changed then recorded transfer answer else Error "did not reach the selected sync point"
 
 let act db = function
   | `List [ `String "settings"; `String text ] ->
@@ -83,7 +114,10 @@ let act db = function
     let* speech = speech text profile in
     Result.map words (Edit.speaker text name speech)
   | `List [ `String "save settings"; `String path; `String was; `String text ] ->
-    Result.map (fun () -> `Null) (Edit.save None path ~was text)
+    let+ () = Result.map_error Radio_station.Desk.diagnostic (Edit.save None path ~was text) in
+    `Null
   | `List [ `String "observe save"; `String path; `String was; `String text; event ] ->
     observed path ~was text event
+  | `List [ `String "observe profile"; `String path; equipment; args; `String phase; `String mapping ] ->
+    profile path equipment args phase mapping
   | request -> Radio_outside_requests.act db request

@@ -59,3 +59,13 @@ val replace_checked :
     bytes, run [check] immediately before rename. A refusal or write failure
     removes the staged file. An error syncing the directory after rename
     leaves the new file visible. *)
+
+val publish_checked :
+  Addon_records_writes.t option ->
+  check:(unit -> (unit, ([> Addon_records_errors.io_error ] as 'e)) result) ->
+  verify:(unit -> (unit, 'e) result) ->
+  string -> string -> (unit, 'e) result
+(** Stage and sync a private file before [check]. A refusal there cannot
+    have replaced the destination. Observe the effect from immediately
+    before rename through directory sync and [verify], so a failure after
+    publication can never look like a refusal before the change. *)

@@ -630,6 +630,8 @@ class WorkerTests(unittest.TestCase):
         ):
             with self.subTest(expected):
                 self.assertEqual(page_blocks.document_name({"meta": meta, "blocks": blocks}), expected)
+        # The page keeps its title to itself where a heading says it, so the browser is asked.
+        self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [header("1. 배경")]}, " 1분기\n예산안\x01 "), "1분기 예산안")
         named = ET.fromstring(word_reference.footer("긴" * 200))
         self.assertEqual("".join(named.itertext()).split("…")[0], "긴" * (word_reference.LONGEST_FOOTER_TITLE - 1))
 

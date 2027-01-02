@@ -208,12 +208,15 @@ NAME_LINKED_WORDS = """(() => {
 })()"""
 
 # The color that the page takes from its subject, or else the one of the shared
-# look. A page that brings a look of its own has none to read.
+# look. Artifact_foundation gives its style sheet to a page that does not ask for
+# the look, too: such a page has colors of its own, and only says one by name.
 READ_ACCENT = """(() => {
   if (document.querySelector('style[data-masc-artifact-foundation]') === null) return null
+  const holder = document.querySelector('.masc-story') ?? document.querySelector('main') ?? document.body
+  const asked = ['on', 'theme'].includes(document.documentElement.getAttribute('data-masc-foundation')?.trim().toLowerCase())
+  if (!asked && getComputedStyle(holder).getPropertyValue('--accent').trim() === '') return null
   const probe = document.createElement('i')
   probe.style.color = 'var(--accent, var(--brass-1))'
-  const holder = document.querySelector('.masc-story') ?? document.body
   holder.append(probe)
   const canvas = new OffscreenCanvas(1, 1).getContext('2d')
   canvas.fillStyle = getComputedStyle(probe).color
@@ -452,6 +455,7 @@ def print_page(files: dict[str, str], workdir: str) -> bytes:
 class Readable:
     path: str  # the page with every drawing as a file
     pictures: dict[str, str]  # those files by their address
+    title: str  # what the page calls itself, which it leaves out where a heading says it
     accent: tuple[int, int, int] | None  # red, green and blue, each to 255
 
 
@@ -467,6 +471,7 @@ def readable_page(files: dict[str, str], workdir: str) -> Readable:
                 kept[page_browser.ORIGIN + prefix + digest] = name
     with open_page(files, workdir) as browser:
         settle(browser)
+        title = str(browser.run("document.title"))
         match browser.run(READ_ACCENT):
             case None:
                 accent = None
@@ -510,4 +515,4 @@ def readable_page(files: dict[str, str], workdir: str) -> Readable:
     readable = os.path.join(workdir, "readable.html")
     with open(readable, "w", encoding="utf-8") as out:
         out.write(page)
-    return Readable(readable, placed, accent)
+    return Readable(readable, placed, title, accent)

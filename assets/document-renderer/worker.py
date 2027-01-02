@@ -665,13 +665,15 @@ def write_from_tree(tree: object, options: list[str], out_path: str, workdir: st
     )
 
 
-def write_word(tree: dict[str, object], out_path: str, workdir: str, accent: tuple[int, int, int] | None = None) -> None:
+def write_word(
+    tree: dict[str, object], out_path: str, workdir: str, said: str = "", accent: tuple[int, int, int] | None = None
+) -> None:
     import page_blocks
     import word_reference
 
     dressed = os.path.join(workdir, "reference.docx")
     with open(WORD_REFERENCE, "rb") as made, open(dressed, "wb") as out:
-        title = page_blocks.document_name(tree)
+        title = page_blocks.document_name(tree, said)
         out.write(word_reference.dressed(made.read(), title, word_reference.ACCENT if accent is None else accent))
     write_from_tree(page_blocks.word_document(tree), ["--reference-doc=" + dressed], out_path, workdir)
 
@@ -765,7 +767,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         return out_path
     tree = page_blocks.with_chart_tables_last(tree)
     if fmt == "docx":
-        write_word(tree, out_path, workdir, page.accent)
+        write_word(tree, out_path, workdir, page.title, page.accent)
         return out_path
     if fmt == "pptx":
         # A page is one title with sections under it; each section is a slide.

@@ -1719,6 +1719,13 @@ def password_ways(look: Answer, *, front: bool) -> list[Way]:
                                           is_hidden=True)]
 
 
+def slider_ways(look: Answer) -> list[Way]:
+    """Not for Chromium, where a slider takes no value."""
+    volume = look.named("Volume")
+    return [Way(f"sets a slider to {value}", [step("fill", element=volume, text=value)], f"text Volume {value}")
+            for value in ("70", "10")]
+
+
 def pointer_ways(s: Stage, name: str, look: Answer, *, rests: bool) -> list[Way]:
     # Some systems of GitHub leave the page out of a picture of Safari. The mark is as far from the first field in all.
     drawn = middle_of(look.pictures[0], RED) if look.pictures else None
@@ -1777,7 +1784,7 @@ def use_a_page_in_every_way(s: Stage, name: str, window: int, *, of_chromium: bo
     for where in ("in the back", "in front", "behind the other app") if of_chromium else ("in the back", "in front"):
         called, front = f"{name}, {where}", where == "in front"
         at_rest.append(of_chromium and not front and rests(s, called, window))
-        ways = [*password_ways(look, front=front), *text_ways(look),
+        ways = [*password_ways(look, front=front), *text_ways(look), *([] if of_chromium else slider_ways(look)),
                 *pointer_ways(s, called, look, rests=at_rest[-1])]
         use_a_page(s, called, window, ways, front=front)
     s.fact(f"{name}: the page was at rest", at_rest)
@@ -1928,6 +1935,9 @@ def browsers_are_used(s: Stage) -> None:
             # Somebody has left the keyboard there, so the page is without it.
             for way in (password_ways(look, front=False)[0], text_ways(look)[1]):
                 s.went_well(s.worker.run(ran.window, click(look.number(f'text field "{field}"'))))
+                # A new Safari says something below it then, and what it says is among the windows of the app for macOS.
+                below = s.worker.look(ran.window)
+                s.expect(below.tells('button "Send"'), f"{app}: a look still has what is in the page", below.words)
                 use_a_page(s, f"{app}, with the keyboard in the address", ran.window, [way])
             failures = hover_over_all(s, app, ran.window)
             s.expect(all('middle of button "Below"' in why for why in failures),

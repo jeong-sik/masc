@@ -2675,6 +2675,29 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(song["id"], expected["id"])
             self.assertNotIn("tags", song)
 
+        for query, expected in (("Sakamoto", self.track), ("amber", other)):
+            reply = await self.client.get("/songs", params={"q": query})
+            self.assertEqual(reply.status, 200)
+            song, = (await reply.json())["tracks"]
+            self.assertEqual(song["id"], expected["id"])
+            self.assertFalse(song.keys() & {"tags", "local_path", "added_by", "provider", "store", "ref"})
+        self.assertEqual(self.store.db.execute("PRAGMA data_version").fetchone()[0], before)
+
+    async def test_catalogue_refuses_a_private_record_and_an_offer_on_its_own_pipe(self):
+        import stdio_decider
+
+        response = await self.client.get("/songs")
+        public = await response.json()
+        song, = public["tracks"]
+        self.assertEqual(song["id"], self.track["id"])
+        for wrong in ({"items": []}, {"tracks": [{**song, "local_path": "/studio/private"}]},
+                      {"tracks": [{**song, "provider": "catalog"}]}, {"tracks": [{**song, "seconds": True}]}):
+            with patch.object(stdio_decider, "exchange_line", return_value=json.dumps(wrong).encode() + b"\n"):
+                refused = await self.client.get("/songs")
+                self.assertEqual((refused.status, await refused.json()), (503, {"error": "Song search unavailable"}))
+        recovered = await self.client.get("/songs")
+        self.assertEqual((recovered.status, await recovered.json()), (200, public))
+
     async def test_discovery_of_an_older_soundcloud_link_keeps_the_player_address_canonical(self):
         canonical = "https://soundcloud.com/daybreak/first-light"
         song = self.store.upsert_track(track_id=canonical, source=TrackSource.SOUNDCLOUD,
@@ -2771,6 +2794,9 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                                                       json={"channel": "cinema", "track_id": self.track["id"]})
                     self.assertEqual(accepted.status, 201)
                     self.assertEqual((await self.client.get("/playlist?ch=main")).status, 200)
+                    songs = await self.client.get("/songs?q=Sakamoto")
+                    self.assertEqual(songs.status, 200)
+                    self.assertEqual([row["id"] for row in (await songs.json())["tracks"]], [self.track["id"]])
                     parallel = await self.client.get("/discover?q=Sakamoto")
                     self.assertEqual(parallel.status, 200)
                     self.assertFalse(first.done())

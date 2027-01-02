@@ -26,6 +26,26 @@ from voice import VoiceSynthesizer
 
 
 class ModelAndConfigTests(unittest.TestCase):
+    def test_word_rules_accept_an_empty_list_and_reject_ambiguous_values(self):
+        from store_tracks import _catalogue_rules
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = Path(tmp) / "catalogue-search.toml"
+            lengths = "minimum_ascii_length=1\nwhole_ascii_through=4\n"
+            rules.write_text(lengths + "ignore_with_other_terms=[]\n")
+            self.assertEqual(_catalogue_rules(rules), (frozenset(), 1, 4))
+            rules.write_text(lengths + 'ignore_with_other_terms=["공연"]\n')
+            self.assertEqual(_catalogue_rules(rules), (frozenset({"공연"}), 1, 4))
+            for invalid in (lengths, lengths + "ignore_with_other_terms=true",
+                            lengths + 'ignore_with_other_terms=["Live"]',
+                            lengths + 'ignore_with_other_terms=["two words"]',
+                            lengths + "ignore_with_other_terms=[]\nother=1",
+                            "minimum_ascii_length=true\nwhole_ascii_through=2\nignore_with_other_terms=[]",
+                            "minimum_ascii_length=1\nwhole_ascii_through=-1\nignore_with_other_terms=[]"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    rules.write_text(invalid)
+                    _catalogue_rules(rules)
+
     def test_the_shared_standalone_roster_keeps_the_original_identity_and_access(self):
         from dataclasses import replace
         from models import identity

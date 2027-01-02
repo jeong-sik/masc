@@ -508,11 +508,22 @@ participating Keepers through Patchbay cables.
   no matches returns 200 with an empty list. A failed listing is not cached.
   File paths, contributor information and tags stay off the page.
 
+  `GET /songs` browses the local catalogue. A blank query lists the newest
+  recordings. Two recordings with the same title and artist keep both IDs.
+  It has its own read-only connection and never looks a link up online.
+
+  `catalogue-search.toml` sets the word rules for presenters and listeners.
+  The complete normalized phrase ranks first. For individual terms,
+  `ignore_with_other_terms` and `minimum_ascii_length` remove common or very
+  short words only when other terms remain. Use folded letters and digits in
+  the list. ASCII terms up to `whole_ascii_through` match whole words.
+  Only catalogue text uses these rules. Recording IDs and grants stay exact.
+
   `public-search.toml` sets the page sizes, request rate, concurrency, transport
   timeout and message limits. The search and request forms share its length
   limits for words and links. A selected video's caption leaves room for its
-  ID in the request. Publish the reader and that document together.
-  The installer checks the packaged document against the compiled reader.
+  ID in the request. Publish both documents with the version 2 reader.
+  The installer checks both against the compiled reader.
 - **Broadcast script history**: For an enabled channel, `GET /scripts?ch=main&kind=all&limit=20` lists aired
   speech and spots, newest first. Use `kind=voice` or `kind=spot` to filter.
   For the next page, pass `next_before` as `before` and `next_before_id` as

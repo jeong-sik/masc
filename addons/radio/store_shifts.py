@@ -481,13 +481,10 @@ class ShiftsStoreMixin(StoreSession):
                 self.set_meta(f"notice_miss:{cid}", last["id"])
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
-                    previous_line: tuple[float, str] | None = None, after_programme: float | None = None,
-                    start_range: tuple[int, int] | None = None) -> sqlite3.Cursor:
-        """Use the same question, consent and airtime checks in handovers and closed reports."""
-        after, previous_id = previous_line if previous_line is not None else (start, None)
+                    after_programme: float | None = None) -> sqlite3.Cursor:
+        """Live handover and thread history, including replies across the programme start."""
         params = {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key,
-                  "after": after, "previous_id": previous_id, "first": start, "last_other": after_programme}
-        params["floor"], params["ceiling"] = start_range or (None, None)
+                  "first": start, "last_other": after_programme}
         if airtime_key:
             # Bound the question scan by the earliest relevant response or
             # decision from a continuous programme straddling the cut.
@@ -500,11 +497,10 @@ class ShiftsStoreMixin(StoreSession):
                            AND r.programme_key=:key
                        UNION ALL
                        SELECT ask_segment_id FROM panel_asks
-                         WHERE channel=:channel AND updated_at>=:after AND updated_at<:end
+                         WHERE channel=:channel AND updated_at>=:start AND updated_at<:end
                            AND state IN ('declined','expired')
                    ) earlier ON q.id=earlier.ask_segment_id
                    WHERE q.programme_key=:key AND q.started_at<:start
-                     AND (:ceiling IS NULL OR q.start_seq<=:ceiling)
                      AND (:last_other IS NULL OR q.started_at>:last_other)""", params,
             ).fetchone()[0]
             if prior is not None:
@@ -528,22 +524,17 @@ class ShiftsStoreMixin(StoreSession):
                     (r.status = 'queued' AND r.started_at IS NULL
                         AND r.created_at >= :start AND r.created_at < :end)
                     OR (r.status IN ('playing', 'finished', 'skipped')
-                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end
-                        AND (:ceiling IS NULL OR r.start_seq<=:ceiling)
-                        AND (:floor IS NULL OR r.started_at<:start OR r.start_seq>:floor))
+                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end)
                 )
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
-                AND (:ceiling IS NULL OR q.start_seq<=:ceiling)
-                AND (:floor IS NULL OR q.started_at<:start OR q.start_seq>:floor)
                 AND (:key IS NULL OR q.programme_key = :key)
                 AND q.started_at >= :first AND q.started_at < :end
                 AND (:last_other IS NULL OR q.started_at>:last_other)
                 AND (:key IS NULL OR NOT EXISTS (SELECT 1 FROM channel_closures c
                      WHERE c.channel=q.channel AND c.closed_at=q.started_at AND c.segment_id=q.id))
                 AND (q.started_at >= :start OR (:key IS NOT NULL AND (
-                    r.started_at >= :start OR (a.state IN ('declined','expired') AND a.updated_at < :end
-                      AND (a.updated_at >= :start OR a.updated_at > :after
-                           OR (a.updated_at = :after AND a.ask_segment_id = :previous_id))))))
+                    r.started_at >= :start OR (a.state IN ('declined','expired')
+                      AND a.updated_at >= :start AND a.updated_at < :end))))
             ORDER BY r.start_seq DESC, r.started_at DESC, a.turn_index DESC
             """,
             params,

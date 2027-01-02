@@ -1,14 +1,10 @@
-"""A closed airtime window from the station ledger, independent of media retention."""
+"""Live listening notes for presenters and editors from the station ledger."""
 
 import json
 import math
-import sqlite3
-from bisect import bisect_left
-from collections import Counter, defaultdict
 from datetime import datetime
 
-from inputs import Refusal
-from models import AskState, SegmentKind, SegmentStatus, programme_identity
+from models import AskState, SegmentStatus
 from news_wire import sources_for_channel
 from traffic import TOPIS
 from weather_kma import URL as KMA_URL
@@ -17,8 +13,10 @@ from weather_kma import URL as KMA_URL
 HOST_LINE_WINDOW = 3
 
 
-def _last_other_start(db, channel, start, end, key, *, ceiling=None):
+def _last_interruption(db, channel: str, programme: str, now: float) -> float:
     """Exclude starts from another programme or before an observed interruption."""
+    # Include interruptions at this exact read time in the half-open window.
+    end = math.nextafter(now, math.inf)
     # A channel can reopen with the same key, even within one clock hour.
     # Its displaced assignment moves to shift_history on replacement. Only
     # an assignment actually observed on air can break a continuous show.
@@ -40,24 +38,16 @@ def _last_other_start(db, channel, start, end, key, *, ceiling=None):
            )
            SELECT MAX(at) FROM (
                SELECT MAX(started_at) AS at FROM segments WHERE channel=:channel
-                 AND started_at<:start AND programme_key IS NOT :key
-                 AND (:ceiling IS NULL OR start_seq<=:ceiling)
+                 AND started_at<:end AND programme_key IS NOT :key
                UNION ALL
                SELECT MAX(observed_at) FROM shift_airtime WHERE channel=:channel
-                 AND observed_at<:start AND programme_key<>:key
+                 AND observed_at<:end AND programme_key<>:key
                UNION ALL
                SELECT MAX(started_at) FROM segments
                 WHERE channel=:channel AND started_at < (SELECT MAX(at) FROM interruptions)
-                  AND (:ceiling IS NULL OR start_seq<=:ceiling)
-           )""", {"channel": channel, "start": start, "key": key, "end": end, "ceiling": ceiling},
+           )""", {"channel": channel, "key": programme, "end": end},
     ).fetchone()[0]
     return other if other is not None else float("-inf")
-
-
-def _last_interruption(db, channel: str, programme: str, now: float) -> float:
-    # Include interruptions at this exact read time in the half-open window.
-    end = math.nextafter(now, math.inf)
-    return _last_other_start(db, channel, end, end, programme)
 
 
 def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
@@ -118,9 +108,9 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
                       *, for_author: bool = False, with_first: bool = False) -> dict | None:
     """Three finished turns plus an optional earlier reading for the current script."""
     args = store, channel, start, end, programme, host, now
-    recent = _host_lines(*args, for_author=for_author, archived=False)
+    recent = _host_lines(*args, for_author=for_author)
     if recent and with_first and len(recent["lines"]) == HOST_LINE_WINDOW:
-        first = _host_lines(*args, for_author=False, archived=False, first=True)
+        first = _host_lines(*args, for_author=False, first=True)
         if first:
             line = first["lines"][0]
             if all(item["voice_segment_id"] != line["voice_segment_id"] for item in recent["lines"]):
@@ -132,8 +122,7 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
 
 def review_line(store, channel, start, end, programme, host, now, segment):
     """Recheck the single citation in the current draft even if later lines displaced it."""
-    view = _host_lines(store, channel, start, end, programme, host, now, for_author=False, archived=False,
-                       reference=segment)
+    view = _host_lines(store, channel, start, end, programme, host, now, for_author=False, reference=segment)
     if view:
         return _spoken(view["lines"][0])
     return None
@@ -142,7 +131,7 @@ def review_line(store, channel, start, end, programme, host, now, segment):
 def recent_invitations(store, channel, start, end, programme, host, now):
     """Compare the presenter's spoken handoffs even when several songs separate them."""
     page = _host_lines(store, channel, start, end, programme, host, now,
-                       for_author=False, archived=False, invitations=True)
+                       for_author=False, invitations=True)
     if not page:
         return None
     lines = []
@@ -156,23 +145,21 @@ def recent_invitations(store, channel, start, end, programme, host, now):
 
 def earlier_wording(store, channel, start, end, programme, host, now, phrase):
     """One previous use of a draft phrase, without production metadata."""
-    page = _host_lines(store, channel, start, end, programme, host, now, for_author=False,
-                       archived=False, phrase=phrase)
+    page = _host_lines(store, channel, start, end, programme, host, now, for_author=False, phrase=phrase)
     if page:
         line = page["lines"][0]
         return {"aired_text": line["aired_text"], "ended_at": line["ended_at"]}
     return None
 
 
-def _host_lines(store, channel, start, end, programme, host, now, *, for_author, archived, reference=None,
-                bounds=(0, None), first=False, invitations=False, phrase=None):
+def _host_lines(store, channel, start, end, programme, host, now, *, for_author, reference=None,
+                first=False, invitations=False, phrase=None):
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
               "line_window": HOST_LINE_WINDOW,
-              "now": now, "archived": archived, "reference": reference,
-              "floor": bounds[0] if archived else int(store.get_meta(f"host_lines_through:{channel}", "0")),
-              "ceiling": bounds[1]}
+              "now": now, "reference": reference,
+              "floor": int(store.get_meta(f"host_lines_through:{channel}", "0"))}
     # The last three can be limited before the interruption check because
     # that check can only remove older turns. For the first line, consider
     # the whole slot and select the earliest survivor before joining notes.
@@ -217,7 +204,6 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                SELECT id, text, ends_at, duration, start_seq FROM segments s {index}
                 WHERE channel=:channel AND programme_key=:key AND speaker=:host AND kind='voice'
                   AND started_at>=:start AND started_at<:end AND start_seq>:floor
-                  AND (:ceiling IS NULL OR s.start_seq<=:ceiling)
                   AND (:reference IS NULL OR s.id=:reference)
                   AND status='finished' AND duration>0 AND ends_at>=started_at+duration AND ends_at<=:now
                   AND NOT is_panel AND NOT station_fill
@@ -227,7 +213,7 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                 {recent}
            ), uninterrupted AS (
                SELECT l.* FROM lines l
-                WHERE :archived OR l.start_seq > COALESCE((
+                WHERE l.start_seq > COALESCE((
                    SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
                     -- Put the tight bound first. On an unanalyzed database
                     -- SQLite can otherwise choose zero for the index seek.
@@ -244,7 +230,6 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                  JOIN track_air_credits c ON c.segment_id=t.id
                 WHERE t.channel=:channel AND t.programme_key=:key AND t.speaker=:host AND t.kind='track'
                   AND t.started_at>=:start AND t.started_at<:end AND t.started_at<=:now AND t.started_at<t.ends_at
-                  AND (:ceiling IS NULL OR t.start_seq<=:ceiling)
                   AND t.status IN ('playing','finished','skipped')
                 GROUP BY i.intro_segment_id HAVING COUNT(*)=1
            )
@@ -303,74 +288,6 @@ def set_aside_recording(store, channel, host, recent, now):
     if row:
         return {"script_id": row["script_id"], "revision": row["revision"], "recording": json.loads(row["recording"])}
     return None
-
-
-def _observation(store, shift) -> sqlite3.Row | None:
-    return store.db.execute(
-        """SELECT seq, programme_key, after_start_seq, through_start_seq
-           FROM shift_airtime WHERE shift_id=? AND channel=?
-           ORDER BY seq DESC LIMIT 1""", (shift["id"], shift["channel"]),
-    ).fetchone()
-
-
-def _start_number(value: object) -> int | None:
-    if value is None:
-        return None
-    if not isinstance(value, int) or value < 0:
-        raise sqlite3.DataError("Invalid microphone start number")
-    return value
-
-
-def _start_range(observed: sqlite3.Row) -> tuple[int, int] | None:
-    floor = _start_number(observed["after_start_seq"])
-    ceiling = _start_number(observed["through_start_seq"])
-    if floor is None or ceiling is None:
-        return None
-    if ceiling < floor:
-        raise sqlite3.DataError("Microphone start numbers out of order")
-    return floor, ceiling
-
-
-def host_aircheck(store, shift):
-    """Private part of a completed host's report, fenced by recorded airtime instead of the live cursor."""
-    observed = _observation(store, shift)
-    # A clock adjustment can put a previous start after this observation
-    # by wall time. Only the two recorded positions identify this turn.
-    if observed is None or (bounds := _start_range(observed)) is None:
-        return None
-    start, end = shift["slot_start"], shift["slot_end"]
-    view = _host_lines(store, shift["channel"], start, end, observed["programme_key"],
-                       shift["host"], end, for_author=True, archived=True, bounds=bounds)
-    if not view:
-        return None
-    note = store.db.execute(
-        """SELECT revision, voice_segment_id, observation, change FROM shift_reflections
-           WHERE shift_id=? AND host=?""", (shift["id"], shift["host"]),
-    ).fetchone()
-    view["reflection_revision"] = note["revision"] if note else 0
-    if note and any(line["voice_segment_id"] == note["voice_segment_id"] for line in view["lines"]):
-        view["reflection"] = {k: note[k] for k in ("voice_segment_id", "observation", "change")}
-    return view
-
-
-def reflect(store, shift, revision, note, mark_effect):
-    """Edit only the private lesson. Approval, the aired words and the queue stay intact."""
-    view = host_aircheck(store, shift)
-    if not view or not any(line["voice_segment_id"] == note["voice_segment_id"] for line in view["lines"]):
-        raise Refusal("stale_self_review", "Choose your own completed line from this shift's my_aircheck")
-    if view.get("reflection") == note:
-        return view
-    if view["reflection_revision"] != revision:
-        raise Refusal("stale_reflection", "Read my_aircheck again before correcting your reflection")
-    mark_effect()
-    store.db.execute(
-        """INSERT INTO shift_reflections(shift_id,host,revision,voice_segment_id,observation,change)
-           VALUES (?,?,?,?,?,?) ON CONFLICT(shift_id) DO UPDATE SET
-             revision=excluded.revision, voice_segment_id=excluded.voice_segment_id,
-             observation=excluded.observation, change=excluded.change""",
-        (shift["id"], shift["host"], revision + 1, note["voice_segment_id"], note["observation"], note["change"]),
-    )
-    return {**view, "reflection_revision": revision + 1, "reflection": note}
 
 
 def previous_shift_id(store, shift):
@@ -519,248 +436,3 @@ def standby_history(store, offer: dict, now: float) -> dict:
             ),
         }
     return history
-
-
-def _events(db, channel, start, end, key, after, bounds):
-    # The clock has a single playing item per channel. Only its last start
-    # before the cut can contribute an interval carried into this slot.
-    return db.execute(
-        """
-        SELECT s.id, s.kind, s.speaker, s.started_at, s.is_panel,
-               MIN(s.ends_at, s.started_at + s.duration) AS ends_at,
-               NULLIF(TRIM(s.audio_file), '') IS NOT NULL AS voiced,
-               p.category, music.music_at, r.segment_id IS NOT NULL AS host_read,
-               (SELECT n.kind FROM newsroom_items n
-                 WHERE n.aired_segment_id=s.id AND n.channel=s.channel AND n.status='aired') AS news_kind,
-               intro.started_at AS intro_start
-          FROM segments s
-          LEFT JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
-          LEFT JOIN interludes music ON music.segment_id=s.id
-          LEFT JOIN newsroom_host_reads r ON r.segment_id=s.id
-          LEFT JOIN track_intros pair ON pair.track_segment_id=s.id
-          LEFT JOIN segments intro ON intro.id=pair.intro_segment_id
-               AND intro.channel=s.channel AND intro.speaker=s.speaker AND intro.is_panel=0
-               AND intro.kind='voice' AND intro.status='finished'
-               AND NULLIF(TRIM(intro.audio_file), '') IS NOT NULL
-               AND intro.programme_key=:key AND intro.started_at>:after
-               AND (:ceiling IS NULL OR intro.start_seq<=:ceiling)
-               AND (:floor IS NULL OR intro.started_at<:start OR intro.start_seq>:floor)
-               AND intro.started_at < intro.ends_at AND intro.ends_at <= s.started_at
-         WHERE s.channel=:channel AND s.programme_key=:key AND s.started_at < :end AND s.started_at>:after
-           AND (:ceiling IS NULL OR s.start_seq<=:ceiling)
-           AND (:floor IS NULL OR s.started_at<:start OR s.start_seq>:floor)
-           AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=s.channel
-                            AND c.closed_at=s.started_at AND c.segment_id=s.id)
-           AND s.started_at >= COALESCE((
-               SELECT MAX(started_at) FROM segments
-                WHERE channel=:channel AND started_at < :start
-                  AND (:ceiling IS NULL OR start_seq<=:ceiling)
-           ), :start)
-           AND s.status IN ('playing', 'finished', 'skipped')
-         ORDER BY s.started_at, s.rowid
-        """, {"channel": channel, "start": start, "end": end, "key": key, "after": after, **bounds},
-    )
-
-
-def _prior_host_line(db, channel, key, host, start, after, ceiling):
-    """A return in this window can only resolve misses after the last earlier host line."""
-    last = db.execute(
-        """SELECT s.id, s.started_at FROM segments s
-           WHERE s.channel=? AND s.kind='voice' AND s.started_at < ?
-             AND s.started_at > ? AND s.programme_key=? AND s.ends_at > s.started_at
-             AND s.speaker=? AND s.is_panel=0 AND NULLIF(TRIM(s.audio_file), '') IS NOT NULL
-             AND (?6 IS NULL OR s.start_seq<=?6)
-             AND s.status IN ('playing', 'finished', 'skipped')
-             AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
-                  OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id))
-           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel, start, after, key, host, ceiling),
-    ).fetchone()
-    # A skipped question can have a decision even without a prior audible line.
-    return (last["started_at"], last["id"]) if last else (after, "")
-
-
-def _exchange(row, host_lines, start, end, continuous):
-    """Show only spoken lines that finished and still have consent."""
-    state = row["state"]
-    answer = None
-    next_line = None
-    decided = row["decision_at"]
-    replied = row["replied_at"]
-    asked = row["asked_at"]
-    if replied is not None and not continuous(asked, replied):
-        replied = None
-        state = "unlinked"
-    if state in (AskState.EXPIRED, AskState.DECLINED) and not continuous(asked, decided):
-        state = "unlinked"
-    if decided >= end and replied is None and state != AskState.WITHDRAWN:
-        outcome = "open_at_cut"
-    elif state == AskState.ANSWERED:
-        if row["reply_status"] == SegmentStatus.FINISHED:
-            outcome, answer = "answered", row["answer"]
-        elif row["reply_status"] == SegmentStatus.SKIPPED:
-            outcome = "interrupted"
-        elif row["reply_status"] == SegmentStatus.PLAYING:
-            outcome = "playing"
-        else:
-            outcome = "not_aired"
-    else:
-        outcome = state
-    if state in (AskState.EXPIRED, AskState.DECLINED) and row["asked_at"] <= decided < end:
-        entries = host_lines.get(row["host"], ())
-        index = bisect_left(entries, (decided,))
-        # A decision can share the question's timestamp. Only another
-        # segment can be the presenter's return.
-        if index < len(entries) and entries[index][1] == row["ask_segment_id"]:
-            index += 1
-        if index < len(entries):
-            at, segment = entries[index]
-            if continuous(asked, at):
-                next_line = {"id": segment, "started_at": at, "seconds_after_decision": at - decided}
-    if asked < start and replied is None and next_line is None and not (
-        outcome in (AskState.EXPIRED, AskState.DECLINED) and start <= decided < end
-    ):
-        return None
-    return {
-        "ask_id": row["id"], "host": row["host"],
-        "guest": row["guest"] if state != AskState.WITHDRAWN else None,
-        "question_status": row["question_status"], "asked_at": row["asked_at"],
-        "question_from_earlier_slot": row["asked_at"] < start,
-        "question": row["question"] if row["question_status"] == SegmentStatus.FINISHED else None,
-        "outcome": outcome, "answer": answer, "replied_at": replied,
-        "decision_at": decided if outcome in (AskState.EXPIRED, AskState.DECLINED) else None,
-        "decision_from_earlier_slot": outcome in (AskState.EXPIRED, AskState.DECLINED) and decided < start,
-        "next_host_line": next_line,
-    }
-
-
-def chosen_songs(db, channel, start, end):
-    """The songs the team left for these hours, whoever presented them in the end."""
-    return [dict(row) for row in db.execute(
-        """SELECT c.track_id, t.artist, t.title, c.reason, c.chosen_by
-             FROM show_songs c JOIN tracks t ON t.id=c.track_id
-            WHERE c.channel=? AND c.slot_start=? AND c.slot_end=? ORDER BY c.position""",
-        (channel, start, end))]
-
-
-def played_songs(db, channel, start, end):
-    """What the channel played in the same hours, under the names it aired with.
-
-    The counts of a report stop where its presenter's turn does. A song the
-    team chose can have played before that turn, so this list goes by the hours.
-    """
-    return [dict(row) for row in db.execute(
-        """SELECT s.started_at, s.status,
-                  CASE WHEN s.status!='playing' THEN MIN(s.ends_at, s.started_at + s.duration) - s.started_at
-                  END AS seconds,
-                  s.track_id, COALESCE(c.artist, t.artist) AS artist, COALESCE(c.title, t.title) AS title,
-                  s.speaker AS played_by
-             FROM segments s
-             LEFT JOIN track_air_credits c ON c.segment_id=s.id
-             LEFT JOIN tracks t ON t.id=s.track_id
-            WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
-              AND s.ends_at>s.started_at AND s.status IN ('playing', 'finished', 'skipped')
-            ORDER BY s.started_at, s.rowid""", (channel, start, end))]
-
-
-def report(store, shift, *, offset, limit):
-    channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
-    # Public programme totals can use the booked occurrence. Only the
-    # private report requires both observations of the microphone.
-    observation = _observation(store, shift)
-    recorded = observation["programme_key"] if observation else None
-    start_range = _start_range(observation) if observation is not None else None
-    floor, ceiling = start_range or (None, None)
-    bounds = {"floor": floor, "ceiling": ceiling}
-    key = recorded or programme_identity(
-        channel, shift["show_title"], start, end, shift["host"], shift["programme_booking_id"],
-    )
-    presenter_starts = Counter()
-    host_lines = defaultdict(list)
-    breaks = Counter()
-    tracks = introduced = originals = bulletins = starts = 0
-    cursor = start
-    unlogged = 0.0
-    longest = None
-
-    def gap(until):
-        nonlocal unlogged, longest
-        if until > cursor:
-            length = until - cursor
-            unlogged += length
-            if longest is None or length > longest["seconds"]:
-                longest = {"start": cursor, "end": until, "seconds": length}
-
-    # Earlier shifts and later segments both matter. A second presenter may
-    # take the booth and leave within the same hour, replacing its shift row.
-    after = _last_other_start(store.db, channel, start, end, key, ceiling=ceiling)
-    if start_range and (after >= start or store.db.execute(
-        """SELECT 1 FROM shift_airtime WHERE channel=? AND observed_at>=? AND observed_at<?
-           AND seq<? LIMIT 1""", (channel, start, end, observation["seq"]),
-    ).fetchone()):
-        # Even a silent earlier assignment broke continuity. Within this
-        # slot use playout order instead of a displaced host's clock.
-        after = math.nextafter(start, -math.inf)
-    switches = [r[0] for r in store.db.execute(
-        """SELECT started_at FROM segments WHERE channel=:channel AND started_at>=:start AND started_at<:end
-             AND programme_key IS NOT :key
-             AND (:floor IS NULL OR (start_seq>:floor AND start_seq<=:ceiling))
-           UNION ALL
-           SELECT observed_at FROM shift_airtime
-             WHERE channel=:channel AND observed_at>=:start AND observed_at<:end AND programme_key<>:key
-               AND (:floor IS NULL OR seq>:observation)
-           ORDER BY 1""", {"channel": channel, "start": start, "end": end, "key": key,
-                            "observation": observation["seq"] if observation else None, **bounds},
-    )]
-
-    def continuous(first, last):
-        pos = bisect_left(switches, first)
-        return first > after and (pos == len(switches) or switches[pos] > last)
-
-    for row in _events(store.db, channel, start, end, key, after, bounds):
-        at = row["started_at"]
-        gap(at)
-        pos = bisect_left(switches, at)
-        until = min(row["ends_at"] or at, switches[pos] if pos < len(switches) else end)
-        cursor = max(cursor, until)
-        if row["music_at"] is not None and max(start, at) <= row["music_at"] < until:
-            originals += 1
-        if at < start:
-            continue
-        starts += 1
-        if row["kind"] == SegmentKind.TRACK:
-            tracks += 1
-            introduced += row["intro_start"] is not None and continuous(row["intro_start"], at)
-        elif row["kind"] == SegmentKind.SPOT:
-            breaks[row["category"] or "unclassified"] += 1
-        elif row["voiced"] and not row["is_panel"]:
-            bulletins += row["news_kind"] == "bulletin"
-            if row["speaker"] and row["speaker"] != "station" and (not row["news_kind"] or row["host_read"]):
-                presenter_starts[row["speaker"]] += 1
-                # An immediate skip can share the question's start. Queue
-                # insertion order cannot prove the presenter spoke again.
-                if until > at:
-                    host_lines[row["speaker"]].append((at, row["id"]))
-    gap(end)
-    previous = None
-    if shift["host"] in host_lines:
-        previous = _prior_host_line(store.db, channel, key, shift["host"], start, after, ceiling)
-    rows = store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous,
-                             after_programme=after, start_range=start_range)
-    turns = [turn for row in rows if (turn := _exchange(row, host_lines, start, end, continuous))]
-    turns.sort(key=lambda r: (r["asked_at"], r["ask_id"]))
-    page = turns[offset:offset + limit]
-    return {
-        "slot": {key: shift[key] for key in ("id", "channel", "slot_start", "slot_end", "show_title", "host", "status")},
-        "clock": {"starts": starts, "unlogged_seconds": unlogged, "longest_gap": longest,
-                  "identity_source": "airtime" if recorded else "booking"},
-        "presenter_starts": dict(presenter_starts),
-        "tracks_started": tracks, "tracks_with_intro": introduced,
-        "song_list": chosen_songs(store.db, channel, start, end),
-        "songs": played_songs(store.db, channel, start, end),
-        "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,
-        "questions_started": sum(r["asked_at"] >= start for r in turns),
-        "answers_started": sum(r["replied_at"] is not None for r in turns),
-        "untrusted_content": True,
-        "exchanges": page,
-        "next_offset": offset + limit if len(turns) > offset + limit else None,
-    }

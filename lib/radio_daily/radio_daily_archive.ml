@@ -80,15 +80,25 @@ let rec sheets ~mtime archive = function
       sheets ~mtime archive rest
     | _ -> Error "A daily CSV name requires a station slug and the .csv suffix"
 
-let make ~mtime ~html input =
-  (* A DOS date has seven bits for the year offset from 1980. Do not
-     silently replace the edition time by either endpoint of the format. *)
-  if mtime < Zipc.Ptime.dos_epoch ||
-     (match Ptime.of_float_s (float_of_int mtime) with
-      | Some stamp -> let year, _, _ = Ptime.to_date stamp in year > 2107
-      | None -> true)
-  then Error "The edition time cannot be represented in a ZIP entry"
-  else if not (String.is_valid_utf_8 html) then Error "Invalid UTF-8 in the daily page"
+(* ZIP stores a wall time without a zone. Zipc encodes the UTC fields of
+   its argument. Apply the station's offset at this instant exactly once
+   and check the resulting local year before Zipc can clamp it. *)
+let local_mtime ~timezone ~at =
+  let invalid = Error "The edition time cannot be represented in a ZIP entry" in
+  match Ptime.of_float_s (float_of_int at) with
+  | None -> invalid
+  | Some _ ->
+    let* zone = Result.map_error (fun _ -> "Unknown station time zone") (Iana_zone.load timezone) in
+    let wall = at + Iana_zone.offset_seconds zone at in
+    match Ptime.of_float_s (float_of_int wall) with
+    | None -> invalid
+    | Some stamp ->
+      let year, _, _ = Ptime.to_date stamp in
+      if year < 1980 || year > 2107 then invalid else Ok wall
+
+let make ~timezone ~at ~html input =
+  let* mtime = local_mtime ~timezone ~at in
+  if not (String.is_valid_utf_8 html) then Error "Invalid UTF-8 in the daily page"
   else
     let invalid = function
       | Json.Repeated_key _ -> "A daily CSV name occurs twice"

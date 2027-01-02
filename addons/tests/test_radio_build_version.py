@@ -176,6 +176,39 @@ class StationCardTests(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(4):
                 self.assertEqual(await worker.publication(str(program), folder), {"radio_version": "unknown"})
 
+    async def test_a_detached_writer_cannot_freeze_station_startup_or_complete_a_partial_reply(self):
+        import asyncio
+        from unittest import mock
+        import worker
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        program = folder / "publisher"
+        program.write_text(f"""#!{sys.executable}
+import os, pathlib, sys, time
+folder = pathlib.Path(sys.argv[-1])
+if os.fork() == 0:
+    os.setsid()
+    print('{{"radio_version":"same"}}', flush=True)
+    (folder / "detached").touch()
+    stop = time.monotonic() + 10
+    while folder.exists() and not (folder / "release").exists() and time.monotonic() < stop:
+        time.sleep(0.05)
+else:
+    time.sleep(10)
+""")
+        program.chmod(0o700)
+        try:
+            with mock.patch.object(worker, "STATION_HANDSHAKE_TIMEOUT", 1), self.assertLogs("radio.worker", "WARNING"):
+                async with asyncio.timeout(4):
+                    self.assertEqual(await worker.publication(str(program), folder), {"radio_version": "unknown"})
+            self.assertTrue((folder / "detached").exists())
+        finally:
+            (folder / "release").touch()
+        (folder / RECORD).write_text(json.dumps({"source": SOURCE, "commit": COMMIT, "changed_at": CHANGED}))
+        stamp = {MASC_SOURCE: f"{SOURCE}@{CHANGED}"}
+        with mock.patch.dict(os.environ, stamp):
+            self.assertEqual(await worker.publication("masc-addon-worker", folder), readings(folder, stamp))
+
 
 class PublishedRecordTests(unittest.TestCase):
     """Use the publisher's own fixture: a private repository, its remote and a workspace."""

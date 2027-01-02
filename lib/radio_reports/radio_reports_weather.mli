@@ -43,6 +43,12 @@ val areas : int list list
 val most_kib : int
 (** Maximum UTF-8 city table size in KiB for both downloads and supplied pages. *)
 
+type refusal = Source | Size | Encoding | Clock | Html of Markup_document.html_refusal | Table of string
+
+val observe : string -> now:float -> (t, refusal) result
+val reason : refusal -> string
+(** Stable codes for the station log. No source text or addresses. *)
+
 val parse : string -> now:float -> (t, string) result
 (** Refuses a page without a current table, or without a place of every area. *)
 

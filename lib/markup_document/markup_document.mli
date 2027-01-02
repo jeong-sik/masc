@@ -23,8 +23,10 @@ type html_limits = {
   allocated_mib : int;  (** Cumulative allocations in this domain during this parse. *)
 }
 
+type html_refusal = Allocation | Cpu | Recoveries | Depth | Unclosed
+
 val parse_html_text_with_closed_element :
-  limits:html_limits -> name:string -> id:string -> string -> (t list, string) result
+  limits:html_limits -> name:string -> id:string -> string -> (t list, html_refusal) result
 (** Like {!parse_html_text}, refusing an unmatched start tag reported by the
     HTML parser for an element with this name and ID. The caller checks its
     presence and uniqueness. Intended for an isolated reader. Check the

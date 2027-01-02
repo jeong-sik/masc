@@ -227,9 +227,7 @@ let add columns hour readings row =
 let place reading = reading.point.number
 let named readings number = List.find_opt (fun reading -> Int.equal (place reading) number) readings
 
-let table_at page ~now =
-  let id = "weather_table" in
-  let* document = Document.parse_html_text_with_closed_element ~limits ~name:"table" ~id page in
+let table_at document ~id ~now =
   let tables = List.filter (is ~id) (Document.elements_named "table" document) in
   let headings = List.filter (has_class "cmp-table-topinfo") (Document.elements_named "div" document) in
   let* table = the_only "table of the cities" tables in
@@ -248,15 +246,36 @@ let table_at page ~now =
     | Some cities -> Ok { observed; readings; cities = List.filter_map (named readings) cities }
     | None -> Error "an area of the country has no reading"
 
-let parse page ~now =
-  if String.length page > most_kib * 1024 then Error "The observation page is too large"
-  else if not (String.is_valid_utf_8 page) then Error "The observation page is not UTF-8"
-  else if Float.is_finite now && now >= 0. && Option.is_some (Ptime.of_float_s now)
+type refusal = Source | Size | Encoding | Clock | Html of Document.html_refusal | Table of string
+
+let reason = function
+  | Source -> "weather_source"
+  | Size -> "weather_size"
+  | Encoding -> "weather_encoding"
+  | Clock -> "weather_clock"
+  | Html Allocation -> "html_allocation"
+  | Html Cpu -> "html_cpu"
+  | Html Recoveries -> "html_recoveries"
+  | Html Depth -> "html_depth"
+  | Html Unclosed -> "html_unclosed"
+  | Table _ -> "weather_observation"
+
+let observe page ~now =
+  if String.length page > most_kib * 1024 then Error Size
+  else if not (String.is_valid_utf_8 page) then Error Encoding
+  else if not (Float.is_finite now && now >= 0. && Option.is_some (Ptime.of_float_s now)) then Error Clock
+  else
   (* The transport limit applies to the whole response. HTML space at
      its edges supplies neither a heading nor a reading. Keep all text
      between elements so a second table or hour still disqualifies it. *)
-  then table_at (String.trim page) ~now
-  else Error "The observation clock is outside its calendar"
+    let id = "weather_table" in
+    let* document =
+      Document.parse_html_text_with_closed_element ~limits ~name:"table" ~id (String.trim page)
+      |> Result.map_error (fun error -> Html error) in
+    Result.map_error (fun message -> Table message) (table_at document ~id ~now)
+
+let parse page ~now =
+  Result.map_error (function Table message -> message | other -> reason other) (observe page ~now)
 
 (* -- Words. -- *)
 

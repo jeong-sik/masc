@@ -9,22 +9,121 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
+from enum import StrEnum
 import errno
+import json
 import logging
 import socket
 import subprocess
 import time
 
-from clock_model import Refusal, SongEnding, SongQuestion, Unanswered, same_names, song_ending
 from models import STATION_HANDSHAKE_TIMEOUT
 
 LOG = logging.getLogger("radio.clock")
 
-# The longest line either side sends is the program's list of names, under 1 KiB.
+# Bound a complete reply, including the first line with the song and plan fields.
 MAX_LINE_BYTES = 64 * 1024
 # No later attempt can run a program that is missing or not executable.
 NOT_RUNNABLE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ENOEXEC, errno.EACCES, errno.EPERM})
+
+
+@dataclass(frozen=True, slots=True)
+class SongQuestion:
+    """Where a presenter's song ends (RFC #60381 §3.6), in milliseconds."""
+
+    now: int
+    # The booked minute that aired last, 0 for none.
+    served: int
+    # The introduction that airs before the song, 0 for none.
+    intro: int
+    length: int
+    # A booked minute that leaves the song less does not end it.
+    least: int
+    day: int
+    closing: int | None
+    # Booked minutes on the song's way that have a clip to air.
+    booked: tuple[int, ...]
+
+    def line(self) -> str:
+        return json.dumps({"song": asdict(self)}, separators=(",", ":"), allow_nan=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SongEnding:
+    ends_at: int
+    # The booked minute whose clip airs before the introduction and its song.
+    clip: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """The decider read the line and refused it, or answered something this side cannot read."""
+
+    reason: str
+
+
+class Unanswered(StrEnum):
+    STARTING = "starting"
+    LATE = "late"
+    EXITED = "exited"
+    OTHER_NAMES = "other_names"
+    NOT_RUNNABLE = "not_runnable"
+
+
+def names() -> dict[str, list[str]]:
+    return {
+        "song": [f.name for f in fields(SongQuestion)],
+        "plan": [f.name for f in fields(SongEnding)],
+    }
+
+
+def names_line() -> str:
+    return json.dumps({"names": names()}, separators=(",", ":"), allow_nan=False)
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # Escaped lone surrogates decode into strings that cannot be written to a UTF-8 log or report.
+    for _, value in pairs:
+        if isinstance(value, str):
+            value.encode("utf-8")
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("repeated key")
+    return fields
+
+
+def _invalid_number(name: str) -> None:
+    raise ValueError(name)
+
+
+def decode(line: str) -> object:
+    """Use the same unambiguous JSON for the greeting and each answer."""
+    return json.loads(line, object_pairs_hook=_unique, parse_constant=_invalid_number)
+
+
+def same_names(line: str) -> bool:
+    """Verify every name in the shared protocol before asking about a song."""
+    try:
+        return decode(line) == {"names": names()}
+    except (ValueError, RecursionError):
+        return False
+
+
+def song_ending(line: str) -> SongEnding | Refusal:
+    try:
+        reply = decode(line)
+    except (ValueError, RecursionError):
+        return Refusal("the answer is not JSON")
+    if isinstance(reply, dict) and len(reply) == 1:
+        match next(iter(reply.items())):
+            case "error", str(reason):
+                return Refusal(reason)
+            case "plan", {"ends_at": ends_at, "clip": clip, **rest} if not rest:
+                # Booleans are int subclasses, but neither instant can be a boolean.
+                if type(ends_at) is int and (clip is None or type(clip) is int):
+                    return SongEnding(ends_at, clip)
+    return Refusal("the answer is neither a plan nor an error")
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +251,7 @@ class Decider:
             return AwaitingQuestion()
         with theirs:
             try:
-                process = subprocess.Popen([self.program], stdin=theirs.fileno(), stdout=theirs.fileno())
+                process = subprocess.Popen([self.program, "--songs"], stdin=theirs.fileno(), stdout=theirs.fileno())
             except OSError as exc:
                 ours.close()
                 LOG.error("masc-radio-decide cannot run (%s).", type(exc).__name__)

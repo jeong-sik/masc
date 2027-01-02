@@ -70,8 +70,7 @@ from voice import DialogueChime, DialogueVoices, HandoverTone, VoiceSynthesizer
 from weather_desk import WeatherDesk
 
 if TYPE_CHECKING:
-    from clock_decider import Decider
-    from clock_model import SongEnding
+    from clock_decider import Decider, SongEnding
     from song_cards import SongCards
 
 LOG = logging.getLogger("radio.air")

@@ -10,6 +10,7 @@
  (name radio_reports)
  (public_name masc.radio_reports)
  (libraries
+  domain-name
   masc.addon_records
   masc.markup_document
   masc.otoml_strings
@@ -19,5 +20,6 @@
   masc.result_list
   otoml
   ptime
+  re
   uri
   yojson))

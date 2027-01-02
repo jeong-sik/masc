@@ -27,13 +27,13 @@ let utf_8 text =
 
 (* -- Feeds. -- *)
 
-let published (publisher : Feeds.publisher) item = match publisher with
-  | Khan ->
+let published publisher item = match Feeds.date_field publisher with
+  | Dc_date ->
     let date = Rss.field ~namespace:"http://purl.org/dc/elements/1.1/" "date" item in
     (match Ptime.of_rfc3339 (Json.stripped date) with
      | Ok (instant, _, _) -> Some (Ptime.to_float_s instant)
      | Error _ -> None)
-  | Seoul | Yonhap | Donga -> Option.map float_of_int (Radio_reports_date.read (Rss.date item))
+  | Pub_date -> Option.map float_of_int (Radio_reports_date.read (Rss.date item))
 
 let marked_up text = String.exists (function '<' | '>' -> true | _ -> false) text
 

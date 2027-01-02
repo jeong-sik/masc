@@ -804,6 +804,7 @@ let hunk_lines_match_snapshot ~snap_lines (rows : Git_unified_diff.row list) =
 let diff_consistent_with_snapshot
     ~(base_blob : Keeper_sandbox_tree_search.base_blob)
     ~(snapshot_content : string)
+    ~(diff_lines : string list)
     ~(patch : Git_unified_diff.patch option)
     ~(rows : Git_unified_diff.row list)
     =
@@ -828,7 +829,7 @@ let diff_consistent_with_snapshot
         | Keeper_sandbox_tree_search.Base_absent
         | Keeper_sandbox_tree_search.Base_unreadable -> true)
      | None -> false)
-  | Some patch_lines, (_ :: _ as rows) ->
+  | Some _patch, (_ :: _ as rows) ->
     let snap_lines = split_content_lines snapshot_content in
     if not (hunk_lines_match_snapshot ~snap_lines rows) then false
     else
@@ -846,7 +847,7 @@ let diff_consistent_with_snapshot
               rows
           in
           let post_has_nl =
-            if patch_post_missing_newline patch_lines then false
+            if patch_post_missing_newline diff_lines then false
             else if last_line_in_hunk then true
             else base_has_nl
           in
@@ -2433,6 +2434,7 @@ let host_diff_answer_with
                   diff_consistent_with_snapshot
                     ~base_blob
                     ~snapshot_content:snap_before.content
+                    ~diff_lines
                     ~patch
                     ~rows
                 then Some snap_before.revision
@@ -2505,7 +2507,7 @@ module For_testing_diff = struct
     in
     match git_diff_payload_parsed ~path diff_lines with
     | Ok (patch, rows, _fields) ->
-      Ok (diff_consistent_with_snapshot ~base_blob ~snapshot_content ~patch ~rows)
+      Ok (diff_consistent_with_snapshot ~base_blob ~snapshot_content ~diff_lines ~patch ~rows)
     | Error Git_unified_diff.Not_one_file -> Error "Invalid path"
     | Error (Git_unified_diff.Malformed detail) -> Error detail
 end
@@ -3375,6 +3377,7 @@ let handle_git_diff_get
                       && diff_consistent_with_snapshot
                            ~base_blob:diff_base_blob
                            ~snapshot_content:snap.snapshot_content
+                           ~diff_lines:lines
                            ~patch
                            ~rows ->
                     Some

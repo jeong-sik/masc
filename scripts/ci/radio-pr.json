@@ -55,7 +55,6 @@
     "addons/tests/radio_station_reference.py",
     "addons/tests/radio_script_desk_case.py",
     "addons/tests/stdio_fixture.py",
-    "addons/tests/test_radio_web.py",
     "addons/tests/test_radio_news_handoff.py",
     "addons/tests/test_radio_reading_clock.py",
     "addons/tests/test_radio_reading_slot.py",

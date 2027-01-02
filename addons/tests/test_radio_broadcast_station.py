@@ -194,7 +194,8 @@ class StationProgramTests(PublicationFixture):
         releases = set(package.parent.iterdir())
 
         def probes():
-            for command, field, version in (("radio-daily", "radio_daily", 1),
+            for command, field, version in (("radio-settings", "radio_settings", 1),
+                                            ("radio-daily", "radio_daily", 1),
                                             ("radio-archive", "radio_archive", 3),
                                             ("radio-research", "radio_research", 1)):
                 yield command, "exit 2"

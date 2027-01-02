@@ -721,23 +721,6 @@ class NewsroomSignalsStoreMixin(StoreSession):
         # Do not issue a second event through the shared channel.
         return True
 
-    def recheck_unwired_invitations(self, now: float, outputs: set[str]):
-        """Wake a newly connected output without shortening transport backoff."""
-        if not outputs:
-            return
-        # A first send may be waiting on the one-second missing-output poll.
-        # Retry a failed send early only when moving to the shared cue.
-        self.db.execute(
-            """WITH installed AS (SELECT value FROM json_each(?))
-               UPDATE signals SET next_attempt_at=?
-               WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at>?
-                 AND kind=? AND reserved=1 AND live_retry_base IS NOT NULL
-                 AND ((attempts=0 AND COALESCE(return_binding, binding) IN installed)
-                      OR ('cue' IN installed AND NOT EXISTS (
-                          SELECT 1 FROM installed WHERE value IN (signals.binding, signals.return_binding))))""",
-            (json.dumps(sorted(outputs)), now, now, SignalKind.PANEL_ASK),
-        )
-
     def _share_unsent_invitation(self, signal_id: str, now: float, outputs: set[str]) -> bool:
         """Replace a never-dispatched private wake after its question went live."""
         if "cue" not in outputs:
@@ -1213,19 +1196,6 @@ class NewsroomSignalsStoreMixin(StoreSession):
     def _withdraw_question(self, ask_id: str, reason: str, now: float):
         if self.resolve_panel_ask(ask_id, AskState.WITHDRAWN, decline_reason=reason, now=now):
             self._withdraw_panel_notice(SignalKind.PANEL_ASK, ask_id)
-
-    def recover_expired_panel_asks(self, now: float):
-        # Older workers retired the audio alone. Never charge a guest with
-        # missing a question the station did not play.
-        with self.transaction():
-            rows = self.db.execute(
-                """SELECT a.id FROM panel_asks a JOIN segments q ON q.id=a.ask_segment_id
-                   WHERE a.state='open' AND q.status='cancelled'
-                     AND q.started_at IS NULL AND q.created_at < ?""",
-                (self.queue_cutoff(now),),
-            ).fetchall()
-            for row in rows:
-                self._withdraw_question(row["id"], "queue_expired", now)
 
     def _withdraw_panel_notice(self, kind: SignalKind, ask_id: str):
         self.db.execute(

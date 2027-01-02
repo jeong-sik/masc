@@ -494,6 +494,21 @@ participating Keepers through Patchbay cables.
   Music Embed, SoundCloud Widget, and range-streamed local/vault `<audio>`),
   loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`),
   live discovery, requests, and reactions.
+- **Public song search**. `GET /discover` reads the current catalogue on a
+  separate `radio-discover` connection. A song link identifies a recording.
+  Words search the catalogue, with public listings filling the page. Listeners
+  cannot start a downloader, use station logins or register recordings here.
+  The station selects the country and whether the reader may use the network.
+  In catalogue-only mode it also ignores previous online results.
+
+  If a service does not answer, the page still shows matching local results.
+  An unanswered search with no results returns 503. A successful search with
+  no matches returns 200 with an empty list. A failed listing is not cached.
+  File paths, contributor information and tags stay off the page.
+
+  `public-search.toml` sets the page sizes, request rate, concurrency, transport
+  timeout and message limits. Publish the reader and that document together.
+  The installer checks the packaged document against the compiled reader.
 - **Broadcast script history**: For an enabled channel, `GET /scripts?ch=main&kind=all&limit=20` lists aired
   speech and spots, newest first. Use `kind=voice` or `kind=spot` to filter.
   For the next page, pass `next_before` as `before` and `next_before_id` as

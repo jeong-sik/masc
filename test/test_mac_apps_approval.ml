@@ -51,7 +51,7 @@ let backend worker : Lane_addon_runtime.For_testing.backend =
     { observe = (fun ~binding:_ ~sources:_ -> Ok { Lane_addon_types.rows = []; coverage = [] })
     ; exported_tools = (fun () -> tools)
     ; call_exported_tool =
-        (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
+        (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments:_ ->
            Error (Call.Transport_error "these tests end before a call is made"))
     ; explain =
         (fun ~principal:_ ~name:_ ~arguments:_ ->

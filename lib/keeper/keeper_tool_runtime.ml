@@ -279,6 +279,10 @@ let public_base () =
     (Env_config_core.masc_http_base_url_opt ())
 ;;
 
+let model_asked_for ctx =
+  Option.bind ctx.source_context (fun (source : Keeper_tool_call_log_context.turn_context) -> source.model)
+;;
+
 let handle_in_process ctx descriptor args =
   let name = descriptor.Keeper_tool_descriptor.internal_name in
   match descriptor.Keeper_tool_descriptor.runtime_handler with
@@ -286,7 +290,7 @@ let handle_in_process ctx descriptor args =
     Some
       (if Keeper_capability_surface.admits ctx.capability_surface descriptor
        then
-         Keeper_lane_addon_runtime.call_admitted ~config:ctx.config ~keeper_name:ctx.meta.name
+         Keeper_lane_addon_runtime.call_admitted ~model:(model_asked_for ctx) ~config:ctx.config ~keeper_name:ctx.meta.name
            ~surface:ctx.capability_surface ~export ~arguments:args
        else
          Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
@@ -296,7 +300,7 @@ let handle_in_process ctx descriptor args =
     Some
       (if Keeper_capability_surface.admits ctx.capability_surface descriptor
        then
-         Keeper_lane_addon_runtime.call_machine ~config:ctx.config ~keeper_name:ctx.meta.name
+         Keeper_lane_addon_runtime.call_machine ~model:(model_asked_for ctx) ~config:ctx.config ~keeper_name:ctx.meta.name
            ~surface:ctx.capability_surface ~served ~arguments:args
        else
          Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection

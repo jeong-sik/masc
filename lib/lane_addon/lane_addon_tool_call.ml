@@ -209,7 +209,7 @@ let explain ~principal ~config ~access ~reserved ~(export : Lane_addon_exports.t
       | Lane_addon_call_context.Host_refusal refusal -> Lane_addon_exports.Host_refusal refusal
       | Transport_error detail -> Lane_addon_exports.Unavailable detail))
 
-let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~principal ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~arguments =
+let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~principal ~model ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~arguments =
     Fun.protect ~finally:on_complete (fun () ->
     let* m, e, original = serving ~webhook ~principal ~config ~access ~reserved export in
     let* sw = match Eio_context.get_root_switch_opt () with
@@ -258,7 +258,7 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
       else Lane_addon_instance_inputs.resume_captures m e) (fun () ->
     try
       let connection=original.Lane_addon_instance.worker in
-      let result = connection.Lane_addon_instance.call_exported_tool ~on_result ~on_dispatch ~authorize ~principal ~name:export.Lane_addon_exports.tool.name ~arguments in
+      let result = connection.Lane_addon_instance.call_exported_tool ~on_result ~on_dispatch ~authorize ~principal ~model ~name:export.Lane_addon_exports.tool.name ~arguments in
       (* Worker-owned state is not an input source, so source-change hints alone
          cannot reveal a tool's effect. Refresh its observation after a completed
          reply, including a worker error that may have changed machine state.
@@ -304,14 +304,15 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
 let call_checked_webhook ~route ~on_complete ~on_result ~authorize ~principal
     ~config ~access ~reserved ~export ~arguments =
   with_tool_call_owner (fun () -> call_exported_tool_on_owner ~webhook:(Some route)
-    ~on_complete ~on_result ~authorize:(Some authorize) ~principal:(Some principal)
+    ~on_complete ~on_result ~authorize:(Some authorize) ~principal:(Some principal) ~model:None
     ~config ~access ~reserved ~export ~arguments)
 
-let call_exported_tool_with_authority ~on_complete ~on_result ~authorize ~principal
+let call_exported_tool_with_authority ~on_complete ~on_result ~authorize ~principal ~model
     ~config ~access ~reserved ~export ~arguments =
   with_tool_call_owner (fun () -> call_exported_tool_on_owner ~webhook:None ~on_complete ~on_result
-    ~authorize ~principal ~config ~access ~reserved ~export ~arguments)
+    ~authorize ~principal ~model ~config ~access ~reserved ~export ~arguments)
 
-let call_exported_tool_with_principal = call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:None
+let call_exported_tool_with_principal ~principal =
+  call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:None ~principal ~model:None
 
 let call_exported_tool = call_exported_tool_with_principal ~principal:None

@@ -22,6 +22,7 @@ type ready = {
   observation_effects : (string * Lane_addon_call_context.observation_effect) list;
   gives_tickets : bool;
   explains : bool;
+  asks_for_caller_model : bool;
 }
 type attachment = Awaiting | Initializing of Agent_core.Mcp.t
   | Ready of ready | Retired of Agent_core.Mcp.t option
@@ -148,14 +149,14 @@ let initialize t client =
                      select_action_schema t.contract tool.input_schema
                      |> Result.map_error (fun detail -> Protocol_failed detail)
                  | _ -> Error (Protocol_failed "package must advertise exactly one configured action tool")) in
-          let* () = match t.contract.tool_invocation with
-            | Direct -> Ok ()
+          let* asks_for_caller_model = match t.contract.tool_invocation with
+            | Direct -> Ok false
             | Host_context ->
                 if t.contract.action_tool = Some Lane_addon_call_context.tool_name then
                   Error (Invalid_contract "caller-context control port cannot also be the action port")
                 else match List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) ->
                     String.equal tool.name Lane_addon_call_context.tool_name) tools with
-                  | [_] -> Ok ()
+                  | [tool] -> Ok (Lane_addon_call_context.asks_for_caller_model tool.input_schema)
                   | _ -> Error (Protocol_failed "package must advertise exactly one lane_call control tool") in
           let* () = if not t.contract.host_requests then Ok () else
             let advertised_once name=List.length (List.filter (fun (tool:Mcp_protocol.Mcp_types.tool) -> tool.name=name) tools)=1 in
@@ -215,7 +216,7 @@ let initialize t client =
                   (tool.name ^ ": a stored file needs invocation = \"host_context\""))
               | Direct, [] | Host_context, ([] | _ :: _) -> Ok () in
             Ok ((tool.name, hooks) :: checks)) (Ok []) exported in
-          Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;gives_tickets;explains;
+          Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;gives_tickets;explains;asks_for_caller_model;
             exported_tools=List.rev exported}
     with
     | Eio.Cancel.Cancelled _ as exn -> revoke t; raise exn
@@ -384,7 +385,7 @@ type result_finalizer = name:string -> arguments:Yojson.Safe.t ->
 let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> Ok ())
     ?(finalize_result = fun ~name:_ ~arguments:_ ~principal:_ ~result -> Ok result)
     ?(stored_files = Lane_addon_stored_file.no_reader)
-    ?authorize ?(principal = Lane_addon_call_context.Anonymous) t ~name ~arguments =
+    ?authorize ?(principal = Lane_addon_call_context.Anonymous) ?model t ~name ~arguments =
   (* A call cancelled while it waits for the RPC mutex, or in its mediation
      before its first RPC, wrote nothing, and the session stays as it was. *)
   let dispatched = ref false in
@@ -435,7 +436,8 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> Ok (
         |> Result.map_error (fun detail -> Call.Transport_error detail) in
       try
         let* result = Lane_addon_worker_invocation.run ~invocation:t.contract.tool_invocation
-          ~authorize ~principal ~files ~name ~arguments ~call
+          ~authorize ~principal ~model:(if ready.asks_for_caller_model then model else None) ~files
+          ~name ~arguments ~call
         |> Result.map_error (function
           | Lane_addon_call_context.Host_refusal refusal -> Host_refusal refusal
           | Transport_error detail -> Protocol_failed detail) in

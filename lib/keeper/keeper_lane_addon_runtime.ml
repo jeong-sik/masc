@@ -227,8 +227,8 @@ let success_observer = Atomic.make (fun ~config:_ ~keeper_name:_ ~tool_name:_ _ 
 
 let install_success_observer observe = Atomic.set success_observer observe
 
-let invoke ~config ~keeper_name ~export ~arguments =
-  Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
+let invoke ~model ~config ~keeper_name ~export ~arguments =
+  Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~model ~config
     ~access:(Lane_addon_sources.Keeper keeper_name)
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
 
@@ -294,15 +294,15 @@ let complete ~config ~keeper_name ~tool_name ~start_time
 
 let call ~config ~keeper_name ~(export:Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in
-  invoke ~config ~keeper_name ~export ~arguments
+  invoke ~model:None ~config ~keeper_name ~export ~arguments
   |> complete ~config ~keeper_name ~tool_name:export.tool.name ~start_time
 
 (* [tool_name] is what the model called: the export's own name, or the one the
    machines' tools share. *)
-let call_export ~tool_name ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
+let call_export ~tool_name ~model ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in
   let finish = complete ~config ~keeper_name ~tool_name ~start_time in
-  let send = invoke ~config ~keeper_name in
+  let send = invoke ~model ~config ~keeper_name in
   let admitted = Keeper_capability_surface.find_addon_export surface in
   if not (Option.exists (fun held -> held == export) (admitted export.tool.name)) then
     Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
@@ -349,10 +349,10 @@ let call_export ~tool_name ~config ~keeper_name ~surface ~(export:Lane_addon_too
   | (Ok _ | Error (Lane_addon_exports.Host_refusal _ | Outcome_unknown _)) as result ->
       finish result
 
-let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
-  call_export ~tool_name:export.tool.name ~config ~keeper_name ~surface ~export ~arguments
+let call_admitted ~model ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
+  call_export ~tool_name:export.tool.name ~model ~config ~keeper_name ~surface ~export ~arguments
 
-let call_machine ~config ~keeper_name ~surface ~served ~arguments =
+let call_machine ~model ~config ~keeper_name ~surface ~served ~arguments =
   match Machine_tools.route served arguments with
   | Error refusal ->
       let { Lane_addon_exports.conflicts; unready; exports = _ } = snapshot ~config ~keeper_name in
@@ -361,7 +361,7 @@ let call_machine ~config ~keeper_name ~surface ~served ~arguments =
         (Machine_tools.refusal_message ~conflicts ~unready served refusal)
   | Ok (export, arguments) ->
       let result = call_export ~tool_name:(Machine_tools.served_name served)
-          ~config ~keeper_name ~surface ~export ~arguments in
+          ~model ~config ~keeper_name ~surface ~export ~arguments in
       (* The turn's events name the tool and not its machine, so what watches
          the machine is woken from here. *)
       Machine_addon_host.notify_activity ~config ~worker_tool:export.tool.name;

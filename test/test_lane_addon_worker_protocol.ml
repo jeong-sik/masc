@@ -36,8 +36,11 @@ for line in sys.stdin:
         if mode == "recipient":
             result["tools"][1]["inputSchema"] = {**schema, "x-io.github.jeong-sik/masc.webhook-recipient":True,
                 "properties":{**schema["properties"],"webhook_event_id":{"type":"string"}}}
-        if mode in ("context","recipient"):
-            result["tools"].append({"name":"lane_call","inputSchema":{"type":"object"}})
+        if mode in ("context","recipient") or mode.startswith("caller-model"):
+            call_schema = {"type":"object"}
+            if mode.startswith("caller-model"):
+                call_schema["x-io.github.jeong-sik/masc.caller-model"] = {"version":2 if mode=="caller-model-later" else 1}
+            result["tools"].append({"name":"lane_call","inputSchema":call_schema})
         if mode.startswith("effects"):
             effect_schema = {"type":"object"}
             if mode != "effects-legacy":
@@ -107,6 +110,7 @@ for line in sys.stdin:
                 result = unfinished(2, result)
             print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
             continue
+        told = {}
         if params["name"] == "lane_observe": value = {"rows":[],"coverage":[]}
         elif params["name"] == "lane_host_requests": value = {"requests":[]}
         elif params["name"] == "lane_host_result": value = {"accepted":True}
@@ -117,9 +121,10 @@ for line in sys.stdin:
                 assert arguments["caller"] == {"kind":"keeper","name":"receipt-finalizer"}
                 if mode == "recipient":
                     assert arguments["webhook_event_id"] == arguments["arguments"]["webhook_event_id"]
+                if "model" in arguments: told = {"_meta":{"model":arguments["model"]}}
                 arguments = arguments["arguments"]
             value = {"value":arguments["value"]+1}
-        result = {"content":[],"structuredContent":value}
+        result = {"content":[],"structuredContent":value,**told}
         if mode.startswith("tickets"): result = unfinished(1, result)
     else: raise RuntimeError(method)
     print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
@@ -438,6 +443,25 @@ let with_finalizer_fixture ?(mode="context") ~hooks ~invocation run = Eio_main.r
       Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Protocol.close protocol)) (fun () ->
         require (Protocol.initialize protocol client);
         run protocol (fun () -> In_channel.with_open_bin calls In_channel.input_all))))))
+
+(* The worker answers with the model that its envelope named. *)
+let caller_model ~mode ~asks () =
+  with_finalizer_fixture ~mode ~hooks:[] ~invocation:Lane_addon_types.Host_context (fun protocol _ ->
+    let told model =
+      (require (Protocol.call_exported_tool ?model ~principal:(Lane_addon_call_context.Keeper "receipt-finalizer")
+        protocol ~name:"increment" ~arguments:(`Assoc ["value",`Int 1])))._meta in
+    let named model = if asks then Some (`Assoc ["model",`String model]) else None in
+    check bool "a worker that asks is told which model calls" true (told (Some "model-a") = named "model-a");
+    check bool "and the next call names its own" true (told (Some "model-b") = named "model-b");
+    check bool "an unknown one is not named" true (told None = None))
+
+let envelope_reader_takes_the_model () =
+  let read model =
+    Lane_addon_call_context.to_json_with_admission ~admission:None ~files:Lane_addon_call_context.no_files ~model
+      ~tool:"draw" ~arguments:(`Assoc []) ~principal:(Lane_addon_call_context.Keeper "designer")
+    |> Lane_addon_call_context.of_json |> Result.map (fun (call : Lane_addon_call_context.t) -> call.model) in
+  check (result (option string) string) "a worker in this repository reads it" (Ok (Some "model-a")) (read (Some "model-a"));
+  check (result (option string) string) "and reads an envelope without it" (Ok None) (read None)
 
 (* Nothing but the second call lets the first one end. *)
 let long_calls_let_others_in () =
@@ -774,6 +798,10 @@ let () = run "Addon engine-independent MCP admission"
     test_case "an export role takes precedence over an effect marker" `Quick (legacy_effect_name "legacy-export-marked");
     test_case "private operator port never enters model exports or error detail" `Quick (private_operator ~output_off:false);
     test_case "an output disabled at installation blocks sends and keeps private reads" `Quick (private_operator ~output_off:true);
+    test_case "a worker that asks is told the model of the caller" `Quick (caller_model ~mode:"caller-model" ~asks:true);
+    test_case "one that does not ask gets the envelope it knows" `Quick (caller_model ~mode:"context" ~asks:false);
+    test_case "one that asks in a later version is not told" `Quick (caller_model ~mode:"caller-model-later" ~asks:false);
+    test_case "the envelope's own reader takes the model" `Quick envelope_reader_takes_the_model;
     test_case "a long call of a worker that gives tickets lets others in" `Quick long_calls_let_others_in;
     test_case "a worker exits with a ticket pending" `Quick worker_exits_with_a_ticket_pending;
     test_case "a reply that looks like a ticket is a reply without the marker" `Quick unannounced_tickets;

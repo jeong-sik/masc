@@ -32,10 +32,12 @@ val files_to_send : (string * file) list -> sent_files
 type t = private { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
   webhook_event_id : string option;
-  files : (string * file) list }
+  files : (string * file) list;
+  model : string option }
 (** [files] holds what the marked arguments of this call name, and nothing
     else: the arguments keep the reference, and a worker finds the file under
-    it. It has no other way to a stored file. *)
+    it. It has no other way to a stored file. [model] comes only to a worker
+    that asks for it ({!asks_for_caller_model}). *)
 val webhook_input_schema : Yojson.Safe.t -> (Yojson.Safe.t option, string) result
 (** [Some schema] is the input contract without the single root recipient
     marker. An absent marker gives [None]. Malformed markers are refused. *)
@@ -43,18 +45,28 @@ val tool_name : string
 val operator_tool : string
 (** The host's private operator port. Only the host calls it. *)
 
-val to_json_with_admission : admission:admission option -> files:sent_files ->
+val to_json_with_admission : admission:admission option -> files:sent_files -> model:string option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 (** [Webhook_recipient event_id] is the host's attestation of delivery to this
     Keeper. A tool argument with the same spelling has no such authority.
     A checked recipient carries a host-local guard through mediation.
     It has the same envelope. The transport must run the guard after
-    acquiring the worker mutex and before marking a dispatch. *)
+    acquiring the worker mutex and before marking a dispatch.
+    [model] goes only to a worker that asks for it ({!asks_for_caller_model}):
+    another one may refuse a field that it does not know. *)
 val to_json_with_controller : controller:Machine_controller_contract.admission option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 val to_json : tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
 val input_schema : Yojson.Safe.t
+val caller_model_marker : string
+val asks_for_caller_model : Yojson.Safe.t -> bool
+(** Whether the input schema of [lane_call] carries exactly one
+    [caller_model_marker] of a supported version. The envelope of such a
+    worker has [model]: the model that MASC asked the calling Keeper's runtime
+    for. It is absent for other callers, and where the runtime's own default
+    decides. *)
+
 val actor_label : principal -> string
 (** Distinct provenance labels; these are not host account identifiers. *)
 

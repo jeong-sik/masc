@@ -64,7 +64,7 @@ let for_backend t backend=match List.filter (fun served -> serves served backend
   | [] -> Error (No_service backend)
   | _::_::_ -> Error (Several_services backend)
 let call_served t (served:served) ~arguments = match served.export with
-  | Some export -> Machine_addon_host.call ~principal:t.principal
+  | Some export -> Machine_addon_host.call ~principal:t.principal ~model:None
       ~config:t.config ~access:t.access ~reserved:t.reserved ~export ~arguments
   | None -> Error (Lane_addon_exports.Unavailable "the browser Add-on serving this browser advertises no browser command")
 let error_result ~start_time error =

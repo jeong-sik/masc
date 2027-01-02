@@ -21,7 +21,8 @@ let files_to_send files =
 type t = { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
   webhook_event_id : string option;
-  files : (string * file) list }
+  files : (string * file) list;
+  model : string option }
 let webhook_input_schema = function
   | `Assoc fields ->
       let marker = "x-io.github.jeong-sik/masc.webhook-recipient" in
@@ -39,17 +40,18 @@ let principal_to_json = function
   | Host_actor name -> `Assoc ["kind", `String "host_actor"; "name", `String name]
   | Operator -> `Assoc ["kind", `String "operator"]
   | Anonymous -> `Assoc ["kind", `String "anonymous"]
-let to_json_with_admission ~admission ~files ~tool ~arguments ~principal =
+let to_json_with_admission ~admission ~files ~model ~tool ~arguments ~principal =
   let private_fields = match admission with
     | None -> []
     | Some (Controller value) -> ["controller", Machine_controller_contract.admission_to_json value]
     | Some (Webhook_recipient event_id | Checked_webhook_recipient {event_id;_}) -> ["webhook_event_id", `String event_id] in
   (* A worker that marks no argument may not know this field. *)
   let files = match files with [] -> [] | _ :: _ -> ["files", `Assoc files] in
+  let model = match model with None -> [] | Some model -> ["model", `String model] in
   `Assoc (["tool", `String tool; "arguments", arguments; "caller", principal_to_json principal]
-    @ private_fields @ files)
+    @ private_fields @ files @ model)
 let to_json_with_controller ~controller =
-  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller) ~files:no_files
+  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller) ~files:no_files ~model:None
 let to_json = to_json_with_controller ~controller:None
 open Result.Syntax
 let file_of_json (reference, value) =
@@ -63,7 +65,7 @@ let file_of_json (reference, value) =
   | _ -> Error "a Lane call file requires its kind and its data as text"
 let of_json json =
   let* fields = Json_decode_fields.object_fields ~context:"Lane call context"
-    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"; "files"] json in
+    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"; "files"; "model"] json in
   let* controller = match List.assoc_opt "controller" fields with
     | None -> Ok None
     | Some value -> Result.map Option.some (Machine_controller_contract.admission_of_json value) in
@@ -96,7 +98,11 @@ let of_json json =
     | None -> Ok []
     | Some (`Assoc given) -> Json_decode_fields.decode_list "files" file_of_json given
     | Some _ -> Error "Lane call files must be an object" in
-  Ok {tool;arguments;principal;controller;webhook_event_id;files}
+  let* model = match List.assoc_opt "model" fields with
+    | None -> Ok None
+    | Some (`String model) -> Ok (Some model)
+    | Some _ -> Error "the model of a Lane call must be text" in
+  Ok {tool;arguments;principal;controller;webhook_event_id;files;model}
 
 let input_schema = `Assoc [
   "type", `String "object"; "additionalProperties", `Bool false;
@@ -107,6 +113,7 @@ let input_schema = `Assoc [
     "caller", `Assoc ["type", `String "object"];
     "webhook_event_id", `Assoc ["type", `String "string"];
     "files", `Assoc ["type", `String "object"];
+    "model", `Assoc ["type", `String "string"];
     "controller", Machine_controller_contract.admission_schema]]
 
 let actor_label = function
@@ -129,6 +136,8 @@ let has_first_version marker = function
        | _ -> false)
   | _ -> false
 let supports_effects_tool = has_first_version effects_marker
+let caller_model_marker = "x-io.github.jeong-sik/masc.caller-model"
+let asks_for_caller_model = has_first_version caller_model_marker
 let observation_effect_to_json = function
   | Reads_only -> `String "reads_only"
   | May_change -> `String "may_change"

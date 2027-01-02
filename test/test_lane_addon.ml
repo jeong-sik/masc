@@ -32,6 +32,7 @@ type fake = {
   modes : (string, string) Hashtbl.t;
   recovery : (string * string) list ref;
   principals : Lane_addon_call_context.principal list ref;
+  models : string option list ref;
   export_arguments : Yojson.Safe.t list ref;
   controller : string option ref;
   admissions : Lane_addon_call_context.admission option list ref;
@@ -67,7 +68,7 @@ let argument_set name arguments =
 let make_backend ?observe_step () =
   let home = Fake.docker "engine-a" in
   let state = { bindings=Hashtbl.create 4; calls=Hashtbl.create 4; stops=Hashtbl.create 4; modes=Hashtbl.create 4;
-                recovery=ref []; principals=ref []; export_arguments=ref []; controller=ref None; admissions=ref [];
+                recovery=ref []; principals=ref []; models=ref []; export_arguments=ref []; controller=ref None; admissions=ref [];
                 call_hold=ref None; reply=ref None;
                 start_gate = Eio.Promise.create (); teardown_gate = Eio.Promise.create ();
                 world = Fake.create home; home } in
@@ -108,8 +109,9 @@ let make_backend ?observe_step () =
               deliver=(fun ~arguments:_ -> Error "the fixture lists no request")}
           else None);
         exported_tools = (fun () -> exported_tools);
-        call_exported_tool = (fun ~on_result:_ ~on_dispatch ~authorize ~principal ~name ~arguments ->
+        call_exported_tool = (fun ~on_result:_ ~on_dispatch ~authorize ~principal ~model ~name ~arguments ->
           state.principals := principal :: !(state.principals);
+          state.models := model :: !(state.models);
           state.export_arguments := arguments :: !(state.export_arguments);
           let invoke admission =
             let* () = on_dispatch () |> Result.map_error (fun why -> Lane_addon_call_context.Host_refusal why) in
@@ -2225,7 +2227,7 @@ sources = []
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let admitted = surface frozen in
   let call surface name args =
-    Keeper_lane_addon_runtime.call_admitted ~config ~keeper_name ~surface ~export:(tool name)
+    Keeper_lane_addon_runtime.call_admitted ~model:None ~config ~keeper_name ~surface ~export:(tool name)
       ~arguments:(`Assoc args) in
   let completed (result:Keeper_tool_execution.t) =
     result.disposition = Tool_result.Completed () in
@@ -2272,9 +2274,10 @@ sources = []
       (no_plan [unrelated ~installation_id ~package_id:"elsewhere"]);
     check bool "conflicting names offer no recovery" true
       (no_plan [reader; unrelated ~installation_id ~package_id]);
-    let fresh = Keeper_lane_addon_runtime.call_admitted ~config ~keeper_name
+    let fresh = Keeper_lane_addon_runtime.call_admitted ~model:(Some "fixture-model") ~config ~keeper_name
       ~surface:(surface live) ~export:reader ~arguments:(`Assoc scope) in
     check bool "a new turn can read the current worker" true (completed fresh);
+    check (list (option string)) "the worker is told which model asked" [Some "fixture-model"] !(state.models);
     check bool "only the new turn's read was sent" true (!(state.export_arguments) = [`Assoc scope]))
   else (
     let malformed = call admitted declared_write (scope @ args) in
@@ -2787,7 +2790,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let held ~release_controller:_ ~snapshot:_ ~invoke =
     Eio.Promise.resolve entered (); Eio.Promise.await never; invoke None in
   Eio.Fiber.first
-    (fun () -> ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None
+    (fun () -> ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None ~model:None
       ~config ~access ~reserved:[] ~export:unsent_handle ~arguments:(`Assoc [])))
     (fun () -> Eio.Promise.await mediating);
   check bool "a call cancelled before it wrote reached nothing in the worker" false
@@ -2811,7 +2814,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let after_snapshot ~release_controller:_ ~snapshot ~invoke =
     ignore (snapshot ()); Eio.Promise.resolve mark_snapshotted (); Eio.Promise.await never; invoke None in
   Eio.Fiber.first
-    (fun () -> ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some after_snapshot) ~principal:None
+    (fun () -> ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some after_snapshot) ~principal:None ~model:None
       ~config ~access ~reserved:[] ~export:snapped_handle ~arguments:(`Assoc [])))
     (fun () -> Eio.Promise.await snapshotted);
   await_phase clock config snapped "detached";
@@ -2832,7 +2835,7 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
       Eio.Promise.resolve mark_cleanup_started ();
       Eio.Promise.await cleanup_allowed)) (fun () -> invoke None) in
   let remote_call () = Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> Atomic.set owner_complete true) ~on_result:(fun _ -> ())
-    ~authorize:(Some authorize) ~principal:None ~config ~access ~reserved:[]
+    ~authorize:(Some authorize) ~principal:None ~model:None ~config ~access ~reserved:[]
     ~export:remote_handle ~arguments:(`Assoc []) in
   let _, () = Eio.Fiber.pair
     (fun () -> Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
@@ -2925,7 +2928,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
   await (Eio.Stdenv.clock env) (fun () -> List.length (exports ()) = List.length names);
   let call name arguments =
     let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name=name) (exports ()) in
-    Machine_addon_host.call ~principal:(Lane_addon_call_context.Host_actor "fixture")
+    Machine_addon_host.call ~model:None ~principal:(Lane_addon_call_context.Host_actor "fixture")
       ~config ~access ~reserved:[] ~export ~arguments in
   List.iter (fun name -> check bool "enabled machine can execute" true (Result.is_ok (call name (`Assoc []))))
     ["masc_msx_step";"masc_dos_step"];
@@ -2946,7 +2949,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
         (Machine_tools.merge (exports ())) in
     match Machine_tools.route served (`Assoc ["machine",`String machine]) with
     | Error _ -> fail "an attached machine has no worker tool behind the shared one"
-    | Ok (export, arguments) -> Machine_addon_host.call
+    | Ok (export, arguments) -> Machine_addon_host.call ~model:None
         ~principal:(Lane_addon_call_context.Host_actor "fixture")
         ~config ~access ~reserved:[] ~export ~arguments in
   List.iter (fun machine ->
@@ -3079,7 +3082,7 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
     await clock (fun () -> List.length (exports ()) = 4);
     let call ~principal name arguments =
       let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = name) (exports ()) in
-      Machine_addon_host.call ~principal ~config ~access ~reserved:[] ~export ~arguments in
+      Machine_addon_host.call ~model:None ~principal ~config ~access ~reserved:[] ~export ~arguments in
     let principal = Lane_addon_call_context.Authenticated_agent "fixture-operator" in
     let denied = call ~principal "masc_dos_pass" (`Assoc ["to", `String "not-invited"]) in
     check bool "unknown recipient is a typed pre-effect host refusal" true
@@ -3480,7 +3483,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
     invoke None in
   Eio.Fiber.first
     (fun () ->
-      ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None
+      ignore (Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some held) ~principal:None ~model:None
         ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[] ~export:write ~arguments:(`Assoc []));
       fail "a blocked call unexpectedly returned")
     (fun () ->

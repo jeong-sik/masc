@@ -31,6 +31,8 @@ type turn_context =
   ; sandbox_roots : string list option
   ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option
+  ; model : string option
+      (** What {!set_model} noted last. *)
   ; answer_source_ids : string list
       (** Canonical answer input identities owned by this run. This is neither
           model-use proof nor a causal claim about a later Tool effect. *)
@@ -78,6 +80,10 @@ val set_turn_lineage :
 (** Stamp the turn's immutable lineage ([trace_id], [keeper_turn_id],
     [causal_origin]) onto [cell] at turn entry so every tool handler —
     including pooled official-client hosts — reads this turn's own lineage. *)
+
+val set_model : cell:cell -> string option -> unit
+(** Note which model MASC asks the turn's runtime for from here on, or [None]
+    where the runtime's own default decides. {!set_turn_context} keeps it. *)
 
 val get_turn_context_record :
   cell:cell ->

@@ -46,17 +46,18 @@ val call :
     the success or failure the worker said it is. *)
 
 val call_admitted :
-  config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
+  model:string option -> config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
 (** A pre-dispatch refusal may discover a compatible, explicitly enrolled
     replacement. Both the call and the check must be on the frozen surface.
     An unconfirmed mutation is never forwarded to the new worker.
     If the same installation and package now serve the name from a
     different worker and no such check or read is allowed, the refusal
-    explains that a new turn is needed to see the current tools. *)
+    explains that a new turn is needed to see the current tools.
+    [model] is what the attempt that makes the call asked its runtime for. *)
 
 val call_machine :
-  config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
+  model:string option -> config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
   served:Machine_tools.served -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
 (** {!call_admitted} on the worker tool of the machine the arguments name.
     Arguments that name no machine this Keeper reaches, or that the machine

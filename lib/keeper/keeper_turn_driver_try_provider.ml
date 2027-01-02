@@ -668,6 +668,15 @@ let save_without_rejected_response
     Keeper_runtime_manifest.Provider_lane_resolved
 ;;
 
+(* An answer is continued by the model that gave it, at that model's own
+   temperature, also when the attempt went on with another model. *)
+let after_the_answer (ctx : Keeper_attempt_context.try_provider_ctx) candidate =
+  match Keeper_attempt_context.went_on_with ctx with
+  | None -> ctx, candidate
+  | Some (answering : Llm_provider.Provider_config.t) ->
+    { ctx with temperature = answering.temperature }, answering
+;;
+
 let run_try_provider_with_truncation_recovery
       ?on_reconnect_admission
       ?on_memory_capacity_refusal
@@ -686,6 +695,7 @@ let run_try_provider_with_truncation_recovery
       ctx
       candidate
   in
+  let ctx, candidate = after_the_answer ctx candidate in
   let thinking_can_be_disabled =
     Keeper_truncation_recovery.retry_without_thinking_admitted candidate
   in

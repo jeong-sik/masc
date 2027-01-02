@@ -150,7 +150,7 @@ let backend worker : Lane_addon_runtime.For_testing.backend = {
         List.map (fun name -> Mcp_protocol.Mcp_types.tool_of_yojson
           (obj ["name",str name;"description",str "fixture export";"inputSchema",object_schema []]) |> unwrap)
           package.exported_tools);
-      call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
+      call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments:_ ->
         Error (Lane_addon_call_context.Transport_error "no exported tools"));
       explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
       operator_schema=(fun () -> None);

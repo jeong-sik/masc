@@ -126,7 +126,7 @@ let call ?(keeper = "bakery") ?(files = []) run tool arguments =
   let module Call = Lane_addon_call_context in
   let files = Call.files_to_send (List.map (fun (name, bytes) ->
       name, { Call.mime_type = "application/octet-stream"; bytes }) files) in
-  let asked = Call.to_json_with_admission ~admission:None ~files ~tool ~arguments:(`Assoc arguments)
+  let asked = Call.to_json_with_admission ~admission:None ~files ~model:None ~tool ~arguments:(`Assoc arguments)
       ~principal:(Keeper keeper) in
   let result = State.answer run.worker Call.tool_name (Some asked) in
   let texts, beside = List.partition_map (function

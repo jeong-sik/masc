@@ -725,7 +725,7 @@ let worker_backend configure : Lane_addon_runtime.For_testing.backend =
         ; resolved_image = Some image
         ; observe = (fun ~binding:_ ~sources:_ -> Ok { Lane_addon_types.rows = []; coverage = [] })
         ; exported_tools = (fun () -> [])
-        ; call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
+        ; call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments:_ ->
             Error (Lane_addon_call_context.Transport_error "no exported tools"))
         ; explain = (fun ~principal:_ ~name:_ ~arguments:_ -> Ok None)
         ; operator_schema = (fun () -> None)

@@ -147,7 +147,7 @@ let submission value =
   if Text.exactly 32 Text.hexadecimal value then Ok (Submission value)
   else Error "submission_id must be 32 lowercase hexadecimal digits"
 
-(* Python's store_panel writes the same primary key. *)
+(* Stable primary key for a browser submission, including previously issued receipts. *)
 let key (Submission nonce) =
   Json.digest_of_values [ `String "radio-request-submission-v1"; `String nonce ]
 

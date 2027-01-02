@@ -578,16 +578,16 @@ exec masc-addon-worker "$@"
         self.assertEqual(self.store.count_pending_requests(), 1)
         self.assertEqual(self.store.db.execute("PRAGMA data_version").fetchone()[0], before)
 
-    async def recover_submission(self, *, lost: bool) -> None:
+    async def recover_submission(self, change: dict | None) -> None:
         body = {"channel": "main", "query": QUERY, "submission_id": SUBMISSION, "note": "Private message"}
 
         async def damage_reply(process, line):
             # The real station has committed the request before the pipe fails.
             reply = await exchange_line(process, line)
-            if lost:
+            if change is None:
                 return b""
             frame = json.loads(reply)
-            frame["ok"]["body"]["note"] = body["note"]
+            frame["ok"]["body"].update(change)
             return (json.dumps(frame) + "\n").encode()
 
         with patch("stdio_decider.exchange_line", side_effect=damage_reply) as sent:
@@ -613,10 +613,30 @@ exec masc-addon-worker "$@"
         self.assertEqual(saved(), (request, signal))
 
     async def test_no_resubmission_when_the_station_reply_is_lost(self) -> None:
-        await self.recover_submission(lost=True)
+        await self.recover_submission(None)
 
     async def test_no_resubmission_or_private_fields_when_the_station_reply_is_invalid(self) -> None:
-        await self.recover_submission(lost=False)
+        await self.recover_submission({"note": "Private message"})
+
+    async def test_no_resubmission_on_a_valid_shaped_receipt_for_another_request(self) -> None:
+        await self.recover_submission({"request_id": "e" * 64})
+
+    async def test_receipt_lookup_cannot_report_a_new_request(self) -> None:
+        request = await self.submit()
+
+        async def report_new(process, line):
+            frame = json.loads(await exchange_line(process, line))
+            frame["ok"]["body"]["repeated"] = False
+            return (json.dumps(frame) + "\n").encode()
+
+        with patch("stdio_decider.exchange_line", side_effect=report_new) as checked:
+            result = await self.receiver.post("/request", headers=HEADERS, json={
+                "channel": "main", "query": QUERY, "submission_id": SUBMISSION, "receipt_only": True,
+                "listener": "Private listener", "note": "Private message",
+            })
+            checked.assert_awaited_once()
+        self.assertEqual(result.status, 503)
+        self.assertEqual([row[0] for row in self.store.db.execute("SELECT id FROM listener_requests")], [request])
 
     async def test_only_the_original_browser_can_follow_the_receipt(self) -> None:
         missing = "e" * 32

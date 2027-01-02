@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fed_program import distinct_fields
 from inputs import Refusal
-from models import HOST_PIPE_TIMEOUT_SECONDS, KEY_RE, STATION_HANDSHAKE_TIMEOUT, ReactionKind, slug
+from models import HOST_PIPE_TIMEOUT_SECONDS, KEY_RE, STATION_HANDSHAKE_TIMEOUT, ReactionKind, identity, slug
 from protocol import webhook_event_id as event_id
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
@@ -117,8 +117,12 @@ class Audience(StdioLineProcess[str]):
             if (reply.keys() != fields or reply["accepted"] is not True
                     or not isinstance(reply["request_id"], str) or not KEY_RE.fullmatch(reply["request_id"])
                     or not isinstance(reply["query"], str) or not reply["query"]
-                    or type(repeated) is not bool or (repeated and ready)):
+                    or type(repeated) is not bool or (repeated and ready)
+                    or (body.get("receipt_only") is True and not repeated)):
                 raise OSError("Invalid listener request receipt")
+            if ("submission_id" in body
+                    and reply["request_id"] != identity("radio-request-submission-v1", body["submission_id"])):
+                raise OSError("Receipt for a different listener submission")
         return status, reply, ready
 
     async def react(self, body: dict) -> tuple[int, dict, bool]:

@@ -4511,9 +4511,9 @@ the values, and `save` takes the revision with a list such as
 
 The station uses its published `masc-addon-worker radio-patchbay` for
 these settings, the timetable and speech profiles. Publish the worker
-and companion together. Protocol 5 reports when the editor reaches
-the rename. Reads, refusals before rename and unchanged saves leave
-the on-air cache alone. A lost reply or a failed directory sync can
+and companion together. The host reports when the file editor reaches
+the rename or a timetable write commits. Reads, refusals before rename
+and unchanged file saves leave the on-air cache alone. A lost reply or a failed directory sync can
 follow a successful replacement. Read the page before retrying.
 
 The station sends every authenticated `radio_shifts` request to this

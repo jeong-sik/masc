@@ -1,7 +1,7 @@
 ### Fixed
 
-- Somebody who types a password in an app that a `front` run of `mac-apps` has brought up stays in that app when they go on to the next field. Before, the app that they had used earlier could come back to the front, and the rest of what they typed went there. (#PRNUM)
-- On macOS 26, a window that somebody has just clicked stays on top when a `mac-apps` run presses something in another window of the same app right after that. (#PRNUM)
+- Somebody who types a password in an app that a `front` run of `mac-apps` has brought up stays in that app when they go on to the next field. Before, the app that they had used earlier could come back to the front, and the rest of what they typed went there. (#66187)
+- On macOS 26, a window that somebody has just clicked stays on top when a `mac-apps` run presses something in another window of the same app right after that. (#66187)
 
 ### Changed
 

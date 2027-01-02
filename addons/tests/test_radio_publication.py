@@ -591,7 +591,7 @@ class PublishTests(PublicationFixture):
         greeting = subprocess.check_output([shipped, "radio-patchbay", "--protocol"],
                                            cwd=self.base, env=self.env, text=True, timeout=10)
         self.assertTrue(patchbay_signal.compatible(greeting))
-        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 6, "radio_patchbay": 6}',
+        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 7, "radio_patchbay": 7}',
                       '{"radio_patchbay": 1}', '{"radio_patchbay": 2}', '{"radio_patchbay": 3}',
                       '{"radio_patchbay": 4}', '{"radio_patchbay": 5}'):
             # An incompatible Patchbay greeting must fail even when all other readers agree.
@@ -632,9 +632,10 @@ class PublishTests(PublicationFixture):
                              json.dumps({field: version + 1})):
                     yield command, f"echo {shlex.quote(body)}\nexit 0"
             yield "radio-archive", "echo '{\"radio_archive\":1}'\nexit 0"
+            yield "radio-patchbay", "echo '{\"radio_patchbay\":6}'\nexit 0"
 
         for command, response in (*probes(), *audience_probes()):
-            # Every other command including radio-patchbay is the real companion.
+            # Every other command runs the real companion.
             with self.subTest(command=command, response=response), self.companion_probe(
                     f'if [ "$1" = {command} ] && [ "$2" = --protocol ]; then\n{response}\nfi'):
                 for mode, attempt in (("preview", lambda: self.refusal("--dry-run")),

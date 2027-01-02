@@ -329,13 +329,14 @@ def to(port: int, requests: list[Request], from_port: int) -> list[Request]:
 
 class Protocol(unittest.TestCase):
     def test_only_one_integer_version_identifies_the_program(self) -> None:
-        self.assertTrue(patchbay_signal.compatible(' \n { "radio_patchbay" : 6 } \r\n'))
+        self.assertTrue(patchbay_signal.compatible(' \n { "radio_patchbay" : 7 } \r\n'))
         for invalid in (
-            '', 'null', '[]', '{}', '{"version":6}', '{"radio_patchbay":1}', '{"radio_patchbay":2}',
-            '{"radio_patchbay":3}', '{"radio_patchbay":4}', '{"radio_patchbay":5}', '{"radio_patchbay":true}',
-            '{"radio_patchbay":6.0}', '{"radio_patchbay":6e0}', '{"radio_patchbay":"6"}',
-            '{"radio_patchbay":6,"radio_patchbay":6}', '{"radio_patchbay":6,"extra":false}',
-            '{"radio_patchbay":6}\n{"radio_patchbay":6}',
+            '', 'null', '[]', '{}', '{"version":7}', '{"radio_patchbay":1}', '{"radio_patchbay":2}',
+            '{"radio_patchbay":3}', '{"radio_patchbay":4}', '{"radio_patchbay":5}', '{"radio_patchbay":6}',
+            '{"radio_patchbay":8}', '{"radio_patchbay":true}', '{"radio_patchbay":7.0}',
+            '{"radio_patchbay":7e0}', '{"radio_patchbay":"7"}',
+            '{"radio_patchbay":7,"radio_patchbay":7}', '{"radio_patchbay":7,"extra":false}',
+            '{"radio_patchbay":7}\n{"radio_patchbay":7}',
         ):
             with self.subTest(line=invalid):
                 self.assertFalse(patchbay_signal.compatible(invalid))

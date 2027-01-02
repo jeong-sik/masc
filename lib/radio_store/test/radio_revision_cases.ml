@@ -157,11 +157,12 @@ let guest_reply db =
     Radio_store.Panel.ask w ~question:"question" ~guest:"guest" ~prompt:"Then?" ~review:true ~at:96.) in
   let id = require "missing review" item.review in
   let answer = Copy.Answers {
-    words = Some "The earlier answer matters"; reflection = None;
+    words = Some "The earlier answer matters"; reflection = None; note = None;
     about = { ask = item.ask.ak_id; in_thread = thread; callout = None; aside = None;
               shared = false; sources = ["reply"] } } in
   let notice = send_back ~id db "guest" answer in
-  let revise () = invoke ~actor:(Some "guest") db (edit ~id []) in
+  let reason = "Shorter, as you asked" in
+  let revise () = invoke ~actor:(Some "guest") db (edit ~id [ "break_note", `String reason ]) in
   (* Vary only the earlier answer. Each retry must see the same returned draft. *)
   let status state = Draft.change db "UPDATE segments SET status=? WHERE id='reply'" [Addon_database.text state] in
   status "cancelled";
@@ -180,9 +181,20 @@ let guest_reply db =
   let revised = saved db id in
   Alcotest.(check int) "guest revised the same answer" 2 revised.version.revision;
   with_the_patch db id 2;
+  Alcotest.(check (option string)) "what the guest answers the editor" (Some reason) (Copy.note revised.version.copy);
   match revised.version.copy with
   | Copy.Answers { about; _ } -> Alcotest.(check (list string)) "original source" ["reply"] about.sources
   | Copy.Presents _ | Copy.Reads _ -> Alcotest.fail "guest reply changed kind"
+
+(* The next judge reads what the author answers the last one. A song is not
+   needed for that. *)
+let explained db =
+  let _ = send_back db "host" (Draft.presenter ()) in
+  let reason = "The date is gone, as you asked" in
+  let _ = accepted (invoke db (edit [ "break_note", `String reason ])) in
+  Alcotest.(check (option string)) "the reason goes with the new words" (Some reason)
+    (Copy.note (saved db Draft.draft).version.copy);
+  with_the_patch db Draft.draft 2
 
 let original = "apple:1220001001"
 let replacement = "apple:1220001002"
@@ -192,7 +204,7 @@ let introduction db ?request () =
   let recording : Copy.recording =
     { track = row.id; artist = row.about.de_artist; title = row.about.de_title; seconds = row.about.de_seconds } in
   let song : Copy.song = {
-    recording; listen_for = Some "First cue"; note = Some "First choice"; station_music = (if Option.is_some request then None else Some true);
+    recording; listen_for = Some "First cue"; station_music = (if Option.is_some request then None else Some true);
     offer = Some { proposals = [{ edition = "first"; curator = "host" }]; deadline = 200 };
   } in
   match Draft.presenter () with
@@ -200,7 +212,7 @@ let introduction db ?request () =
     let reflection : Copy.reflection = {
       heard = String.make 64 'a'; observation = "Old introduction"; change = "Slow down"
     } in
-    Copy.Presents { p with reflection = Some reflection; about = { p.about with song = Some song; request } }
+    Copy.Presents { p with reflection = Some reflection; note = Some "First choice"; about = { p.about with song = Some song; request } }
   | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected a presenter"
 
 let selection = [ "replacement_track_id", `String replacement; "break_note", `String "Second choice" ]
@@ -210,14 +222,13 @@ let reselect db =
   let notice = send_back ~other_song:true db "host" (introduction db ()) in
   refused "invalid_input" (invoke db (edit []));
   refused "invalid_input" (invoke db (edit ["replacement_track_id", `String replacement]));
-  refused "invalid_input" (invoke db (edit ~words:"Back to the studio" selection));
   unchanged db Draft.draft notice;
   let _ = accepted (invoke db (edit selection)) in
   let copy = (saved db Draft.draft).version.copy in
   let song = require "missing new song" (Copy.song copy) in
   Alcotest.(check (pair string int)) "new catalogue recording" (replacement, 45)
     (Track.to_string song.recording.track, song.recording.seconds);
-  Alcotest.(check (option string)) "reason for the replacement" (Some "Second choice") song.note;
+  Alcotest.(check (option string)) "reason for the replacement" (Some "Second choice") (Copy.note copy);
   Alcotest.(check (option string)) "no old cue" None song.listen_for;
   Alcotest.(check (option bool)) "no inherited substitution permission" None song.station_music;
   Alcotest.(check bool) "no previous offer" true (Option.is_none song.offer);
@@ -231,13 +242,31 @@ let unjudged_intro db show copy =
       ~context:[] copy ~at:100.) in
   let asked = Radio_verdict_cases.ask db first in
   let _ = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "invalid_output" ]) in
-  refused "invalid_input" (invoke db (edit selection))
+  ()
+
+(* A judge can ask for a better recording of a song, and then the words still
+   fit. So they do when nobody could judge them. *)
+let another_recording returned db =
+  let _ = Radio_curation_cases.register db replacement 45 in
+  returned db (introduction db ());
+  let same_words = edit ~words:"Back to the studio" in
+  refused "invalid_input" (invoke db (same_words [ "replacement_track_id", `String original; "break_note", `String "No" ]));
+  let _ = accepted (invoke db (same_words selection)) in
+  let copy = (saved db Draft.draft).version.copy in
+  let song = require "missing recording" (Copy.song copy) in
+  Alcotest.(check string) "the other recording" replacement (Track.to_string song.recording.track);
+  Alcotest.(check (option string)) "under the same words" (Some "Back to the studio") (Copy.words copy);
+  Alcotest.(check (option string)) "with its own reason" (Some "Second choice") (Copy.note copy)
+
+let sent_back_for_a_rewrite db copy = ignore (send_back db "host" copy : Signal.kept)
+let without_a_verdict db copy = unjudged_intro db (programme db) copy
 
 let unjudged_pick db =
   unjudged_intro db (programme db) (introduction db ());
   let _ = accepted (invoke db (edit [ "drop_track", `Bool true ])) in
-  Alcotest.(check bool) "the author can remove their own pick" true
-    (Option.is_none (Copy.song (saved db Draft.draft).version.copy))
+  let copy = (saved db Draft.draft).version.copy in
+  Alcotest.(check bool) "the author can remove their own pick" true (Option.is_none (Copy.song copy));
+  Alcotest.(check (option string)) "and why they had chosen it" None (Copy.note copy)
 
 let unjudged_news db =
   let show = programme db in
@@ -255,6 +284,7 @@ let unjudged_request db =
     ~query:"First recording" ~at:99. in
   let show = programme db in
   unjudged_intro db show (introduction db ~request:listener ());
+  refused "invalid_input" (invoke db (edit selection));
   refused "invalid_input" (invoke db (edit [ "drop_track", `Bool true ]));
   let other = String.make 64 'e' in
   let another = ok (Copy.of_string

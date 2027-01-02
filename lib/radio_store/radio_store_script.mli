@@ -94,8 +94,8 @@ val latest_words : Radio_store_database.t -> channel:string -> author:string -> 
 (** A presenter's first outstanding script, or else the last one they wrote. *)
 
 val versions :
-  Radio_store_database.t -> string -> ?before:int -> most:int -> unit -> (version list, string) result
-(** Of one script, the last first. *)
+  Radio_store_database.t -> string -> ?before:int -> ?most:int -> unit -> (version list, string) result
+(** Of one script, the last first. All of them without [most]. *)
 
 val belongs :
   Radio_store_database.t -> channel:string option -> author:string option -> string -> (bool, string) result

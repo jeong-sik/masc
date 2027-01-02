@@ -54,10 +54,6 @@ let reflection fields =
 type 'source dated = Radio_store_date.t * 'source
 type references = { report : Copy.report dated option; checked : Copy.checked dated list option }
 
-(* As radio_tools.py has it. In a week of news the most that one script named
-   was three publications. *)
-let most_sources = 4
-
 let references fields =
   let check publisher date href fact =
     let* publisher = Text.plain ~most:80 publisher in
@@ -77,16 +73,12 @@ let references fields =
     let+ day, publisher, checked_on, url, fact = check publisher checked_on url fact in
     day, ({ publisher; checked_on; url; fact } : Copy.checked) in
   let* report, checked = Copy.references_of fields in
-  let too_many named = List.compare_length_with named most_sources > 0 in
-  if Option.fold ~none:false ~some:too_many checked then
-    Error (Printf.sprintf "Use at most %d sources in script_sources" most_sources)
-  else
-    let given read = function
-      | None -> Ok None
-      | Some value -> Result.map Option.some (read value) in
-    let* report = given published report in
-    let+ checked = given (Masc_result_list.map privately) checked in
-    { report; checked }
+  let given read = function
+    | None -> Ok None
+    | Some value -> Result.map Option.some (read value) in
+  let* report = given published report in
+  let+ checked = given (Masc_result_list.map privately) checked in
+  { report; checked }
 
 let supplied { report; checked } = Option.is_some report || Option.is_some checked
 

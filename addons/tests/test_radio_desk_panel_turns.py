@@ -1826,22 +1826,15 @@ class PanelTurns(ScriptDeskCase):
         note = "Private choice for a later song."
         report = dict(publisher="Daily Press", published_on="2026-06-15",
                       url="https://press.example/politics/1", fact="The committee deferred a vote.")
-        corrected = []
-        for wrong in (dict(break_note=note), dict(panel_report=report), dict(break_note=note, panel_report=report)):
-            refused = await self.call("host-a", "radio_speak", **question, **wrong, rejected=True)
-            self.assertEqual(refused["code"], "refused")
-            self.assertNotIn(note, str(refused))
-            self.assertNotIn(report["url"], str(refused))
-            rules = refused["question_fields"]
-            self.assertEqual(rules["break_note"], "omit")
-            self.assertEqual(rules["panel_report"], "omit")
-            corrected.append({k: v for k, v in {**question, **wrong}.items() if rules.get(k) != "omit"})
+        refused = await self.call("host-a", "radio_speak", **question, break_note=note, panel_report=report,
+                                  rejected=True)
+        self.assertEqual(refused["code"], "refused")
+        self.assertNotIn(note, str(refused))
+        self.assertNotIn(report["url"], str(refused))
+        self.assertEqual(refused["question_fields"], {"panel_report": "omit"})
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.queued_segments("main"))
-        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
-        for request in corrected:
-            self.assertEqual(request, question)
-        ref = await self.call("host-a", "radio_speak", **corrected[0])
+        ref = await self.call("host-a", "radio_speak", **question, break_note=note)
         self.assertIsNotNone(self.event(ref))
         self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
 
@@ -1889,10 +1882,6 @@ class PanelTurns(ScriptDeskCase):
                                   delivery="scripted", script_sources=[private], rejected=True)
         self.assertEqual(refused["question_fields"]["panel_report"], "required")
         self.assertNotIn(private["url"], str(refused))
-        with_note = await self.call("host-a", "radio_speak", **speech, delivery="scripted",
-                                    break_note="We have no track.", rejected=True)
-        self.assertEqual(with_note["question_fields"]["break_note"], "omit")
-        self.assertEqual(with_note["question_fields"]["panel_report"], "required")
         ref = await self.draft(track_id=None, delivery="ad_lib", **speech)
         self.assertFalse(self.store.queued_segments("main"))
         view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
@@ -2122,7 +2111,6 @@ class PanelTurns(ScriptDeskCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
         for options in ({"delivery": "ad_lib"}, {"ask_guest": "guest-c"}):
             await self.call("host-a", "radio_speak", **self.speech, **options, break_note="마무리", rejected=True)
-        await self.call("host-a", "radio_speak", text="글쎄요.", consent=True, break_note="메모", rejected=True)
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.queued_segments())
         self.assertFalse(self.store.pending_signals_count())

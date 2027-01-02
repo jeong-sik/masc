@@ -51,7 +51,7 @@ Print Assumptions a_conversation_keeps_its_id.
 Print Assumptions release_keeps_the_approval.
 Print Assumptions release_rechecks_the_material.
 Print Assumptions a_listener_keeps_the_promised_song.
-Print Assumptions a_new_song_needs_a_reselection.
+Print Assumptions presenters_can_replace_their_own_pick.
 Print Assumptions only_an_ordinary_rewrite_can_drop_the_song.
 Print Assumptions a_rewrite_needs_its_returned_version.
 Print Assumptions a_rewrite_needs_its_author.

@@ -55,7 +55,6 @@ type song = {
   station_music : bool option;
       (** Whether the station may play something else instead. [None] when the
           presenter did not say. *)
-  note : string option;  (** Why music belongs here. For the editor alone. *)
   offer : offer option;  (** The curators who offered this recording. *)
 }
 
@@ -106,12 +105,16 @@ type story = {
 }
 
 type t =
-  | Presents of { words : string; reflection : reflection option; about : presenter }
-  | Answers of { words : string option; reflection : reflection option; about : answer }
+  | Presents of { words : string; reflection : reflection option; note : string option; about : presenter }
+  | Answers of { words : string option; reflection : reflection option; note : string option; about : answer }
       (** [words]: [None] once the guest took them back. *)
-  | Reads of { words : string; story : story }
+  | Reads of { words : string; note : string option; story : story }
 
 val words : t -> string option
+
+val note : t -> string option
+(** What its author tells whoever judges it, such as why music belongs here
+    or what changed since the last revision. Never aired. *)
 
 (** {1 What a presenter's script has. Others have none of it.} *)
 

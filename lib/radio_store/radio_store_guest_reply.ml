@@ -202,7 +202,7 @@ let receive writer desk ~installation ~actor ~at ~finish ~mark_effect ~fits form
                     aside = answer.aside; shared = Laws.shared_reply view.preparing answer.share; sources } in
       match Laws.guest_route (Option.is_some item.review) view.preparing answer.submit, item.review with
       | File_reply, Some id ->
-        let copy = Copy.Answers { words = Some answer.words; reflection = answer.reflection; about } in
+        let copy = Copy.Answers { words = Some answer.words; reflection = answer.reflection; note = None; about } in
         file writer desk view ~fits ~mark_effect ~id item identity copy
       | Record_reply, None ->
         Ok (Record { form; actor; programme; item; prepared = view.preparing; words = answer.words; about; identity })

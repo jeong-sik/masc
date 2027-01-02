@@ -26,7 +26,7 @@ let approve db =
     Panel.ask writer ~question ~guest:author ~prompt:"What did you hear?" ~review:true ~at:95.) in
   let ask = asked.ask.ak_id and id = require "missing review" asked.review in
   let reply = Copy.Answers {
-    words = Some "Good evening"; reflection = None;
+    words = Some "Good evening"; reflection = None; note = None;
     about = { ask; in_thread = thread; callout = None; aside = None; shared = false; sources = [] }
   } in
   let notice = Draft.submit db ~id ~programme ~author reply in

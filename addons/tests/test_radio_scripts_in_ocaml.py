@@ -543,8 +543,6 @@ class Work(panel.Work):
             "recording": {"id": name, "source": source, "artist": "A", "title": "B", "seconds": seconds}}
         if rng.random() < 0.3:
             song["allow_station_music"] = rng.random() < 0.5
-        if rng.random() < 0.2:
-            song["break_note"] = "쉬어 갈 자리"
         if rng.random() < 0.3:
             song["music_offer"] = self.offer()
         return song
@@ -563,6 +561,7 @@ class Work(panel.Work):
         if rng.random() < 0.35:
             copy["request_id"] = f"request-{rng.randrange(4)}"
         for key, chance, value in (
+                ("break_note", 0.2, "쉬어 갈 자리"),
                 ("previous_segment_id", 0.3, "piece-1"), ("excerpt_id", 0.1, "excerpt-1"),
                 ("panel_reply_id", 0.1, "a1"), ("repeat_of_ask_id", 0.1, "a2"), ("self_review", 0.1, {
                     "voice_segment_id": "piece-1", "observation": "말이 빨랐다", "change": "천천히"})):

@@ -630,7 +630,9 @@ let adjust song requested drop replacement = function
 | Approve -> Refuse_music
 | Revise ->
   if replacement
-  then Refuse_music
+  then if (&&) (other_song_possible song requested) (negb drop)
+       then New_music
+       else Refuse_music
   else if drop
        then if other_song_possible song requested
             then Drop_music

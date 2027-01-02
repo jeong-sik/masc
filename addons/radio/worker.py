@@ -51,7 +51,7 @@ from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, valid
 from radio_mcp import HostResult, after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
     CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
-    RECIPIENT_TOOLS, SCRIPT_SOURCE, SCRIPT_SOURCES_MAX, SELF_REVIEW, TOOL_SPECS, export_tool,
+    RECIPIENT_TOOLS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
 )
 from receiver_version import ReceiverWatch
 import reserve_desk
@@ -474,8 +474,8 @@ class RadioWorker:
         script_sources = None
         if "script_sources" in args:
             named = args["script_sources"]
-            if not isinstance(named, list) or len(named) > SCRIPT_SOURCES_MAX:
-                raise Refusal("invalid_input", f"script_sources must list at most {SCRIPT_SOURCES_MAX} sources")
+            if not isinstance(named, list):
+                raise Refusal("invalid_input", "script_sources must be a list of sources")
             script_sources = [fields(source, SCRIPT_SOURCE["required"]) for source in named]
         break_note = (require_str(args["break_note"], "break_note", max_len=PRIVATE_NOTE_MAX)
                       if "break_note" in args else None)

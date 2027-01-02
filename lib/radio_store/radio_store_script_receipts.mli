@@ -2,8 +2,7 @@
 
 val prepare :
   Radio_store_database.t -> Radio_store_clock.context -> author:string ->
-  words:string -> reflection:Radio_store_copy.reflection option -> Radio_store_copy.presenter ->
-  (Radio_store_copy.presenter, string) result
+  words:string -> Radio_store_copy.presenter -> (Radio_store_copy.presenter, string) result
 
 val bind :
   Radio_store_database.t -> Radio_store_clock.context -> author:string ->

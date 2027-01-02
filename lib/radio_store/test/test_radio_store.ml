@@ -942,8 +942,12 @@ let () =
         station "a guest's answer leaves for the patch at once" Radio_guest_reply_cases.prepared;
         station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
+        station "an author explains a revision without a song" Radio_revision_cases.explained;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
-        station "an unjudged pick can be dropped but not replaced" Radio_revision_cases.unjudged_pick;
+        station "an unjudged pick can be dropped" Radio_revision_cases.unjudged_pick;
+        station "a rewrite can bring another recording"
+          Radio_revision_cases.(another_recording sent_back_for_a_rewrite);
+        station "and so can a script that nobody judged" Radio_revision_cases.(another_recording without_a_verdict);
         station "an unjudged introduction must reclaim its slot on revision" Radio_revision_cases.unjudged_request;
         station "a bulletin that nobody judged can be rewritten" Radio_revision_cases.unjudged_news;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
@@ -980,6 +984,7 @@ let () =
         station "a question holds all that belongs to the script" Radio_question_cases.whole;
         station "a source goes along whole or not at all" Radio_question_cases.room;
         station "one source without room does not take the others with it" Radio_question_cases.several;
+        station "sources whose addresses alone have no room stop the question" Radio_question_cases.crowded;
         station "earlier versions make room for the draft and its sources" Radio_question_cases.rewritten;
         station "a channel without programmes remembers yesterday" Radio_question_cases.without_programmes;
         station "a guest's answer comes with the article behind the question" Radio_question_cases.answer;

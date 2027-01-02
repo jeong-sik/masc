@@ -88,12 +88,12 @@ let set_aside db =
     { track = ok (Radio_station.Track.of_string "apple:1220001003");
       artist = "Example"; title = "Original choice"; seconds = 157 } in
   let song : Copy.song =
-    { recording; listen_for = None; station_music = None; note = None; offer = None } in
+    { recording; listen_for = None; station_music = None; offer = None } in
   let text song =
     let about : Copy.presenter =
       { song; follows = None; request = None; thread = None; invites = None;
         report = None; checked = []; excerpt = None; continues = None; repeats = None } in
-    Copy.Presents { words = "line"; reflection = None; about } in
+    Copy.Presents { words = "line"; reflection = None; note = None; about } in
   let review script revision verdict at =
     let invitation = write db (fun w ->
       Script.invite_the_editor w ~installation:Scripts.installation script ~at ()) in

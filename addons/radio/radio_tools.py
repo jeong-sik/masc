@@ -50,13 +50,14 @@ ALLOW_STATION_MUSIC = {
         "cannot play this recording. Omit for requests. Use false for comparisons. When "
         "channel.require_station_music_choice is set, choose true or false on new non-request "
         "scripted picks and replacements. A wording edit keeps "
-        "the choice. After reselect, opt in again for the new recording if appropriate."
+        "the choice. For a replacement, opt in again if appropriate."
     ),
 }
 BREAK_NOTE = {
     **STR, "maxLength": PRIVATE_NOTE_MAX,
-    "description": "Private note to the script reviewer. What changed in the conversation, "
-                   "what remains open, and why switch to music now? Explain if the panel is unavailable.",
+    "description": "Private note to whoever judges the script, with or without a song. Never aired. "
+                   "Say what you changed after feedback, or why music belongs here now. Guests and the "
+                   "newsroom add theirs in radio_script_revise, once a script comes back.",
 }
 SELF_REVIEW = closed({
     "voice_segment_id": {**STR, "description": "Use recent_host_lines.lines for a host, last_reply_review "
@@ -77,11 +78,8 @@ PANEL_REPORT = closed({
 SCRIPT_SOURCE = closed({
     **CITATION, "checked_on": {**STR, "maxLength": 10, "description": "Date read, YYYY-MM-DD in station time."},
 }, (*CITATION, "checked_on"))
-# The store's Script_form has the same bound. In a week of news the most that
-# one script named was three publications.
-SCRIPT_SOURCES_MAX = 4
 SCRIPT_SOURCES = {
-    "type": "array", "maxItems": SCRIPT_SOURCES_MAX, "items": SCRIPT_SOURCE,
+    "type": "array", "items": SCRIPT_SOURCE,
     "description": "Every article or document behind the facts in these words, one entry each. "
                    "Private to the reviewing desk.",
 }
@@ -195,8 +193,9 @@ TOOL_SPECS = {
         "If it has a panel_report, you can correct that report too. "
         "Omitted citations stay with the draft. "
         "You can revise the private break_note and a presenter's or guest's self_review. Removing a guest or "
-        "changing the song clears the old self_review. For reselect submit replacement_track_id, fresh "
-        "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
+        "changing the song clears the old self_review. To replace a song you picked yourself, after reselect or "
+        "any other feedback, submit replacement_track_id and a break_note that says why. Keep the words if they "
+        "still fit the new recording. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
                 "panel_report": PANEL_REPORT, "script_sources": SCRIPT_SOURCES,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
@@ -368,7 +367,7 @@ TOOL_SPECS = {
         "Send a prepared follow-up for review if you want another turn from the guest. "
         "Keep unanswered material private. If leaving for music, use next_break.panel_song_intro if available. "
         "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
-        "playback in a separate ad lib. Omit break_note without a track_id. "
+        "playback in a separate ad lib. "
         f"{MUSIC_BREAK_GUIDANCE} "
         "For scripted speech use self_review to show the editor how you improved on an earlier on-air line. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "

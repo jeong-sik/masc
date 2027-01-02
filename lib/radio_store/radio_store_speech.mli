@@ -25,6 +25,7 @@ type line = private {
   delivery : Radio_station.Config.delivery;
   about : Radio_store_copy.presenter;
   reflection : Radio_store_copy.reflection option;
+  note : string option;  (** To whoever judges it. Only with a script. *)
 }
 
 val copy : line -> Radio_store_copy.t

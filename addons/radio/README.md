@@ -720,8 +720,8 @@ selection, set `allow_station_music=true` on a scripted `radio_speak` or
 `radio_play` introduction only if the exact recording is optional.
 The editor sees that choice with the copy. Edits to the same recording's
 introduction keep the choice unless the author changes it. Changing the
-choice alone needs fresh consent and review. After `reselect`, opt in again
-if a fallback is appropriate for the replacement recording.
+choice alone needs fresh consent and review. After replacing the song, opt in
+again if a fallback is appropriate for the new recording.
 Omitted permission, a listener request, a comparison, an ad lib and a
 standalone stage cue should all keep their original recording. Never opt
 in for a comparison. The worker rejects opt-in on a linked request.
@@ -1063,8 +1063,10 @@ In the current `radio_scripts` detail, compare the conversation and private reas
 `airplay.last_play` and `prior_same_hours`. Only completed introductions appear. Previous slots at the
 same hours may have had a different programme. The editor decides how this song fits. Use `revise`
 for wording or `reselect` with feedback to return a presenter's song. To replace it the author sends
-`radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
-and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
+`radio_script_revise` with a different `replacement_track_id`, the spoken copy, a fresh `break_note`
+and consent. They can do so after `revise` or an unanswered review too, and keep the words when another
+recording of the same song still fits them. A new receipt and independent review are required.
+Listener requests stay bound to their song.
 
 ## Simultaneous station reads
 
@@ -5171,7 +5173,7 @@ Use them for a reported fact,
 a historical detail or a service notice. Cite the original documents and
 include any limits that would change a listener's plans. For example, a
 library may accept book returns on a holiday while its indoor box is closed.
-If the words name several articles, attach each of them, up to four.
+If the words name several articles, attach each of them.
 
 ```json
 [
@@ -5296,7 +5298,11 @@ the choice for an ordinary song. For a listener pick, supply `request_id` instea
 For a scripted introduction, wait for approval before promising playback.
 Use a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.
-For a threaded draft or a break note, the assigned editor's current
+Presenters can add one to any scripted line, with or without a song. Every
+author can add one in `radio_script_revise`, where it answers the last
+feedback. Guests and the newsroom have no such field on their first draft.
+Dropping or replacing the song clears the old note.
+For a threaded draft or a song with a break note, the assigned editor's current
 `radio_scripts` detail can include `aired_dialogue`. Compare the spoken
 `latest` exchange to `opening` when present. A song introduction without a
 thread uses the latest on-air question in this programme. An unfinished or

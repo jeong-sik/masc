@@ -38,7 +38,7 @@ let submit ~inviting db =
     Speech.request Speak (`Assoc ([
       "text", `String words; "consent", `Bool true; "delivery", `String delivery ] @ guest @ extra)) in
   List.iter (fun value -> refused "invalid_input" (offer [ "script_sources", value ]))
-    [ `Null; source fact; `List (List.init 5 (fun _ -> source fact)) ];
+    [ `Null; source fact ];
   List.iter (fun wrong -> refused "invalid_input" (offer [ references [ source fact; wrong ] ]))
     [ `Null; source ~stamp:"published_on" fact; source ~day:"1970-02-30" fact;
       source ~url:"http://example.org/bus" fact; source ~url:"https://admin@example.org/bus" fact ];

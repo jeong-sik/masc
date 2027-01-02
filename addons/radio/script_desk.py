@@ -200,6 +200,7 @@ def _submitted_copy(version: dict) -> dict:
     submitted.pop("repeat_of_ask_id", None)
     # A retry with a different private observation must not queue another take.
     submitted.pop("self_review", None)
+    submitted.pop("break_note", None)
     # Compare the spoken proposal first, then check its private sources for a conflict.
     submitted.pop("script_sources", None)
     # Attribution can change without changing what the author submitted.
@@ -871,7 +872,8 @@ class ScriptDesk:
         return context
 
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
-        if not (copy.get("thread_id") or copy.get("break_note")):
+        music_break = copy.get("break_note") and copy.get("track_id")
+        if not (copy.get("thread_id") or music_break):
             return None
         station = self.air.config.station
         ch = station.channel(row["channel"])
@@ -1186,14 +1188,14 @@ class ScriptDesk:
         )
         return [(row["guest"], dict(row)) for row in rows]
 
-    def pending_tracks(self, channel: str, now: float) -> set[str]:
+    def pending_tracks(self, channel: str, now: float, *, but: str | None = None) -> set[str]:
         pending = self.db.execute(
             f"""WITH active(id) AS ({_SONG_SCRIPT_IDS})
                SELECT s.channel, s.author, s.programme, v.copy_json
                FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
                CROSS JOIN radio_script_versions v USING(script_id,revision)
-               WHERE s.channel=?1""",
-            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED),
+               WHERE s.channel=?1 AND s.script_id IS NOT ?5""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, but),
         )
         result = set()
         for row in pending:
@@ -1202,8 +1204,9 @@ class ScriptDesk:
                 result.add(track)
         return result
 
-    def reserved_tracks(self, channel: str, now: float, *, previews: dict[str, dict] | None = None) -> set[str]:
-        result = self.pending_tracks(channel, now)
+    def reserved_tracks(self, channel: str, now: float, *, previews: dict[str, dict] | None = None,
+                        but: str | None = None) -> set[str]:
+        result = self.pending_tracks(channel, now, but=but)
         station = self.air.config.station
         if station.limits_song_repeats:
             used = used_in_rotation(self.store, station, self.air.breaks, channel, now,
@@ -1561,25 +1564,26 @@ class ScriptDesk:
                 cue = None
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
-            replacing = row["decision"] == Verdict.RESELECT
+            replacing = replacement_track_id is not None
+            wants_another = row["decision"] == Verdict.RESELECT
             copy.pop("same_recording", None)
             if drop_track:
-                if replacing or not copy["track_id"] or copy["request_id"]:
+                if wants_another or not copy["track_id"] or copy["request_id"]:
                     raise ValueError("Only a regular rewrite of a presenter pick may drop its song")
-                if replacement_track_id is not None or listen_for is not None or break_note is not None or allow_station_music:
+                if replacing or listen_for is not None or allow_station_music:
                     raise ValueError("Omit song options when setting drop_track=true")
                 copy = _without_track(copy)
                 cue = None
             elif replacing:
-                if words == copy["text"]:
-                    raise ValueError("Write a new spoken introduction for the replacement song")
-                if not replacement_track_id or not break_note:
-                    raise ValueError("Choose a new song and explain the replacement in a new break_note")
+                if not copy["track_id"] or copy["request_id"]:
+                    raise ValueError("Only a presenter's own pick can be replaced")
+                if not break_note:
+                    raise ValueError("Explain the replacement in a new break_note")
                 self._check_music_choice(allow_station_music)
                 channel = row["channel"]
                 track = self.store.get_track(replacement_track_id)
-                if not track or replacement_track_id in self.song_ids({copy["track_id"]}):
-                    raise ValueError("Choose another song from the verified catalogue")
+                if not track or replacement_track_id == copy["track_id"]:
+                    raise ValueError("Choose another recording from the verified catalogue")
                 ch = self.air.config.station.channel(channel)
                 key = self.air._programme_key(ch, now)
                 if key is None:
@@ -1593,14 +1597,12 @@ class ScriptDesk:
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
                 copy.pop("music_offer", None)
                 copy.pop("same_recording", None)
-            elif replacement_track_id is not None:
-                raise ValueError("Only an editorial reselect decision can change the song")
+            elif wants_another:
+                raise ValueError("The editor asks for another song. Send replacement_track_id with a new break_note")
             if proposal := self._music_origin(row, copy, now):
                 copy["music_offer"] = proposal
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
-            if break_note is not None and not copy["track_id"]:
-                raise ValueError("A private break_note requires a song introduction")
             note = plain(break_note, PRIVATE_NOTE_MAX) if break_note is not None else copy.get("break_note")
             # A presenter can first designate the original during revision.
             # Keep an omitted choice distinct from an explicit refusal of music.
@@ -1632,7 +1634,7 @@ class ScriptDesk:
                 # The previous revision keeps its full proposal. A new review
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
-            elif (not drop_track and not review_changed and prior_report == copy.get("panel_report")
+            elif (not drop_track and not replacing and not review_changed and prior_report == copy.get("panel_report")
                   and prior_sources == copy.get("script_sources")
                   and (words, cue, note, fallback) == (
                       copy["text"], copy["listen_for"], copy.get("break_note"), prior,
@@ -1776,7 +1778,7 @@ class ScriptDesk:
                          for_request: bool = False):
         if self.air.config.station.one_song_ahead:
             self._check_song_slot(channel, for_request=for_request, replacing_script=replacing_script)
-        if track_id in self.reserved_tracks(channel, now):
+        if track_id in self.reserved_tracks(channel, now, but=replacing_script):
             if self.air.config.station.song_cooldown_hours:
                 raise ValueError("This song is reserved or has aired recently on this channel. Choose a different song.")
             if self.air.config.station.one_play_per_day:

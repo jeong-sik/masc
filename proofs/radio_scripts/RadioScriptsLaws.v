@@ -1127,15 +1127,18 @@ Proof.
   repeat rewrite andb_true_iff in H. tauto.
 Qed.
 
-(** A change of music belongs to an editor's decision, never to a
-    textual hint. Listener requests retain the song they reserved. *)
+(** Presenters can change their own pick on any version that came back to
+    them, and the next version is judged again. A reselection asks for it.
+    Listener requests retain the song they reserved. *)
 Inductive adjustment := Keep_music | Drop_music | New_music | Refuse_music.
 
 Definition adjust (song requested drop replacement : bool) (d : decision) :=
   match d with
   | Approve => Refuse_music
   | Revise =>
-    if replacement then Refuse_music
+    if replacement then
+      if other_song_possible song requested && negb drop
+      then New_music else Refuse_music
     else if drop then
       if other_song_possible song requested then Drop_music else Refuse_music
     else Keep_music
@@ -1156,9 +1159,9 @@ Theorem a_listener_keeps_the_promised_song : forall song drop replacement d,
     adjust song true drop replacement d = Refuse_music.
 Proof. intros [] [] [] []; simpl; auto. Qed.
 
-Theorem a_new_song_needs_a_reselection : forall song requested drop replacement d,
-    adjust song requested drop replacement d = New_music ->
-    d = Reselect /\ song = true /\ requested = false /\ drop = false /\ replacement = true.
+Theorem presenters_can_replace_their_own_pick : forall song requested drop replacement d,
+    adjust song requested drop replacement d = New_music <->
+    d <> Approve /\ song = true /\ requested = false /\ drop = false /\ replacement = true.
 Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
 
 Theorem only_an_ordinary_rewrite_can_drop_the_song : forall song requested drop replacement d,

@@ -52,7 +52,38 @@ let step clock = function
     Ok (reply (answer (instead ~here ~patience (Web.send clock)) question))
   | _ -> Error "not a step"
 
+(* Simulate the resolver, which may finish after the HTTP timeout even
+   if its caller has requested cancellation. The mock switch is allowed
+   to unwind only after recording when the edition actually returned. *)
+let edition steps =
+  let module Fetch = Radio_newsroom.Fetch in
+  let read = function
+    | `List [ `String id; `Float delay; `String body ] ->
+      let+ (feed : Feeds.t) = Reports.feed_named id in
+      feed, (feed.address, (delay, body))
+    | _ -> Error "Invalid feed observation" in
+  let+ entries = Masc_result_list.map read steps in
+  Eio_mock.Backend.run_full (fun env ->
+    Eio.Switch.run (fun sw ->
+      let mono = env#mono_clock and clock = env#clock in
+      let start = Eio.Time.now clock in
+      let feeds, answers = List.split entries in
+      let send ~seconds:_ ~most:_ (request : Radio_search.Services.request) =
+        let delay, body = List.assoc request.url answers in
+        Eio.Cancel.protect (fun () -> Eio.Time.Mono.sleep mono delay);
+        Ok { Web.status = 200; headers = []; body } in
+      let expired, responses = match Fetch.collect ~sw ~mono ~fetch:(Pages.articles send) feeds with
+        | Complete rows -> false, rows
+        | Deadline rows -> true, rows in
+      let result (id, entries) =
+        let body = match entries with
+          | Ok articles -> `List (List.map Reports.article articles)
+          | Error _ -> `Null in
+        `List [words id; body] in
+      `List [ `Bool expired; `Float (Eio.Time.now clock -. start); `List (List.map result responses) ]))
+
 let act db = function
+  | `List [ `String "news deadline"; `List steps ] -> edition steps
   | `List [ `String "ask others"; `List steps ] ->
     Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->

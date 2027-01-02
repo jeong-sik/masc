@@ -2,7 +2,7 @@
    argument picks the add-on (add-on OCaml RFC #60623 §3). A release installs
    it beside masc, where a carried host package's command is looked up. *)
 
-let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
+let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | radio-news | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
              radio-weather | radio-traffic | radio-archive | \
              signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
@@ -77,6 +77,9 @@ let () =
   | "radio-heard" :: arguments -> exit (Masc_radio_heard.main arguments)
   | [ "radio-weather"; "--protocol" ] -> print_endline Radio_install.Programs.weather_protocol
   | [ "radio-traffic"; "--protocol" ] -> print_endline Radio_install.Programs.traffic_protocol
+  | [ "radio-news"; "--protocol" ] -> print_endline Radio_install.Programs.news_protocol
+  | "radio-news" :: "--fetch" :: ids -> exit (Eio_main.run (Masc_radio_reports.News.fetch ids))
+  | [ "radio-news"; "--observe"; id ] -> exit (Eio_main.run (Masc_radio_reports.News.observe id))
   | [ "radio-weather" ] -> exit (Eio_main.run (Masc_radio_reports.supplied Weather))
   | [ "radio-traffic" ] -> exit (Eio_main.run (Masc_radio_reports.supplied Traffic))
   | [ "radio-weather"; "--fetch" ] -> exit (Eio_main.run (Masc_radio_reports.fetch Weather))

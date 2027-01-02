@@ -3645,6 +3645,21 @@ Every entry names a channel in this station.
 ```
 
 The newsroom checks the selected feeds at startup and every fifteen minutes.
+The packaged [source catalogue](news-sources.toml) defines the refresh
+interval, publisher credits, exact feed addresses, article paths, date
+fields and lifetimes. The installer checks the catalogue against the
+companion. Use `news-feeds.json` to select IDs without changing this file.
+
+The station passes the distinct IDs once to `masc-addon-worker radio-news
+--fetch`. The reader checks the whole selection before contacting publishers,
+fetches in parallel and returns each edition separately. The catalogue gives
+one request ten seconds and the complete edition fifteen seconds. If DNS
+blocks a request beyond the edition deadline, the reader sends completed
+results and exits before the host's thirty-second timeout. An empty edition
+succeeded. An unavailable source retains its previous deadline. A changed
+selection or a later refresh cancels admission of the old reply. To examine
+one saved feed offline, pipe its RSS into `masc-addon-worker radio-news
+--observe seoul`, replacing `seoul` with that feed's ID.
 
 | ID | Publisher | Window |
 |---|---|---|

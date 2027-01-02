@@ -35,17 +35,17 @@ let traffic send ~now =
       ~now:(now ())
   else Error Traffic.Content_type
 
-let of_publisher send url =
-  page send ~seconds:10. ~kib:2048 url |> Result.map_error (function
+let of_publisher send ~seconds url =
+  page send ~seconds ~kib:2048 url |> Result.map_error (function
     | Unanswered why -> "the publisher did not answer: " ^ why
     | Status status -> Printf.sprintf "the publisher answered with status %d" status)
 
 let articles send (feed : Feeds.t) =
-  let* reply = of_publisher send feed.address in
+  let* reply = of_publisher send ~seconds:(Float.of_int Feeds.request_timeout_seconds) feed.address in
   Articles.read feed reply.body
 
 let summary send publisher ~address ~headline =
   if Feeds.is_article publisher address then
-    let* reply = of_publisher send address in
+    let* reply = of_publisher send ~seconds:10. address in
     Articles.summary publisher ~address ~headline reply.body
   else Error "this is not the address of an article"

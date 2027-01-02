@@ -1,11 +1,11 @@
-(** The news feeds that a station may take. The operator picks among them by
-    their ids; nobody can add an address. *)
+(** The station selects news feeds by id from the bundled catalogue. *)
 
-type publisher =
-  | Seoul
-  | Yonhap
-  | Khan
-  | Donga
+type publisher
+
+type date_field = Pub_date | Dc_date
+
+val date_field : publisher -> date_field
+(** The field and format the publisher uses for the publication date. *)
 
 type section =
   | Local
@@ -25,8 +25,24 @@ type t = private {
   campaign : string;  (** What the feed adds to the address of an article. *)
 }
 
+val catalog : string -> (t list * int, string) result
+(** Read a package document in declaration order and return its refresh
+    interval in seconds. Validate that the request, edition and host
+    reader timeouts are strictly increasing positive whole seconds.
+    This does not register feeds with the station. *)
+
 val all : t list
+val refresh_seconds : int
+
+val request_timeout_seconds : int
+(** Time allowed for one feed request. *)
+
+val edition_timeout_seconds : int
+(** Time allowed to collect an edition across its selected feeds. *)
+
 val find : string -> t option
+(** [None] for an id outside the bundled catalogue. *)
+
 val section_to_string : section -> string
 
 val is_article : publisher -> string -> bool

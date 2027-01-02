@@ -1,0 +1,175 @@
+# Published with the station. The operator selects these feed IDs per
+# channel in news-feeds.json. A listener cannot supply a fetch address.
+refresh_seconds = 900
+
+# One publisher gets less time than the whole edition. The host also
+# allows time to start the reader and receive the collected articles.
+request_timeout_seconds = 10
+edition_timeout_seconds = 15
+reader_timeout_seconds = 30
+
+# A publisher's literal HTTPS prefix includes the host and the start of
+# the path. The tail must match the entire remaining path. Query strings
+# are removed only when the feed declares that exact RSS suffix.
+[[publishers]]
+id = "seoul"
+article_prefix = "https://mediahub.seoul.go.kr/archives/"
+article_tail = "[0-9]+"
+title_suffix = ""
+date_field = "pubDate"
+
+[[publishers]]
+id = "yonhap"
+article_prefix = "https://www.yna.co.kr/view/AKR"
+article_tail = "[0-9]{17}"
+title_suffix = " | 연합뉴스"
+date_field = "pubDate"
+
+[[publishers]]
+id = "khan"
+article_prefix = "https://www.khan.co.kr/article/"
+article_tail = "[0-9]{15}"
+title_suffix = ""
+date_field = "dc:date"
+
+[[publishers]]
+id = "donga"
+article_prefix = "https://www.donga.com/news/"
+article_tail = "[A-Za-z]{1,24}/article/all/[0-9]{8}/[0-9]{8,10}/[1-9][0-9]?"
+title_suffix = ""
+date_field = "pubDate"
+
+[[feeds]]
+id = "seoul"
+publisher = "seoul"
+credit = "내 손안에 서울"
+url = "https://mediahub.seoul.go.kr/news/rss/"
+section = "local"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "seoul-culture"
+publisher = "seoul"
+credit = "내 손안에 서울 문화"
+url = "https://mediahub.seoul.go.kr/news/rss/06"
+section = "culture"
+lifetime_seconds = 259200
+rss_suffix = ""
+
+[[feeds]]
+id = "yonhap-politics"
+publisher = "yonhap"
+credit = "연합뉴스"
+url = "https://www.yna.co.kr/rss/politics.xml"
+section = "politics"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "yonhap-world"
+publisher = "yonhap"
+credit = "연합뉴스"
+url = "https://www.yna.co.kr/rss/international.xml"
+section = "world"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "yonhap-society"
+publisher = "yonhap"
+credit = "연합뉴스"
+url = "https://www.yna.co.kr/rss/society.xml"
+section = "society"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "yonhap-culture"
+publisher = "yonhap"
+credit = "연합뉴스"
+url = "https://www.yna.co.kr/rss/culture.xml"
+section = "culture"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "yonhap-entertainment"
+publisher = "yonhap"
+credit = "연합뉴스"
+url = "https://www.yna.co.kr/rss/entertainment.xml"
+section = "entertainment"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "khan-politics"
+publisher = "khan"
+credit = "경향신문"
+url = "https://www.khan.co.kr/rss/rssdata/politic_news.xml"
+section = "politics"
+lifetime_seconds = 86400
+rss_suffix = "/?utm_source=khan_rss&utm_medium=rss&utm_campaign=politic_news"
+
+[[feeds]]
+id = "khan-world"
+publisher = "khan"
+credit = "경향신문"
+url = "https://www.khan.co.kr/rss/rssdata/kh_world.xml"
+section = "world"
+lifetime_seconds = 86400
+rss_suffix = "/?utm_source=khan_rss&utm_medium=rss&utm_campaign=kh_world"
+
+[[feeds]]
+id = "khan-society"
+publisher = "khan"
+credit = "경향신문"
+url = "https://www.khan.co.kr/rss/rssdata/society_news.xml"
+section = "society"
+lifetime_seconds = 86400
+rss_suffix = "/?utm_source=khan_rss&utm_medium=rss&utm_campaign=society_news"
+
+[[feeds]]
+id = "khan-culture"
+publisher = "khan"
+credit = "경향신문"
+url = "https://www.khan.co.kr/rss/rssdata/culture_news.xml"
+section = "culture"
+lifetime_seconds = 86400
+rss_suffix = "/?utm_source=khan_rss&utm_medium=rss&utm_campaign=culture_news"
+
+[[feeds]]
+id = "donga-politics"
+publisher = "donga"
+credit = "동아일보"
+url = "https://rss.donga.com/politics.xml"
+section = "politics"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "donga-world"
+publisher = "donga"
+credit = "동아일보"
+url = "https://rss.donga.com/international.xml"
+section = "world"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "donga-society"
+publisher = "donga"
+credit = "동아일보"
+url = "https://rss.donga.com/national.xml"
+section = "society"
+lifetime_seconds = 86400
+rss_suffix = ""
+
+[[feeds]]
+id = "donga-culture"
+publisher = "donga"
+credit = "동아일보"
+url = "https://rss.donga.com/culture.xml"
+section = "culture"
+lifetime_seconds = 86400
+rss_suffix = ""

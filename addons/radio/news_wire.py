@@ -5,65 +5,63 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
-from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from html.parser import HTMLParser
 import json
 import logging
+import math
 from pathlib import Path
 import re
-from xml.etree import ElementTree
+import tomllib
 from zoneinfo import ZoneInfo
 
 from editorial import brief, desk_binding
+from fed_program import BulletinError, read_bulletin
 from models import PlaybackMode, SignalKind, identity, plain, read_private_file, slug
 
 
 LOG = logging.getLogger("radio.news")
 MAX_FEED_BYTES = 2 * 1024 * 1024
-REFRESH_SECONDS = 15 * 60
+DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 
 
 @dataclass(frozen=True)
 class Feed:
+    publisher: str
     url: str
     label: str
     lifetime: int
-    # Only links of this shape become leads, and only these pages are read.
     article: re.Pattern[str]
-    # The publisher's name after the headline in the page's og:title.
     page_title_suffix: str
     section: str
-    # One publisher adds its section's campaign to the RSS link only.
-    rss_suffix: str = ""
-    date_field: str = "pubDate"
+    rss_suffix: str
+    date_field: str
 
 
-SEOUL_ARTICLE = re.compile(r"https://mediahub\.seoul\.go\.kr/archives/[0-9]+")
-YONHAP_ARTICLE = re.compile(r"https://www\.yna\.co\.kr/view/AKR[0-9]{17}")
-KHAN_ARTICLE = re.compile(r"https://www\.khan\.co\.kr/article/[0-9]{15}")
-DONGA_ARTICLE = re.compile(r"https://www\.donga\.com/news/[A-Za-z]{1,24}/article/all/[0-9]{8}/[0-9]{8,10}/[1-9][0-9]?")
-DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
-# The operator selects publishers, never a URL supplied by a listener or Keeper.
-FEEDS = {
-    "seoul": Feed("https://mediahub.seoul.go.kr/news/rss/", "내 손안에 서울", 24 * 3600, SEOUL_ARTICLE, "", "local"),
-    "seoul-culture": Feed("https://mediahub.seoul.go.kr/news/rss/06", "내 손안에 서울 문화", 72 * 3600,
-                          SEOUL_ARTICLE, "", "culture"),
-    **{f"yonhap-{section}": Feed(f"https://www.yna.co.kr/rss/{name}.xml", "연합뉴스", 24 * 3600,
-                                YONHAP_ARTICLE, " | 연합뉴스", section)
-       for section, name in (("politics", "politics"), ("world", "international"), ("society", "society"),
-                             ("culture", "culture"), ("entertainment", "entertainment"))},
-    **{f"khan-{section}": Feed(f"https://www.khan.co.kr/rss/rssdata/{name}.xml", "경향신문", 24 * 3600,
-                              KHAN_ARTICLE, "", section,
-                              rss_suffix=f"/?utm_source=khan_rss&utm_medium=rss&utm_campaign={name}",
-                              date_field=DC_DATE)
-       for section, name in (("politics", "politic_news"), ("world", "kh_world"),
-                             ("society", "society_news"), ("culture", "culture_news"))},
-    **{f"donga-{section}": Feed(f"https://rss.donga.com/{name}.xml", "동아일보", 24 * 3600,
-                               DONGA_ARTICLE, "", section)
-       for section, name in (("politics", "politics"), ("world", "international"),
-                             ("society", "national"), ("culture", "culture"))},
-}
+def _catalogue():
+    # The installer checks the digest against the native reader. Live
+    # configuration selects IDs only, never an RSS address or a pattern.
+    with Path(__file__).with_name("news-sources.toml").open("rb") as source:
+        catalogue = tomllib.load(source)
+    request, edition, reader = (catalogue[name] for name in (
+        "request_timeout_seconds", "edition_timeout_seconds", "reader_timeout_seconds",
+    ))
+    if not (all(type(value) is int for value in (request, edition, reader)) and 0 < request < edition < reader):
+        raise ValueError("News timeouts must increase from request to edition to reader")
+    publishers = {p["id"]: p for p in catalogue["publishers"]}
+    dates = {"pubDate": "pubDate", "dc:date": DC_DATE}
+    feeds = {}
+    for row in catalogue["feeds"]:
+        publisher = publishers[row["publisher"]]
+        feeds[row["id"]] = Feed(
+            publisher["id"], row["url"], row["credit"], row["lifetime_seconds"],
+            re.compile(re.escape(publisher["article_prefix"]) + "(?:" + publisher["article_tail"] + ")"),
+            publisher["title_suffix"], row["section"], row["rss_suffix"], dates[publisher["date_field"]],
+        )
+    return catalogue["refresh_seconds"], reader, feeds
+
+
+REFRESH_SECONDS, READER_TIMEOUT_SECONDS, FEEDS = _catalogue()
 CONFIG = "news-feeds.json"
 
 
@@ -127,46 +125,46 @@ def retire_news(air, now: float):
     air.store.retire_news(now, sources_for=selected)
 
 
-def parse_feed(key: str, raw: bytes, now: float, *, include_inactive=False) -> list[dict]:
-    """Discard bodies, images, markup and invalid timestamps at intake."""
-    if len(raw) > MAX_FEED_BYTES:
-        raise ValueError("News response too large")
-    xml = raw.decode("utf-8-sig")
-    if "\0" in xml or "<!DOCTYPE" in xml or "<!ENTITY" in xml:
-        raise ValueError("Not a plain RSS feed")
-    root = ElementTree.fromstring(xml)
-    if root.tag != "rss" or root.find("channel") is None:
-        raise ValueError("Missing RSS channel")
+def _edition(key: str, rows) -> list[dict]:
     publisher = FEEDS[key]
-    latest = {}
-    for item in root.iterfind("./channel/item"):
-        url = (item.findtext("link") or "").strip().removesuffix(publisher.rss_suffix)
-        if not publisher.article.fullmatch(url):
-            continue
+    if not isinstance(rows, list):
+        raise ValueError("Edition unavailable")
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"url", "title", "published_at", "expires_at"}:
+            raise ValueError("Invalid article")
+        at, end = row["published_at"], row["expires_at"]
+        if (type(at) not in (int, float) or type(end) not in (int, float)
+                or not math.isfinite(at) or not math.isfinite(end) or end != at + publisher.lifetime
+                or not isinstance(row["url"], str) or not publisher.article.fullmatch(row["url"])
+                or plain(row["title"], 140) != row["title"] or any(c in row["title"] for c in "<>")):
+            raise ValueError("Invalid article")
+    return [dict(row, source_id=key, publisher=publisher.label) for row in rows]
+
+
+async def _fetch_editions(program: str, requested: list[str]) -> dict:
+    return await asyncio.to_thread(
+        read_bulletin, [program, "radio-news", "--fetch", *requested], b"", timeout=READER_TIMEOUT_SECONDS,
+    )
+
+
+async def _editions(program: str, requested: list[str], read) -> dict[str, list[dict]]:
+    try:
+        results = await read(program, requested)
+    except BulletinError:
+        LOG.warning("News reader unavailable")
+        return {}
+    if results.keys() != set(requested):
+        LOG.warning("News reader did not identify the requested editions")
+        return {}
+    # A failed source is absent, a successful empty issue is present. Keep
+    # all dates because a correction outside the live window can revoke copy.
+    editions = {}
+    for key, rows in results.items():
         try:
-            date = (item.findtext(publisher.date_field) or "").strip()
-            at = datetime.fromisoformat(date) if publisher.date_field == DC_DATE else parsedate_to_datetime(date)
-            if at.tzinfo is None:
-                continue
-            published = at.timestamp()
-            expires = published + publisher.lifetime
-            if not include_inactive and not published <= now < expires:
-                continue
-            title = plain(item.findtext("title") or "", 140)
-        except (ValueError, TypeError, OverflowError, OSError):
-            continue
-        if not title or any(c in title for c in "<>"):
-            continue
-        # Preserve contradictory editions for the desk even within one feed.
-        latest.setdefault((url, published, " ".join(title.split())), {
-            "source_id": key, "publisher": publisher.label, "url": url, "published_at": published,
-            "expires_at": expires, "title": title,
-        })
-    return sorted(latest.values(), key=lambda v: v["published_at"], reverse=True)
-
-
-async def fetch_feed(key: str) -> bytes:
-    return await _publisher_bytes(FEEDS[key].url)
+            editions[key] = _edition(key, rows)
+        except (ValueError, OverflowError):
+            LOG.warning("No usable RSS edition from %s", key)
+    return editions
 
 
 async def _publisher_bytes(url: str) -> bytes:
@@ -424,7 +422,7 @@ def notify_desk(air, channel: str, edition: str, now: float, item_ids: list[str]
     )
 
 
-async def refresh_news(air, home, fetch=fetch_feed):
+async def refresh_news(air, home, *, read=_fetch_editions):
     """The mic only receives new editions. An assigned desk also sees outages."""
     air.news_refresh_generation += 1
     generation = air.news_refresh_generation
@@ -432,22 +430,7 @@ async def refresh_news(air, home, fetch=fetch_feed):
     requested = sorted({key for keys in sources.values() for key in keys})
     if not requested or air.store.mode() != PlaybackMode.LIVE:
         return
-    results = await asyncio.gather(*(fetch(k) for k in requested), return_exceptions=True)
-    if generation != air.news_refresh_generation:
-        return
-    if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:
-        return
-    now = float(air.clock())
-    by_source = {}
-    for key, raw in zip(requested, results):
-        try:
-            if isinstance(raw, BaseException):
-                raise ValueError("News source unavailable")
-            # A changed date can invalidate a reading even if the new date
-            # makes the replacement ineligible for the live queue.
-            by_source[key] = await asyncio.to_thread(parse_feed, key, raw, now, include_inactive=True)
-        except (ElementTree.ParseError, ValueError, RecursionError):
-            LOG.warning("No usable RSS edition from %s", key)
+    by_source = await _editions(air.news_program, requested, read)
     if generation != air.news_refresh_generation:
         return
     if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:
@@ -504,7 +487,7 @@ async def refresh_news(air, home, fetch=fetch_feed):
         }
 
 
-async def news_loop(air, home):
+async def news_loop(air, home, *, read=_fetch_editions):
     last_selection, due = None, 0.0
     while True:
         wait = REFRESH_SECONDS
@@ -520,7 +503,7 @@ async def news_loop(air, home):
             ))
             if selection != last_selection or now >= due:
                 due = now + REFRESH_SECONDS
-                await refresh_news(air, home)
+                await refresh_news(air, home, read=read)
                 last_selection = selection
             wait = max(1, min(15, due - now))
         except asyncio.CancelledError:

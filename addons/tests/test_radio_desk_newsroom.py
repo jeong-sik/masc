@@ -357,7 +357,7 @@ class Newsroom(ScriptDeskCase):
 
     async def test_revised_feed_withdraws_a_reviewed_reading_behind_a_song(self):
         from email.utils import formatdate
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         item_id = self.wire_story()
         article = self.store.get_newsroom_item(item_id)["source"]
         await self.call("host-a", "radio_play", track_id=self.track["id"])

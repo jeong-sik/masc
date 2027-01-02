@@ -2,13 +2,21 @@
    bulletin configuration. A supplied observation never selects an address. *)
 module Bulletin = Radio_outside.Bulletin
 
+let write env response =
+  Eio.Flow.copy_string (Yojson.Safe.to_string response ^ "\n") (Eio.Stdenv.stdout env)
+
+let connected env read =
+  let ask = Radio_outside.Web.send (Eio.Stdenv.clock env) in
+  Eio.Switch.run (fun sw ->
+    Masc_http_client.with_scoped_pool ~sw ~env (fun () -> read sw ask))
+
 let send env result =
   (* Network or JSON errors may quote input. Only fixed diagnostics leave
      the companion, including when someone replays a saved response. *)
   let answer = match result with
     | Ok edition -> `Assoc [ "ok", edition ]
     | Error problem -> `Assoc [ "refused", `String (Bulletin.reason problem) ] in
-  Eio.Flow.copy_string (Yojson.Safe.to_string answer ^ "\n") (Eio.Stdenv.stdout env)
+  write env answer
 
 let supplied source env =
   (* Every byte of a JSON string could be escaped as \u00HH. Also allow
@@ -26,9 +34,64 @@ let supplied source env =
 let fetch source env =
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
-  let ask = Radio_outside.Web.send clock in
-  let answer = Eio.Switch.run (fun sw ->
-    Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-      Bulletin.fetch source ask ~now)) in
+  let answer = connected env (fun _ ask -> Bulletin.fetch source ask ~now) in
   send env answer;
   0
+
+module News = struct
+  (* One process and one connection pool per edition. The station supplies
+     only catalogue IDs. An observation on stdin cannot initiate a request. *)
+  module Articles = Radio_reports.Articles
+  module Feeds = Radio_reports.Feeds
+  module Fetch = Radio_newsroom.Fetch
+  module Json = Addon_records.Json
+
+  let text value = `String value
+
+  let article (entry : Articles.t) : Yojson.Safe.t =
+    `Assoc [
+      "url", text entry.address; "title", text entry.headline;
+      "published_at", `Float entry.published_at; "expires_at", `Float entry.expires_at;
+    ]
+
+  let send env results =
+    (* An empty feed is available. A failed publication must not withdraw
+       an older edition as though the publisher had confirmed its removal. *)
+    let edition = function
+      | id, Error _ -> id, `Null
+      | id, Ok entries -> id, `List (List.map article entries) in
+    write env (`Assoc [ "ok", `Assoc (List.map edition results) ]);
+    0
+
+  let invalid env =
+    write env (`Assoc [ "refused", text "invalid_frame" ]);
+    0
+
+  let fetch ids env =
+    let feeds =
+      if ids = [] || Option.is_some (Json.repeated ids) then Error ()
+      else Masc_result_list.map (fun id -> Option.to_result (Feeds.find id) ~none:()) ids in
+    match feeds with
+    | Error () -> invalid env
+    | Ok feeds ->
+      connected env (fun sw ask ->
+        let mono = Eio.Stdenv.mono_clock env in
+        match Fetch.collect ~sw ~mono ~fetch:(Radio_outside.Pages.articles ask) feeds with
+        | Complete replies -> send env replies
+        | Deadline replies ->
+          (* This single-use reader owns no station files. Write the whole
+             reply to the OS pipe before terminating. Unwinding the switch
+             here could wait on getaddrinfo past the host's deadline. *)
+          Unix._exit (send env replies))
+
+  let observe id env =
+    match Feeds.find id with
+    | None -> invalid env
+    | Some feed ->
+      let input = Eio.Buf_read.of_flow ~max_size:(Articles.longest_answer + 1) (Eio.Stdenv.stdin env) in
+      let read () =
+        match Eio.Buf_read.take_all input with
+        | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "feed too large"
+        | bytes -> Articles.read feed bytes in
+      send env [ id, Fetch.run read ]
+end

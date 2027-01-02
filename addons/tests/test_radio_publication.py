@@ -673,7 +673,24 @@ class PublishTests(PublicationFixture):
                             documents=("weather-bulletin.toml", "weather-points.toml"))
         self.check_bulletin(package, "radio-traffic", field="radio_traffic", version=1,
                             documents=("traffic-bulletin.toml",))
+        self.check_bulletin(package, "radio-news", field="radio_news", version=1,
+                            documents=("news-sources.toml",))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+
+    def test_a_published_change_to_news_sources_requires_a_matching_reader_on_upgrade(self):
+        package = Path(self.install()["manifest_path"]).parent
+        sources = package / "news-sources.toml"
+        before = self.declaration.read_bytes(), self.patch.read_bytes(), sources.read_bytes()
+        releases = set(package.parent.iterdir())
+        # The new document really belongs to the next release. Only the
+        # compiled reader still has the previous edition.
+        checkout = self.repo / "addons/radio" / sources.name
+        checkout.write_bytes(sources.read_bytes() + b"\n# next edition\n")
+        self.git("commit", "-qam", "Update news sources")
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("radio-news", self.upgrade(refused=True))
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes(), sources.read_bytes()), before)
+        self.assertEqual(set(package.parent.iterdir()), releases)
 
     def test_bulletin_probes_refuse_old_readers_wrong_replies_and_changed_documents(self):
         def answer(value):
@@ -681,6 +698,7 @@ class PublishTests(PublicationFixture):
 
         weather = self.bulletin_reply(self.companion, "radio-weather")
         traffic = self.bulletin_reply(self.companion, "radio-traffic")
+        news = self.bulletin_reply(self.companion, "radio-news")
         actions = {
             "radio-weather": (
                 "exit 2",
@@ -696,6 +714,11 @@ class PublishTests(PublicationFixture):
                 answer({**traffic, "sha256": {}}),
                 answer(weather),
                 "printf '\\n# another edition\\n' >> traffic-bulletin.toml",
+            ),
+            "radio-news": (
+                "exit 2",
+                answer({**news, "radio_news": 2}),
+                "printf '\\n# another edition\\n' >> news-sources.toml",
             ),
         }
         for command, failures in actions.items():

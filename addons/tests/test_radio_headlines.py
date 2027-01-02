@@ -11,7 +11,10 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
-from news_wire import FEEDS, parse_feed, read_summary, refresh_news
+from fed_program import BulletinError, read_bulletin
+import news_wire
+from news_wire import FEEDS, read_summary
+from radio_fixture import parse_feed, refresh_news
 
 
 KHAN = "https://www.khan.co.kr/article/202612130820001"
@@ -33,6 +36,18 @@ def entry(link, date, *, dc=False, title="Trade talks"):
 
 
 class NewspaperTests(unittest.IsolatedAsyncioTestCase):
+    def test_refuse_a_bad_selection_before_any_fetch(self):
+        for keys in ([], ["seoul", "seoul"], ["seoul", "https://example.org/"], ["unknown"]):
+            with self.subTest(keys=keys), self.assertRaisesRegex(BulletinError, "invalid_frame"):
+                read_bulletin(["masc-addon-worker", "radio-news", "--fetch", *keys], b"", timeout=5)
+
+    def test_offline_reader_never_calls_an_oversized_or_broken_feed_empty(self):
+        for raw in (b"<rss>", b"\0", b"x" * (2 * 1024 * 1024 + 1)):
+            with self.subTest(size=len(raw)):
+                self.assertEqual(read_bulletin(
+                    ["masc-addon-worker", "radio-news", "--observe", "seoul"], raw, timeout=10,
+                ), {"seoul": None})
+
     async def test_canonical_link_date_and_checked_preview(self):
         raw = feed(entry(KHAN + CAMPAIGN, PUBLISHED, dc=True), entry(KHAN, PUBLISHED, dc=True))
         lead, = parse_feed("khan-world", raw, STAMP)
@@ -77,6 +92,40 @@ class NewspaperTests(unittest.IsolatedAsyncioTestCase):
 
 
 class HeadlinesTests(NewsDeskCase):
+    async def test_one_exchange_for_the_selection_preserves_a_failed_source(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {
+            "main": ["seoul-culture", "seoul"], "lounge": ["seoul"]}}))
+        self.air.news_program = "/test/companion"
+        kept = self.store.get_newsroom_item(self.item)
+        with patch("news_wire.read_bulletin", return_value={"seoul": None, "seoul-culture": []}) as call:
+            await news_wire.refresh_news(self.air, self.root)
+        call.assert_called_once_with(
+            ["/test/companion", "radio-news", "--fetch", "seoul", "seoul-culture"], b"",
+            timeout=news_wire.READER_TIMEOUT_SECONDS)
+        self.assertEqual(self.air.news_updates["main"]["available"], ["seoul-culture"])
+        self.assertEqual(self.air.news_updates["main"]["unavailable"], ["seoul"])
+        self.assertEqual(self.store.get_newsroom_item(self.item), kept)
+
+    async def test_a_reply_for_a_different_desk_cannot_retract_a_valid_story(self):
+        kept = self.store.get_newsroom_item(self.item)
+        source = kept["source"]
+        story = dict(url=source["url"], title="Changed", published_at=source["published_at"],
+                     expires_at=source["published_at"] + FEEDS["seoul"].lifetime)
+        for reply in ({"seoul": [story], "seoul-culture": []}, {},
+                      {"seoul": [story, {**story, "published_at": True}]},
+                      {"seoul": [story, {**story, "expires_at": float("nan")}]},
+                      {"seoul": [{**story, "url": DONGA}]},
+                      {"seoul": [dict(story, expires_at=story["expires_at"] + 1)]},
+                      {"seoul": [dict(story, private="text")]}, {"seoul": ["bad"]}):
+            with self.subTest(reply=reply), patch("news_wire.read_bulletin", return_value=reply):
+                await news_wire.refresh_news(self.air, self.root)
+            self.assertEqual(self.air.news_updates["main"]["unavailable"], ["seoul"])
+            self.assertEqual(self.store.get_newsroom_item(self.item), kept)
+        with patch("news_wire.read_bulletin", side_effect=BulletinError()):
+            await news_wire.refresh_news(self.air, self.root)
+        self.assertEqual(self.air.news_updates["main"]["unavailable"], ["seoul"])
+        self.assertEqual(self.store.get_newsroom_item(self.item), kept)
+
     request = {"action": "headlines", "channel": "main"}
 
     async def test_publication_dates_come_from_the_article_not_its_url_or_modification_time(self):

@@ -62,7 +62,7 @@ type t = {
 
 let shortest_pause = 1.
 let longest_pause = 15.
-let interval = 15. *. 60.
+let interval = Float.of_int Feeds.refresh_seconds
 
 let create station ~settings =
   { station; file = settings; settings = Unread; takes = None; checks = []; asked = None; due = 0.;
@@ -239,14 +239,12 @@ let ask t ~fetch taken =
   let* on_air = Mode.on_air t.station.records in
   if feeds = [] || not on_air then Ok ()
   else
-    let one (feed : Feeds.t) =
-      feed.id, Radio_newsroom_fetch.run (fun () -> fetch feed) in
-    let answers = Eio.Fiber.List.map one feeds in
+    let answers = Radio_newsroom_fetch.editions ~fetch feeds in
     List.iter (fun (feed, answer) -> Result.iter_error (fun why -> t.station.warn (feed ^ ": " ^ why)) answer) answers;
     (* Meanwhile the operator may have chosen other feeds. The next look asks for those. *)
     let* still_taken = sync t in
     let* on_air = Mode.on_air t.station.records in
-    if still_taken <> Some taken || not on_air then Ok ()
+    if Option.map identifiers still_taken <> Some (identifiers taken) || not on_air then Ok ()
     else
       let config = t.station.config () and at = t.station.now () in
       Masc_result_list.iter

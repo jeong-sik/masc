@@ -1,15 +1,15 @@
-"""The OCaml station reads news feeds and articles as the Python station does.
+"""Check the station's feed reader against independent XML and date readers.
 
-Each feed and each page of an article is made from a seed, in the shapes that the
-publishers use, and many are spoiled in one place. radio-store-driver and
-addons/radio/news_wire.py must find the same articles in it, or both refuse it.
+Generate publisher feeds, article pages and channel selections from a fixed
+seed. Each document can contain both usable and damaged entries.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone
-from email.utils import format_datetime
+from email.utils import format_datetime, parsedate_to_datetime
 import html
 import json
 from pathlib import Path
@@ -17,6 +17,7 @@ import random
 import shutil
 import sys
 import tempfile
+import tomllib
 import unittest
 from xml.etree import ElementTree
 
@@ -26,8 +27,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import news_wire  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
+from models import plain  # noqa: E402
 from news_wire import DC_DATE, FEEDS  # noqa: E402
+from radio_fixture import parse_feed  # noqa: E402
 
+CATALOG = (Path(__file__).resolve().parents[1] / "radio" / "news-sources.toml").read_text(encoding="utf-8")
+SOURCES = tomllib.loads(CATALOG)
+PREFIX = {row["id"]: row["article_prefix"] for row in SOURCES["publishers"]}
 FEED_TEXTS = 300
 PAGES = 400
 SETTINGS = 200
@@ -50,24 +56,27 @@ def address(rng: random.Random, publisher: str) -> str:
 
     match publisher:
         case "seoul":
-            return f"https://mediahub.seoul.go.kr/archives/{digits(1, 9)}"
+            tail = digits(1, 9)
         case "yonhap":
-            return f"https://www.yna.co.kr/view/AKR{digits(17, 17)}"
+            tail = digits(17, 17)
         case "khan":
-            return f"https://www.khan.co.kr/article/{digits(15, 15)}"
-        case _:
+            tail = digits(15, 15)
+        case "donga":
             section = rng.choice(("Inter", "Society", "a", "A" * 24))
             page = rng.choice(("1", "9", "10", "42"))
-            return f"https://www.donga.com/news/{section}/article/all/{digits(8, 8)}/{digits(8, 10)}/{page}"
+            tail = f"{section}/article/all/{digits(8, 8)}/{digits(8, 10)}/{page}"
+        case _:
+            raise AssertionError(f"No article sample for {publisher}")
+    return PREFIX[publisher] + tail
 
 
-def spoiled_address(rng: random.Random, good: str) -> str:
+def spoiled_address(rng: random.Random, publisher: str, good: str) -> str:
     odd = [good[:-1] + "x", good[:-1], good + "?input=1195m", good + "/", good + "0" * 18, "",
            good.replace("https", "http"), good.replace(".kr", ".kr.example").replace(".com", ".com.example"), "https://www.yna.co.kr/view/MYH1"]
-    if "donga" in good:
-        head, _, tail = good.partition("/news/")
-        section, article, every, day, number, page = tail.split("/")
-        odd = ["/".join((head, "news", *parts)) for parts in (
+    if publisher == "donga":
+        prefix = PREFIX[publisher]
+        section, article, every, day, number, page = good.removeprefix(prefix).split("/")
+        odd = [prefix + "/".join(parts) for parts in (
             ("", article, every, day, number, page), ("In-ter", article, every, day, number, page),
             ("S" * 25, article, every, day, number, page), (section, "opinion", every, day, number, page),
             (section, article, "some", day, number, page), (section, article, every, day[1:], number, page),
@@ -105,15 +114,15 @@ def item(rng: random.Random, key: str, before: list[tuple[str, str, datetime]]) 
         headline = rng.choice((headline, headline, headline.replace(" ", "  "), rng.choice(HEADLINES)))
         at = rng.choice((at, at, at + timedelta(minutes=1)))
         if rng.random() < 0.2:
-            where = address(rng, key.split("-")[0])
+            where = address(rng, feed.publisher)
     else:
-        where = address(rng, key.split("-")[0])
+        where = address(rng, feed.publisher)
         headline = rng.choice(HEADLINES)
         time = (rng.randint(1, 31), rng.randint(0, 23), rng.randint(0, 59), rng.randint(0, 59))
         at = datetime(2026, 12, *time, tzinfo=KST)
         before.append((where, headline, at))
-    if rng.random() < (0.3 if key.startswith("donga") else 0.08):
-        where = spoiled_address(rng, where)
+    if rng.random() < (0.3 if feed.publisher == "donga" else 0.08):
+        where = spoiled_address(rng, feed.publisher, where)
     if rng.random() < 0.08:
         headline = rng.choice(ODD_HEADLINES)
     link = where + (feed.rss_suffix if rng.random() < 0.9 else rng.choice(("", "/?utm_source=else")))
@@ -162,7 +171,7 @@ def feed_text(rng: random.Random) -> Request:
 
 def page(rng: random.Random) -> Request:
     key = rng.choice(sorted(FEEDS))
-    where = address(rng, key.split("-")[0])
+    where = address(rng, FEEDS[key].publisher)
     headline = rng.choice(HEADLINES)
     summary = rng.choice(SUMMARIES)
     title = headline.replace(" ", rng.choice((" ", "  ", "\n"))) + FEEDS[key].page_title_suffix
@@ -250,15 +259,43 @@ def settings(rng: random.Random, folder: Path, index: int) -> Request:
     return ["channel feeds", str(path)]
 
 
+def expected_articles(key: str, raw: bytes) -> list[list[object]]:
+    """All dated editions in a supplied document, before the desk applies its clock."""
+    if len(raw) > news_wire.MAX_FEED_BYTES or any(token in raw for token in (b"\0", b"<!DOCTYPE", b"<!ENTITY")):
+        raise ValueError("Not a plain feed within the byte limit")
+    root = ElementTree.fromstring(raw.decode("utf-8-sig"))
+    if root.tag != "rss" or root.find("channel") is None:
+        raise ValueError("Missing RSS channel")
+    feed = FEEDS[key]
+    editions: dict[tuple[str, float, str], list[object]] = {}
+    for row in root.iterfind("channel/item"):
+        url = row.findtext("link", "").strip().removesuffix(feed.rss_suffix)
+        if not feed.article.fullmatch(url):
+            continue
+        try:
+            date = row.findtext(feed.date_field, "").strip()
+            instant = datetime.fromisoformat(date) if feed.date_field == DC_DATE else parsedate_to_datetime(date)
+            title = plain(row.findtext("title", ""), 140)
+            if instant.tzinfo is None or "<" in title or ">" in title:
+                continue
+            published = instant.timestamp()
+        except (ValueError, TypeError, OverflowError, OSError):
+            continue
+        # Keep the first spelling of a repeated edition and every conflicting headline.
+        identity = url, published, " ".join(title.split())
+        editions.setdefault(identity, [url, title, published, published + feed.lifetime])
+    newest = sorted(editions, key=lambda edition: edition[1], reverse=True)
+    return [editions[edition] for edition in newest]
+
+
 def answer(request: Request) -> dict[str, object]:
-    """What the Python station makes of it."""
+    """Expected public content or refusal for one input."""
     try:
         match request:
             case ["news feeds"]:
                 return {"ok": [[key, feed.label, feed.url, feed.section, feed.lifetime] for key, feed in FEEDS.items()]}
             case ["articles", str() as key, str() as text]:
-                found = news_wire.parse_feed(key, text.encode(), 0.0, include_inactive=True)
-                return {"ok": [[row["url"], row["title"], row["published_at"], row["expires_at"]] for row in found]}
+                return {"ok": expected_articles(key, text.encode())}
             case ["article summary", str() as key, str() as where, str() as headline, str() as text]:
                 return {"ok": news_wire.article_summary(text.encode(), headline, where, FEEDS[key].page_title_suffix)}
             case ["channel feeds", str() as path]:
@@ -272,6 +309,169 @@ def answer(request: Request) -> dict[str, object]:
 
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
 class FeedsInOcaml(unittest.TestCase):
+    def test_the_catalog_selects_the_publisher_and_the_article_rules(self) -> None:
+        prefix = "https://city.example.org/local/"
+        campaign = "/?from=feed&desk=weekend"
+        publisher = dict(id="harbour", article_prefix=prefix, article_tail="[0-9]{3}",
+                         title_suffix=" | Harbour", date_field="dc:date")
+        weekend = dict(id="weekend", publisher="harbour", credit="항구 주말", url="https://feeds.example.org/weekend.xml",
+                       section="culture", lifetime_seconds=91, rss_suffix=campaign)
+        morning = dict(id="morning", publisher="harbour", credit="항구 아침", url="https://feeds.example.org/morning.xml",
+                       section="local", lifetime_seconds=123, rss_suffix="")
+        limits = dict(request_timeout_seconds=2, edition_timeout_seconds=5, reader_timeout_seconds=9)
+
+        def source(*, publishers: tuple[Mapping[str, object], ...] = (publisher,),
+                   feeds: tuple[Mapping[str, object], ...] = (weekend, morning),
+                   timeouts: Mapping[str, object] = limits, **root: object) -> str:
+            def fields(table: Mapping[str, object]) -> list[str]:
+                return [f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in table.items()]
+
+            lines = fields({"refresh_seconds": 127, **timeouts, **root})
+            for name, rows in (("publishers", publishers), ("feeds", feeds)):
+                for row in rows:
+                    lines += [f"[[{name}]]", *fields(row)]
+            return "\n".join(lines)
+
+        at = datetime(2026, 12, 24, 9, tzinfo=KST)
+        stamp = at.timestamp()
+        where = prefix + "123"
+
+        def item(link: str, title: str = "Update", when: datetime = at) -> str:
+            return (f"<item><link>{html.escape(link)}</link><title>{title}</title>"
+                    f"<dc:date>{when.isoformat()}</dc:date></item>")
+
+        rows = [
+            item(where, "Morning edition", at - timedelta(seconds=1)),
+            item(where + campaign, "Harbour  closes"),
+            item(where + campaign, "Harbour closes"),
+            item(where + campaign, "Harbour opens"),
+            item(prefix + "12"), item(prefix + "1234"), item(where + "/"), item(where + campaign + "x"),
+            item("https://city.example.org.invalid/local/123"), item("https://cityXexampleYorg/local/123"),
+            item("https://city.example.org/other/123"),
+            f"<item><link>{where}</link><title>Different clock</title><pubDate>{format_datetime(at)}</pubDate></item>",
+        ]
+        rss = ('<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>' + "".join(rows) + "</channel></rss>")
+        page = (f'<html><head><meta property="og:url" content="{where}">'
+                '<meta property="og:title" content="Harbour closes | Harbour">'
+                '<meta property="og:description" content="Boats return tomorrow"></head></html>')
+        custom = source()
+        pub_date = source(publishers=(publisher | {"date_field": "pubDate", "title_suffix": ""},))
+        # A broad path expression must not admit an extra query, fragment or path traversal.
+        broad = source(publishers=(publisher | {"article_tail": ".+"},))
+        paths = ("east/123", "east?other=1", "east#1", "east/../west", "east/%2e%2e/west")
+        links = "".join(item(prefix + path) for path in paths)
+        path_rss = f'<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>{links}</channel></rss>'
+        alternate = publisher | {"id": "inland", "article_prefix": "https://inland.example.org/news/"}
+        invalid = {
+            "refresh": source(refresh_seconds=0),
+            "not seconds": source(refresh_seconds=True),
+            "zero request": source(request_timeout_seconds=0),
+            "negative request": source(request_timeout_seconds=-1),
+            "boolean request": source(request_timeout_seconds=True),
+            "request equals edition": source(request_timeout_seconds=limits["edition_timeout_seconds"]),
+            "request exceeds edition": source(request_timeout_seconds=limits["edition_timeout_seconds"] + 1),
+            "reader equals edition": source(reader_timeout_seconds=limits["edition_timeout_seconds"]),
+            "reader ends before edition": source(reader_timeout_seconds=limits["edition_timeout_seconds"] - 1),
+            "unknown root key": source(hours=1),
+            "repeated publisher": source(publishers=(publisher, alternate | {"id": "harbour"})),
+            "repeated article prefix": source(publishers=(publisher, alternate | {"article_prefix": prefix})),
+            "absent feed": source(feeds=()),
+            "missing RSS suffix": source(feeds=(weekend, {k: v for k, v in morning.items() if k != "rss_suffix"})),
+        }
+        for key, value in limits.items():
+            invalid[f"missing {key}"] = source(timeouts={k: v for k, v in limits.items() if k != key})
+            invalid[f"float {key}"] = source(**{key: float(value)})
+        for reason, change in (
+            ("bad prefix", {"article_prefix": "http://inland.example.org/news/"}),
+            ("bad expression", {"article_tail": "["}), ("empty match", {"article_tail": "[0-9]*"}),
+            ("unknown date field", {"date_field": "posted"}), ("unknown publisher key", {"version": 1}),
+        ):
+            invalid[reason] = source(publishers=(publisher, alternate | change))
+        for reason, change in (
+            ("repeated feed", {"id": "weekend"}), ("repeated URL", {"url": weekend["url"]}),
+            ("unknown publisher", {"publisher": "inland"}), ("unknown section", {"section": "other"}),
+            ("nonpositive lifetime", {"lifetime_seconds": -1}), ("unknown feed key", {"region": "local"}),
+            ("insecure URL", {"url": "http://feeds.example.org/news"}),
+            ("credentials", {"url": "https://x@feeds.example.org/news"}),
+            ("port", {"url": "https://feeds.example.org:443/news"}),
+            ("query", {"url": "https://feeds.example.org/news?mode=xml"}),
+            ("fragment", {"url": "https://feeds.example.org/news#latest"}),
+            ("parent path", {"url": "https://feeds.example.org/latest/../news"}),
+        ):
+            invalid[reason] = source(feeds=(weekend, morning | change))
+        catalog = {"refresh_seconds": 127, "feeds": [
+            ["weekend", "항구 주말", weekend["url"], "culture", 91],
+            ["morning", "항구 아침", morning["url"], "local", 123],
+        ]}
+        bundled = [[row["id"], row["credit"], row["url"], row["section"], row["lifetime_seconds"]]
+                   for row in SOURCES["feeds"]]
+        # A sound first row must not hide an invalid, unselected row.
+        cases: list[tuple[str, Request, object]] = [
+            (reason, ["news catalog", document, "weekend", rss], None) for reason, document in invalid.items()
+        ]
+        cases += [
+            ("bundled ID in custom catalog", ["news catalog", custom, "seoul", rss], None),
+            ("wrong title suffix", ["article summary", pub_date, "weekend", where, "Harbour closes", page], None),
+            ("publisher title", ["article summary", custom, "weekend", where, "Harbour closes", page],
+             "Boats return tomorrow"),
+            ("exact campaign", ["news catalog", custom, "weekend", rss], {**catalog, "articles": [
+                [where, "Harbour  closes", stamp, stamp + 91],
+                [where, "Harbour opens", stamp, stamp + 91],
+                [where, "Morning edition", stamp - 1, stamp + 90],
+            ]}),
+            ("custom ID stays local", ["articles", "weekend", rss], None),
+            ("other lifetime and campaign", ["news catalog", custom, "morning", rss],
+             {**catalog, "articles": [[where, "Morning edition", stamp - 1, stamp + 122]]}),
+            ("other date field", ["news catalog", pub_date, "morning", rss],
+             {**catalog, "articles": [[where, "Different clock", stamp, stamp + 123]]}),
+            ("literal path", ["news catalog", broad, "morning", path_rss],
+             {**catalog, "articles": [[prefix + "east/123", "Update", stamp, stamp + 123]]}),
+            ("bundled catalog", ["news catalog", CATALOG, "seoul", "<rss><channel/></rss>"],
+             {"refresh_seconds": SOURCES["refresh_seconds"], "feeds": bundled, "articles": []}),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            replies = records.ask(Path(folder).resolve(), [request for _, request, _ in cases])
+        for (reason, _, wanted), reply in zip(cases, replies, strict=True):
+            with self.subTest(reason=reason):
+                if wanted is None:
+                    self.assertEqual(set(reply), {"refused"})
+                    self.assertIsInstance(reply["refused"], str)
+                else:
+                    self.assertEqual(reply, {"ok": wanted})
+
+    def test_many_headlines_for_one_publication_keep_the_first_spelling_in_feed_order(self) -> None:
+        key = "khan-world"
+        feed = FEEDS[key]
+        prefix = PREFIX[feed.publisher]
+        address = prefix + "202612240000001"
+        other = prefix + "202612240000002"
+        time = "2026-12-24T00:00:00Z"
+        stamp = datetime.fromisoformat(time).timestamp()
+
+        def entry(title: str, url: str = address, at: str = time) -> str:
+            return (f"<item><title>{title}</title><link>{html.escape(url)}</link>"
+                    f"<dc:date>{at}</dc:date></item>")
+
+        # Every title competes at one URL and instant. Feed order differs from
+        # lexical order, and the first title uses a space the next copy omits.
+        titles = [f"Ed {n}" for n in range(15_501, 0, -1)]
+        repeated = titles[0]
+        titles[0] = repeated.replace(" ", "  ")
+        items = "".join(entry(title) for title in titles)
+        items += entry(repeated, address + feed.rss_suffix) + entry(titles[-1])
+        items += entry(repeated, other) + entry(repeated, at="2026-12-24T00:00:00.25Z")
+        raw = (f'<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>{items}</channel></rss>').encode()
+        self.assertLessEqual(len(raw), news_wire.MAX_FEED_BYTES)
+
+        articles = parse_feed(key, raw, stamp + 0.25)
+        self.assertEqual(len(articles), len(titles) + 2)
+        expected = [(address, repeated, stamp + 0.25)]
+        expected.extend((address, title, stamp) for title in titles)
+        expected.append((other, repeated, stamp))
+        for row, (url, title, published) in zip(articles, expected, strict=True):
+            self.assertEqual((row["url"], row["title"], row["published_at"], row["expires_at"]),
+                             (url, title, published, published + feed.lifetime))
+
     def test_the_same_feeds_hold_the_same_articles(self) -> None:
         rng = random.Random(65_000)
         done: Counter[str] = Counter()

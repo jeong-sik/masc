@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
-from news_wire import NoPublication, PublisherPreview, refresh_news, sync_feeds
+from news_wire import NoPublication, PublisherPreview, sync_feeds
+from radio_fixture import refresh_news
 from store import RadioStore
 
 

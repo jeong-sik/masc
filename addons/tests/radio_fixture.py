@@ -30,6 +30,38 @@ RECORDINGS = (
 )
 
 
+def _observed_edition(key, raw):
+    """Give saved RSS to the installed reader, without a network request."""
+    from fed_program import read_bulletin
+
+    return read_bulletin(["masc-addon-worker", "radio-news", "--observe", key], raw, timeout=10)[key]
+
+
+def parse_feed(key, raw, now, *, include_inactive=False):
+    from news_wire import _edition
+
+    items = _edition(key, _observed_edition(key, raw))
+    return [row for row in items if include_inactive or row["published_at"] <= now < row["expires_at"]]
+
+
+async def refresh_news(air, home, fetch):
+    """Control fetch completion order independently for each station refresh."""
+    import asyncio
+    import news_wire
+
+    async def one(key):
+        try:
+            raw = await fetch(key)
+        except (OSError, ValueError, TimeoutError):
+            return key, None
+        return key, await asyncio.to_thread(_observed_edition, key, raw)
+
+    async def read(program, requested):
+        return dict(await asyncio.gather(*(one(key) for key in requested)))
+
+    await news_wire.refresh_news(air, home, read=read)
+
+
 def attach_station_host(test, worker):
     """Give the real host exchange the clock of this test's playout engine."""
     from worker import StationHost

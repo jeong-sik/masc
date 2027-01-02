@@ -192,8 +192,8 @@ def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
             return ["articles", key], Page(text.encode(), headers={"Content-Type": "application/rss+xml"})
         case "summary":
             _, key, address, headline, text = feeds.page(rng)
-            assert isinstance(text, str) and isinstance(address, str)
-            asked = feeds.spoiled_address(rng, address) if rng.random() < 0.15 else address
+            assert isinstance(text, str) and isinstance(address, str) and isinstance(key, str)
+            asked = feeds.spoiled_address(rng, news_wire.FEEDS[key].publisher, address) if rng.random() < 0.15 else address
             return ["summary", key, asked, headline], Page(text.encode(), headers={"Content-Type": "text/html"})
         case _:
             found = {"title": rng.choice(("팔레트", "밤편지")), "results": rng.sample(range(1_000), rng.randint(0, 9))}
@@ -294,7 +294,8 @@ def found_by_python(question: list[object]) -> object:
     """None when there is nothing to use."""
     match question:
         case ["articles", str() as key]:
-            return feeds.answer(["articles", key, asyncio.run(news_wire.fetch_feed(key)).decode()]).get("ok")
+            raw = asyncio.run(news_wire._publisher_bytes(news_wire.FEEDS[key].url))
+            return feeds.expected_articles(key, raw)
         case ["summary", str() as key, str() as address, str() as headline]:
             item = {"source": {"url": address, "source_id": key}, "title": headline}
             return asyncio.run(news_wire.read_summary(item))
@@ -371,6 +372,31 @@ class OutsideInOcaml(unittest.TestCase):
         for end in (server.server_close, server.shutdown, server.over.set):
             self.addCleanup(end)
         return server
+
+    def test_one_stalled_resolver_keeps_every_other_completed_edition(self) -> None:
+        deadline = float(feeds.SOURCES["edition_timeout_seconds"])
+        late = float(feeds.SOURCES["reader_timeout_seconds"]) + 10
+        empty = "<rss><channel></channel></rss>"
+        item = ("<rss><channel><item><link>https://mediahub.seoul.go.kr/archives/1234</link>"
+                "<title>오늘의 소식</title><pubDate>Wed, 02 Dec 2026 00:00:00 GMT</pubDate>"
+                "</item></channel></rss>")
+        selected = list(news_wire.FEEDS)
+        stalled = news_wire.FEEDS["khan-world"].publisher
+        rows = [[key, late if news_wire.FEEDS[key].publisher == stalled else 1.0,
+                 item if key == "seoul" else empty] for key in selected]
+        first, second, third = records.ask(self.folder() / "state", [
+            ["news deadline", rows],
+            ["news deadline", [["seoul", 1.0, item], ["seoul-culture", 2.0, "<rss"]]],
+            ["news deadline", [["seoul", deadline, item], ["seoul-culture", deadline - 0.5, empty]]],
+        ])
+        edition = feeds.expected_articles("seoul", item.encode())
+        self.assertEqual(len(edition), 1)
+        self.assertEqual(first["ok"], [True, deadline, [
+            [key, None if delay == late else feeds.expected_articles(key, body.encode())]
+            for key, delay, body in rows
+        ]])
+        self.assertEqual(second["ok"], [False, 2.0, [["seoul", edition], ["seoul-culture", None]]])
+        self.assertEqual(third["ok"], [True, deadline, [["seoul", None], ["seoul-culture", []]]])
 
     def test_weather_rejects_invalid_utf8_in_the_http_body_before_markup_recovery(self) -> None:
         stamp, text = reports.january("2027.1.2.9:00")

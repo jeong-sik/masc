@@ -124,6 +124,7 @@ class ReportTests(unittest.TestCase):
 
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
         for name, inputs in (("traffic", ("traffic-bulletin.toml",)),
+                             ("news_wire", ("news-sources.toml",)),
                              ("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
                              ("script_desk", ("recording-approval.sql",)),
                              ("receiver_version", ("receiver-inputs.toml",))):

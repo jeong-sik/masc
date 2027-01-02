@@ -48,6 +48,7 @@ let desk : string -> Laws.desk option = function
   | _ -> None
 
 let invalid result = Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason }) result
+let unknown_tool () = Command.refused "unknown_tool" "Unknown radio tool"
 
 (* This is the private port named by the host, never a tool argument.
    In particular a caller named "operator" on lane_call is still a Keeper. *)
@@ -71,7 +72,7 @@ let admitted port ~previous_pending args =
   match Laws.ask who previous_pending delivery (desk name) with
   | Invalid_caller -> Command.refused "invalid_caller" "A Keeper identity is required"
   | Busy -> Command.refused "controller_busy" "Check radio_status again after the previous operation settles."
-  | Unknown_tool -> Command.refused "unknown_tool" "Unknown radio tool"
+  | Unknown_tool -> unknown_tool ()
   | Operator_only -> Command.refused "operator_only" (name ^ " is restricted to operator authority")
   | Unexpected_delivery -> Command.refused "unexpected_delivery" "No webhook event was requested"
   | Receive target -> Ok (target, by, arguments)
@@ -100,7 +101,7 @@ let listeners worker ~by ~fits args =
 (* Only these two pages write files. A failed write or voice launch may
    already have taken effect. Details of the filesystem and service stay
    private, including when the revision could not be read. *)
-let edit worker ~desk change run =
+let edit ~settings_changed ~desk change run =
   let transfer, outcome =
     Addon_records.Writes.observe (fun writes ->
       match run writes with
@@ -109,7 +110,7 @@ let edit worker ~desk change run =
   let attempted = match transfer with
     | Lane_action_laws.Not_attempted -> false
     | Started | Completed -> true in
-  if Laws.refresh change attempted then worker.settings_changed ();
+  if Laws.refresh change attempted then settings_changed ();
   let result = match outcome with
     | Ok result -> result
     | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace in
@@ -136,24 +137,33 @@ let changing ?(on_commit = ignore) run =
   | Ok page -> on_commit !started; Ok page
   | Error (Refused _ | Failed _) as result -> result
 
-let respond worker port ?id ~previous_pending args =
-  let* target, by, fields = admitted port ~previous_pending args in
-  let send what run =
-    let change = Laws.after_call target what in
-    let confirmed = Reply.confirmed port target change in
-    let fits value = Lane_worker_reply.bytes ?id (confirmed value) <= worker.max_reply_bytes in
-    let+ answer = run change ~fits in
-    confirmed answer in
+let send ~max_reply_bytes ?id port target what run =
+  let change = Laws.after_call target what in
+  let confirmed = Reply.confirmed port target change in
+  let fits value = Lane_worker_reply.bytes ?id (confirmed value) <= max_reply_bytes in
+  let+ answer = run change ~fits in
+  confirmed answer
+
+let settings ~db ~station ~settings_changed send fields =
+  let* request = invalid (Settings.request fields) in
+  match station with
+  | None -> Command.refused "refused" "Configure a radio data directory and station.toml first"
+  | Some path ->
+    let on_air = Configure.check_edit db in
+    send (Settings.edit request) (fun change ~fits ->
+      edit ~settings_changed ~desk:"settings" change (fun writes ->
+        Settings.perform ~fits ~on_air (Some writes) path request))
+
+let respond worker ?id port target ~by fields =
+  let send = send ~max_reply_bytes:worker.max_reply_bytes ?id port target in
   match target with
   | Settings ->
-    let* request = invalid (Settings.request fields) in
-    let on_air = Configure.check_edit worker.db in
-    send (Settings.edit request) (fun change ~fits ->
-      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits ~on_air (Some writes) worker.station request))
+    settings ~db:worker.db ~station:(Some worker.station) ~settings_changed:worker.settings_changed send fields
   | Voices ->
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->
-      edit worker ~desk:"voices" change (fun writes -> Voices.perform ~fits worker.voices writes request))
+      edit ~settings_changed:worker.settings_changed ~desk:"voices" change (fun writes ->
+        Voices.perform ~fits worker.voices writes request))
   | Configure ->
     let* request = Programmes.request fields in
     (match request with
@@ -187,13 +197,16 @@ let respond worker port ?id ~previous_pending args =
       changing (fun ~mark_effect ->
         Requests.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mark_effect request))
 
-let at_a_desk worker ~previous_pending ?id name args =
+let at_a_desk respond ~previous_pending name args =
   let port = if String.equal name Call.operator_tool then Reply.Operator else Reply.Keeper in
   try
     if not (String.equal name Call.operator_tool || String.equal name Call.tool_name)
     then Reply.refused port ~code:"invalid_entrypoint" ~reason:"Use a MASC host connection"
     else
-      match respond worker port ?id ~previous_pending args with
+      let outcome =
+        let* target, by, fields = admitted port ~previous_pending args in
+        respond port target ~by fields in
+      match outcome with
       | Ok ready -> ready
       | Error (Refused { code; reason }) -> Reply.refused port ~code ~reason
       | Error (Failed _) -> Reply.unavailable port
@@ -201,12 +214,25 @@ let at_a_desk worker ~previous_pending ?id name args =
   | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
   | _ -> Reply.unavailable port
 
-let call worker ~previous_pending ?id name arguments =
+let answer ~max_reply_bytes ?id arguments invoke =
   let args = Option.value arguments ~default:(`Assoc []) in
-  let reply = match Questions.tool name with
+  Lane_worker_server.bounded ?id ~max_reply_bytes (invoke args)
+
+let call worker ~previous_pending ?id name arguments =
+  answer ~max_reply_bytes:worker.max_reply_bytes ?id arguments (fun args ->
+    match Questions.tool name with
     | Some tool ->
       let load = Intake.settings ~station:(Some worker.station) in
       let may_send = Intake.may_send worker.db ~load ~now:worker.now in
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
-    | None -> at_a_desk worker ~previous_pending ?id name args in
-  Lane_worker_server.bounded ?id ~max_reply_bytes:worker.max_reply_bytes reply
+    | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
+
+let operator_settings ~db ~station ~settings_changed ~max_reply_bytes ~previous_pending ?id name arguments =
+  let respond (port : Reply.port) (target : Laws.desk) ~by:_ fields =
+    match port, target with
+    | Operator, Settings ->
+      settings ~db ~station ~settings_changed (send ~max_reply_bytes ?id port target) fields
+    | Keeper, Settings
+    | (Operator | Keeper), (Voices | Configure | Listeners | Shifts | Request_reply | Newsroom) ->
+      unknown_tool () in
+  answer ~max_reply_bytes ?id arguments (at_a_desk respond ~previous_pending name)

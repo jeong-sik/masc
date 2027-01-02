@@ -32,3 +32,14 @@ val call :
 
     [previous_pending] is the controller's report about the preceding
     operation. An answer of the patch does not wait for that. [id] is the actual JSON-RPC id used to measure a reply. *)
+
+val operator_settings :
+  db:Radio_store.Database.t -> station:string option -> settings_changed:(unit -> unit) ->
+  max_reply_bytes:int -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->
+  string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
+(** Serve only [lane_operator] requests for [radio_settings] on a trusted
+    host connection. [station] names station.toml. With [None] the station
+    has no data directory and settings requests are refused before file access.
+    Uses the same admission, live lineup check, write reporting and reply limit
+    as {!call}, without starting the other desks. See {!create} for
+    [settings_changed]. *)

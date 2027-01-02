@@ -224,14 +224,32 @@ let wire_pages db =
   let first = report db ~feed:"seoul" ~published_at:100. ~expires_at:130. "morning" in
   let latest = report db ~feed:"seoul" ~published_at:115. ~expires_at:180. "evening" in
   let play = report db ~feed:"seoul-culture" ~published_at:110. ~expires_at:160. "theatre" in
-  let read ?(current = true) ?(sources = feeds) actor action extra =
-    let* request = Press.request (("channel", `String "main") :: ("action", `String action) :: extra) in
+  let read ?(current = true) ?(sources = feeds) ?(channel = "main") ?(when_ = at) actor action extra =
+    let* request = Press.request (("channel", `String channel) :: ("action", `String action) :: extra) in
     Radio_store.Command.read db (fun db ->
-      Press.read db press_station ~actor ~current ~feeds:sources ~at request) in
+      Press.read db press_station ~actor ~current ~feeds:sources ~at:when_ request) in
   let host = Some "rin" and newsroom = Some "desk" in
   let headlines = Fixture.accepted (read host "headlines" []) |> Json.member "sections" in
   Alcotest.(check (list string)) "latest from the same feed" [latest] (ids "local" headlines);
   Alcotest.(check (list string)) "other feed" [play] (ids "culture" headlines);
+  (* Lookup also reaches a story superseded on the front page, until its
+     own credit expires. It must never borrow an address from a different channel. *)
+  let address = "https://example.invalid/morning" in
+  let lookup url = ["source_url", `String url] in
+  let selected = lookup address in
+  let result = Fixture.accepted (read host "lookup" selected) in
+  Alcotest.(check string) "the older story" first (Json.member "item_id" result |> Json.to_string);
+  let row = Fixture.require "missing stored lead" (ok (Story.find db first)) in
+  let edition = Fixture.require "missing edition" (ok (Story.edition row)) in
+  Alcotest.(check string) "the edition the editor will check" edition (Json.member "edition" result |> Json.to_string);
+  Alcotest.(check bool) "not a verification" true (Json.member "source" result |> Json.member "verified_at" = `Null);
+  Fixture.refused "not_found" (read newsroom "lookup" (lookup (address ^ "?changed")));
+  Fixture.refused "not_found" (read ~channel:"night" newsroom "lookup" selected);
+  Fixture.refused "unauthorized_host" (read (Some "bo") "lookup" selected);
+  Fixture.refused "invalid_input" (read newsroom "lookup" (("air_now", `Bool true) :: selected));
+  Fixture.refused "source_unavailable" (read ~when_:130. newsroom "lookup" selected);
+  Fixture.refused "source_unavailable" (read ~when_:99. newsroom "lookup" selected);
+  Fixture.refused "source_unavailable" (read ~sources:(Some []) newsroom "lookup" selected);
   Fixture.refused "unauthorized_host" (read (Some "bo") "leads" []);
   Fixture.refused "unauthorized_participant" (read (Some "visitor") "headlines" []);
   Fixture.refused "unauthorized_host" (read ~current:false newsroom "headlines" []);

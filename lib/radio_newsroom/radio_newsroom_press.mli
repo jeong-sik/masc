@@ -15,7 +15,8 @@ val overview :
 type request
 
 val request : Radio_store.Fields.fields -> (request, Radio_store.Command.trouble) result
-(** A [headlines] or [leads] call. *)
+(** A [headlines], [leads] or [lookup] call. A source address identifies
+    an existing lead. It is never fetched or verified by this operation. *)
 
 val read :
   Radio_store.Database.t -> Radio_station.Config.t -> actor:string option -> current:bool ->

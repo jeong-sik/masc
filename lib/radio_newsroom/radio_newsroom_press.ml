@@ -106,7 +106,7 @@ type page = {
   edition : string option;
 }
 
-type selection = Headlines of int option | Deadlines of page
+type selection = Headlines of int option | Deadlines of page | Lookup of string
 type request = { channel : string; selection : selection }
 
 let optional read name fields =
@@ -143,6 +143,12 @@ let request fields =
       let+ count = invalid (limit fields) in
       Headlines count
     | "leads" -> invalid (deadlines fields)
+    | "lookup" ->
+      let* () = invalid (Fields.only [ "action"; "channel"; "source_url" ] fields) in
+      let* url = invalid (Fields.need Fields.as_text "source_url" fields) in
+      if Addon_records.Json.is_blank url || String.contains url '\000' then
+        Command.refused "invalid_input" "Choose a nonempty source_url"
+      else Ok (Lookup url)
     | _ -> Command.refused "invalid_action" "Unknown newsroom action" in
   let+ channel = invalid (Result.bind (Fields.need Fields.as_text "channel" fields) Radio_station.Text.slug) in
   { channel; selection }
@@ -197,6 +203,19 @@ let by_deadline db (ctx : Clock.context) names page =
           [ "channel", text channel; "status", status; "edition", text edition; "checked_at", `Float at;
             "leads", `List leads; "total", `Int total; "next_offset", if after < total then `Int after else `Null ])
 
+let lookup db (ctx : Clock.context) names url =
+  let channel = ctx.place.channel.id in
+  let* found = Command.failed (Wire.lookup db ~channel ~url ~at:ctx.at names) in
+  match found with
+  | Wire.No_lead -> Command.refused "not_found" "Use the exact URL of an active wire lead on this channel"
+  | Off_feed -> Command.refused "source_unavailable" "The publisher or edition is no longer available"
+  | Active item ->
+    let* publisher = Command.failed (source item) in
+    let* edition = Command.failed (Story.edition item) in
+    let+ edition = Command.failed (Option.to_result ~none:"No edition for a wire lead" edition) in
+    `Assoc [ "channel", text channel; "item_id", text item.id; "edition", text edition;
+             "title", text item.title; "source", Wire.written_source publisher; "untrusted_content", `Bool true ]
+
 let read db (station : Config.t) ~actor ~current ~feeds ~at request =
   let* () = Presenters.require_participant station ~by:actor in
   let* _ = Command.failed (Instant.exact "newsroom" at) in
@@ -213,6 +232,7 @@ let read db (station : Config.t) ~actor ~current ~feeds ~at request =
     | (Booth | Editorial), Some names when Laws.may_check who current ch.air.ch_enabled true ->
       (match request.selection with
        | Headlines count -> Command.failed (headlines db ctx names count)
-       | Deadlines page -> by_deadline db ctx names page)
+       | Deadlines page -> by_deadline db ctx names page
+       | Lookup url -> lookup db ctx names url)
     | (Booth | Editorial), (None | Some _) ->
       Command.refused "source_unavailable" "Check the active channel and news feeds"

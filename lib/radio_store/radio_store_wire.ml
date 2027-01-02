@@ -372,19 +372,37 @@ let retire db feeds ~at ~cancel =
 (* A longer address does not fit in the list with one lead of each feed. *)
 let longest_address = 240
 
-let undecided db ~channel =
+let undecided ?url db ~channel =
   let lead (kept : Story.kept) =
     Option.map (fun (source : Story.source) ->
         { Laws.ld_id = kept.id; ld_state = kept.state; ld_published = Instant.parts source.published_at;
           ld_long = String.length source.url > longest_address; ld_own = source.credit; ld_others = kept.others },
         fun credit -> { kept with source = Some { source with credit } }) kept.source in
-  Result.map (List.filter_map lead)
-    (Story.found db "n.channel = ? AND n.status IN ('pending', 'approved')" ~order:"s.published_at DESC, n.id DESC"
-       [ Db.text channel ])
+  let active = "n.channel = ?1 AND n.status IN ('pending', 'approved')" in
+  let where, values = match url with
+    | None -> active, [ Db.text channel ]
+    | Some address ->
+      (* Only the current (channel, URL) pair owns this address. A
+         correction can retain the former source in its archive. *)
+      active ^ " AND s.channel = ?1 AND s.url = ?2", [ Db.text channel; Db.text address ] in
+  Result.map (List.filter_map lead) (Story.found db where ~order:"s.published_at DESC, n.id DESC" values)
+
+let offered ~at names (lead, credited) = Option.map credited (Laws.offered (Instant.parts at) names lead)
 
 let leads db ~channel ~at names =
-  let offered (lead, credited) = Option.map credited (Laws.offered (Instant.parts at) names lead) in
-  Result.map (List.filter_map offered) (undecided db ~channel)
+  Result.map (List.filter_map (offered ~at names)) (undecided db ~channel)
+
+type lookup = No_lead | Off_feed | Active of Story.kept
+
+let lookup db ~channel ~url ~at names =
+  let* candidates = undecided ~url db ~channel in
+  match candidates with
+  | [] -> Ok No_lead
+  | [lead] ->
+    (match offered ~at (Some names) lead with
+     | None -> Ok Off_feed
+     | Some story -> Ok (Active story))
+  | _ -> Error "Multiple reports own the same channel and address"
 
 let by_deadline db ~channel ~state ~at names =
   let until (kept : Story.kept) = Option.map (fun (source : Story.source) -> source.credit.cr_until) kept.source in

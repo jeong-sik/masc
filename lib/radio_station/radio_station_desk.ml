@@ -150,7 +150,7 @@ let programmes text =
   `Assoc [ "revision", `String (revision text); "limits", `Assoc limits; "people", `List (people station);
            "channels", `List channels ]
 
-type problem = Invalid of string | Private of string
+type problem = Edit.problem = Invalid of string | Private of string
 
 let input result = Result.map_error (fun why -> Invalid why) result
 let internal result = Result.map_error (fun why -> Private why) result
@@ -178,7 +178,7 @@ let perform ?(on_air = Result.ok) ~fits writes path request =
       let* (_ : Config.t) = on_air candidate in
       let* page = internal (page text) in
       let* page = check_size page in
-      let+ () = internal (Edit.save writes path ~was text) in
+      let+ () = Edit.save writes path ~was text in
       page in
   match request with
   | Status -> show status

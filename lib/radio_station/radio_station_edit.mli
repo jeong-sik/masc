@@ -60,9 +60,13 @@ val programmes : string -> edit list -> (string, string) result
     programmes, even when those numbers came from their positions.
     Additions cannot reuse numbers removed in the same edit. *)
 
+type problem = Invalid of string | Private of string
+(** Only [Invalid] is safe for an operator. It includes contention on
+    the directory lock, distinguished from other filesystem errors. *)
+
 val save :
-  ?guard:(unit -> (unit, string) result) ->
-  Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
+  ?guard:(unit -> (unit, problem) result) ->
+  Addon_records.Writes.t option -> string -> was:string -> string -> (unit, problem) result
 (** Take the same nonblocking directory lock as the operator's voice editor.
     Check its identity, contents and permissions before staging and again
     immediately before rename. Re-read the published bytes after syncing

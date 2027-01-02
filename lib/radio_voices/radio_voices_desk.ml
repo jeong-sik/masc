@@ -317,8 +317,7 @@ let save source equipment writes ~fits ~revision ~speaker profile =
     let* numbers = aliases source in
     if numbers = now.numbers then Ok () else Error (Station.Invalid Station.stale) in
   let* () = unchanged () in
-  let guard () = Result.map_error Station.diagnostic (unchanged ()) in
-  let+ () = Station.internal (Radio_station.Edit.save ~guard (Some writes) source.path ~was:now.text text) in
+  let+ () = Radio_station.Edit.save ~guard:unchanged (Some writes) source.path ~was:now.text text in
   answer
 
 let run_page source ~fits writes { equipment; action } =

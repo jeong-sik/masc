@@ -130,6 +130,12 @@ class DraftRoundtrip(unittest.TestCase):
                 self.assertTrue(any("이김비김이김" in line.replace("*", "") for line in lines), "a row of dots was cut into lines")
                 self.assertNotIn("그림위이름", joined, "a name on a picture came out as text too")
                 self.assertNotIn("스크립트", text)
+                # The table behind a chart is out of the way of a reader, and a text file has no end to send it to.
+                before, heading, after = joined.partition("차트의숫자")
+                self.assertEqual((heading != "", "10월" in before), (name != "page.md", name == "page.md"))
+                if heading:
+                    self.assertIn("10월", after)
+                self.assertNotIn("원본데이터표", joined, "a document has no part that unfolds")
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
         for word in ("지점", "12월", "서울", "✅"):
             self.assertIn(word, sheet)
@@ -270,10 +276,16 @@ class DraftRoundtrip(unittest.TestCase):
     def check_workbook(self, path: Path) -> None:
         with zipfile.ZipFile(path) as book:
             names = [sheet.get("name") for sheet in ET.fromstring(book.read("xl/workbook.xml")).iter(SHEET + "sheet")]
-            self.assertEqual(names, ["지점별", "채널별", "월별 건수", "요일별 건수"])
+            self.assertEqual(names, ["안내", "지점별", "채널별", "월별 건수", "요일별 건수"])
             words = ["".join(item.itertext()) for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
-            channels = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
+            text = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+            channels = ET.fromstring(book.read("xl/worksheets/sheet3.xml"))
             chart = ET.fromstring(book.read("xl/charts/chart1.xml"))
+        said = {cell.get("r"): words[int(cell.findtext(SHEET + "v", ""))] for cell in text.iter(SHEET + "c") if cell.get("t") == "s"}
+        self.assertEqual(said["A1"], "운영 보고")
+        self.assertIn("접힌 설명", said.values())
+        places = {link.get("ref"): link.get("location") for link in text.iter(SHEET + "hyperlink")}
+        self.assertEqual({said[cell]: place for cell, place in places.items()}, {name: f"'{name}'!A1" for name in names[1:]})
         cells = {cell.get("r"): cell for cell in channels.iter(SHEET + "c")}
         value = {place: cell.findtext(SHEET + "v") for place, cell in cells.items()}
         self.assertEqual((cells["B2"].get("t"), value["B2"]), (None, "1042"))
@@ -293,7 +305,8 @@ class DraftRoundtrip(unittest.TestCase):
 
     def check_formulas(self, path: Path) -> None:
         with zipfile.ZipFile(path) as book:
-            sheets = [ET.fromstring(book.read(f"xl/worksheets/sheet{number}.xml")) for number in (1, 2)]
+            sheets = [ET.fromstring(book.read(f"xl/worksheets/sheet{number}.xml")) for number in (2, 3)]
+            styles = ET.fromstring(book.read("xl/styles.xml"))
             notes = {
                 note.get("ref"): "".join(note.itertext())
                 for note in ET.fromstring(book.read("xl/comments1.xml")).iter(SHEET + "comment")
@@ -309,6 +322,16 @@ class DraftRoundtrip(unittest.TestCase):
             "B2": ("C2*D2", 900000.0), "B3": ("C3*D3", 288000.0), "B4": ("ROUND(SUM(B2:B3)*5%,0)", 59400.0),
             "B5": ("SUM(B2:B4)", 1247400.0),
         })
+        # The counts and the prices are there to be changed, and the amounts follow them.
+        fills = list(styles.find(SHEET + "fills"))
+        shapes = [fills[int(shape.get("fillId"))] for shape in styles.find(SHEET + "cellXfs")]
+        colors = {
+            cell.get("r"): {color.get("rgb") for color in shapes[int(cell.get("s"))].iter(SHEET + "fgColor")}
+            for cell in sheets[0].iter(SHEET + "c") if cell.get("r")[1:] in ("2", "3") and cell.get("t") is None
+        }
+        marked = colors["C2"]
+        self.assertEqual(len(marked), 1)
+        self.assertEqual(sorted(cell for cell, color in colors.items() if color == marked), ["C2", "C3", "D2", "D3"])
         # To sort this table would move the reserve away from the rows it counts.
         self.assertEqual([len(list(sheet.iter(SHEET + "autoFilter"))) for sheet in sheets], [0, 1])
         self.assertEqual(refused, {"B2": (None, 7.0), "B3": (None, 1.0)})
@@ -359,7 +382,7 @@ class DraftRoundtrip(unittest.TestCase):
                 self.assertNotIn(b"\xff\xee\x58", held, "the column beside a picture is on it")
         with zipfile.ZipFile(root / "scrolled.xlsx") as book:
             words = ["".join(item.itertext()).strip() for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
-            sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+            sheet = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
         held = {cell.get("r"): words[int(cell.findtext(SHEET + "v", ""))] for cell in sheet.iter(SHEET + "c") if cell.get("t") == "s"}
         self.assertEqual([held.get(place) for place in ("B2", "C2", "B3", "C3")], ["칸 안 아홉", "끝 칸", "칸째 열둘", "끝 칸"])
         with zipfile.ZipFile(root / "scrolled.docx") as document:

@@ -11,6 +11,10 @@ val traffic_protocol : string
 (** The [radio-traffic --protocol] reply. It names the wire version and
     the SHA-256 of the traffic bulletin embedded in this executable. *)
 
+val news_protocol : string
+(** The [radio-news --protocol] reply. It names the wire version and
+    the SHA-256 of the news sources embedded in this executable. *)
+
 val worker : package:string -> string
 (** Path to the station's own Patchbay companion. *)
 
@@ -25,8 +29,8 @@ val stage :
 (** Copy the requested deciders and the companion into the private
     staging directory. Check the copies there. Each decider must report
     the keys of its wire protocol and the expected radio source id.
-    Both bulletin readers must report the expected protocol version
-    and the hashes of their staged documents. *)
+    Each bulletin reader must report the expected protocol version
+    and the hashes of its staged documents. *)
 
 val check : package:string -> options:Radio_install_options.t -> (checked, string) result
 (** Check that all expected executables are safe to run from an existing

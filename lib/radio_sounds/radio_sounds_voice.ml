@@ -23,9 +23,9 @@ let found name snapshot ~most = function
   | Ok None -> Ok None
   | Ok (Some file) -> Result.map (fun () -> Some file) (fits name ~most (snapshot file))
 
-let look ~folder name =
+let look ?single_link ~folder name =
   found name Fun.id ~most:most_bytes
-    (Fs_compat.observe_owned_regular_file ~owner_uid:(Unix.geteuid ()) ~ownership_root:folder
+    (Fs_compat.observe_owned_regular_file ?single_link ~owner_uid:(Unix.geteuid ()) ~ownership_root:folder
        (Filename.concat folder name))
 
 let read ~folder name ~most =

@@ -523,15 +523,15 @@ let observe_owned_regular_file_blocking ?single_link ?parent_lstat ~owner_uid ~o
     path
 ;;
 
-let observe_owned_regular_file ~owner_uid ~ownership_root path =
+let observe_owned_regular_file ?single_link ~owner_uid ~ownership_root path =
+  let observe () = observe_owned_regular_file_blocking ?single_link ~owner_uid ~ownership_root path in
   with_fs_or_fallback
     ~path
-    ~fallback:(fun () -> observe_owned_regular_file_blocking ~owner_uid ~ownership_root path)
+    ~fallback:observe
     (fun _fs ->
        let result =
          Fs_compat_internal.Systhread_host.run
-           ~label:(labelled "fs-compat-observe-owned-file" path)
-           (fun () -> observe_owned_regular_file_blocking ~owner_uid ~ownership_root path)
+           ~label:(labelled "fs-compat-observe-owned-file" path) observe
        in
        Eio.Fiber.check ();
        result)

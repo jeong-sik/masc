@@ -7,6 +7,7 @@ module Desk = Desk
 module Ending = Ending
 module Eye = Eye
 module Hand = Hand
+module Hands = Hands
 module Keys = Keys
 module Looks = Looks
 module Menus = Menus
@@ -104,6 +105,11 @@ let run { picture; longest_run; manifest } env =
     Of_this_mac.look_after worker;
     Unix.sleepf Active.glance;
     look_after_apps () in
+  let rec look_at_their_hands () =
+    Of_this_mac.until_a_run worker;
+    Of_this_mac.look_at_their_hands worker;
+    Unix.sleepf Hands.glance;
+    look_at_their_hands () in
   (* When masc has died there is no one to answer, nor to tell of that. *)
   let code_of what = match what () with
     | () -> 0
@@ -114,7 +120,9 @@ let run { picture; longest_run; manifest } env =
   let until_the_end () =
     let code = Eio.Condition.loop_no_mutex changed (fun () -> Atomic.get over) in
     let code = max code (code_of (fun () -> Of_this_mac.stop worker)) in
-    (* Nothing ends a thread: that which looks after the apps, nor that of a call, which may wait for its app. *)
+    (* Nothing ends a thread: neither those that look after the apps and at the hands, nor that of a call, which may
+       wait for its app. *)
     Unix._exit code in
   Eio.Fiber.all
-    [ ends_it serve; ends_it (fun () -> in_a_thread ~label:"look-after-apps" look_after_apps); until_the_end ]
+    [ ends_it serve; ends_it (fun () -> in_a_thread ~label:"look-after-apps" look_after_apps);
+      ends_it (fun () -> in_a_thread ~label:"look-at-their-hands" look_at_their_hands); until_the_end ]

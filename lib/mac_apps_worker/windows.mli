@@ -7,6 +7,9 @@ val has_closed : int -> string
 val closed : int -> string
 (** Why nothing more can be done in the window with this number. *)
 
+val is_big_enough : window -> bool
+(** For somebody to read something in it. Most items of the menu bar are not. *)
+
 type mine = {
   own : window list;
       (** The one in front of the others is first, and those that are not on the screen are last. *)
@@ -19,6 +22,10 @@ module Make (Mac : S) : sig
   (** The windows that an app lists, by their numbers. It lists none that is a
       part of another, and of those in another space only the one that it uses
       there. *)
+
+  val listed_and_in_use : pid:int -> (int list * int option, trouble) result
+  (** The numbers of the windows of an app in the space that shows, and of the one with
+      the keyboard, which can be a part of another. The app is asked once for both. *)
 
   val is_in_a_space : window -> bool
   (** Of this display or that one, shown or not. *)

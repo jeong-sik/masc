@@ -29,6 +29,14 @@ module Make (Mac : S) : sig
       has come to the app. This looks for both, so it is to be called again after each
       {!Active.glance}. *)
 
+  val until_a_run : t -> unit
+  (** Returns as soon as a run goes on. *)
+
+  val look_at_their_hands : t -> unit
+  (** Somebody at the Mac can be on their way to another app by a shortcut, and macOS says
+      nothing of its keys as soon as they are up. So this is to be called again after each
+      {!Hands.glance} while a run goes on. *)
+
   val stop : t -> unit
   (** {!Ending.now}, for the end of the program. Every app is let go, and somebody at the
       Mac who is in that of a run has the keyboard in their own window again. *)

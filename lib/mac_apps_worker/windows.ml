@@ -5,9 +5,10 @@ let highest_layer = 19
 
 (* An app keeps windows that nobody can see, some of one point. *)
 let smallest = 40.
+let is_big_enough (window : window) = window.frame.wide >= smallest && window.frame.high >= smallest
 
 let is_for_somebody (window : window) =
-  window.layer >= 0 && window.layer <= highest_layer && window.frame.wide >= smallest && window.frame.high >= smallest
+  window.layer >= 0 && window.layer <= highest_layer && is_big_enough window
 
 let worth_naming window = is_for_somebody window && (window.on_screen || window.title <> "")
 
@@ -46,6 +47,13 @@ module Make (Mac : S) = struct
       let in_use = List.filter_map numbered (List.filter_map Value.element [ main; focused ]) in
       Ok (listed @ List.filter (fun window -> is_elsewhere window && not (is_a_part window)) in_use)
     | Ok _ -> Ok []
+    | Error trouble -> Error trouble
+
+  (* The numbers of those that the app lists, and of the one with the keyboard. *)
+  let listed_and_in_use ~pid = match Mac.read (Mac.app pid) [ "AXWindows"; "AXFocusedWindow" ] with
+    | Ok [ windows; focused ] ->
+      Ok (List.filter_map Mac.window_of (Value.elements windows), Option.bind (Value.element focused) Mac.window_of)
+    | Ok _ -> Ok ([], None)
     | Error trouble -> Error trouble
 
   let is_among listed (window : window) = match listed with

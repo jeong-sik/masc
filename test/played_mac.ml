@@ -102,6 +102,7 @@ module Make () = struct
   let starts : (string -> string option -> int) ref = ref (fun _ _ -> 0)
   let on_press : (point -> unit) ref = ref ignore
   let on_front : (int -> unit) ref = ref ignore  (* another app comes to the front *)
+  let on_news : (int -> unit) ref = ref ignore  (* this one is told that it is in front *)
   let on_write : (element -> string -> (unit, trouble) result) ref = ref (fun _ _ -> Ok ())
   let on_ask : (element -> unit) ref = ref ignore  (* an app is asked what is at a place, and this is *)
   let says_is_there : (point -> element option -> element option) ref = ref (fun _ there -> there)
@@ -109,6 +110,7 @@ module Make () = struct
   let enabled_error : trouble option ref = ref None
   let reading_takes = ref 0.  (* seconds, for each element *)
   let busy : (int * float) option ref = ref None  (* this app answers nothing until then *)
+  let answers_all_the_same : (element -> bool) ref = ref (Fun.const false)  (* as a page does, for its app *)
   let longest_answer = 2.
   let grey : (window -> int -> int -> char) ref = ref (fun _ _ _ -> 'g')
   let drawing = ref 0  (* another picture for another number *)
@@ -119,24 +121,37 @@ module Make () = struct
   let on_command : (unit -> unit) ref = ref ignore  (* the key goes down alone, and menus look at their items *)
   let on_key : (code:int -> text:string -> modifier list -> unit) ref = ref (fun ~code:_ ~text:_ _ -> ())
   let has_keys = ref american
-  let hands : float list ref = ref []  (* when somebody at the Mac used the mouse or the keyboard, the last time first *)
+  let presses : float list ref = ref []  (* when somebody at the Mac pressed something, the last time first *)
+  let letters : float list ref = ref []  (* and when they wrote *)
+  let from_afar : float list ref = ref []  (* and when somebody wrote on another computer that shows this one *)
+  let last_key = ref neg_infinity  (* of the worker, which goes the same way *)
+  let at_a_shortcut = ref false  (* they hold Command, Option or Control *)
   let is_macos_26 = ref false
   let unheard = ref 0  (* so many times that an app is to come to the front, macOS lets it go by *)
+  let hides_all : int option ref = ref None  (* this app hides all that is typed in it, as a terminal can *)
   let holds_the_front = ref false  (* the app in front, for the next one that opens *)
   let arrives = ref false  (* the press that goes on *)
   let caret_stays = ref false  (* whatever is pressed *)
 
   let after seconds what = later := !later @ [ !time +. seconds, what ]
-  let by_hand () = hands := !time :: !hands
+  let by_hand () = presses := !time :: !presses
+  let writes () = letters := !time :: !letters
 
-  let sleep seconds =
-    !on_sleep ();
+  (* As with Command and Tab. What it is for happens when the first one goes up. *)
+  let by_a_shortcut what =
+    at_a_shortcut := true;
+    writes ();
+    after 0.15 (fun () -> at_a_shortcut := false; what ())
+
+  let pass seconds =
     let until = !time +. seconds in
     let rec go () =
       match List.stable_sort (fun (one, _) (other, _) -> Float.compare one other) !later with
       | (when_, what) :: more when when_ <= until -> later := more; time := Float.max !time when_; what (); go ()
       | _ -> time := Float.max !time until in
     go ()
+
+  let sleep seconds = !on_sleep (); pass seconds
 
   let clock = { Mac_apps_worker.Clock.now = (fun () -> !time); sleep }
 
@@ -190,6 +205,17 @@ module Make () = struct
     | (Some _ as number), _ -> number
     | None, Element parent -> window_of parent
     | None, _ -> None
+
+  (* A sheet comes up with the window that it hangs from, and has the keyboard as long as it is there. The one on top
+     comes first. *)
+  let with_its_sheets number =
+    let hangs_from ((window : window), it) = match get it "AXRole", get it "AXParent" with
+      | Text "AXSheet", Element parent -> Option.value (window_of parent) ~default:window.number
+      | _, _ -> window.number in
+    let from = hangs_from (with_number number) in
+    List.partition (fun shown -> hangs_from shown = from) !shown
+
+  let first_of them = (fst (List.hd them) : window).number
 
   (* What is typed in this window goes there. *)
   let put_caret it =
@@ -273,10 +299,15 @@ module Make () = struct
   let app_in_front () = Some !front
 
   (* macOS counts them in half seconds. *)
-  let untouched_for () =
+  let last_used () =
     let began at = Float.of_int (Float.to_int (at *. 2.)) /. 2. in
     let is_told at = began at +. 0.5 <= !time in
-    Option.fold (List.find_opt is_told !hands) ~none:infinity ~some:(fun at -> !time -. began at)
+    let ago them = Option.fold (List.find_opt is_told them) ~none:infinity ~some:(fun at -> !time -. began at) in
+    let from_afar = ago !from_afar in
+    { mouse = ago !presses; keys = ago !letters;
+      from_afar = (if !time -. from_afar > !last_key then from_afar else infinity) }
+
+  let holds_a_shortcut () = !at_a_shortcut
 
   let brings_up_what_is_pressed () = !is_macos_26
 
@@ -345,12 +376,15 @@ module Make () = struct
     | None -> Option.map (fun (window : window) -> window.pid) (Option.bind (window_of it) numbered)
 
   let is_busy_for it = match !busy with
-    | Some (pid, until) when app_that_has it = Some pid -> Float.max 0. (until -. !time)
+    | Some (pid, until) when app_that_has it = Some pid && not (!answers_all_the_same it) ->
+      Float.max 0. (until -. !time)
     | Some _ | None -> 0.
 
   let read it names =
     let silence = is_busy_for it in
-    time := !time +. !reading_takes +. Float.min silence longest_answer;
+    (* The others go on as long as this one says nothing. *)
+    if silence > 0. then pass (Float.min silence longest_answer);
+    time := !time +. !reading_takes;
     if it.gone then Error Gone
     else if silence > longest_answer then Error No_answer
     else match !enabled_error with
@@ -382,8 +416,7 @@ module Make () = struct
   (* Over the others of its app, and over all of them when the app is in front. That one also takes the keyboard there,
      and macOS goes to its space. *)
   let raise_window ?(over_all = false) number =
-    let is_it ((window : window), _) = window.number = number in
-    let it, others = List.partition is_it !shown in
+    let it, others = with_its_sheets number in
     let ({ pid; _ } : window), _ = List.hd it in
     let is_in_front = !front = pid in
     let rec put_in = function
@@ -393,7 +426,7 @@ module Make () = struct
       | [] -> it in
     put (put_in others);
     if is_in_front then begin
-      Option.iter (fun app -> app.main <- Some number; app.key <- true) (app_of pid);
+      Option.iter (fun app -> app.main <- Some (first_of it); app.key <- true) (app_of pid);
       if !follows_apps && List.mem number !in_the_other_space then turn_to_the_other_space ()
     end
 
@@ -401,7 +434,12 @@ module Make () = struct
     if it.gone then Error Gone
     else match List.assoc_opt action it.does, it.window with
       | Some what, _ -> what ()
-      | None, Some number when action = "AXRaise" && is_a_window it -> raise_window number; Ok ()
+      | None, Some number when action = "AXRaise" && is_a_window it ->
+        raise_window number;
+        (* In the back, too, the app works in that one from then on. *)
+        Option.iter (fun app -> app.main <- Some (first_of (fst (with_its_sheets number))))
+          (app_of (fst (with_number number)).pid);
+        Ok ()
       | None, (Some _ | None) -> Error Not_offered
 
   let may_write it name = List.mem name it.takes
@@ -433,7 +471,9 @@ module Make () = struct
     let floating, others = List.partition floats !shown in
     let ours, theirs = List.partition (fun ((window : window), _) -> window.pid = pid) others in
     let works_in = if has_known then None else Option.bind (app_of pid) main_window in
-    let is_first ((window : window), _) = Some window.number = works_in in
+    let come_first = Option.fold works_in ~none:[] ~some:(fun number -> fst (with_its_sheets number)) in
+    let is_first ((window : window), _) =
+      List.exists (fun ((first : window), _) -> first.number = window.number) come_first in
     let first, more = List.partition is_first ours in
     put (floating @ first @ (if its_windows_come then more @ theirs else List.filter (Fun.negate is_first) others));
     (* macOS stays where the app has a window, whichever one it works in. *)
@@ -443,10 +483,23 @@ module Make () = struct
     if !follows_apps && works_there && not has_one_here then turn_to_the_other_space ();
     if is_another then !on_front pid
 
+  let asks_for_a_password app =
+    let caret = Option.bind (main_window app) (fun number -> List.assoc_opt number app.carets) in
+    let is_for_it it = get it "AXSubrole" = Text "AXSecureTextField" in
+    app.active && (!hides_all = Some app.pid || Option.fold caret ~none:false ~some:is_for_it)
+
+  (* Also for an app in the back that takes itself for the one in front. *)
+  let hides_what_is_typed () = List.exists asks_for_a_password !apps
+
+  let go_to_app pid = if Option.is_none (app_of pid) then Error Gone else Ok (bring_up pid)
+
   let write it name value =
     if it.gone then Error Gone
     else match app_with it, name, value with
       | Some _, "AXFrontmost", Flag true when !unheard > 0 -> decr unheard; Ok ()
+      (* Nor does any app come up that asks for it itself while the one in front asks for a password. *)
+      | Some app, "AXFrontmost", Flag true
+        when app.pid <> !front && Option.fold (app_of !front) ~none:false ~some:asks_for_a_password -> Ok ()
       | Some app, "AXFrontmost", Flag true ->
         holds_the_front := !front = app.pid;
         bring_up app.pid;
@@ -493,7 +546,8 @@ module Make () = struct
     Option.iter (fun app ->
         if app.hears then begin
           app.active <- active;
-          app.key <- false
+          app.key <- false;
+          if active then !on_news pid
         end) (app_of pid)
 
   (* An app takes a press with the left button for one on a thing only in the window with its keyboard. In another one
@@ -551,6 +605,7 @@ module Make () = struct
     if pressed then
       if code = Mac_apps_worker.Keys.command then !on_command ()
       else if not (towards = In_front && is_sliding ()) then begin
+        if towards = In_front then last_key := !time;
         send (Key { towards; code; text; held });
         !on_key ~code ~text held
       end;

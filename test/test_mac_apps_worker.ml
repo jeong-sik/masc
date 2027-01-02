@@ -97,6 +97,11 @@ module Scene () = struct
   let start ?(limits = limits) () = Work.create limits Mac.clock
   let worker = start ()
 
+  (* The program does so as long as a run goes on. *)
+  let rec keep_looking_at_their_hands () =
+    Work.look_at_their_hands worker;
+    Mac.after Mac_apps_worker.Hands.glance keep_looking_at_their_hands
+
   let by ?(worker = worker) principal tool arguments =
     answer (Work.answer worker Context.tool_name (Some (Context.to_json ~tool ~arguments:(`Assoc arguments) ~principal)))
 
@@ -161,10 +166,11 @@ module Scene () = struct
 
   (* Of what looks different at any other time. *)
   let moving () = Char.chr (Float.to_int (!Mac.time *. 1000.) mod 200)
-  let on_top () = (fst (List.hd !Mac.shown)).number
+  let on_top () = (List.hd (Mac.windows ~on_screen_only:true)).number
 end
 
 let held it = match get it "AXValue" with Text text -> text | _ -> ""
+let for_a_password field = set field "AXSubrole" (Text "AXSecureTextField"); field
 
 (* -- Looking. -- *)
 
@@ -586,19 +592,20 @@ let a_panel_over_the_windows_of_an_app_keeps_the_keyboard () =
       check (option int) "nothing takes it to the one below" (Some 2) S.notes.main;
       check int "which stays where it is" on_top (S.on_top ())) [ false; true ]
 
-(* A press can bring its own app up, and a link the browser. *)
+(* A press can bring its own app up, also while somebody writes in theirs, and a link the browser. *)
 let what_comes_up_by_itself_goes_back () =
-  let module S = Scene () in
-  S.open_mail ();
-  let number = number_of (S.look 1) "button \"New\"" in
-  List.iter (fun pid ->
+  List.iter (fun (pid, they_write) ->
+      let module S = Scene () in
+      S.open_mail ();
+      let number = number_of (S.look 1) "button \"New\"" in
+      if they_write then S.Mac.on_sleep := S.Mac.writes;
       S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.1 (fun () -> S.Mac.bring_up pid); Ok ()) ];
       went_well (S.run [ click [ on number ] ]);
-      check int "the person has their app again" 7 !S.Mac.front) [ 10; S.mail.pid ]
+      check int "the person has their app again" 7 !S.Mac.front) [ 10, false; 10, true; 20, false ]
 
 (* The app can come up with it, or while the run is already at another step. *)
-let an_alert_goes_back_while_somebody_types () =
-  List.iter (fun later ->
+let an_alert_goes_back_while_somebody_uses_their_app () =
+  List.iter (fun (later, they_write) ->
       let module S = Scene () in
       let number = number_of (S.look 1) "button \"New\"" in
       let has_come_up = ref false in
@@ -609,20 +616,23 @@ let an_alert_goes_back_while_somebody_types () =
                 S.Mac.window S.notes ~number:3 { left = 300.; top = 300.; wide = 300.; high = 100. } [ ok ] in
               S.Mac.after later (fun () -> has_come_up := true; S.Mac.bring_up S.notes.pid));
           Ok ()) ];
-      S.Mac.on_sleep := S.Mac.by_hand;
+      S.Mac.on_sleep := if they_write then S.Mac.writes else S.Mac.by_hand;
       went_well (S.run (click [ on number ] :: List.init 12 (fun _ -> wait 300)));
       check bool "the app came up during the run" true !has_come_up;
-      check int "the person has their app again" 7 !S.Mac.front) [ 0.; 2. ]
+      check int "the person has their app again" 7 !S.Mac.front) [ 0., false; 0., true; 2., false; 2., true ]
 
 (* To the one that the run works in, or to another one. It can come up at once, or while the run is already at another
    step. *)
 let whoever_goes_to_another_app_stays_there () =
-  List.iter (fun (pid, later) ->
+  List.iter (fun (pid, later, by_return) ->
       let module S = Scene () in
       S.open_mail ();
-      S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.after later (fun () -> S.Mac.bring_up pid));
+      S.Mac.after 1. (fun () ->
+          if by_return then S.Mac.writes () else S.Mac.by_hand ();
+          S.Mac.after later (fun () -> S.Mac.bring_up pid));
       went_well (S.run (List.init 12 (fun _ -> wait 300)));
-      check int "they keep it" pid !S.Mac.front) [ 10, 0.1; 10, 2.; 20, 0.1; 20, 2. ]
+      check int "they keep it" pid !S.Mac.front)
+    (List.concat_map (fun (pid, later) -> [ pid, later, false; pid, later, true ]) [ 10, 0.1; 10, 2.; 20, 0.1; 20, 2. ])
 
 let whoever_starts_an_app_stays_in_it () =
   List.iter (fun front ->
@@ -747,7 +757,7 @@ let somebody_in_the_same_app_stays_in_their_space () =
           add S.window (S.label "Baked" (at 700. 250. 60. 20.));
           if later = 0. then it_comes () else S.Mac.after later it_comes;
           Ok ()) ];
-      (* Somebody who writes in their window has not gone anywhere. *)
+      (* Somebody who uses their window has not gone anywhere. *)
       (match does with
        | Opens_a_sheet | Closes_the_sheet -> S.Mac.by_hand ()
        | Brings_another_app -> ());
@@ -763,13 +773,35 @@ let somebody_in_the_same_app_stays_in_their_space () =
        [ Opens_a_sheet, 0.; Opens_a_sheet, 0.5; Closes_the_sheet, 0.; Closes_the_sheet, 0.5; Brings_another_app, 0.5;
          Brings_another_app, 2.5 ])
 
-(* A window comes up together with the sheet that opens in it, and by itself when that one closes. *)
-type what_comes_up = With_a_sheet | Without_the_sheet | Another_window
+(* macOS is still on its way to the space of what the step has opened. *)
+let whoever_leaves_while_the_spaces_slide_stays_away () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+  S.Mac.bring_up S.notes.pid;
+  let number = number_of (S.look 1) "button \"New\"" in
+  S.Mac.raise_window 2;
+  S.Mac.goes_to_another_space 1;
+  S.Mac.sliding_takes := 0.7;
+  let place = { left = 300.; top = 300.; wide = 400.; high = 300. } in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place []);
+      S.Mac.goes_to_another_space 3;
+      S.Mac.raise_window 3;
+      S.Mac.after 0.3 (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
+      Ok ()) ];
+  went_well (S.run [ click [ on number ]; wait 2_000 ]);
+  check int "they are in the app that they have gone to" S.terminal.pid !S.Mac.front
 
-let what_comes_up_in_a_run_does_not_stay_over_theirs () =
-  List.iter (fun comes ->
+(* A window comes up together with the sheet that opens in it, and by itself when that one closes. *)
+type what_comes_up = With_a_sheet | Without_the_sheet | A_new_window | One_that_was_there
+
+(* Over theirs or beside it. The run need not go on in it. *)
+let what_comes_up_in_a_run_does_not_take_their_keyboard () =
+  List.iter (fun (comes, left, goes_on) ->
       let module S = Scene () in
       let one_more ?title ?role number place = S.Mac.window S.notes ~number ?title ?role place [] in
+      let drafts () = ignore (one_more 3 ~title:"Drafts" { S.frame with left } : element) in
+      if comes = One_that_was_there then drafts ();
       let (_ : element) = one_more 2 ~title:"Recipes" { S.frame with left = 300. } in
       let open_a_sheet () =
         S.Mac.raise_window 1;
@@ -779,18 +811,113 @@ let what_comes_up_in_a_run_does_not_stay_over_theirs () =
       let number = number_of (S.look 1) "button \"New\"" in
       S.Mac.raise_window 2;
       S.new_note.does <- [ "AXPress", (fun () ->
-          (match comes with
-           | With_a_sheet -> open_a_sheet ()
-           | Without_the_sheet -> S.Mac.close 3; S.Mac.raise_window 1
-           | Another_window -> ignore (one_more 3 ~title:"Drafts" S.frame : element));
+          S.Mac.after 0.2 (fun () -> match comes with
+            | With_a_sheet -> open_a_sheet ()
+            | Without_the_sheet -> S.Mac.close 3; S.Mac.raise_window 1
+            | A_new_window -> drafts ()
+            | One_that_was_there -> S.Mac.raise_window 3);
           Ok ()) ];
-      (* Somebody who writes in their window has not gone anywhere. *)
+      (* Somebody who has pressed something in their window and writes there has not gone anywhere since. *)
       S.Mac.by_hand ();
-      S.Mac.sleep 1.;
-      went_well (S.run (click [ on number ] :: if comes = Another_window then [ step "waitForWindow" [] ] else []));
-      check int "theirs is on top" 2 (S.on_top ());
-      check (option int) "and has the keyboard" (Some 2) S.notes.main)
-    [ With_a_sheet; Without_the_sheet; Another_window ]
+      S.Mac.sleep 0.5;
+      S.Mac.on_sleep := S.Mac.writes;
+      S.Mac.sleep 0.5;
+      let in_the_middle = ref None in
+      S.Mac.after 2.5 (fun () -> in_the_middle := S.notes.main);
+      let goes_on = if goes_on then [ step "waitForWindow" [ "title", `String "Drafts" ] ] else [] in
+      went_well (S.run (click [ on number ] :: goes_on @ [ wait 3_000 ]));
+      check (option int) "their window has the keyboard while the run waits" (Some 2) !in_the_middle;
+      check (option int) "and afterwards" (Some 2) S.notes.main;
+      check int "on top of the others" 2 (S.on_top ()))
+    ([ With_a_sheet, 0., false; Without_the_sheet, 0., false ]
+     @ List.concat_map (fun comes ->
+         List.concat_map (fun left -> [ comes, left, false; comes, left, true ]) [ 100.; 1_200. ])
+       [ A_new_window; One_that_was_there ])
+
+(* While the run does one thing after the other, so what comes up can have come of that, too. *)
+type goes = To_the_window_of_the_run | To_a_third_one | To_one_that_opens | To_another_app
+
+let whoever_goes_somewhere_stays_there () =
+  List.iter (fun (goes, by_a_shortcut) ->
+      let module S = Scene () in
+      let their_window number title left =
+        ignore (S.Mac.window S.notes ~number ~title { S.frame with left } [] : element) in
+      their_window 3 "Drafts" 1_900.;
+      their_window 2 "Recipes" 1_000.;
+      S.Mac.bring_up S.notes.pid;
+      S.Mac.raise_window 2;
+      let number = number_of (S.look 1) "button \"New\"" in
+      let goes_there () = match goes with
+        | To_the_window_of_the_run -> S.Mac.raise_window 1
+        | To_a_third_one -> S.Mac.raise_window 3
+        | To_one_that_opens -> their_window 4 "Shopping" 1_100.
+        | To_another_app -> S.Mac.bring_up S.terminal.pid in
+      S.keep_looking_at_their_hands ();
+      S.Mac.on_sleep := S.Mac.writes;
+      (* A hand that is on the mouse writes nothing. *)
+      if not by_a_shortcut then S.Mac.after 1.5 (fun () -> S.Mac.on_sleep := ignore);
+      S.Mac.after 2.2 (fun () ->
+          if by_a_shortcut then S.Mac.by_a_shortcut goes_there
+          else begin
+            S.Mac.by_hand ();
+            S.Mac.after 0.2 goes_there
+          end);
+      S.Mac.after 3.2 (fun () -> S.Mac.on_sleep := S.Mac.writes);
+      went_well (S.run (List.init 8 (fun _ -> click [ on number ]) @ [ click (there (10., 10.)); wait 2_000 ]
+                        @ List.init 8 (fun _ -> click [ on number ])));
+      let there_is number =
+        check int "their app is in front" S.notes.pid !S.Mac.front;
+        check (option int) "the keyboard is in the window that they went to" (Some number) S.notes.main;
+        check int "which is on top" number (S.on_top ()) in
+      match goes with
+      | To_the_window_of_the_run -> there_is 1
+      | To_a_third_one -> there_is 3
+      | To_one_that_opens -> there_is 4
+      | To_another_app -> check int "they keep it" S.terminal.pid !S.Mac.front)
+    (List.concat_map (fun goes -> [ goes, false; goes, true ])
+       [ To_the_window_of_the_run; To_a_third_one; To_one_that_opens; To_another_app ])
+
+(* Some close when they lose the keyboard. What somebody has pressed some time before was for something else. *)
+let what_comes_up_stays_until_they_write () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+  let number = number_of (S.look 1) "button \"New\"" in
+  S.Mac.bring_up S.notes.pid;
+  S.Mac.raise_window 2;
+  S.keep_looking_at_their_hands ();
+  S.new_note.does <- [ "AXPress", (fun () ->
+      S.Mac.after 0.2 (fun () -> ignore (S.Mac.window S.notes ~number:3 ~title:"Drafts" S.frame [] : element));
+      Ok ()) ];
+  let on_top_in_a_run they_do =
+    S.Mac.by_hand ();
+    S.Mac.sleep 2.;
+    let on_top = ref [] in
+    let note () = on_top := !on_top @ [ S.on_top () ] in
+    S.Mac.after 2. note;
+    S.Mac.after 2.5 they_do;
+    S.Mac.after 4. note;
+    went_well (S.run [ click [ on number ]; wait 4_000 ]);
+    S.Mac.on_sleep := ignore;
+    check int "theirs is on top afterwards" 2 (S.on_top ());
+    check (option int) "and has the keyboard" (Some 2) S.notes.main;
+    S.Mac.close 3;
+    !on_top in
+  check (list int) "the run can go on in it" [ 3; 3 ] (on_top_in_a_run ignore);
+  check (list int) "also when they save theirs" [ 3; 3 ] (on_top_in_a_run (fun () -> S.Mac.by_a_shortcut ignore));
+  check (list int) "until they write" [ 3; 2 ] (on_top_in_a_run (fun () -> S.Mac.on_sleep := S.Mac.writes))
+
+(* Somebody can open it with Return. *)
+let what_comes_up_long_after_a_step_stays () =
+  List.iter (fun they_write ->
+      let module S = Scene () in
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+      S.Mac.bring_up S.notes.pid;
+      S.Mac.raise_window 2;
+      S.Mac.after 5. (fun () -> if they_write then S.Mac.writes ());
+      S.Mac.after 5.2 (fun () -> ignore (S.Mac.window S.notes ~number:3 ~title:"Drafts" S.frame [] : element));
+      went_well (S.run [ click (there (10., 10.)); wait 7_000; click (there (10., 10.)) ]);
+      check int "it is on top" 3 (S.on_top ());
+      check (option int) "and has the keyboard" (Some 3) S.notes.main) [ false; true ]
 
 (* As it is for somebody with a tool that gives the keyboard to the window below the cursor. *)
 let what_lay_over_their_window_stays_there () =
@@ -803,6 +930,265 @@ let what_lay_over_their_window_stays_there () =
   check int "the same one is on top" 1 (S.on_top ());
   check (option int) "and theirs has the keyboard" (Some 2) S.notes.main
 
+(* Somebody works in another window of the app than the run. What the run presses in its own one brings up a third. *)
+module Drafts_over_theirs () = struct
+  include Scene ()
+
+  let (_ : element) = Mac.window notes ~number:2 ~title:"Recipes" { frame with left = 300. } []
+  let new_one = click [ on (number_of (look 1) "button \"New\"") ]
+  let () =
+    Mac.bring_up notes.pid;
+    Mac.raise_window 2
+
+  let come_up seconds ~meanwhile =
+    new_note.does <- [ "AXPress", (fun () ->
+        Mac.after seconds (fun () ->
+            ignore (Mac.window notes ~number:3 ~title:"Drafts" frame [] : element);
+            meanwhile ());
+        Ok ()) ]
+
+  let wait_for_it = step "waitForWindow" [ "title", `String "Drafts" ]
+
+  (* The window on top, and the one with the keyboard. *)
+  let where_they_are () = on_top (), notes.main
+end
+
+let where = Alcotest.(pair int (option int))
+
+(* It comes up while they look on, or when they have gone already. By the switcher all windows of the app come with
+   them. When they open the app, and a run has told it that it is in front, none does. An app that comes up soon after
+   it has opened a window does so by itself, so they come back later than that. *)
+let whoever_comes_back_has_their_window_on_top () =
+  List.iter (fun (comes_up, way, by_a_shortcut, during_the_run) ->
+      let module S = Drafts_over_theirs () in
+      S.keep_looking_at_their_hands ();
+      S.come_up comes_up ~meanwhile:ignore;
+      let go_to what = if by_a_shortcut then S.Mac.by_a_shortcut what else begin S.Mac.by_hand (); what () end in
+      let come_back () =
+        go_to (fun () -> S.Mac.bring_up ~its_windows_come:(way = By_the_switcher) S.notes.pid) in
+      let in_the_run = ref (2, Some 2) in
+      S.Mac.after 1. (fun () -> go_to (fun () -> S.Mac.bring_up S.terminal.pid));
+      if during_the_run then begin
+        S.Mac.after 6. come_back;
+        S.Mac.after 7.5 (fun () -> in_the_run := S.where_they_are ())
+      end;
+      went_well (S.run [ S.new_one; wait 8_000 ]);
+      if not during_the_run then begin
+        check int "nothing comes up over the app that they are in" 70 (S.on_top ());
+        come_back ();
+        S.Mac.sleep 1.;
+        S.Work.look_after S.worker
+      end;
+      check where "while the run goes on" (2, Some 2) !in_the_run;
+      check where "and afterwards" (2, Some 2) (S.where_they_are ()))
+    (List.concat_map (fun (comes_up, way) ->
+         List.concat_map (fun by_a_shortcut ->
+             [ comes_up, way, by_a_shortcut, true; comes_up, way, by_a_shortcut, false ]) [ true; false ])
+       [ 0.2, By_the_switcher; 1.5, By_the_switcher; 1.5, By_opening_it ])
+
+(* They press something in it, and look on or write there. Or they press something in theirs just before it comes up. *)
+let whoever_is_in_a_window_stays_there_when_the_run_comes () =
+  List.iter (fun (they_press, they_write, theirs) ->
+      let module S = Drafts_over_theirs () in
+      S.come_up 0.3 ~meanwhile:ignore;
+      S.Mac.after they_press S.Mac.by_hand;
+      if they_write then S.Mac.after 1.5 (fun () -> S.Mac.on_sleep := S.Mac.writes);
+      went_well (S.run [ S.new_one; wait 5_000; S.wait_for_it; wait 2_000 ]);
+      check where "it is on top, with the keyboard" (theirs, Some theirs) (S.where_they_are ()))
+    [ 1., false, 3; 1., true, 3; 0.2, false, 2 ]
+
+(* They have opened it with Return, long after the run has done something. *)
+let whoever_has_opened_a_window_stays_there_when_the_run_comes () =
+  let module S = Drafts_over_theirs () in
+  S.Mac.after 5. S.Mac.writes;
+  S.Mac.after 5.1 (fun () ->
+      let (_ : element) = S.Mac.window S.notes ~number:3 ~title:"Drafts" S.frame [] in
+      S.Mac.on_sleep := S.Mac.writes);
+  went_well (S.run [ click (there (10., 10.)); wait 11_500; S.wait_for_it; wait 2_000 ]);
+  check where "it is on top, with the keyboard" (3, Some 3) (S.where_they_are ())
+
+(* Nobody can tell in the meantime what has come up, or which window has the keyboard. What they save then is theirs. *)
+let what_comes_up_in_a_busy_app_goes_back_later () =
+  List.iter (fun (comes_up, they_save) ->
+      let module S = Drafts_over_theirs () in
+      S.keep_looking_at_their_hands ();
+      S.come_up comes_up ~meanwhile:(fun () -> S.Mac.busy := Some (S.notes.pid, !S.Mac.time +. 6.));
+      if they_save then S.Mac.after 0.8 (fun () -> S.Mac.by_a_shortcut ignore);
+      went_well (S.run [ S.new_one; wait 10_000 ]);
+      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ()))
+    [ 0.2, false; 0.2, true; 1.5, false ]
+
+(* Something of the run lies over theirs already, and the app is busy when it is asked about that. The next one comes up
+   before it answers. *)
+let what_comes_up_before_the_app_answers_goes_back () =
+  List.iter (fun they_leave ->
+      let module S = Drafts_over_theirs () in
+      let open_one number title = ignore (S.Mac.window S.notes ~number ~title S.frame [] : element) in
+      let go_to pid = S.Mac.by_hand (); S.Mac.bring_up pid in
+      S.Mac.after 0.2 (fun () -> open_one 4 "Rye");
+      S.new_note.does <- [ "AXPress", (fun () ->
+          S.Mac.after 1.2 (fun () -> S.Mac.busy := Some (S.notes.pid, !S.Mac.time +. 4.));
+          S.Mac.after 2.5 (fun () -> open_one 3 "Drafts");
+          if they_leave then begin
+            S.Mac.after 3. (fun () -> go_to S.terminal.pid);
+            S.Mac.after 8. (fun () -> go_to S.notes.pid)
+          end;
+          Ok ()) ];
+      went_well (S.run [ click (there (10., 10.)); S.new_one; wait 11_000 ]);
+      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ())) [ false; true ]
+
+(* An app can take seconds to open what the run waits for, and it has the keyboard at once. Somebody else can open it
+   in the meantime, too. *)
+type what_they_do = Write | Press_in_theirs | Open_it | Open_it_by_a_shortcut
+
+let what_a_run_waits_for_does_not_take_their_keyboard () =
+  List.iter (fun (they_do, theirs) ->
+      let module S = Drafts_over_theirs () in
+      S.keep_looking_at_their_hands ();
+      S.come_up 4. ~meanwhile:ignore;
+      (match they_do with
+       | Write -> S.Mac.on_sleep := S.Mac.writes
+       | Press_in_theirs -> S.Mac.after 2. S.Mac.by_hand
+       | Open_it -> S.Mac.after 3.8 S.Mac.by_hand
+       | Open_it_by_a_shortcut -> S.Mac.after 3.8 (fun () -> S.Mac.by_a_shortcut ignore));
+      went_well (S.run [ S.new_one; S.wait_for_it; wait 2_000 ]);
+      check where "it is on top, with the keyboard" (theirs, Some theirs) (S.where_they_are ()))
+    [ Write, 2; Press_in_theirs, 2; Open_it, 3; Open_it_by_a_shortcut, 3 ]
+
+(* The run makes sure of what they have done at its end. They leave before that, in the middle of it, or later. *)
+let whoever_leaves_as_a_run_ends_finds_their_window_on_top () =
+  List.iter (fun tenths ->
+      let module S = Drafts_over_theirs () in
+      S.keep_looking_at_their_hands ();
+      S.come_up 0.2 ~meanwhile:ignore;
+      let go_to pid = S.Mac.by_hand (); S.Mac.bring_up pid in
+      S.Mac.after (Float.of_int tenths /. 10.) (fun () -> go_to S.terminal.pid);
+      went_well (S.run [ S.new_one; wait 3_000 ]);
+      S.Mac.sleep 3.;
+      go_to S.notes.pid;
+      S.Mac.sleep 1.;
+      S.Work.look_after S.worker;
+      check where (Printf.sprintf "when they have left after %d tenths of a second" tenths) (2, Some 2)
+        (S.where_they_are ()))
+    (List.init 25 (fun more -> 25 + more))
+
+(* The same as they press another window of the app. *)
+let whoever_goes_to_another_window_as_a_run_ends_stays_there () =
+  List.iter (fun tenths ->
+      let module S = Drafts_over_theirs () in
+      S.come_up 0.2 ~meanwhile:ignore;
+      let (_ : element) = S.Mac.window S.notes ~number:4 ~title:"Rye" { S.frame with left = 1000. } [] in
+      S.Mac.raise_window 2;
+      S.Mac.after (Float.of_int tenths /. 10.) (fun () -> S.Mac.by_hand (); S.Mac.raise_window 4);
+      went_well (S.run [ S.new_one; wait 3_000 ]);
+      S.Mac.sleep 3.;
+      check where (Printf.sprintf "when they have pressed it after %d tenths of a second" tenths) (4, Some 4)
+        (S.where_they_are ()))
+    (List.init 25 (fun more -> 25 + more))
+
+let what_comes_up_goes_back_when_the_worker_ends () =
+  List.iter (fun have_left ->
+      let module S = Drafts_over_theirs () in
+      S.come_up 0.2 ~meanwhile:ignore;
+      if have_left then S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
+      let at_the_end = ref (0, None) in
+      S.Mac.after 3. (fun () ->
+          S.Work.stop S.worker;
+          if have_left then S.Mac.bring_up S.notes.pid;
+          at_the_end := S.where_they_are ());
+      let (_ : answer) = S.run [ S.new_one; wait 4_000 ] in
+      check where "theirs is on top, with the keyboard" (2, Some 2) !at_the_end) [ false; true ]
+
+(* A run that begins in their window and goes on in another one has nothing more to do in theirs. *)
+let what_comes_up_goes_back_after_the_run_has_left_their_window () =
+  List.iter (fun they_leave ->
+      let module S = Drafts_over_theirs () in
+      let go_to pid = S.Mac.by_hand (); S.Mac.bring_up pid in
+      S.come_up 0.2 ~meanwhile:(fun () ->
+          if they_leave then S.Mac.after 1. (fun () -> go_to S.terminal.pid));
+      let goes_on = step "waitForWindow" [ "title", `String "Bread" ] in
+      went_well (S.run ~window:(Some 2) [ goes_on; S.new_one; wait 5_000 ]);
+      if they_leave then go_to S.notes.pid;
+      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ())) [ false; true ]
+
+let what_comes_up_does_not_stay_over_their_sheet () =
+  let module S = Drafts_over_theirs () in
+  S.come_up 0.2 ~meanwhile:ignore;
+  let place = { S.frame with left = 400.; wide = 300.; high = 200. } in
+  add (snd (S.Mac.with_number 2)) (S.Mac.window S.notes ~number:5 ~role:"AXSheet" place []);
+  went_well (S.run [ S.new_one; wait 3_000 ]);
+  check where "the sheet is on top, with the keyboard" (5, Some 5) (S.where_they_are ())
+
+(* Their app is busy with what they have opened, and they use the keyboard for something else before it answers. *)
+type with_the_keys = Use_another_shortcut | Hold_them_down
+
+let whoever_opens_a_window_by_a_shortcut_stays_there () =
+  List.iter (fun they_do ->
+      let module S = Drafts_over_theirs () in
+      S.keep_looking_at_their_hands ();
+      let open_one () =
+        ignore (S.Mac.window S.notes ~number:4 ~title:"Rye" S.frame [] : element);
+        S.Mac.busy := Some (S.notes.pid, !S.Mac.time +. 3.) in
+      S.Mac.after 1. (fun () -> S.Mac.by_a_shortcut open_one);
+      (match they_do with
+       | Use_another_shortcut -> S.Mac.after 2. (fun () -> S.Mac.by_a_shortcut ignore)
+       | Hold_them_down ->
+         S.Mac.after 1.2 (fun () -> S.Mac.at_a_shortcut := true);
+         S.Mac.after 2.2 (fun () -> S.Mac.at_a_shortcut := false));
+      went_well (S.run [ click (there (10., 10.)); wait 8_000 ]);
+      check where "it is on top, with the keyboard" (4, Some 4) (S.where_they_are ()))
+    [ Use_another_shortcut; Hold_them_down ]
+
+(* While a run goes on, and for a while after it, the app has the keyboard in the window of the run. macOS 26 does not
+   bring up every window that a press gives the keyboard. *)
+type worker_ends = In_the_run | After_it | Later
+
+let whoever_comes_back_after_a_run_types_where_they_look () =
+  List.iter (fun (worker_ends, is_macos_26) ->
+      let module S = Drafts_over_theirs () in
+      S.Mac.is_macos_26 := is_macos_26;
+      if is_macos_26 then S.Mac.after 1. (fun () -> S.notes.main <- Some 1);
+      S.Mac.after 2. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
+      let stop () = S.Work.stop S.worker in
+      if worker_ends = In_the_run then S.Mac.after 4. stop;
+      let (_ : answer) = S.run [ click (there (10., 10.)); wait 5_000 ] in
+      if worker_ends = After_it then stop ();
+      S.Mac.by_hand ();
+      S.Mac.bring_up S.notes.pid;
+      if worker_ends = Later then S.Work.look_after S.worker;
+      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ()))
+    (List.concat_map (fun ends -> [ ends, false; ends, true ]) [ In_the_run; After_it; Later ])
+
+(* The window of the run lies beside theirs, where nobody has to see it go, and it comes back with the keyboard. *)
+let whoever_comes_back_has_the_keyboard_beside_the_window_of_a_run () =
+  List.iter (fun (is_macos_26, by_a_shortcut) ->
+      let module S = Scene () in
+      S.Mac.is_macos_26 := is_macos_26;
+      S.keep_looking_at_their_hands ();
+      let window number title left =
+        ignore (S.Mac.window S.notes ~number ~title { S.frame with left } [] : element) in
+      window 2 "Recipes" 1_000.;
+      S.Mac.bring_up S.notes.pid;
+      S.Mac.raise_window 2;
+      let new_one = click [ on (number_of (S.look 1) "button \"New\"") ] in
+      S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.2 (fun () -> window 3 "Drafts" 1_900.); Ok ()) ];
+      (* On macOS 26 a press brings up the one that the run is in already. *)
+      let steps =
+        if is_macos_26 then [ click (there (10., 10.)) ]
+        else [ new_one; step "waitForWindow" [ "title", `String "Drafts" ] ] in
+      let go_to pid =
+        let go () = S.Mac.bring_up pid in
+        if by_a_shortcut then S.Mac.by_a_shortcut go else begin S.Mac.by_hand (); go () end in
+      S.Mac.after 3. (fun () -> go_to S.terminal.pid);
+      S.Mac.after 8. (fun () -> go_to S.notes.pid);
+      let where_they_are () = S.on_top (), S.notes.main in
+      let in_the_run = ref (0, None) in
+      S.Mac.after 9.5 (fun () -> in_the_run := where_they_are ());
+      went_well (S.run (steps @ [ wait 12_000 ]));
+      check where "while the run goes on" (2, Some 2) !in_the_run;
+      check where "and afterwards" (2, Some 2) (where_they_are ()))
+    [ false, false; false, true; true, false; true, true ]
+
 (* On macOS 26 a run cannot give its window the keyboard without that. *)
 let what_comes_up_by_a_press_does_not_stay_over_theirs () =
   List.iter (fun they_press_it ->
@@ -811,7 +1197,7 @@ let what_comes_up_by_a_press_does_not_stay_over_theirs () =
       let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
       S.Mac.bring_up S.notes.pid;
       S.Mac.raise_window 2;
-      (* Somebody who writes in their window has not gone anywhere. *)
+      (* Somebody who uses their window has not gone anywhere. *)
       S.Mac.by_hand ();
       S.Mac.sleep 1.;
       if they_press_it then S.Mac.after 3. (fun () -> S.Mac.by_hand (); S.Mac.raise_window 1);
@@ -820,6 +1206,21 @@ let what_comes_up_by_a_press_does_not_stay_over_theirs () =
       let top = if they_press_it then 1 else 2 in
       check int "theirs is on top" top (S.on_top ());
       check (option int) "and has the keyboard" (Some top) S.notes.main) [ false; true ]
+
+(* The press of the run comes soon after theirs, and brings up its window beside theirs. *)
+let whoever_presses_in_theirs_before_a_run_does_goes_on_there () =
+  List.iter (fun tenths ->
+      let module S = Scene () in
+      S.Mac.is_macos_26 := true;
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+      S.Mac.bring_up S.notes.pid;
+      S.Mac.raise_window 2;
+      S.Mac.after (Float.of_int tenths /. 10.) (fun () -> S.Mac.by_hand (); S.Mac.raise_window 2);
+      let press = click (there (10., 10.)) in
+      went_well (S.run [ press; wait 3_000; press; wait 4_000 ]);
+      check where (Printf.sprintf "when they have pressed after %d tenths of a second" tenths) (2, Some 2)
+        (S.on_top (), S.notes.main))
+    (List.init 12 (fun more -> 24 + more))
 
 let whoever_leaves_the_app_of_a_run_sees_the_other_one () =
   List.iter (fun is_macos_26 ->
@@ -851,6 +1252,24 @@ let whoever_comes_back_to_the_window_of_a_run_stays_there () =
       went_well (S.run [ click (there (10., 10.)); wait 8_000 ]);
       check int "it is on top" 1 (S.on_top ());
       check (option int) "and has the keyboard" (Some 1) S.notes.main) [ false; true ]
+
+(* From the desktop, where no other app has a window over theirs, and just as the run has done something. *)
+let whoever_comes_back_to_another_window_stays_there () =
+  let module S = Scene () in
+  let their_window number left =
+    ignore (S.Mac.window S.notes ~number ~title:"Recipes" { S.frame with left } [] : element) in
+  their_window 4 1_100.;
+  their_window 2 300.;
+  S.Mac.close 70;
+  let finder = S.Mac.new_app ~pid:40 "Finder" in
+  S.Mac.bring_up S.notes.pid;
+  S.Mac.raise_window 2;
+  let by_hand seconds what = S.Mac.after seconds (fun () -> S.Mac.by_hand (); what ()) in
+  by_hand 2. (fun () -> S.Mac.bring_up finder.pid);
+  by_hand 6. (fun () -> S.Mac.bring_up ~its_windows_come:false S.notes.pid; S.Mac.raise_window 4);
+  let press = click (there (10., 10.)) in
+  went_well (S.run [ press; wait 5_000; press; wait 4_000 ]);
+  check where "it is on top, with the keyboard" (4, Some 4) (S.on_top (), S.notes.main)
 
 (* Also when they have come just before that. The run has not seen them yet, and the app goes on in its window. *)
 let whoever_is_in_the_app_has_the_keyboard_again_when_the_worker_ends () =
@@ -888,7 +1307,12 @@ let whoever_goes_to_the_window_of_a_run_stays_there () =
     [ false, false; true, false; true, true ]
 
 (* While a run has the keyboard in its own window, and the app comes back with that one. *)
-type way_to_a_window = From_another_app | From_another_window | Back_by_the_switcher | Back_by_opening_it
+type way_to_a_window =
+  | From_another_app
+  | From_another_app_twice
+  | From_another_window
+  | Back_by_the_switcher
+  | Back_by_opening_it
 
 let whoever_goes_to_a_window_of_the_app_has_the_keyboard_there_again () =
   List.iter (fun (way, is_macos_26, waits) ->
@@ -901,7 +1325,12 @@ let whoever_goes_to_a_window_of_the_app_has_the_keyboard_there_again () =
       their_window 4 1_100.;
       let by_hand seconds what = S.Mac.after seconds (fun () -> S.Mac.by_hand (); what ()) in
       (match way with
-       | From_another_app -> by_hand 2. (fun () -> S.Mac.bring_up S.notes.pid; S.Mac.raise_window 2)
+       | From_another_app | From_another_app_twice ->
+         by_hand 2. (fun () -> S.Mac.bring_up S.notes.pid; S.Mac.raise_window 2);
+         if way = From_another_app_twice then begin
+           by_hand 3.5 (fun () -> S.notes.main <- Some 1; S.Mac.bring_up S.terminal.pid);
+           by_hand 5. (fun () -> S.Mac.bring_up S.notes.pid)
+         end
        | From_another_window ->
          S.Mac.bring_up S.notes.pid;
          S.Mac.raise_window 4;
@@ -913,21 +1342,21 @@ let whoever_goes_to_a_window_of_the_app_has_the_keyboard_there_again () =
          by_hand 5. (fun () -> S.Mac.bring_up ~its_windows_come:(way = Back_by_the_switcher) S.notes.pid));
       (* macOS 26 does not bring up every window that a press gives the keyboard. *)
       if is_macos_26 then S.Mac.after 1. (fun () -> S.notes.main <- Some 1);
-      let on_top = ref 0 in
-      S.Mac.after 6. (fun () -> on_top := S.on_top ());
+      let where_they_are () = S.on_top (), S.notes.main in
+      let in_the_run = ref (0, None) in
+      S.Mac.after 6. (fun () -> in_the_run := where_they_are ());
       let press = click (there (10., 10.)) in
       went_well (S.run [ press; waits; press ]);
       check int "each press has reached the window of the run" 4 (List.length (S.pointer ()));
-      check int "they see theirs while the run waits" 2 !on_top;
-      check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main;
-      check int "over the others" 2 (S.on_top ()))
+      check where "theirs is on top, with the keyboard, while the run waits" (2, Some 2) !in_the_run;
+      check where "and afterwards" (2, Some 2) (where_they_are ()))
     (let in_every_wait (way, is_macos_26) =
        List.map (fun waits -> way, is_macos_26, waits) [ wait 6_000; step "waitForQuiet" [] ] in
      (* On macOS 26 the window of the run comes up alone then, as by a press on it. *)
      List.concat_map in_every_wait
        ((Back_by_opening_it, false)
         :: List.concat_map (fun way -> [ way, false; way, true ])
-          [ From_another_app; From_another_window; Back_by_the_switcher ]))
+          [ From_another_app; From_another_app_twice; From_another_window; Back_by_the_switcher ]))
 
 (* The run has not taken the keyboard since they went there. *)
 let whoever_comes_back_to_where_they_wrote_goes_on_there () =
@@ -946,13 +1375,17 @@ let whoever_comes_back_to_where_they_wrote_goes_on_there () =
       check (option int) "their window has the keyboard while the run waits" (Some 2) !has_it;
       check (option int) "and afterwards" (Some 2) S.notes.main) [ false; true ]
 
-(* The keyboard stays in the window of the run then. *)
+(* The keyboard stays in the window of the run then. A later step can open one more. *)
 let whoever_closes_their_window_during_a_run_types_in_the_next_one () =
-  List.iter (fun it_goes_into_the_dock ->
+  List.iter (fun (it_goes_into_the_dock, one_more_opens) ->
       let module S = Scene () in
       let their_window number left = S.Mac.window S.notes ~number ~title:"Recipes" { S.frame with left } [] in
       let (_ : element) = their_window 4 600. in
       let theirs = their_window 2 300. in
+      let number = number_of (S.look 1) "button \"New\"" in
+      S.new_note.does <- [ "AXPress", (fun () ->
+          S.Mac.after 0.2 (fun () -> ignore (S.Mac.window S.notes ~number:3 ~title:"Drafts" S.frame [] : element));
+          Ok ()) ];
       S.Mac.bring_up S.notes.pid;
       S.Mac.raise_window 4;
       S.Mac.raise_window 2;
@@ -963,8 +1396,10 @@ let whoever_closes_their_window_during_a_run_types_in_the_next_one () =
             S.Mac.change 2 (fun window -> { window with on_screen = false })
           end
           else S.Mac.close 2);
-      went_well (S.run [ click (there (10., 10.)); wait 4_000 ]);
-      check (option int) "the one that they see has the keyboard" (Some 4) S.notes.main) [ false; true ]
+      let more = if one_more_opens then [ click [ on number ]; wait 2_000 ] else [] in
+      went_well (S.run ([ click (there (10., 10.)); wait 4_000 ] @ more));
+      check where "the next one is on top, with the keyboard" (4, Some 4) (S.on_top (), S.notes.main))
+    [ false, false; false, true; true, false; true, true ]
 
 (* What a step brings up has the keyboard before the run goes on there, whether or not it was open. *)
 let a_run_that_goes_on_in_another_window_has_not_taken_theirs () =
@@ -1056,20 +1491,24 @@ let what_a_run_puts_into_the_dock_stays_there () =
 
 (* They work on one display. On the other one the run takes them to another space, or puts its window over theirs. *)
 let each_display_shows_again_what_it_did () =
-  List.iter (fun is_elsewhere ->
+  List.iter (fun (is_elsewhere, fills) ->
       let module S = Scene () in
       S.Mac.edge := { x = 2_000.; y = 2_000. };
       S.Mac.second_display := Some { left = 2_000.; top = 0.; wide = 2_000.; high = 2_000. };
       let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" { S.frame with left = 2_100. } [] in
       S.Mac.close 70;
-      S.open_mail ();
+      let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+      let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ secret ] in
       if is_elsewhere then S.Mac.goes_to_another_space 200;
-      went_well (S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ]);
+      let fill number = step "fill" [ on number; "text", `String "s3cret" ] in
+      went_well (S.run ~front:true ~window:(Some 200)
+                   [ if fills then fill (number_of (S.look 200) "secure text field") else click (there (10., 10.)) ]);
       let of_others = List.filter (fun (window : window) -> window.pid <> 7) (S.Mac.windows ~on_screen_only:true) in
       check int "the same window is on top" 1 (List.hd of_others).number;
       check int "the person has their app again" 7 !S.Mac.front;
       check (option int) "and their window" (Some 71) S.terminal.main;
-      check bool "and their cursor" true (!S.Mac.pointer = still)) [ true; false ]
+      check bool "and their cursor" true (!S.Mac.pointer = still))
+    [ true, false; false, false; true, true; false, true ]
 
 let what_only_rests_on_a_thing_needs_the_front () =
   let module S = Scene () in
@@ -1759,6 +2198,7 @@ let an_app_goes_by_a_text_before_the_next_step () =
   let save = click [ on (number_of told "button \"Save\"") ] in
   went_well (S.run [ fill "Code" "00100"; fill "Town" "Ostia" ]);
   check string "the text of the run stays" "Ostia" (held town);
+  check string "and the one before it" "00100" (held code);
   List.iter (fun (writes, whole) ->
       went_well (S.run [ writes; save ]);
       check string "all of it is saved" whole !saved) [ fill "Code" "00200", "00200"; write "1", "002001" ]
@@ -2593,30 +3033,58 @@ module Page () = struct
     set window "AXChildren" (elements []);
     Mac.after seconds (fun () -> has_now window [ page ])
 
+  (* What Safari has around its page. *)
+  let view = element "AXGroup" [] ~takes:[ "AXFocused" ]
+  let address = element "AXTextField" (("AXTitle", Text "Address") :: at 1_000. 170. 400. 24.)
+
   (* Its fields say, too, that they take a text as a whole. Its input method answers for one key after the other, and
-     for a line break later than for the letters behind it. *)
-  let is_of_safari ?(seconds_for_a_key = 0.) () =
+     for a line break later than for the letters behind it. When the app hears that it is in front, it draws its window
+     anew and answers nothing until then, and its page hears of it after that. *)
+  let is_of_safari ?(seconds_for_a_key = 0.) ?(draws_for = 0.) ?(in_the_address = false) () =
     chat.itself.takes <- [];
     List.iter (fun it ->
         it.has <- List.remove_assoc "ChromeAXNodeId" it.has;
         set it "_AXPrimaryScreenHeight" (Number 1_080.)) [ page; draft; send ];
+    has_now window [ address; view ];
+    has_now view [ page ];
     let takes = !Mac.on_key and answered = ref 0. in
     Mac.on_key := (fun ~code ~text held ->
         answered := Float.max !answered !Mac.time +. seconds_for_a_key;
         let later = if code = Keys.line_break.code then 0.2 else 0. in
         Mac.after (!answered +. later -. !Mac.time) (fun () -> takes ~code ~text held));
+    let page_has_it = ref (not in_the_address) and page_hears_at = ref neg_infinity in
+    let hears_after seconds = page_hears_at := Float.max !page_hears_at (!Mac.time +. seconds) in
+    if in_the_address then Mac.put_caret address;
+    if draws_for > 0. then begin
+      Mac.answers_all_the_same := is_in_the_page;
+      Mac.on_news := (fun pid ->
+          let until = !Mac.time +. draws_for in
+          hears_after (draws_for +. 0.01);
+          Mac.after 0.001 (fun () -> Mac.busy := Some (pid, until)))
+    end;
+    view.keeps <- Some (fun _ _ ->
+        if not !page_has_it then begin
+          page_has_it := true;
+          Mac.put_caret page;
+          hears_after 0.01
+        end);
+    Mac.on_write := (fun it name ->
+        if it.id = draft.id && name = "AXFocused" && (not !page_has_it || !Mac.time < !page_hears_at) then
+          Mac.bring_up chat.pid;
+        Ok ());
     (* In the back the app says a moment after the field that it has the keyboard. *)
     let keeps = Option.get draft.keeps in
     draft.keeps <- Some (fun name value ->
         if name = "AXFocused" then begin
+          page_has_it := true;
           set draft name value;
           Mac.caret_stays := true;
           Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()))
         end;
         keeps name value)
 
-  let has_a_password_of_safari ~hint:told now =
-    is_of_safari ();
+  let has_a_password_of_safari ?draws_for ?in_the_address ~hint:told now =
+    is_of_safari ?draws_for ?in_the_address ();
     hint := Some told;
     set draft "AXSubrole" (Text "AXSecureTextField");
     set draft "AXPlaceholderValue" (Text told);
@@ -2689,6 +3157,23 @@ let safari_gets_every_line_in_its_turn () =
       check string "the lines stand as they were given" text !P.heard;
       check bool "and nobody waits for what does not come" true (!P.Mac.time -. began < 4.))
     [ "Rye", "Rye\n귀리\n\nSpelt"; "Slow bread", "\n귀리\nSpelt" ]
+
+(* A page has it come to the front for a field that gets the keyboard before the page has it, and knows that. *)
+let safari_stays_in_the_back_when_a_field_gets_the_keyboard () =
+  let try_it ~hides ~in_the_address hundredths =
+    let module P = Page () in
+    let draws_for = Float.of_int hundredths /. 100. and came_up = ref false in
+    if hides then P.has_a_password_of_safari ~draws_for ~in_the_address ~hint:"Hidden" ""
+    else (P.is_of_safari ~draws_for ~in_the_address (); P.has ~rich:false "");
+    P.Mac.on_front := (fun pid -> if pid = P.chat.pid then came_up := true);
+    let field = number_of (P.look ()) (if hides then "secure text field \"Draft\"" else "text area \"Draft\"") in
+    went_well (P.run [ step "fill" [ on field; "text", `String "s3cret" ] ]);
+    check string "the field has the text" "s3cret" !P.text;
+    check bool (Printf.sprintf "it has come up, after %d hundredths of a second, hides: %b, in the address: %b"
+                  hundredths hides in_the_address) false !came_up in
+  List.iter (fun hides ->
+      List.iter (fun in_the_address -> List.iter (try_it ~hides ~in_the_address) [ 1; 3; 6; 10; 20; 40 ])
+        [ false; true ]) [ false; true ]
 
 (* The first line takes longer than the page is waited for when nothing moves. *)
 let lines_are_typed_beside_what_is_there () =
@@ -3251,6 +3736,22 @@ let an_item_is_chosen_by_its_titles () =
   List.iter (fun path -> stops_at 0 (S.run [ choose path ])) [ [ "File"; "Close" ]; [ "File"; "Share" ]; [ "File"; "Print" ] ];
   check int "and nothing else" 2 (List.length !S.pressed)
 
+(* An app can wait for the end of a text before it goes by it. *)
+let a_text_from_a_menu_is_taken_before_the_next_step () =
+  let module S = Scene () in
+  let known = ref "" and saved = ref "" in
+  let paste () =
+    S.Mac.write_over S.body ", rye";
+    S.Mac.after 0.15 (fun () -> known := held S.body);
+    Ok () in
+  add S.window (S.button "Save" (at 720. 330. 100. 20.) ~does:(fun () -> saved := !known; Ok ()));
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "Edit" ~opens:(menu [ entry "Paste" ~does:paste ]));
+  set S.notes.itself "AXMenuBar" (Element bar);
+  let save = click [ on (number_of (S.look 1) "button \"Save\"") ] in
+  went_well (S.run [ choose [ "Edit"; "Paste" ]; save ]);
+  check string "all of it is saved" "Slow bread, rye" !saved
+
 (* Until Command goes down, the menu bar of an app in the back stands as it did when it was in front. *)
 let an_item_is_chosen_by_how_it_stands_now () =
   let module S = Scene () in
@@ -3729,6 +4230,149 @@ let a_press_in_front_waits_for_the_space_of_its_app () =
       check bool "and its space" true (List.exists (fun (window : window) -> window.pid = 7) (S.Mac.windows ~on_screen_only:true)))
     [ 1; 2 ]
 
+(* Whatever somebody types after that would go into the field. *)
+let a_field_for_a_password_does_not_keep_the_front () =
+  List.iter (fun goes_on ->
+      let module S = Scene () in
+      S.open_mail ();
+      let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+      List.iter (add S.window) [ secret; S.button "Log in" (at 720. 280. 60. 24.) ];
+      let told = S.look 1 in
+      let fill = step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ] in
+      let more = if goes_on then [ step "open" [ "app", `String "Mail" ]; click (there (10., 10.)) ] else [] in
+      went_well (S.run ~front:true (fill :: more));
+      check string "the field has it" "s3cret" (held secret);
+      check int "the person has their app again" 7 !S.Mac.front;
+      (* The field still has the keyboard of its app. *)
+      went_well (S.run ~front:true [ click [ on (number_of told "button \"Log in\"") ] ]);
+      check int "and after the next run" 7 !S.Mac.front) [ false; true ]
+
+type deed = They_press | They_write | It_shows of string | It_selects_all | It_hangs
+
+(* When they are taken back to their own app, the rest of a password goes to that one. *)
+let whoever_can_be_typing_a_password_stays_there () =
+  let focus secret = click [ secret ] and fill secret = step "fill" [ secret; "text", `String "s3cret" ] in
+  List.iter (fun (what, first, later, in_front) ->
+      List.iter (fun goes_on ->
+          let module S = Scene () in
+          S.open_mail ();
+          let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+          add S.window secret;
+          let number = on (number_of (S.look 1) "secure text field") in
+          let happens = function
+            | They_press -> S.Mac.by_hand ()
+            | They_write -> S.Mac.writes ()
+            | It_shows text -> set secret "AXValue" (Text text)
+            | It_selects_all -> set secret "AXSelectedTextRange" (Span (0, String.length (held secret)))
+            | It_hangs -> S.Mac.busy := Some (S.notes.pid, infinity) in
+          S.Mac.on_front := (fun pid ->
+              if pid = S.notes.pid then
+                List.iter (fun (seconds, deed) -> S.Mac.after seconds (fun () -> happens deed)) later);
+          let more = if goes_on then [ step "open" [ "app", `String "Mail" ] ] else [] in
+          let ran = S.run ~front:true (first number :: wait 5_000 :: more) in
+          let hangs = List.exists (fun (_, deed) -> deed = It_hangs) later in
+          let fails = if goes_on && in_front = 10 then Some 2 else None in
+          if not hangs then check (option int) (what ^ ": " ^ ran.words) fails (failed_at ran);
+          check int (what ^ ", and the app in front") in_front !S.Mac.front) [ false; true ])
+    [ "filled by the run", fill, [], 7;
+      "they were still writing as it came up", fill, [ 0., They_write ], 7;
+      "they write a second later", fill, [ 1.2, They_write ], 10;
+      "they press something", fill, [ 2., They_press ], 10;
+      "the run leaves it to them", focus, [], 10;
+      "the app has not taken it, and waits for another one", fill, [ 3., It_shows "" ], 10;
+      "and it leaves the wrong one there, to be typed over", fill, [ 3., It_selects_all ], 10;
+      "the app hangs, and nobody knows", fill, [ 3., It_hangs ], 10 ]
+
+(* What they type there comes in as the keys of this worker do. So the next one that it sends hides it. *)
+let whoever_types_a_password_on_another_computer_stays_there () =
+  List.iter (fun goes_on ->
+      let module S = Scene () in
+      S.keep_looking_at_their_hands ();
+      add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+      let secret = on (number_of (S.look 1) "secure text field") in
+      S.Mac.on_front := (fun pid ->
+          if pid = S.notes.pid then S.Mac.after 1.7 (fun () -> S.Mac.from_afar := [ !S.Mac.time ]));
+      let more = if goes_on then [ press "End" ] else [] in
+      went_well (S.run ~front:true (step "fill" [ secret; "text", `String "s3cret" ] :: wait 3_000 :: more));
+      check int "they are still in it" 10 !S.Mac.front) [ false; true ]
+
+(* macOS can take half a second to tell of a press. *)
+let whoever_goes_to_a_password_at_the_last_moment_stays_there () =
+  List.iter (fun tenths ->
+      let module S = Scene () in
+      add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+      let secret = on (number_of (S.look 1) "secure text field") in
+      S.Mac.on_press := (fun _ -> S.Mac.after 0.3 S.Mac.by_hand);
+      went_well (S.run ~front:true
+                   [ wait (100 * tenths); step "fill" [ secret; "text", `String "s3cret" ]; click [ secret ] ]);
+      check int "they are still in it" 10 !S.Mac.front) [ 1; 2; 3; 4; 5 ]
+
+type asks = Another_app of { holds : string; by_hand : bool } | The_same_app | Macos | Nobody_and_they_type
+
+(* The worker waits to be sure that they have used nothing, and the apps go on. *)
+let whoever_is_asked_for_another_password_stays_there () =
+  List.iter (fun (who, asks, goes_on) ->
+      for tenths = 1 to 24 do
+        let module S = Scene () in
+        S.open_mail ();
+        let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+        add S.window secret;
+        let keychain = S.Mac.new_app ~pid:30 "Keychain" in
+        let held = match asks with
+          | Another_app { holds; by_hand = _ } -> holds
+          | The_same_app | Macos | Nobody_and_they_type -> "" in
+        let another = for_a_password (S.field held (at 910. 50. 60. 20.)) in
+        let place = { left = 900.; top = 0.; wide = 100.; high = 90. } in
+        let (_ : element) = S.Mac.window keychain ~number:300 ~title:"Unlock" place [ another ] in
+        S.Mac.put_caret another;
+        let number = on (number_of (S.look 1) "secure text field") in
+        let has_begun = ref false and are_asked = ref false and are_taken_away = ref false in
+        let ask () =
+          are_asked := true;
+          match asks with
+          | Another_app { by_hand; holds = _ } -> if by_hand then S.Mac.by_hand (); S.Mac.bring_up keychain.pid
+          | The_same_app -> set secret "AXValue" (Text "")
+          (* It does not come to the front while the app there hides what is typed. *)
+          | Macos when S.Mac.hides_what_is_typed () ->
+            S.Mac.change 300 (fun window -> { window with layer = 1000 });
+            S.Mac.raise_window ~over_all:true 300
+          | Macos -> S.Mac.bring_up keychain.pid
+          | Nobody_and_they_type -> S.Mac.writes (); S.Mac.write_over secret "x" in
+        S.Mac.on_front := (fun pid ->
+            if pid = S.terminal.pid && !are_asked then are_taken_away := true;
+            if pid = S.notes.pid && not !has_begun then begin
+              has_begun := true;
+              S.Mac.after (1. +. Float.of_int tenths /. 10.) ask
+            end);
+        let more = if goes_on then [ step "open" [ "app", `String "Mail" ] ] else [] in
+        (* What they type in the first second can be meant for their own app. *)
+        let ran = S.run ~front:true (wait 1_000 :: step "fill" [ number; "text", `String "s3cret" ] :: more) in
+        S.Mac.sleep 3.;
+        check bool (Printf.sprintf "%s, %d tenths of a second later: %s" who tenths ran.words) false !are_taken_away
+      done)
+    [ "another app", Another_app { holds = ""; by_hand = false }, false;
+      "another app, which remembers one", Another_app { holds = "remembered"; by_hand = false }, false;
+      "another app, and they go there", Another_app { holds = ""; by_hand = true }, true;
+      "the same app", The_same_app, false; "macOS", Macos, false; "macOS, and the run goes on", Macos, true;
+      "nobody, and they type", Nobody_and_they_type, false ]
+
+(* Some terminals hide what is typed at such a prompt, and tell of their text as ever. *)
+let whoever_types_a_password_in_a_terminal_stays_there () =
+  let module S = Scene () in
+  S.Mac.hides_all := Some S.notes.pid;
+  went_well (S.run ~front:true [ click [ on (number_of (S.look 1) "text area") ] ]);
+  check int "the one that asks is still in front" 10 !S.Mac.front
+
+let no_run_takes_the_front_from_a_password () =
+  let module S = Scene () in
+  let theirs = for_a_password (S.field "" (at 10. 50. 60. 20.)) in
+  add (snd (S.Mac.with_number 70)) theirs;
+  S.Mac.put_caret theirs;
+  let ran = S.run ~front:true [ click (there (10., 10.)) ] in
+  check bool ("the run does not begin: " ^ ran.words) true ran.refused;
+  S.nothing_is_sent ();
+  check int "they go on in it" 7 !S.Mac.front
+
 let a_space_still_sliding_is_not_arrival () =
   let module S = Scene () in
   S.open_mail ();
@@ -3903,7 +4547,7 @@ let a_run_in_front_comes_back_from_an_app_that_a_step_has_started () =
 (* What they did last before the run began was in their own app. *)
 let whoever_typed_before_a_run_in_front_has_their_cursor_again () =
   let module S = Scene () in
-  S.Mac.by_hand ();
+  S.Mac.writes ();
   S.Mac.sleep 1.;
   S.Mac.on_press := (fun _ -> S.Mac.bring_up 7);
   went_well (S.run ~front:true [ click (there (10., 10.)); wait 5_000 ]);
@@ -3975,17 +4619,23 @@ let the_screen_goes_back_when_the_worker_ends () =
 
 (* masc waits two seconds for the end, and then nothing is put right in the apps any more. *)
 let the_end_waits_for_no_app () =
-  let module S = Scene () in
-  let gate = gate () in
-  S.Mac.on_sleep := (fun () -> if !S.Mac.front = S.notes.pid then gate.stand ());
-  let run = Thread.create (fun () -> S.run ~front:true [ wait 300 ]) () in
-  gate.until_somebody_stands ();
-  S.Mac.unheard := max_int;
-  let began = !S.Mac.time in
-  S.Work.stop S.worker;
-  check (Alcotest.float 0.) "their app may come up later" began !S.Mac.time;
-  gate.go_on ();
-  Thread.join run
+  List.iter (fun fills ->
+      let module S = Scene () in
+      let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+      add S.window secret;
+      let number = on (number_of (S.look 1) "secure text field") in
+      let gate = gate () in
+      let is_at_work () = !S.Mac.front = S.notes.pid && (not fills || held secret <> "") in
+      S.Mac.on_sleep := (fun () -> if is_at_work () then gate.stand ());
+      let steps = [ (if fills then step "fill" [ number; "text", `String "s3cret" ] else wait 300); wait 300 ] in
+      let run = Thread.create (fun () -> S.run ~front:true steps) () in
+      gate.until_somebody_stands ();
+      S.Mac.unheard := max_int;
+      let began = !S.Mac.time in
+      S.Work.stop S.worker;
+      check (Alcotest.float 0.) "their app may come up later" began !S.Mac.time;
+      gate.go_on ();
+      Thread.join run) [ false; true ]
 
 let a_button_comes_up_before_the_worker_ends () =
   let module S = Scene () in
@@ -4034,6 +4684,20 @@ let runs_in_one_app_take_turns () =
   went_well (S.run ~keeper:"ada" [ click [ on ada ]; wait 100; click [ on ada ] ]);
   join ();
   check (list string) "the second begins after the first" [ "New"; "New"; "Other" ] !S.pressed
+
+(* The first run has opened a window there, so the app could have come up by itself. *)
+let whoever_comes_to_an_app_stays_there_when_the_next_run_begins () =
+  let module S = Scene () in
+  let ada = number_of (S.look ~keeper:"ada" 1) "button \"New\"" in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      S.Mac.after 0.2 (fun () -> ignore (S.Mac.window S.notes ~number:3 ~title:"Drafts" S.frame [] : element));
+      Ok ()) ];
+  let join = in_the_middle S.Mac.on_sleep (fun () -> went_well (S.run ~keeper:"bob" [ wait 2_000 ]))
+      (fun () -> Thread.delay 0.05) in
+  S.Mac.after 4. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.notes.pid);
+  went_well (S.run ~keeper:"ada" [ click [ on ada ]; wait 6_000 ]);
+  join ();
+  check int "the app is still in front" S.notes.pid !S.Mac.front
 
 (* The keyboard is in the window of the first run, which is in the same space as the app that comes up. *)
 let somebody_in_the_app_of_another_run_has_their_window_again () =
@@ -4127,6 +4791,29 @@ let a_run_that_begins_beside_one_in_front_knows_who_was_there () =
   Option.iter Thread.join !bob;
   check bool "the other one was there in the meantime" true (Option.is_some !bob);
   check int "the person keeps their app when the one in front is over" 7 !S.Mac.front
+
+(* They correct what a run in the back has put into the field, and that one still goes on. *)
+let no_run_takes_the_front_from_a_password_of_another_one () =
+  let module S = Scene () in
+  S.open_mail ();
+  add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+  let secret = on (number_of (S.look ~keeper:"ada" 1) "secure text field") and began = !S.Mac.time in
+  S.Mac.after 3. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.notes.pid);
+  let bob = ref None and is_over = ref false and is_refused = ref false in
+  let begins () =
+    Thread.create (fun () ->
+        let ran = S.run ~keeper:"bob" ~window:(Some 200) ~front:true [ click (there (10., 10.)) ] in
+        is_refused := ran.refused;
+        is_over := true) () in
+  beside S.Mac.on_sleep [] ~mine:(fun () ->
+      if !S.Mac.time -. began > 8. && Option.is_none !bob then begin
+        bob := Some (begins ());
+        ignore (comes_true is_over : bool)
+      end);
+  went_well (S.run ~keeper:"ada" [ step "fill" [ secret; "text", `String "s3cret" ]; wait 9_000 ]);
+  Option.iter Thread.join !bob;
+  check bool "the other run does not begin" true !is_refused;
+  check int "and they go on in it" 10 !S.Mac.front
 
 (* Another run knows that by the time it opens a link. *)
 let whoever_leaves_the_app_of_a_run_in_front_is_left_alone () =
@@ -4620,7 +5307,7 @@ let () =
       case "a panel over the windows of an app keeps the keyboard"
         a_panel_over_the_windows_of_an_app_keeps_the_keyboard;
       case "what comes up by itself goes back" what_comes_up_by_itself_goes_back;
-      case "an alert goes back while somebody types" an_alert_goes_back_while_somebody_types;
+      case "an alert goes back while somebody uses their app" an_alert_goes_back_while_somebody_uses_their_app;
       case "whoever goes to another app stays there" whoever_goes_to_another_app_stays_there;
       case "whoever starts an app stays in it" whoever_starts_an_app_stays_in_it;
       case "an app that a run starts goes back" an_app_that_a_run_starts_goes_back;
@@ -4631,8 +5318,34 @@ let () =
       case "somebody in the same app has the keyboard again" somebody_in_the_same_app_has_the_keyboard_again;
       case "somebody in the same app has their window in front again" somebody_in_the_same_app_has_their_window_in_front_again;
       case "somebody in the same app stays in their space" somebody_in_the_same_app_stays_in_their_space;
-      case "what comes up in a run does not stay over theirs" what_comes_up_in_a_run_does_not_stay_over_theirs;
+      case "whoever leaves while the spaces slide stays away" whoever_leaves_while_the_spaces_slide_stays_away;
+      case "what comes up in a run does not take their keyboard" what_comes_up_in_a_run_does_not_take_their_keyboard;
+      case "whoever goes somewhere stays there" whoever_goes_somewhere_stays_there;
+      case "what comes up stays until they write" what_comes_up_stays_until_they_write;
+      case "what comes up long after a step stays" what_comes_up_long_after_a_step_stays;
+      case "whoever comes back has their window on top" whoever_comes_back_has_their_window_on_top;
+      case "whoever is in a window stays there when the run comes"
+        whoever_is_in_a_window_stays_there_when_the_run_comes;
+      case "whoever has opened a window stays there when the run comes"
+        whoever_has_opened_a_window_stays_there_when_the_run_comes;
+      case "what comes up in a busy app goes back later" what_comes_up_in_a_busy_app_goes_back_later;
+      case "what comes up before the app answers goes back" what_comes_up_before_the_app_answers_goes_back;
+      case "what a run waits for does not take their keyboard" what_a_run_waits_for_does_not_take_their_keyboard;
+      case "whoever leaves as a run ends finds their window on top"
+        whoever_leaves_as_a_run_ends_finds_their_window_on_top;
+      case "whoever goes to another window as a run ends stays there"
+        whoever_goes_to_another_window_as_a_run_ends_stays_there;
+      case "what comes up goes back when the worker ends" what_comes_up_goes_back_when_the_worker_ends;
+      case "what comes up goes back after the run has left their window"
+        what_comes_up_goes_back_after_the_run_has_left_their_window;
+      case "what comes up does not stay over their sheet" what_comes_up_does_not_stay_over_their_sheet;
+      case "whoever opens a window by a shortcut stays there" whoever_opens_a_window_by_a_shortcut_stays_there;
+      case "whoever comes back after a run types where they look" whoever_comes_back_after_a_run_types_where_they_look;
+      case "whoever comes back has the keyboard beside the window of a run"
+        whoever_comes_back_has_the_keyboard_beside_the_window_of_a_run;
       case "what comes up by a press does not stay over theirs" what_comes_up_by_a_press_does_not_stay_over_theirs;
+      case "whoever presses in theirs before a run does goes on there"
+        whoever_presses_in_theirs_before_a_run_does_goes_on_there;
       case "what lay over their window stays there" what_lay_over_their_window_stays_there;
       case "whoever leaves the app of a run sees the other one" whoever_leaves_the_app_of_a_run_sees_the_other_one;
       case "whoever is in the app has the keyboard again when the worker ends"
@@ -4640,6 +5353,7 @@ let () =
       case "whoever goes to the window of a run stays there" whoever_goes_to_the_window_of_a_run_stays_there;
       case "whoever comes back to the window of a run stays there"
         whoever_comes_back_to_the_window_of_a_run_stays_there;
+      case "whoever comes back to another window stays there" whoever_comes_back_to_another_window_stays_there;
       case "whoever goes to a window of the app has the keyboard there again"
         whoever_goes_to_a_window_of_the_app_has_the_keyboard_there_again;
       case "whoever comes back to where they wrote goes on there" whoever_comes_back_to_where_they_wrote_goes_on_there;
@@ -4741,6 +5455,8 @@ let () =
       case "a plain field of a page ends with the text" a_plain_field_of_a_page_ends_with_the_text;
       case "what a page at rest does not do is said" what_a_page_at_rest_does_not_do_is_said;
       case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
+      case "Safari stays in the back when a field gets the keyboard"
+        safari_stays_in_the_back_when_a_field_gets_the_keyboard;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "lines go to the field that was pressed when nobody says where the caret is"
@@ -4782,6 +5498,7 @@ let () =
     "menus", [
       case "an item is chosen by its titles" an_item_is_chosen_by_its_titles;
       case "an item is chosen by how it stands now" an_item_is_chosen_by_how_it_stands_now;
+      case "a text from a menu is taken before the next step" a_text_from_a_menu_is_taken_before_the_next_step;
       case "a menu path must identify one enabled command" a_menu_path_must_identify_one_enabled_command;
       case "only a primary may disambiguate dynamic titles" only_a_primary_may_disambiguate_dynamic_titles;
       case "a shortcut absent from the menu reports uncertainty" a_shortcut_absent_from_the_menu_reports_uncertain_delivery;
@@ -4812,6 +5529,16 @@ let () =
       case "the screen goes back when the window has closed" the_screen_goes_back_when_the_window_has_closed;
       case "an app that does not come up is asked again" an_app_that_does_not_come_up_is_asked_again;
       case "a press waits for the space of its app" a_press_in_front_waits_for_the_space_of_its_app;
+      case "a field for a password does not keep the front" a_field_for_a_password_does_not_keep_the_front;
+      case "whoever can be typing a password stays there" whoever_can_be_typing_a_password_stays_there;
+      case "whoever types a password on another computer stays there"
+        whoever_types_a_password_on_another_computer_stays_there;
+      case "whoever goes to a password at the last moment stays there"
+        whoever_goes_to_a_password_at_the_last_moment_stays_there;
+      case "whoever is asked for another password stays there" whoever_is_asked_for_another_password_stays_there;
+      case "whoever types a password in a terminal stays there" whoever_types_a_password_in_a_terminal_stays_there;
+      case "no run takes the front from a password" no_run_takes_the_front_from_a_password;
+      case "nor from that of another run" no_run_takes_the_front_from_a_password_of_another_one;
       case "a space still sliding is not arrival" a_space_still_sliding_is_not_arrival;
       case "a window that closes on activation never arrives" a_window_that_closes_on_activation_never_arrives;
       case "a window that stays in another space is not pressed" a_window_that_stays_in_another_space_is_not_pressed_in_front;
@@ -4834,6 +5561,8 @@ let () =
       case "a button comes up before the worker ends" a_button_comes_up_before_the_worker_ends ];
     "several Keepers", [
       case "runs in one app take turns" runs_in_one_app_take_turns;
+      case "whoever comes to an app stays there when the next run begins"
+        whoever_comes_to_an_app_stays_there_when_the_next_run_begins;
       case "somebody in the app of another run has their window again"
         somebody_in_the_app_of_another_run_has_their_window_again;
       case "runs in two apps go on together" runs_in_two_apps_go_on_together;

@@ -148,16 +148,35 @@ and the space that shows stays. Less can be known of it:
   them over each other.
 
 Somebody can work in another window of the same app. An app has the keyboard in one window at
-a time, so what they type while the run goes on comes into the window of the run. When a sheet
-opens or closes, the window that it hangs from comes up over theirs, or macOS goes to its
-space. After such a step their window is on top again, in the space that they were in. When
-the run is over, or is called off, the last window that they went to has the keyboard again.
+a time, so what they type while the run goes on comes into the window of the run. A step can
+bring a window up over theirs: a new one, one that was open already, or that in which a sheet
+opens or closes. Or macOS goes to its space. After such a step their window is on top again,
+in the space that they were in. While they only look on, another window than that of the run
+can stay on top until the run is over: some close when they lose the keyboard, and the run can
+go on there. One that comes up more than three seconds after a step is taken for theirs, unless
+the run goes on in it. When they come back from another app, theirs is on top of it. Once they
+close it, theirs is the one that they see next. When the run is over, or is called off, the
+last window that they went to has the keyboard again, also when that is the one of the run. So
+that is the case, too, when they are in another app by then, and come back later. Somebody who
+opens the app again, as from a launcher, can find another window of it alone in front, as macOS
+has it. That one stays, as after a click on it.
 
 With `front` macOS goes to the space of the window. When the run is over, each display shows
 again what it did, and the window that somebody was in has the keyboard. Somebody who has
 gone on to another app by then, or to another window of theirs, stays there, and a step that
 needs the front fails. macOS goes to a space only for a window in it. So a desktop on which
 none is open does not come back, and the space of the run goes on showing.
+
+While a field for a password has the keyboard in the app in front, macOS lets no other one
+come there that asks for it itself. When a run with `front` leaves the keyboard in such a
+field, the worker has macOS go back to the app that was there before, as if somebody had
+chosen it. It does so only when nobody can be typing a password: the run has brought the app
+up, the field holds something that is not all selected, neither macOS nor another app asks for
+a password over it, and nobody has used the mouse or the keyboard meanwhile, be it from
+another computer that shows this Mac. In any other case a password could go to the next app.
+So this one stays in front, also when the run is over or somebody stops it, and a step that
+needs the front for another app fails. It fails, too, while somebody is in a terminal with
+Secure Keyboard Entry on.
 
 An app can come to the front by itself, as with an alert, or when a link opens in the
 browser. Then it goes back behind the one that was there. An app that somebody at the Mac
@@ -169,10 +188,16 @@ what it sees:
 - When another app has started since the run began, somebody wants it. A run in front can
   have started it with a step. Then somebody wants it when they have used the mouse or the
   keyboard since that run took the screen.
-- Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
-  swiped to another space, in the step or up to three seconds before it, the app stays.
-  When nobody did, it goes back. So the browser stays in front when a link opens there
-  while somebody works.
+- Otherwise it goes by the mouse and the keyboard. When somebody clicked, used a shortcut
+  or swiped to another space, in the step or up to three seconds before it, the app stays.
+  When nobody did anything, it goes back. When somebody only typed, the app that the run
+  uses goes back if the run has done something in the last three seconds, and any other app
+  stays. So the browser stays in front when a link opens there while somebody works.
+
+It is the same for another window of the same app that comes up over theirs. There a click or
+a shortcut counts from a second before the last thing that the run did, and a shortcut only
+until that window is there. What they use after that is for theirs, or takes them to another
+app.
 
 A step that waits counts as many short ones there. macOS tells of a key only at the end of
 the half second that it was in, and the worker waits for that before it says that nobody
@@ -204,6 +229,13 @@ so, and the run goes on when there are as many as there should be. One that was 
 not sent. When the new password has as many letters as the old one, a fill empties the field
 first, and after keys the caret has to stand behind the text. Safari tells its page nothing of
 a password that is put there as a whole, so the worker types it there.
+
+Safari comes to the front when a field of its page gets the keyboard while something else in
+the window has it, such as the address, or before the page has heard that its app is in front.
+With a field for a password it would stay there. So in the back the worker gives the keyboard
+to the page first, and to the field once the app says that this window has it. That does not
+help with a field in a frame of the page while the keyboard is outside that frame: a fill
+still brings Safari up then. A press on the field does not, nor does what is typed after it.
 
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the field still holds what it did before, holds nothing, or no longer says

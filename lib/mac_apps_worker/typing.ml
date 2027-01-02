@@ -155,6 +155,12 @@ module Make (Mac : S) = struct
        | (Says _ | Has_none | Unsaid) as said -> said, chosen)
     | Ok _ | Error _ -> Unsaid, None
 
+  let password element =
+    if not (Tree_of.hides element) then None
+    else match hidden element with
+      | Says held, Some ((_, chosen) as range) when chosen < how_many held -> Some (held, range)
+      | (Says _ | Has_none | Unsaid), (Some _ | None) -> None
+
   let answer_of (item : Mac.element Tree.item) =
     if item.hides then fst (hidden item.element) else answer item.element
 
@@ -565,7 +571,7 @@ module Make (Mac : S) = struct
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
-    Aim_of.try_to_write item.element "AXFocused" (Flag true);
+    Aim_of.give_the_keyboard run item.element;
     let called = Words.called ~number item.told in
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in

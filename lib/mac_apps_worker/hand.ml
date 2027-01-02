@@ -52,10 +52,10 @@ module Make (Mac : S) = struct
   let on_what { Aim_of.under; _ } =
     Option.fold under ~none:"" ~some:(fun (item : Mac.element Tree.item) -> ", on " ^ Words.called item.told)
 
-  let nothing_scrolls () =
+  let nothing_scrolls (run : Aim_of.t) =
     let way = match Windows_of.state_of_the_screen () with
       | Some state -> ", and " ^ state ^ ": name"
-      | None -> ": set front to true, or name" in
+      | None -> if run.front then ": name" else ": set front to true, or name" in
     Printf.sprintf "the wheel moves nothing there. %s%s an element, and the step that uses it brings it into view"
       (String.capitalize_ascii Pages.at_rest) way
 
@@ -116,7 +116,7 @@ module Make (Mac : S) = struct
       comes caret
       || match goal with
       | In_field field ->
-        is_only_chosen field before || (Aim_of.try_to_write field "AXFocused" (Flag true); comes caret)
+        is_only_chosen field before || (Aim_of.give_the_keyboard run field; comes caret)
       | At_place _ -> false in
     run.missing := Option.bind caret (fun caret -> if has_it caret then None else Some caret);
     match caret, !(run.missing) with
@@ -238,7 +238,7 @@ module Make (Mac : S) = struct
           else
             (* It can have been at its end, or its app was still telling where the last wheel had brought it. *)
             let* goes_back = moves (turn ~right:(-first_right) ~down:(-first_down)) in
-            if goes_back then turn ~right ~down () else Error (nothing_scrolls ()) in
+            if goes_back then turn ~right ~down () else Error (nothing_scrolls run) in
       Aim_of.done_at run spot (Printf.sprintf "scrolled %s%s" (place_said over) (on_what spot))
 
   (* -- Menus. -- *)

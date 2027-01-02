@@ -15,7 +15,10 @@ external numbered : int -> window option = "masc_mac_numbered"
 external spaces_of : int -> int array option = "masc_mac_spaces_of"
 external spaces_shown : unit -> int array = "masc_mac_spaces_shown"
 external app_in_front : unit -> int = "masc_mac_app_in_front"
-external untouched_for : unit -> float = "masc_mac_untouched_for"
+external hides_what_is_typed : unit -> bool = "masc_mac_hides_what_is_typed"
+external go_to_app : int -> int = "masc_mac_go_to_app"
+external last_used : unit -> hands = "masc_mac_last_used"
+external holds_a_shortcut : unit -> bool = "masc_mac_holds_a_shortcut"
 external brings_up_what_is_pressed : unit -> bool = "masc_mac_brings_up_what_is_pressed"
 external program : int -> program option = "masc_mac_program"
 external installed : unit -> installed array = "masc_mac_installed"
@@ -85,6 +88,12 @@ let launch ~app ~file = launch app file
 
 let said = function 0 -> None | number -> Some number
 let app_in_front () = said (app_in_front ())
+
+(* MacErrors.h: procNotFound. *)
+let no_such_app = -600
+let go_to_app pid =
+  let code = go_to_app pid in
+  if code = no_such_app then Error Gone else done_ code
 
 let real_path path = match Unix.realpath path with real -> Some real | exception Unix.Unix_error _ -> None
 let real path = Option.value (real_path path) ~default:path

@@ -215,6 +215,10 @@ module Make (Mac : S) = struct
   (* An app can say of every row that it has the focus, and names one element when it is asked itself. *)
   let focused pid = Value.only Value.element (Mac.read (Mac.app pid) [ "AXFocusedUIElement" ])
 
+  let hides element = match Mac.read element [ "AXSubrole" ] with
+    | Ok [ subrole ] -> text subrole = secret
+    | Ok _ | Error _ -> false
+
   let marks_of ~has_focus node =
     (* A static label describes the place to point at. It is not itself
        the control, and a window need not report AXEnabled. *)
@@ -484,14 +488,15 @@ module Make (Mac : S) = struct
       far > 0. && far <= a_point in
     Option.map (fun before () -> Option.fold (place ()) ~none:false ~some:(has_gone before)) (place ())
 
-  let window_around element =
+  let window_itself element =
     let rec up left element =
       if left = 0 then None
       else match Mac.read element [ "AXRole"; "AXParent" ] with
-        | Ok [ role; _ ] when text role = window -> Mac.window_of element
+        | Ok [ role; _ ] when text role = window -> Some element
         | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
         | Ok _ | Error _ -> None in
     up deepest element
 
+  let window_around element = Option.bind (window_itself element) Mac.window_of
   let belongs element ~window = window_around element = Some window
 end

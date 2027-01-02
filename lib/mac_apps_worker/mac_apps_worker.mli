@@ -11,6 +11,7 @@ module Desk = Desk
 module Ending = Ending
 module Eye = Eye
 module Hand = Hand
+module Hands = Hands
 module Keys = Keys
 module Looks = Looks
 module Menus = Menus

@@ -116,7 +116,12 @@ module Make (Mac : S) = struct
         | Ok _ when Ending.is_over run.ending -> Some (Error "the worker has ended")
         | Ok _ -> None in
     let is_there =
-      if not (comes most_requests) then Error "macOS did not bring the app to the front"
+      if not (comes most_requests) then
+        Error ("macOS did not bring the app to the front"
+               ^ if Mac.hides_what_is_typed () then
+                 ". It brings none there while the one in front waits for a password, or is a terminal with Secure \
+                  Keyboard Entry on"
+               else "")
       else
         match Clock.find run.clock ~every:moment ~most:longest_slide arrived with
         | Some result -> result
@@ -148,6 +153,19 @@ module Make (Mac : S) = struct
   let has_the_keyboard run element = match focused run with
     | Some now -> Tree_of.is_in now element
     | None -> says_that_it_has_it element
+
+  (* WebKit has the app come to the front when a field of a page gets the keyboard while the page is without it, or has
+     not heard yet that it has it:
+     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.cpp
+     The view around the page is the app's own, and takes the keyboard where the app is. *)
+  let give_the_keyboard run element =
+    let to_its_page view =
+      try_to_write view "AXFocused" (Flag true);
+      let has_it () = Active_of.focused_window run.pid = Mac.window_of view in
+      (* The app draws its window anew before it answers, and tells the page after that. *)
+      if until run ~most:longest_to_hear has_it then run.clock.sleep moment in
+    if not run.front then Option.iter to_its_page (Pages_of.view_around element);
+    try_to_write element "AXFocused" (Flag true)
 
   let is_missing run { goal; before } =
     let now = focused run in

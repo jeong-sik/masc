@@ -67,8 +67,8 @@ the person that you work for.
 
 - **Nothing has changed.** Some apps take a pointer or keys only when they are in front. Send the run again with
   `"front": true`: the app comes to the front, the real cursor moves, and both go back at the end. The person at this
-  Mac sees it happen. Only a desktop without any open window does not come back. A step says so when the app may have
-  let it go by.
+  Mac sees it happen. A desktop without any open window does not come back, and an app in which they can be typing a
+  password stays in front. A step says so when the app may have let it go by.
 - **An app made of web pages**, such as Slack, VS Code or Chrome, can stop drawing while nothing of its window shows.
   Clicks, texts and shortcuts work there all the same. Where a picture does not agree with the elements, it is an old
   one. When a step says that the wheel moves nothing, name an element: the step that uses it brings it into view. When a

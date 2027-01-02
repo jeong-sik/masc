@@ -69,7 +69,8 @@ module Make (Mac : S) : sig
 
   val call_to_the_front : int -> (unit, trouble) result
   (** The app with this pid. It comes a moment later, in the space that shows if it
-      has a window there. *)
+      has a window there. macOS lets this go by while a field for a password has the
+      keyboard in the app in front. *)
 
   val bring_to_front : ?itself:Mac.element -> t -> (unit, string) result
   (** The app, and the space that the window is in. [itself] is the window, for one
@@ -86,6 +87,10 @@ module Make (Mac : S) : sig
   (** What has the keyboard in the app, if it says. *)
 
   val has_the_keyboard : t -> Mac.element -> bool
+
+  val give_the_keyboard : t -> Mac.element -> unit
+  (** A field of this app, which stays where it is. Whether the field took it shows in
+      what is read next. *)
 
   val is_missing : t -> caret -> bool
   (** The caret stands where it was before the press. It can also have gone to

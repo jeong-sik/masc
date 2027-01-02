@@ -202,6 +202,139 @@
   }
 }
 
+/* ── Roster Pin Sibling Control (mounted beside KeeperRosterRow inside .vlist-row) ── */
+.vlist-row > .kp-roster-pin-wrap {
+  position: absolute;
+  inset: 0 var(--sp-1) 0 auto;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.kp-roster-row:has(~ .kp-roster-pin-wrap) {
+  padding-inline-end: calc(var(--sp-3) + 28px);
+}
+
+.kp-roster-pin {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.vlist-row:hover .kp-roster-pin,
+.vlist-row:focus-within .kp-roster-pin,
+.kp-roster-row[data-selected="true"] ~ .kp-roster-pin-wrap .kp-roster-pin,
+.kp-roster-pin[aria-pressed="true"],
+.kp-roster-pin:focus-visible {
+  opacity: 1;
+}
+
+.kp-roster-pin:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kp-roster-pin[aria-pressed="true"] {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+  color: var(--brass-1);
+}
+
+.kp-roster-pin[aria-pressed="true"]:hover {
+  background: var(--brass-soft);
+  color: var(--fg-1);
+}
+
+.kp-roster-pin:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.kp-roster-pin:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (hover: none) {
+  .kp-roster-pin {
+    opacity: 1;
+  }
+}
+
+/* ── Roster Workbench Toggle Bar ── */
+.kp-roster-wall-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-roster-wall-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+}
+
+.kp-roster-wall-toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-roster-wall-clear {
+  flex: none;
+}
+
+:where(:root[data-mobile="true"]) {
+  .kp-roster-pin {
+    opacity: 1;
+    min-width: var(--mobile-touch-target-min);
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+
+  .kp-roster-row:has(~ .kp-roster-pin-wrap) {
+    padding-inline-end: calc(var(--mobile-touch-target-min) + var(--sp-2));
+  }
+
+  .kp-roster-wall-toggle,
+  .kp-roster-wall-clear {
+    min-height: var(--mobile-touch-target-min);
+    min-width: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-roster-pin {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .kp-roster-pin {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .kp-roster-pin[aria-pressed="true"] {
+    border: 2px solid Highlight;
+  }
+}
+
 .kp-roster-row {
   display: flex;
   align-items: center;

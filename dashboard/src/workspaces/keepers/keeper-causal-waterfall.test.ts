@@ -1275,4 +1275,262 @@ describe('Causal Waterfall deep-link integration via KeeperChatTab', () => {
     })
     expect(view.queryByTestId('causal-waterfall-no-turn')).toBeNull()
   })
+
+  it('never gets stuck loading on 인과 흐름 when Clear Context triggers a failing loadContext /turn-records', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const record = JSON.parse(
+      readFileSync(resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8').split('\n')[0]!,
+    ) as Record<string, unknown>
+    const keeperName = String(record.keeper)
+    const turnRef = String(record.turn_ref)
+    const ts = Number(record.ts)
+
+    const clearReply = deferred<Response>()
+    let turnRecordCalls = 0
+    const turnRecordsOk = () => Response.json({
+      keeper: keeperName,
+      count: 1,
+      skipped_rows: 0,
+      source: 'turn_record',
+      producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
+      durable_store: `.masc/keepers/${keeperName}/turn-records`,
+      dashboard_surface: '/api/v1/keepers/:name/turn-records',
+      freshness_slo_s: 300,
+      live_turn_in_progress: false,
+      live_turn_started_at_unix: null,
+      live_turn_last_progress_at_unix: null,
+      latest_ts_unix: ts,
+      latest_ts_iso: new Date(Math.floor(ts) * 1000).toISOString().replace('.000Z', 'Z'),
+      latest_age_s: 10,
+      health: 'ok',
+      stale_reason: null,
+      memory_os: {
+        keeper: keeperName,
+        snapshot_store: `.masc/keepers/${keeperName}.memory-current.json`,
+        recall_enabled: true,
+        revision: 0,
+        updated_at: null,
+        update_source: null,
+        read_errors: [],
+        facts: { shown: 0, current: 0, items: [] },
+        change: { added: [], removed: [], retained: 0, invalidated: [] },
+      },
+      entries: [{ record, diff_vs_prev: null }],
+    })
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (graphqlOperation(input, init) === 'KeeperCausalWaterfallRelayQuery') {
+        return Promise.resolve(Response.json({
+          data: {
+            causalWaterfall: makeWaterfallPayload({
+              rootId: 'n-after-clear',
+              nodes: [{
+                id: 'n-after-clear',
+                depth: 0,
+                keeper: keeperName,
+                kind: 'TURN',
+                turnRef,
+                recordedAt: ts,
+                requestLatencyMs: 110,
+                patchId: null,
+                cableId: null,
+                verificationId: null,
+                gap: null,
+              }],
+            }),
+          },
+        }))
+      }
+      if (graphqlOperation(input, init) === 'DashboardShellPathsQuery') {
+        return Promise.resolve(Response.json({
+          data: {
+            dashboardShell: {
+              paths: {
+                effectiveBasePath: '/room',
+                effectiveMascRoot: '/room/.masc',
+              },
+            },
+          },
+        }))
+      }
+      if (url.endsWith('/clear')) return clearReply.promise
+      if (url.includes('/turn-records')) {
+        turnRecordCalls += 1
+        // 1st call (Context mount): ok; 2nd call (loadContext after Clear): fails; 3rd call (manual Retry): ok
+        if (turnRecordCalls === 2) {
+          return Promise.resolve(new Response(JSON.stringify({ error: 'store down' }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          }))
+        }
+        return Promise.resolve(turnRecordsOk())
+      }
+      if (url.includes('/prompt-captures')) {
+        return Promise.resolve(Response.json({ keeper: keeperName, entries: [] }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+
+    const view = render(html`
+      <${KeeperDebugCompanion}
+        keeperName=${keeperName}
+        ownership=${{ kind: 'operator' }}
+        visibleKeepers=${new Set([keeperName])}
+        focusTurn=${{ turnRef: null, tab: 'context', seq: 1 }}
+        onClose=${vi.fn()}
+        onInspect=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => expect(turnRecordCalls).toBe(1))
+
+    // Start Clear Context, then immediately switch to 인과 흐름 before /clear resolves
+    fireEvent.click(await view.findByRole('button', { name: 'Clear Context…' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Clear Context 실행 확인' }))
+    fireEvent.click(view.getByRole('tab', { name: '인과 흐름' }))
+
+    await waitFor(() => {
+      expect(view.getByTestId('causal-waterfall-turn-ref').textContent).toContain(turnRef)
+    })
+
+    // Resolve /clear -> changeContext clears selectedTurnRef and calls loadContext() whose /turn-records fails
+    await act(async () => {
+      clearReply.resolve(Response.json({
+        ok: true,
+        action: 'clear',
+        name: keeperName,
+        detail: {
+          name: keeperName,
+          reason: 'operator_debug_companion_clear',
+          official_client_session_cleared: true,
+          preserve_system_prompt: false,
+          cleared_message_count: 3,
+          checkpoint_found: true,
+          writers_kept: [],
+        },
+      }))
+    })
+
+    // Must render error alert + enabled Refresh (NEVER stuck on causal-waterfall-loading!)
+    await waitFor(() => {
+      expect(turnRecordCalls).toBe(2)
+      expect(view.getByTestId('causal-waterfall-error')).toBeTruthy()
+    })
+    expect(view.queryByTestId('causal-waterfall-loading')).toBeNull()
+    const refreshBtn = view.getByTestId('causal-waterfall-refresh') as HTMLButtonElement
+    expect(refreshBtn.disabled).toBe(false)
+
+    // Retry recovers cleanly
+    fireEvent.click(refreshBtn)
+    await waitFor(() => {
+      expect(turnRecordCalls).toBe(3)
+      expect(view.getByTestId('causal-waterfall-turn-ref').textContent).toContain(turnRef)
+    })
+  })
+
+  it('re-fetches /turn-records on entering 인과 흐름 after loadTrace failure AND after loadCausalTurnList failure', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const record = JSON.parse(
+      readFileSync(resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8').split('\n')[0]!,
+    ) as Record<string, unknown>
+    const keeperName = String(record.keeper)
+    const turnRef = String(record.turn_ref)
+    const ts = Number(record.ts)
+
+    let turnRecordCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (graphqlOperation(input, init) === 'KeeperCausalWaterfallRelayQuery') {
+        return Response.json({
+          data: {
+            causalWaterfall: makeWaterfallPayload({
+              rootId: 'n-reentry',
+              nodes: [{
+                id: 'n-reentry',
+                depth: 0,
+                keeper: keeperName,
+                kind: 'TURN',
+                turnRef,
+                recordedAt: ts,
+                requestLatencyMs: 95,
+                patchId: null,
+                cableId: null,
+                verificationId: null,
+                gap: null,
+              }],
+            }),
+          },
+        })
+      }
+      if (url.includes('/turn-records')) {
+        turnRecordCalls += 1
+        // 1st call (trace mount): fails; 2nd call (causal enter): fails; 3rd call (re-enter causal from memory): succeeds
+        if (turnRecordCalls <= 2) {
+          return new Response(JSON.stringify({ error: 'transient failure' }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return Response.json({
+          keeper: keeperName,
+          count: 1,
+          skipped_rows: 0,
+          source: 'turn_record',
+          producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
+          durable_store: `.masc/keepers/${keeperName}/turn-records`,
+          dashboard_surface: '/api/v1/keepers/:name/turn-records',
+          freshness_slo_s: 300,
+          live_turn_in_progress: false,
+          live_turn_started_at_unix: null,
+          live_turn_last_progress_at_unix: null,
+          latest_ts_unix: ts,
+          latest_ts_iso: new Date(Math.floor(ts) * 1000).toISOString().replace('.000Z', 'Z'),
+          latest_age_s: 10,
+          health: 'ok',
+          stale_reason: null,
+          memory_os: {
+            keeper: keeperName,
+            snapshot_store: `.masc/keepers/${keeperName}.memory-current.json`,
+            recall_enabled: true,
+            revision: 0,
+            updated_at: null,
+            update_source: null,
+            read_errors: [],
+            facts: { shown: 0, current: 0, items: [] },
+            change: { added: [], removed: [], retained: 0, invalidated: [] },
+          },
+          entries: [{ record, diff_vs_prev: null }],
+        })
+      }
+      return new Response(null, { status: 404 })
+    }))
+
+    // 1. Mount on trace tab -> loadTrace /turn-records fails
+    const view = render(html`
+      <${KeeperDebugCompanion}
+        keeperName=${keeperName}
+        ownership=${{ kind: 'operator' }}
+        visibleKeepers=${new Set([keeperName])}
+        onClose=${vi.fn()}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(turnRecordCalls).toBe(1))
+
+    // 2. Switch to 인과 흐름 -> re-fetches /turn-records (2nd call), fails cleanly with alert
+    fireEvent.click(view.getByRole('tab', { name: '인과 흐름' }))
+    await waitFor(() => {
+      expect(turnRecordCalls).toBe(2)
+      expect(view.getByTestId('causal-waterfall-error')).toBeTruthy()
+    })
+
+    // 3. Switch away to memory, then back to 인과 흐름 -> re-fetches (3rd call) and succeeds
+    fireEvent.click(view.getByRole('tab', { name: '기억' }))
+    fireEvent.click(view.getByRole('tab', { name: '인과 흐름' }))
+    await waitFor(() => {
+      expect(turnRecordCalls).toBe(3)
+      expect(view.getByTestId('causal-waterfall-turn-ref').textContent).toContain(turnRef)
+    })
+  })
 })

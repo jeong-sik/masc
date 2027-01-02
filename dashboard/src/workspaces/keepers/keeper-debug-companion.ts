@@ -363,6 +363,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       } else {
         loadedTurnsKeeperRef.current = null
         setTurnsLoadedForKeeper(null)
+        setCausalTurnsLoading(false)
+        setCausalTurnsError(tr.error)
         setTurns(null)
         errs.push(`턴 기록: ${tr.error.message}`)
       }
@@ -458,6 +460,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       } else {
         loadedTurnsKeeperRef.current = null
         setTurnsLoadedForKeeper(null)
+        setCausalTurnsLoading(false)
+        setCausalTurnsError(tr.error)
         setTurns(null)
         errs.push(`턴 기록: ${tr.error.message}`)
       }

@@ -107,6 +107,21 @@ class ReportTests(unittest.TestCase):
         gone.observe(self.report(), NOW, page=self.site)
         self.assertEqual(gone.fields(NOW)["receiver_code"], "different")
 
+    def test_only_tables_read_by_loaded_modules_change_the_receiver_identity(self):
+        for root in (self.package, self.release):
+            (root / "weather_kma.py").write_bytes(b"# observation reader\n")
+            (root / "weather-points.toml").write_bytes(b'251 = {name = "local"}\n')
+        modules = [*self.modules, module(self.release / "weather_kma.py")]
+        watch = ReceiverWatch(self.package)
+        watch.observe(self.report(modules=modules), NOW, page=self.site)
+        self.assertEqual(watch.fields(NOW)["receiver_code"], "same")
+        (self.package / "weather-points.toml").write_bytes(b'251 = {name = "revised"}\n')
+        current = ReceiverWatch(self.package)
+        current.observe(self.report(modules=modules), NOW, page=self.site)
+        self.assertEqual(current.fields(NOW)["receiver_code"], "different")
+        current.observe(self.report(), NOW, page=self.site)
+        self.assertEqual(current.fields(NOW)["receiver_code"], "same")
+
     def test_a_malformed_report_keeps_the_last_one(self):
         watch = ReceiverWatch(self.package)
         good = self.report()
@@ -482,6 +497,10 @@ class HandOverTests(StationCase):
         self.package("a")
         self.package("b", public_receiver="\nraise SystemExit(3)\n")
         self.package("c", web="\n# a newer line\n")
+        with (self.package("e") / "site-routes.toml").open("ab") as table:
+            table.write(b'\n"/listen" = ["index.html", "text/html; charset=utf-8"]\n')
+        (self.package("f") / "site-routes.toml").write_bytes(b'"/" = ["../worker.py", "text/plain"]')
+        (self.package("1") / "site-routes.toml").unlink()
         asked = []
 
         def command(script: Path) -> list[str]:
@@ -495,6 +514,9 @@ class HandOverTests(StationCase):
             ("b", False, ["b"], True),  # Does not load.
             ("d", False, [], True),  # Not in the folder.
             ("c", True, ["c"], False),
+            ("e", True, ["e"], False),    # Only the route table changed.
+            ("f", False, ["f"], True),    # An unsafe table cannot take over.
+            ("1", False, ["1"], True),    # Nor can a package without its table.
         ):
             with self.subTest(package=name):
                 asked.clear()

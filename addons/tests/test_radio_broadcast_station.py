@@ -65,7 +65,7 @@ from test_radio_publication import PublicationFixture, publisher
 from radio_page import PLAYER_SCRIPTS
 from voice import VoiceSynthesizer
 from radio_tools import TOOL_SPECS
-from worker import RadioWorker
+from worker import RadioWorker, import_library
 
 try:
     from aiohttp import ClientPayloadError
@@ -201,6 +201,7 @@ class StationProgramTests(PublicationFixture):
         def probes():
             for command, field, version in (("radio-settings", "radio_settings", 1),
                                             ("radio-daily", "radio_daily", 1),
+                                            ("radio-library", "radio_library", 1),
                                             ("radio-archive", "radio_archive", 3),
                                             ("radio-research", "radio_research", 1)):
                 yield command, "exit 2"
@@ -1311,14 +1312,19 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         handler = search_mod._NoRedirectHandler()
         self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {}, "http://127.0.0.1/steal"))
 
-        # P1-6: seed_library_bytes classifies 10-digit AND 11-digit apple_song as APPLE_MUSIC (never YOUTUBE!)
-        seeded = self.store.seed_library_bytes(json.dumps([
+        # An eleven-digit Apple song number is also a syntactically valid video ID.
+        library = self.data_dir / "library.json"
+        library.write_text(json.dumps([
             {"apple_song": "1440857781", "artist": "Ten Digit", "title": "Apple 10", "seconds": 200},
             {"apple_song": "12345678901", "artist": "Eleven Digit", "title": "Apple 11", "seconds": 210},
             {"spotify_uri": "spotify:track:7GhIk7Il098yCjg4BQjzvb", "artist": "Sp", "title": "Sp Track", "seconds": 190},
             {"soundcloud_url": "https://soundcloud.com/MixedCase/TrackName", "artist": "SC", "title": "SC Track", "seconds": 180},
-        ]).encode("utf-8"))
-        self.assertEqual(seeded, 4)
+        ]), encoding="utf-8")
+        library.chmod(0o600)
+        seeded, local = await import_library(
+            "masc-addon-worker", self.store.state_dir, seed_file=library, music_dir=None, ffprobe=None,
+        )
+        self.assertEqual((seeded, local), (4, 0))
         t10 = self.store.get_track("apple:1440857781")
         t11 = self.store.get_track("apple:12345678901")
         self.assertIsNotNone(t10)
@@ -1326,6 +1332,9 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t10["source"], TrackSource.APPLE_MUSIC)
         self.assertEqual(t11["source"], TrackSource.APPLE_MUSIC)
         self.assertIsNone(self.store.get_track("12345678901"))
+        self.assertEqual(self.store.get_track("spotify:track:7GhIk7Il098yCjg4BQjzvb")["source"], TrackSource.SPOTIFY)
+        cloud, = self.store.list_tracks(source=TrackSource.SOUNDCLOUD)
+        self.assertEqual(cloud["url"], "https://soundcloud.com/mixedcase/trackname")
         # P3-2: SoundCloud URLs are canonicalized to lowercase for dedup
         self.assertEqual(
             soundcloud_track_url("https://soundcloud.com/MixedCase/TrackName"),
@@ -4186,9 +4195,34 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         local_file.write_bytes(mp3_bytes)
         os.chmod(local_file, 0o600)
         self.search.music_dir = music_dir.resolve()
-        with patch("search._probe_duration_sync", return_value=120):
-            self.assertEqual(await self.search.scan_local_music_async(), 1)
+        outside = self.root / "private"
+        outside.mkdir(mode=0o700)
+        private = outside / "Private.mp3"
+        private.write_bytes(b"private")
+        (music_dir / "Alias.mp3").symlink_to(private)
+        (music_dir / "Linked folder").symlink_to(outside, target_is_directory=True)
+        (music_dir / "Missing.mp3").symlink_to(outside / "missing")
+        probe = self.root / "ffprobe"
+        measured = self.root / "ffprobe.files"
+
+        async def scan(seconds: int | None, *files: Path) -> None:
+            measured.write_text("", encoding="utf-8")
+            probe.write_text(
+                "#!/bin/sh\nfor file; do :; done\n"
+                "printf '%s\\n' \"$file\" >> \"$0.files\"\n"
+                + ("exit 1\n" if seconds is None else f"echo {seconds}\n"),
+                encoding="utf-8",
+            )
+            probe.chmod(0o700)
+            seeded, local = await import_library(
+                "masc-addon-worker", self.store.state_dir, seed_file=None, music_dir=music_dir, ffprobe=str(probe),
+            )
+            self.assertCountEqual(measured.read_text(encoding="utf-8").splitlines(), [str(f.resolve()) for f in files])
+            self.assertEqual((seeded, local), (0, 0 if seconds is None else len(files)))
+
+        await scan(120, local_file)
         loc_track, = self.store.list_tracks(source=TrackSource.LOCAL)
+        self.assertEqual((loc_track["local_path"], loc_track["seconds"]), (str(local_file.resolve()), 120))
 
         # Not playing yet -> /track/{id} MUST return 404!
         self.assertEqual((await self.pub_client.get(f"/track/{loc_track['id']}", headers=hdrs)).status, 404)
@@ -4233,14 +4267,14 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         big_file.write_bytes(big_bytes)
         os.chmod(big_file, 0o600)
         # A failed probe cannot admit the new recording or displace the one on air.
-        with patch("search._probe_duration_sync", return_value=None) as probe:
-            self.assertEqual(await self.search.scan_local_music_async(), 0)
-            self.assertEqual([t["id"] for t in self.store.list_tracks(source=TrackSource.LOCAL)], [loc_track["id"]])
-            probe.return_value = 120
-            await self.search.scan_local_music_async()
+        await scan(None, local_file, big_file)
+        self.assertEqual(self.store.list_tracks(source=TrackSource.LOCAL), [loc_track])
+        await scan(200, local_file, big_file)
+        self.assertEqual(self.store.get_track(loc_track["id"]), loc_track)
         self.assertEqual(self.store.current_segment("main")["id"], seg["id"])
         self.assertEqual(self.store.current_segment("cinema")["id"], v_seg["id"])
         big_track = next(t for t in self.store.list_tracks(source=TrackSource.LOCAL) if t["title"] == "Big Track")
+        self.assertEqual(big_track["seconds"], 200)
         self.store.finish_segment(seg["id"], SegmentStatus.FINISHED, self.now)
         big_seg = self.store.enqueue_segment(
             channel="main", kind=SegmentKind.TRACK, duration=200.0, speaker="host-a",

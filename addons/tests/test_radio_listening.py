@@ -1698,31 +1698,49 @@ console.log(JSON.stringify([first, retry, next?.substitute, video(end)]));
         self.assertEqual(self.store.db.execute("SELECT fallback_video FROM tracks WHERE id=?", (SONG,)).fetchone()[0],
                          old_video)
 
+    async def import_seed(self, entries: list[dict]) -> None:
+        from worker import import_library
+
+        library = self.root / "library.json"
+        library.write_text(json.dumps(entries), encoding="utf-8")
+        library.chmod(0o600)
+        seeded, local = await import_library(
+            "masc-addon-worker", self.store.state_dir, seed_file=library, music_dir=None, ffprobe=None,
+        )
+        self.assertEqual((seeded, local), (len(entries), 0))
+
     async def test_seed_preserves_provider_ids_and_urls_ahead_of_an_old_video(self):
-        spotify = "z" * 22
-        apple = "23456789"
+        spotify, other = "z" * 22, "y" * 22
         cases = [
-            ({"id": "apple:" + apple}, "apple:" + apple, TrackSource.APPLE_MUSIC),
-            ({"url": "https://music.apple.com/us/song/" + apple}, "apple:" + apple, TrackSource.APPLE_MUSIC),
+            ({"id": "apple:23456789"}, "apple:23456789", TrackSource.APPLE_MUSIC),
+            ({"url": "https://music.apple.com/us/song/98765432"}, "apple:98765432", TrackSource.APPLE_MUSIC),
             ({"id": "spotify:track:" + spotify}, "spotify:track:" + spotify, TrackSource.SPOTIFY),
-            ({"url": "https://open.spotify.com/track/" + spotify}, "spotify:track:" + spotify, TrackSource.SPOTIFY),
+            ({"url": "https://open.spotify.com/track/" + other}, "spotify:track:" + other, TrackSource.SPOTIFY),
         ]
         shadow = "staleMatch1"
         seed = {"artist": "Same Artist", "title": "Same Title", "seconds": 190, "video": shadow}
-        for fields, expected, source in cases:
-            for declared in ({}, {"source": source}):
+        # The second import updates each provider row even though its ID is already known.
+        for declared, title in ((False, seed["title"]), (True, "Updated Title")):
+            await self.import_seed([
+                {**seed, **fields, "title": title, **({"source": source} if declared else {})}
+                for fields, _, source in cases
+            ])
+            for fields, expected, source in cases:
                 with self.subTest(fields=fields, declared=declared):
-                    row = {**seed, **fields, **declared}
-                    self.assertEqual(self.store.seed_library_bytes(json.dumps([row]).encode()), 1)
-                    self.assertEqual(self.store.get_track(expected)["source"], source)
-                    self.assertIsNone(self.store.get_track(shadow))
-        self.assertEqual(self.store.seed_library_bytes(json.dumps([seed]).encode()), 1)
+                    song = self.store.get_track(expected)
+                    self.assertEqual((song["source"], song["title"]), (source, title))
+            self.assertIsNone(self.store.get_track(shadow))
+        await self.import_seed([seed])
         self.assertEqual(self.store.get_track(shadow)["source"], TrackSource.YOUTUBE)
 
     async def test_legacy_seed_video_cannot_replace_a_selected_cover_or_the_original(self):
         selected = {"apple_song": "23456789", "artist": "Original Artist", "title": "Same Title",
                     "seconds": 190, "fallback_video": "ZYXWVUTSRQP", "video": "ABCDEFGHIJK"}
-        self.assertEqual(self.store.seed_library_bytes(json.dumps([selected]).encode()), 1)
+        protected = (selected["video"], selected["fallback_video"], SONG)
+        originals = [self.store.get_track(tid) for tid in protected]
+        queued = {"id": SONG, "artist": "New Artist", "title": "New Title", "seconds": 150}
+        await self.import_seed([selected, queued])
+        self.assertEqual([self.store.get_track(tid) for tid in protected], originals)
         song = self.store.get_track("apple:" + selected["apple_song"])
         self.assertEqual(song["source"], TrackSource.APPLE_MUSIC)
         self.assertIsNone(song["video"])

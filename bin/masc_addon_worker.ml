@@ -5,7 +5,7 @@
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | radio-news | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
              radio-weather | radio-traffic | radio-archive | radio-research | \
-             signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
+             signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-audience | radio-signal [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -89,6 +89,12 @@ let () =
   | "radio-patchbay" :: arguments -> exit (Masc_radio_patchbay.main arguments)
   | [ "radio-daily"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_daily.protocol)
   | [ "radio-daily" ] -> exit (Radio_daily.main ())
+  | [ "radio-audience"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_web.Audience.protocol)
+  | [ "radio-audience"; "--state"; state; "--station"; station ] ->
+    exit (Eio_main.run (fun env ->
+      let input = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) (Eio.Stdenv.stdin env) in
+      let write line = Eio.Flow.copy_string line (Eio.Stdenv.stdout env) in
+      Radio_web.Audience.serve ~input ~write ~state ~station))
   | [ "radio-archive"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_web.Archive.protocol)
   | [ "radio-archive"; "--state"; state ] -> exit (Masc_radio_archive.main state)
   | [ "radio-archive"; "--state"; state; "--notes"; directory ] ->

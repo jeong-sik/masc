@@ -617,6 +617,10 @@ class PublishTests(PublicationFixture):
         releases = set(package.parent.iterdir())
 
         def probes():
+            yield "radio-audience", "exit 2"
+            for body in ('{"radio_audience":true}', '{"radio_audience":1,"radio_audience":1}',
+                         '{"radio_audience":2}'):
+                yield "radio-audience", f"echo {shlex.quote(body)}\nexit 0"
             for command, field, version in (("radio-daily", "radio_daily", 1),
                                             ("radio-archive", "radio_archive", 2),
                                             ("radio-research", "radio_research", 1)):

@@ -116,7 +116,8 @@ def _newest_hours(envelope, result, limit, *, operator):
     best = result  # Preserve the frame error if not even the newest hour fits.
     while low <= high:
         kept = (low + high) // 2
-        part = {**page, "hours": rows[len(rows) - kept:], "older_hours_omitted": len(rows) - kept}
+        omitted = page.get("older_hours_omitted", 0) + len(rows) - kept
+        part = {**page, "hours": rows[len(rows) - kept:], "older_hours_omitted": omitted}
         candidate = {**result, **tool_result({**content, "result": part} if operator else part)}
         if len(frame_bytes({**envelope, "result": candidate})) <= limit:
             best, low = candidate, kept + 1

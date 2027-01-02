@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -106,6 +107,37 @@ class ManualRadioTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 self.assertEqual(ran.read_text().splitlines() if ran.exists() else [], expected)
+
+        # Use the same build step as the job. A missing or unsafe program
+        # must fail before the selected tests can pick one up from PATH.
+        build = command("Build the selected station's programs")
+        opam = root / "opam"
+        opam.write_text(textwrap.dedent("""\
+            #!/bin/bash
+            set -eu
+            test "$*" = "exec -- dune build --root . bin/host.exe lib/test/reader.exe"
+            for target in bin/host.exe lib/test/reader.exe; do
+              out="_build/default/$target"
+              mkdir -p "$(dirname "$out")"
+              printf '#!/bin/sh\\necho "%s"\\n' "$target" > "$out"
+              chmod +x "$out"
+            done
+        """))
+        opam.chmod(0o700)
+        programs = {"radio-host": "bin/host.exe", "reader": "lib/test/reader.exe"}
+        options = {**env, "PATH": f"{root}{os.pathsep}{env['PATH']}", "RUNNER_TEMP": str(root), "SOURCE_SHA": head}
+        for entries in ({}, {"../bin": "bin/host.exe"}, {"test": "../other.exe"}, programs):
+            with self.subTest(programs=entries):
+                manifest.write_text(json.dumps({"executables": entries}))
+                result = subprocess.run(["bash", "-euc", build], cwd=root, capture_output=True, text=True, env=options)
+                if entries != programs:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((root / "_build").exists())
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for tool, target in programs.items():
+                    actual = subprocess.check_output([str(root / "radio-programs" / tool)], text=True)
+                    self.assertEqual(actual.strip(), target)
 
 
 class RunnerTests(unittest.TestCase):

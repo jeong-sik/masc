@@ -264,8 +264,13 @@ gh workflow run pr-check.yml --ref main \
 
 Push the selected commit first. The job logs its checked-out SHA. It installs
 the pinned radio wheels on Ubuntu and fails on a skip, an empty suite or a
-test failure. It does not build OCaml programs. Use the PR workflow for
-`*_in_ocaml.py` and tests listed under `programs` in `scripts/ci/radio-pr.json`.
+test failure. For a standalone file that also uses the station host, add
+`-F radio-programs=true`. The job builds the `executables` listed in that
+commit's `scripts/ci/radio-pr.json` and puts them first on PATH during the
+selected tests. It uses a read-only Dune cache and keeps the selected
+checkout. Without the flag it skips toolchain setup and compilation.
+Use the PR workflow for `*_in_ocaml.py` and tests listed under `programs`
+in the same manifest.
 For tests that exercise audio, add `-F radio-audio-tools=true`. This installs
 ffmpeg and ffprobe for this run and keeps the rule that every test must run.
 Select several files with a comma between names. The job checks every name

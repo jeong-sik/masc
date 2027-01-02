@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      radio-programs:
+        description: Build the station programs from the selected commit for these standalone tests
+        required: false
+        default: false
+        type: boolean
       dashboard_since:
         description: Check the dashboard on this ref against a full commit SHA. Leave empty to skip.
         required: false
@@ -80,9 +85,9 @@ jobs:
 
   radio-python:
     name: Standalone radio test
-    if: inputs.radio-python-test != '' || inputs.radio-source-sha != '' || inputs.radio-audio-tools
+    if: inputs.radio-python-test != '' || inputs.radio-source-sha != '' || inputs.radio-audio-tools || inputs.radio-programs
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.radio-programs && 60 || 10 }}
     env:
       SOURCE_SHA: ${{ inputs.radio-source-sha }}
       RADIO_TEST: ${{ inputs.radio-python-test }}
@@ -116,6 +121,60 @@ jobs:
             [[ "$(git ls-tree --format='%(objectmode)' HEAD -- "$file")" =~ ^100(644|755)$ ]] ||
               { echo "$file must be a tracked regular test file" >&2; exit 1; }
           done
+      # Opt in only for standalone files that exercise the native host.
+      # Keep the requested SHA even when the latest cached main differs.
+      - name: Locate the radio build cache
+        if: inputs.radio-programs
+        id: radio-cache
+        run: |
+          echo 'DUNE_JOBS=4' >> "$GITHUB_ENV"
+          echo 'DUNE_CACHE=enabled' >> "$GITHUB_ENV"
+          echo "DUNE_CACHE_ROOT=$RUNNER_TEMP/masc-dune-cache" >> "$GITHUB_ENV"
+          echo 'MASC_SYSTEM_PACKAGES_ON_RESTORED_SWITCH=skip' >> "$GITHUB_ENV"
+          echo "prefix=main-dune-v2-${ImageOS}-${ImageVersion}-" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.radio-programs
+        with:
+          path: ${{ runner.temp }}/masc-dune-cache
+          key: ${{ steps.radio-cache.outputs.prefix }}
+          restore-keys: ${{ steps.radio-cache.outputs.prefix }}
+      - uses: ./.github/actions/setup-ocaml-toolchain
+        if: inputs.radio-programs
+      - uses: ./.github/actions/pin-ocaml-deps
+        if: inputs.radio-programs
+      - uses: ./.github/actions/install-ocaml-deps
+        if: inputs.radio-programs
+        with:
+          install-flags: --with-test
+      - name: Build the selected station's programs
+        if: inputs.radio-programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          manifest="$RUNNER_TEMP/radio-programs.tsv"
+          jq -er '
+            .executables |
+            if type == "object" and length > 0 and
+               all(to_entries[]; (.key | test("^[a-z0-9][a-z0-9_-]*\\z")) and
+                                 (.value | test("^([a-z0-9_]+/)+[a-z0-9_]+\\.exe\\z")))
+            then to_entries[] | [.key, .value] | @tsv
+            else error("Invalid station executable manifest") end
+          ' scripts/ci/radio-pr.json > "$manifest"
+          targets=()
+          while IFS=$'\t' read -r name target; do
+            targets+=("$target")
+          done < "$manifest"
+          (( ${#targets[@]} > 0 ))
+          opam exec -- dune build --root . "${targets[@]}"
+          programs="$RUNNER_TEMP/radio-programs"
+          mkdir "$programs"
+          while IFS=$'\t' read -r name target; do
+            binary="$PWD/_build/default/$target"
+            test -f "$binary" && test -x "$binary" || exit 1
+            ln -s "$binary" "$programs/$name"
+            printf 'Built %s at %s\n' "$name" "$SOURCE_SHA"
+          done < "$manifest"
       - name: Install audio tools for the selected radio tests
         if: inputs.radio-audio-tools
         run: |
@@ -132,9 +191,14 @@ jobs:
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
       - name: Run the selected radio tests without skips
+        env:
+          RADIO_PROGRAMS: ${{ inputs.radio-programs }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${RADIO_PROGRAMS:-false}" == true ]]; then
+            export PATH="$RUNNER_TEMP/radio-programs:$PATH"
+          fi
           IFS=, read -r -a tests <<< "$RADIO_TEST"
           failed=0
           for name in "${tests[@]}"; do

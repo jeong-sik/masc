@@ -1481,7 +1481,9 @@ class LocalStudio(receiver.StationCase):
         vault = MediaVault(self.store.db, self.root / "vault")
         path = self.root / "master.mp3"
         path.write_bytes(approved)
-        asset = vault.register_existing("operator", {"file_path": str(path), "title": "Test"}, allow_any_path=True)
+        asset = await vault.register_existing_async(
+            "operator", {"file_path": str(path), "title": "Test"}, allow_any_path=True,
+        )
         digest = asset["asset_id"]
         path.write_bytes(refused)
         first = {"id": "local:" + "1" * 64, "source": TrackSource.LOCAL, "local_path": str(path)}
@@ -1496,7 +1498,7 @@ class LocalStudio(receiver.StationCase):
         assert isinstance(recording, Recording)
         self.assertEqual(recording.audio, approved)
         self.assertTrue(recording.current())
-        stored = vault.file_path(digest)
+        stored = await vault.file_path_async(digest)
         assert stored is not None
         stored.write_bytes(refused)
         self.assertFalse(recording.current())

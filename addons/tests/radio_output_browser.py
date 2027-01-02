@@ -634,7 +634,7 @@ class OutputExercise:
                 "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}",
                 "-frames:v", "1", "-threads", "1", str(path),
             ], check=True)
-            picture = self.hub.vault.register_existing("operator", {
+            picture = await self.hub.vault.register_existing_async("operator", {
                 "title": "Picture check", "file_path": str(path),
             }, allow_any_path=True)
             self.hub.stage.cue("operator", {

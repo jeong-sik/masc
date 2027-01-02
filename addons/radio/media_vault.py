@@ -299,29 +299,10 @@ class MediaVault:
             raise Refusal("invalid_media", "Media file exceeds maximum allowed size")
         return raw
 
-    def register_existing(self, actor: str, args: dict, *, allow_any_path: bool = False) -> dict:
-        """Register an existing local image/video/audio file or official YouTube/Apple/Spotify link."""
-        parsed = self._parse_register_args(args)
-        if parsed["file_path"] is not None:
-            raw = self._read_existing_file_sync(parsed["file_path"], allow_any_path=allow_any_path)
-            asset_id, filename, size = self._store_bytes(raw, parsed["ext"])
-            return self._record(
-                asset_id=asset_id, kind=parsed["kind"], origin="existing", title=parsed["title"],
-                artist=parsed["artist"], channel_id=parsed["channel"], creator=actor,
-                mime=parsed["mime"], filename=filename, external_ref=None, size=size,
-                duration=parsed["duration"], prompt=None, tags=parsed["tags"],
-            )
-        return self._record(
-            asset_id=parsed["asset_id"], kind=parsed["kind"], origin="existing", title=parsed["title"],
-            artist=parsed["artist"], channel_id=parsed["channel"], creator=actor,
-            mime=parsed["mime"], filename=None, external_ref=parsed["canonical_ref"], size=0,
-            duration=parsed["duration"], prompt=None, tags=parsed["tags"],
-        )
-
     async def register_existing_async(
         self, actor: str, args: dict, *, allow_any_path: bool = False, mark_effect=None
     ) -> dict:
-        """Async wrapper running file reads & SHA-256 writes off the event loop."""
+        """Register local media or a provider link. Read and hash local files off the event loop."""
         parsed = self._parse_register_args(args)
         if parsed["file_path"] is not None:
             raw = await asyncio.to_thread(

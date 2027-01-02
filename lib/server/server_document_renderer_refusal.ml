@@ -1,4 +1,5 @@
-(* What the reply leaves out is for the operator to read. *)
+(* What the reply leaves out is for the operator to read. The converter keeps
+   the document out of these words; only [Corrupt] may quote it. *)
 let keep_from_the_reply message detail =
   Log.Server.warn "%s: %s" message detail;
   message
@@ -7,8 +8,8 @@ let keep_from_the_reply message detail =
 let refused reason =
   let public, message =
     match reason with
-    | Document_renderer.Corrupt { evidence } ->
-      let message = keep_from_the_reply "document conversion failed" evidence in
+    | Document_renderer.Corrupt _ ->
+      let message = "document conversion failed" in
       Document_renderer.Corrupt { evidence = message }, message
     | Document_renderer.Empty_document ->
       reason, "document produced no exportable content"

@@ -1250,6 +1250,59 @@ Theorem a_world_keeps_the_booking :
     w_occurrence (world_of scale now hold cut p f r o active ends) = of_timed o.
 Proof. reflexivity. Qed.
 
+(** The material table supplies the ordinary sound and, when present,
+    the rule for playing that recording between chapters. *)
+Inductive reading_rule := Ordinary | Unslotted | Chapter.
+
+Definition station_sound (air : playing) (rule : reading_rule)
+    (booked chapter : bool) : option playing :=
+  if chapter then
+    match rule with
+    | Chapter => Some PL_reading
+    | Ordinary | Unslotted => None
+    end
+  else
+    match rule with
+    | Unslotted => if booked then Some air else Some PL_reading
+    | Ordinary | Chapter => Some air
+    end.
+
+Definition unmarked (news guest track spot filled : bool) : playing :=
+  if news then PL_news
+  else if guest then PL_panel
+  else if track then PL_song
+  else if spot && filled then PL_timed else PL_queue.
+
+Definition book_sound (read intro track song : bool) : bool :=
+  read || intro || (track && song).
+
+Theorem a_chapter_signal_is_part_of_the_reading : forall air booked,
+  station_sound air Chapter booked true = Some PL_reading.
+Proof. reflexivity. Qed.
+
+Theorem only_a_chapter_signal_has_the_chapter_purpose : forall air rule booked sound,
+  station_sound air rule booked true = Some sound ->
+  rule = Chapter /\ sound = PL_reading.
+Proof.
+  intros air rule booked sound H. destruct rule; try discriminate H.
+  inversion H. split; reflexivity.
+Qed.
+
+Theorem only_an_unslotted_ad_joins_the_book : forall booked,
+  station_sound PL_timed Unslotted booked false = Some PL_reading <-> booked = false.
+Proof. destruct booked; split; intros; try discriminate; reflexivity. Qed.
+
+Theorem a_guest_never_turns_into_a_standby_id : forall track spot filled,
+  unmarked false true track spot filled = PL_panel.
+Proof. reflexivity. Qed.
+
+Theorem a_book_song_is_a_track : forall track song,
+  book_sound false false track song = true -> track = true /\ song = true.
+Proof.
+  intros track song H. change (track && song = true) in H.
+  apply andb_true_iff in H. exact H.
+Qed.
+
 (** Only the newest active cue is visible. An external video carries
     audio when shown. A vault video carries its own audio. *)
 Definition stage_audio (audio apple spotify video shown local_video : bool) : bool :=

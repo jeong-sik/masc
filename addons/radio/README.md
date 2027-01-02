@@ -2011,8 +2011,10 @@ access to this browser profile may read the list. Use HTTPS or loopback.
 the JSON body. A missing or wrong-channel ID gives a null entry. The
 response omits IDs used for access, listener names and messages.
 
-The reader opens a separate read-only connection to the station archive
-on first use. It derives progress and public replay candidates from one
+The app starts a separate reader process on first use. Each request opens
+its own read-only archive handle. A failed open or an interrupted greeting
+can recover on the next request. A complete incompatible greeting disables
+the reader. It derives progress and public replay candidates from one
 query, then checks the recording's name, size, ownership and single link
 without reading the audio. An unavailable recording leaves its receipt
 visible. The web app checks the channel again before answering. An

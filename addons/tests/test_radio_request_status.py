@@ -1,6 +1,7 @@
 """Follow a receipt through the public receiver to its actual public reply."""
 from __future__ import annotations
 
+import asyncio
 import math
 import sys
 import unittest
@@ -167,6 +168,70 @@ class FollowRequest(receiver.StationCase):
                 "started_at": aired, "ended_at": self.at, "replay": None,
             }])
             self.assertEqual((await self.receiver.get(f"/replays/voice/{line}.mp3", headers=ADDRESS)).status, 404)
+
+    async def test_an_unavailable_archive_recovers_on_a_new_request(self) -> None:
+        await self.submit()
+        body = {"channel": "main", "submission_ids": [SUBMISSION]}
+        # This temporary station has a private parent. A directory with a
+        # group permission must be rejected even if the database is readable.
+        folder = self.store.state_dir
+        for _ in range(2):
+            folder.chmod(0o750)
+            try:
+                with self.assertLogs("radio.web", level="WARNING") as logged:
+                    refused = await self.receiver.post(STATUS, headers=HEADERS, json=body)
+                self.assertEqual(refused.status, 503)
+                self.assertEqual(await refused.json(), {"error": "Request status unavailable"})
+                self.assertIn("Request status archive could not be opened",
+                              [item.getMessage() for item in logged.records])
+                self.assertNotIn(SUBMISSION, str(logged.output))
+            finally:
+                folder.chmod(0o700)
+            self.assertEqual((await self.read(SUBMISSION))[0]["state"], "received")
+
+    async def test_a_one_time_exit_before_greeting_does_not_disable_reads_or_retry_a_post(self) -> None:
+        await self.submit()
+        body = {"channel": "main", "submission_ids": [SUBMISSION]}
+        program = self.root / "one-missed-greeting"
+        fail = self.root / "fail"
+        program.write_text("""#!/bin/sh
+if test -e "$(dirname "$0")/fail"; then
+  mv "$(dirname "$0")/fail" "$(dirname "$0")/used"
+  exit 1
+fi
+exec masc-addon-worker "$@"
+""", encoding="utf-8")
+        program.chmod(0o700)
+        readers = []
+
+        def make(*args, **kwargs):
+            reader = StdioLineProcess(*args, **kwargs)
+            readers.append(reader)
+            return reader
+
+        with patch.object(receiver.web_module, "StdioLineProcess", make):
+            app = receiver.build_app(self.store, self.config, self.worker.search, self.air,
+                                     allowed_origin=ORIGIN, companion=str(program))
+        client = receiver.TestClient(receiver.TestServer(app))
+        self.addAsyncCleanup(client.close)
+        await client.start_server()
+        reader, = readers
+        fail.touch()
+        self.assertEqual((await client.post(STATUS, headers=HEADERS, json=body)).status, 503)
+        self.assertFalse(fail.exists())
+        result = await client.post(STATUS, headers=HEADERS, json=body)
+        self.assertEqual(result.status, 200)
+        self.assertEqual((await result.json())["items"][0]["state"], "received")
+        process = reader._process
+        self.assertIsNotNone(process)
+        fail.touch()
+        process.kill()
+        await asyncio.wait_for(process.wait(), 5)
+        self.assertEqual((await client.post(STATUS, headers=HEADERS, json=body)).status, 503)
+        await asyncio.wait_for(reader._transition, 5)
+        self.assertFalse(fail.exists())
+        self.assertEqual((await client.post(STATUS, headers=HEADERS, json=body)).status, 200)
+        self.assertEqual(self.store.count_pending_requests(), 1)
 
     async def test_a_closed_channel_withholds_a_receipt_already_read_by_the_companion(self) -> None:
         await self.submit()

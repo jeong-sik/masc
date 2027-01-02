@@ -482,7 +482,7 @@ async def refresh_news(air, home, *, read=_fetch_editions):
         }
 
 
-async def news_loop(air, home):
+async def news_loop(air, home, *, read=_fetch_editions):
     last_selection, due = None, 0.0
     while True:
         wait = REFRESH_SECONDS
@@ -498,7 +498,7 @@ async def news_loop(air, home):
             ))
             if selection != last_selection or now >= due:
                 due = now + REFRESH_SECONDS
-                await refresh_news(air, home)
+                await refresh_news(air, home, read=read)
                 last_selection = selection
             wait = max(1, min(15, due - now))
         except asyncio.CancelledError:

@@ -28,6 +28,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from models import SignalKind, binding_id, identity  # noqa: E402
 import news_wire  # noqa: E402
+from test_radio_feeds_in_ocaml import expected_articles  # noqa: E402
 from news_wire import DC_DATE, FEEDS, PublisherPreviews  # noqa: E402
 import test_radio_presenters_in_ocaml as presenters  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
@@ -105,8 +107,8 @@ class Publishers:
         return f"{self.rng.choice(HEADLINES)} {self.numbers}"
 
     def write(self, now: float) -> None:
-        publisher = self.rng.choice(sorted({key.split("-")[0] for key in TAKEN}))
-        own = [key for key in TAKEN if key.startswith(publisher)]
+        publisher = self.rng.choice(sorted({FEEDS[key].publisher for key in TAKEN}))
+        own = [key for key in TAKEN if FEEDS[key].publisher == publisher]
         # Some come late, and some are dated in advance.
         ago = self.rng.choice((0.0, 60.0, 600.0, HOUR, 5 * HOUR, 23.9 * HOUR, 25 * HOUR, -900.0))
         at = datetime.fromtimestamp(int(now - ago), KST)
@@ -125,7 +127,7 @@ class Publishers:
             headline = self.headline()
         if self.rng.random() < 0.3:
             at += timedelta(seconds=self.rng.choice((-HOUR, 60, 600)))
-        own = [key for key in TAKEN if key.startswith(article.publisher)]
+        own = [key for key in TAKEN if FEEDS[key].publisher == article.publisher]
         both = self.rng.random() < 0.7
         for key in own if both else [self.rng.choice(own)]:
             article.said[key] = (headline, at)
@@ -156,22 +158,35 @@ class Desk:
         self.task: asyncio.Task[None] | None = None
         self.paused: asyncio.Queue[float] = asyncio.Queue()
         self.goes_on = asyncio.Event()
-        self.keys = {feed.url: key for key, feed in FEEDS.items()}
+        # A missing program cannot issue an outbound request if a later
+        # change disconnects the reference reader from the station loop.
+        self.air.news_program = str(home / "no-network-reader")
         python.store.register_signal_listener(self.wake)
         self.air.scripts.dismiss_newsroom = lambda story, _: self.withdrawn.append(story)
 
     def wake(self) -> None:
         self.woken = True
 
-    async def read(self, url: str) -> bytes:
-        key = self.keys[url]
+    async def read(self, program: str, keys: list[str]) -> Fields:
+        # Compare station decisions against the independent RSS reference.
+        # Neither station in this comparison should call a publisher.
         if not self.asked and self.later is not None:
             self.meanwhile(*self.later)
-        self.asked.append(key)
-        text = self.answers[key]
-        if text is None:
-            raise ValueError("no answer")
-        return text.encode()
+        self.asked.extend(keys)
+        result = {}
+        for key in keys:
+            text = self.answers[key]
+            if text is None:
+                result[key] = None
+                continue
+            try:
+                rows = expected_articles(key, text.encode())
+            except (ValueError, ElementTree.ParseError):
+                result[key] = None
+            else:
+                result[key] = [dict(url=url, title=title, published_at=published, expires_at=expires)
+                               for url, title, published, expires in rows]
+        return result
 
     def meanwhile(self, station: object, at: float, feeds: str | None, mode: str | None) -> None:
         self.python.config.station = station
@@ -188,7 +203,7 @@ class Desk:
 
     async def one_round(self) -> float:
         if self.task is None:
-            self.task = asyncio.create_task(news_wire.news_loop(self.air, self.home))
+            self.task = asyncio.create_task(news_wire.news_loop(self.air, self.home, read=self.read))
         else:
             self.goes_on.set()
         return await self.paused.get()
@@ -196,8 +211,7 @@ class Desk:
     def look(self, answers: Answers, later: tuple[object, ...] | None) -> Fields:
         self.answers, self.later = answers, later
         self.asked, self.withdrawn, self.woken = [], [], False
-        with (mock.patch.object(news_wire, "_publisher_bytes", self.read),
-              mock.patch.object(news_wire.asyncio, "sleep", self.rest)):
+        with mock.patch.object(news_wire.asyncio, "sleep", self.rest):
             pause = self.python.loop.run(self.one_round())
         return {"config_error": self.air.news_config_error,
                 "asked": sorted(self.asked), "pause": pause, "woken": self.woken, "withdrawn": self.withdrawn,

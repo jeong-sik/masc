@@ -177,6 +177,17 @@ type content_block_decode_error =
 
 val content_block_decode_error_to_string : content_block_decode_error -> string
 
+val tool_call_of_json_arguments
+  :  ordinal:int
+  -> id:string
+  -> name:string
+  -> Yojson.Safe.t
+  -> (Types.content_block, Types.unreadable_tool_use) Either.t
+(** A call in a whole response body that carries its arguments as a JSON value:
+    a [ToolUse] when {!Tool_call_input.validate_object} accepts them, otherwise
+    the unreadable call. [ordinal] is its place among the calls of the
+    response, readable or not. *)
+
 val content_block_of_json_result
   :  ?parse_tool_result_json:bool
   -> Yojson.Safe.t

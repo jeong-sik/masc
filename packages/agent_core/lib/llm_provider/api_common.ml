@@ -586,6 +586,20 @@ let parse_media_block ~block_type ~make json =
        Ok (make ~media_type ~source:(source_of_payload data)))
 ;;
 
+let tool_call_of_json_arguments ~ordinal ~id ~name arguments =
+  match Tool_call_input.validate_object arguments with
+  | Ok (input, _dropped) -> Either.Left (ToolUse { id; name; input })
+  | Error arguments_problem ->
+    Either.Right
+      { tool_use_id = id
+      ; tool_name = name
+      ; tool_use_ordinal = ordinal
+      ; arguments = Tool_call_input.to_text arguments
+      ; arguments_problem
+      ; arguments_assembly = None
+      }
+;;
+
 let rec content_block_of_json_result ?(parse_tool_result_json = true) json =
   let open Yojson.Safe.Util in
   match json |> member "type" |> to_string_option with

@@ -22,9 +22,16 @@ val validate_object
 (** [validate_object json] accepts a JSON object and returns it with repeated
     keys resolved, together with the names that were dropped (in the order the
     provider sent them, nested occurrences included). An empty list means the
-    provider bound every key once. *)
+    provider bound every key once.
+
+    An object with a number that is not finite ([NaN], [Infinity], [1e999]) is
+    [Invalid_json]: the parser reads it, but no JSON writer can write it back. *)
 
 val parse_object : string -> (Yojson.Safe.t * string list, parse_error) result
-(** [parse_object raw] parses [raw] and applies [validate_object]. Text with a
-    number that is not finite ([NaN], [Infinity], [1e999]) is [Invalid_json]:
-    the parser reads it, but no JSON writer can write it back. *)
+(** [parse_object raw] parses [raw] and applies [validate_object]. *)
+
+val to_text : Yojson.Safe.t -> string
+(** [to_text json] is the text of arguments that came as a JSON value, for the
+    codecs that carry them on as text. A number that is not finite keeps its
+    spelling ([NaN]), where [Yojson.Safe.to_string] raises, so [parse_object]
+    can refuse it with the reason. *)

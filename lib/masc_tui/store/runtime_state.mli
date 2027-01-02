@@ -107,6 +107,7 @@ type t = {
   models_metrics : Wire_model_metrics.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime_metrics.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot Observed.t;
+  reliability_scorecard : Wire_reliability_scorecard.scorecard Observed.t;
   setup_inventory : Wire_setup_inventory.setup_inventory Observed.t;
   setup_login : Wire_setup_login.setup_login_receipt option;
       (** The latest receipt of the login that this person started or polled. *)

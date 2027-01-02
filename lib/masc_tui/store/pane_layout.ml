@@ -240,7 +240,8 @@ let keeper_preview_has_inner_split m =
               | Keeper_context_store.Ctx_response ->
                   false)
           | Keeper_context_store.Trace_metrics_logs
-          | Keeper_context_store.Trace_runtime ->
+          | Keeper_context_store.Trace_runtime
+          | Keeper_context_store.Trace_causal ->
               false)
       | Nav.Keeper_chat
       | Nav.Keeper_memory
@@ -446,7 +447,8 @@ let pane_rects m =
             if r.w >= 72 then split_h_ratio ~gap:2 r 0.44
             else split_v_ratio ~gap:1 r 0.48
         | Keeper_context_store.Trace_metrics_logs
-        | Keeper_context_store.Trace_runtime ->
+        | Keeper_context_store.Trace_runtime
+        | Keeper_context_store.Trace_causal ->
             (r, Rect.empty))
     | Nav.Keeper_chat
     | Nav.Keeper_memory

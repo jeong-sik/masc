@@ -15,6 +15,9 @@ type cards = {
   companies : Rect.t;
   goals : Rect.t;
   world : Rect.t;
+  reliability : Rect.t;
+      (** Official-external vs internal-smoke reliability scorecard card.
+          Empty when the viewport height is too small to split the right column. *)
 }
 
 val card_rects :

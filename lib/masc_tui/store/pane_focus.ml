@@ -380,7 +380,8 @@ let active_focus_label m =
                     | ( Nav.Keeper_trace
                       , ( Some
                             ( Keeper_context_store.Trace_metrics_logs
-                            | Keeper_context_store.Trace_runtime )
+                            | Keeper_context_store.Trace_runtime
+                            | Keeper_context_store.Trace_causal )
                         | None ) )
                     | ( ( Nav.Keeper_chat
                         | Nav.Keeper_memory
@@ -410,7 +411,8 @@ let active_focus_label m =
                   | ( Nav.Keeper_trace
                     , ( Some
                           ( Keeper_context_store.Trace_metrics_logs
-                          | Keeper_context_store.Trace_runtime )
+                          | Keeper_context_store.Trace_runtime
+                          | Keeper_context_store.Trace_causal )
                       | None ) )
                   | ( ( Nav.Keeper_chat
                       | Nav.Keeper_memory
@@ -432,7 +434,8 @@ let active_focus_label m =
                     | ( Nav.Keeper_trace
                       , ( Some
                             ( Keeper_context_store.Trace_metrics_logs
-                            | Keeper_context_store.Trace_runtime )
+                            | Keeper_context_store.Trace_runtime
+                            | Keeper_context_store.Trace_causal )
                         | None ) )
                     | ( ( Nav.Keeper_chat
                         | Nav.Keeper_memory

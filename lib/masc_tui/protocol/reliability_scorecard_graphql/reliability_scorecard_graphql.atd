@@ -1,0 +1,52 @@
+(* Benchmark reliability scorecard reads in the TUI (Query.reliabilityScorecard).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate the query modules beside it. *)
+
+type reliability_scorecard_status = [
+  | Scorecard_available <json name="AVAILABLE">
+  | Scorecard_unavailable <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type reliability_cohort = {
+  cohort_suite_id <json name="suiteId"> : string;
+  cohort_harness <json name="harness"> : string;
+  cohort_arm <json name="arm"> : string;
+  cohort_profile_kind <json name="profileKind"> : string;
+  cohort_settings_id <json name="settingsId"> : string;
+  cohort_dataset_revisions <json name="datasetRevisions"> : string list;
+  cohort_k <json name="k"> : int;
+  cohort_pass_at_1 <json name="passAt1"> : float nullable;
+  cohort_pass_at_k <json name="passAtK"> : float nullable;
+  cohort_pass_hat_k <json name="passHatK"> : float nullable;
+  cohort_episodes <json name="episodes"> : int;
+  cohort_scored_episodes <json name="scoredEpisodes"> : int;
+  cohort_unscored_episodes <json name="unscoredEpisodes"> : int;
+  cohort_passed <json name="passed"> : int;
+  cohort_run_pass_rate <json name="runPassRate"> : float nullable;
+}
+
+type reliability_tier = {
+  tier_suites_count <json name="suitesCount"> : int;
+  tier_safety_measured <json name="safetyMeasured"> : int;
+  tier_safety_violations <json name="safetyViolations"> : int;
+  tier_cohorts <json name="cohorts"> : reliability_cohort list;
+  tier_episodes <json name="episodes"> : int;
+  tier_scored_episodes <json name="scoredEpisodes"> : int;
+  tier_unscored_episodes <json name="unscoredEpisodes"> : int;
+  tier_passed <json name="passed"> : int;
+  tier_run_pass_rate <json name="runPassRate"> : float nullable;
+}
+
+type reliability_scorecard = {
+  sc_status <json name="status"> : reliability_scorecard_status;
+  sc_campaign_id <json name="campaignId"> : string nullable;
+  sc_generated_at <json name="generatedAt"> : string nullable;
+  sc_official_external <json name="officialExternal"> : reliability_tier nullable;
+  sc_internal_smoke <json name="internalSmoke"> : reliability_tier nullable;
+}
+
+type query_root = {
+  reliability_scorecard <json name="reliabilityScorecard"> : reliability_scorecard;
+}

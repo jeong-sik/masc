@@ -139,6 +139,31 @@ let runtime_resolved ~now
         ~source:(Health.Source_runtime "resolved") ~ko:"런타임 현황 조회"
         ~en:"Runtime overview fetch" err m
 
+let reliability_scorecard ~now
+    (result : (Wire_reliability_scorecard.scorecard, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok scorecard ->
+      ( {
+          m with
+          runtime =
+            Pulse_scorecard.apply_reliability_scorecard ~observed_at:now
+              scorecard m.runtime;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            on_runtime (fun (x : Runtime_state.t) ->
+                {
+                  x with
+                  reliability_scorecard =
+                    settle_failed_read x.reliability_scorecard;
+                }))
+        ~source:(Health.Source_runtime "reliability_scorecard")
+        ~ko:"신뢰성 스코어카드 조회" ~en:"Reliability scorecard fetch" err m
+
 let exact_lane_runs ~now
     (result : (Wire_lane_runs.exact_lane_run list, Msg.http_error) result) (m : Model.t) =
   match result with

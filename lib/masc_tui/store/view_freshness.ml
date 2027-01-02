@@ -79,7 +79,9 @@ let keeper_feed (m : Model.t) ~keeper =
           on_notice [ read_at context.tool_stats; read_at context.tool_calls ]
       | Keeper_context_store.Trace_metrics_logs ->
           on_notice [ read_at context.metrics; read_at context.sandbox_logs ]
-      | Keeper_context_store.Trace_runtime -> on_notice [ read_at m.infra.runtime_trace ])
+      | Keeper_context_store.Trace_runtime -> on_notice [ read_at m.infra.runtime_trace ]
+      | Keeper_context_store.Trace_causal ->
+          on_notice [ read_at context.causal_waterfall; read_at context.turn_records ])
   | Nav.Keeper_memory ->
       on_notice
         [

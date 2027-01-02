@@ -91,6 +91,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_keeper_prompt_diff { generation; _ } ->
       scoped (Printf.sprintf "#prompt=%d" generation)
   | Cmd.Get_keeper_turn_flow { generation; _ } -> scoped (Printf.sprintf "#turn-flow=%d" generation)
+  | Cmd.Get_causal_waterfall { generation; _ } ->
+      scoped (Printf.sprintf "#causal-waterfall=%d" generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
   (* A re-read must not join the read of an earlier view. *)
   | Cmd.Get_keeper_personal_memory { generation; _ } ->
@@ -169,6 +171,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_runtime_resolved
+  | Cmd.Get_reliability_scorecard
   | Cmd.Get_model_connections
   | Cmd.Get_model_login _
   | Cmd.Get_runtime_accounts

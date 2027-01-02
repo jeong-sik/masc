@@ -42,6 +42,12 @@ val runtime_resolved :
   Model.t ->
   Model.t * Cmd.t list
 
+val reliability_scorecard :
+  now:Clock.Mono.t ->
+  (Wire_reliability_scorecard.scorecard, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val exact_lane_runs :
   now:Clock.Mono.t ->
   (Wire_lane_runs.exact_lane_run list, Msg.http_error) result ->

@@ -70,6 +70,20 @@ let is_viewing_keeper_tool_calls ~keeper (m : Model.t) =
         Keeper_context_store.equal_trace_section ks.trace_section
           Keeper_context_store.Trace_tool_calls
 
+let is_viewing_keeper_causal ~keeper (m : Model.t) =
+  if Option.is_some m.nav.overlay then false
+  else
+    match Model.active_inspector m with
+    | Some _ -> false
+    | None ->
+        Nav.equal_workspace m.nav.workspace Nav.Keepers
+        && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_trace
+        && Option.equal String.equal (Model.selected_keeper_name m) (Some keeper)
+        &&
+        let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+        Keeper_context_store.equal_trace_section ks.trace_section
+          Keeper_context_store.Trace_causal
+
 (* The same rule as the tool calls section above: the read is sent only with
    no overlay or inspector in front. The personal Keepers mode is left out
    because its view plan reads no dive tab. *)
@@ -1333,6 +1347,7 @@ let apply_observer_event ~now (m : Model.t) = function
         if
           is_viewing_keeper_context ~keeper next
           || is_viewing_keeper_tool_calls ~keeper next
+          || is_viewing_keeper_causal ~keeper next
         then View_fetches.fetches_for_current_view next
         else []
       in

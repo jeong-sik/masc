@@ -108,6 +108,7 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
+  | Get_reliability_scorecard
   | Get_model_settings of int
   | Get_model_key_settings of { attempt : int; before : string }
   | Get_model_connections
@@ -197,6 +198,13 @@ type get_request =
       trace_id : string;
       turn_id : int;
       turn_ref : string;
+    }
+  | Get_causal_waterfall of {
+      keeper : string;
+      turn_ref : string;
+      max_depth : int option;
+      max_nodes : int option;
+      generation : int;
     }
   | Get_keeper_checkpoints of { keeper : string }
   | Get_keeper_operator_note of {
@@ -895,6 +903,8 @@ let get_request_path = function
       Wire_model_metrics.models_metrics_path ~window_minutes ~bucket_minutes
   | Get_runtime_metrics -> Wire_runtime_metrics.runtime_metrics_path
   | Get_runtime_resolved -> Wire_runtime_resolved.runtime_resolved_path
+  | Get_reliability_scorecard ->
+      Wire_reliability_scorecard.reliability_scorecard_path
   | Get_model_settings _ | Get_model_key_settings _ -> Wire_models_read.path
   | Get_model_connections -> Wire_model_connections.path
   | Get_model_login { started; attempt = _ } -> Wire_model_login.state_path ~login:started.login_id
@@ -976,6 +986,9 @@ let get_request_path = function
       Wire_connectors.connector_names_path ~connector ~scope
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; cursor; _ } ->
       Wire_turn_records.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
+  | Get_causal_waterfall { keeper; turn_ref; max_depth; max_nodes; generation = _ } ->
+      Wire_causal_waterfall.causal_waterfall_path ~keeper ~turn_ref ?max_depth
+        ?max_nodes ()
   | Get_keeper_checkpoints { keeper } ->
       Wire_keeper_checkpoints.keeper_checkpoints_read_path ~keeper
   | Get_keeper_operator_note { keeper; _ } ->
@@ -1452,7 +1465,8 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_lane_addon_action_status _
   | Get_lane_addon_slice _
   | Get_lane_addon_asks _
-  | Get_machine_screen _ ->
+  | Get_machine_screen _
+  | Get_reliability_scorecard ->
       standard_timeout_sec
   (* Heavy tier: dashboard/analytics aggregates, disk/git/ripgrep scans,
      memory/keeper context & history reads, probes, and published artifacts *)
@@ -1551,6 +1565,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_addon_package_preview _
   | Get_connector_names _
   | Get_keeper_turn_flow _
+  | Get_causal_waterfall _
   | Get_keeper_checkpoints _
   | Get_tool_quality _
   | Get_schedule_page _

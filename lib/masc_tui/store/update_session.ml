@@ -160,6 +160,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           r1 with
           presets_listing = Observed.unreported;
           patchbay_runs = Observed.unreported;
+          reliability_scorecard = Observed.unreported;
           presets_auth_denied = false;
           preset_detail = Observed.unreported;
           preset_restore = None;
@@ -209,11 +210,19 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     else Keeper_changes_store.leave_old_epoch m.keeper_changes
   in
   let keeper_context =
-    if Rbac.can_admin session then m.keeper_context
+    let kc0 =
+      if Rbac.is_allowed session Rbac.Workspace_read then m.keeper_context
+      else Keeper_context_store.clear_causal_waterfalls m.keeper_context
+    in
+    if Rbac.can_admin session then kc0
     else
       let scrub_ks (ks : Keeper_context_store.keeper_state) =
         {
           ks with
+          causal_waterfall = Observed.unreported;
+          causal_waterfall_generation = ks.causal_waterfall_generation + 1;
+          causal_waterfall_auth_denied = false;
+          causal_waterfall_scroll_offset = 0;
           provider_input = Observed.unreported;
           part_content = Observed.unreported;
           call_evidence = Observed.unreported;
@@ -240,10 +249,9 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         }
       in
       {
-        m.keeper_context with
+        kc0 with
         by_keeper =
-          Keeper_context_store.String_map.map scrub_ks
-            m.keeper_context.by_keeper;
+          Keeper_context_store.String_map.map scrub_ks kc0.by_keeper;
       }
   in
   let knowledge =
@@ -438,10 +446,15 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
     account;
     personal_keepers;
     global_search = Global_search_store.reset m.global_search;
+    keeper_context = Keeper_context_store.clear_causal_waterfalls m.keeper_context;
     ask_drafts = Model.Ask_draft_map.empty;
     (* The next person may hold the same permission, and the address, the code
        and the output are of the login that the last one started. *)
-    runtime = Runtime_accounts_store.forget_setup_login m.runtime;
+    runtime =
+      {
+        (Runtime_accounts_store.forget_setup_login m.runtime) with
+        reliability_scorecard = Observed.unreported;
+      };
   }
 
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =

@@ -595,8 +595,10 @@ let pointed_from_turn (entry : (_, _, _) Graphql_nodes.node_entry) ~id_of :
   let visible = function
     | Ok _ as value -> value
     | Error (Gql_field_error.Forbidden _) -> Ok None
-    | Error (Gql_field_error.Keeper_roster_unavailable _ | Gql_field_error.Failed _) as
-      failure ->
+    | Error
+        ( Gql_field_error.Keeper_roster_unavailable _
+        | Gql_field_error.Unavailable _
+        | Gql_field_error.Failed _ ) as failure ->
         failure
   in
   let read ctx raw_id =

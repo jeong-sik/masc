@@ -127,6 +127,17 @@ let move_trace ~delta ~embedded ~name (m : Model.t) (dir : Keymap.move_dir) =
           ~delta m.keeper_context
       in
       ({ m with keeper_context }, [])
+  | Keeper_context_store.Trace_causal ->
+      let max_scroll =
+        Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded m ~name
+          ~tab:Nav.Keeper_trace
+      in
+      let keeper_context =
+        Keeper_context_store.move_causal_waterfall_scroll
+          ~keeper:name ~max_scroll
+          ~delta m.keeper_context
+      in
+      ({ m with keeper_context }, [])
 
 let identity_rows (m : Model.t) ~name =
   List.map Keeper_identity_rows.identity_row_of_entry

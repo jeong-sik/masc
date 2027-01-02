@@ -1010,9 +1010,33 @@ let cycle_doc_tab (m : Model.t) (dir : Keymap.cycle_dir) =
       let next = { m with keeper_context } in
       (next, View_fetches.fetches_for_current_view next)
 
+let active_keeper_for_turn_step (m : Model.t) =
+  match active_keeper_for_context m with
+  | Some _ as k -> k
+  | None -> (
+      if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
+      then None
+      else if
+        Nav.equal_workspace m.nav.workspace Nav.Keepers
+        && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_trace
+        && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
+      then
+        match Model.selected_keeper_name m with
+        | Some name ->
+            let ks =
+              Keeper_context_store.get_keeper ~keeper:name m.keeper_context
+            in
+            if
+              Keeper_context_store.equal_trace_section ks.trace_section
+                Keeper_context_store.Trace_causal
+            then Some name
+            else None
+        | None -> None
+      else None)
+
 let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
   let delta = match dir with Keymap.Prev -> -1 | Keymap.Next -> 1 in
-  match active_keeper_for_context m with
+  match active_keeper_for_turn_step m with
   | Some keeper ->
       (* Turn records are newest-first: `<` (Prev) steps older (+1), `>` (Next) steps newer (-1). *)
       let turn_delta = -delta in

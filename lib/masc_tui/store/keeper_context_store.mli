@@ -33,6 +33,7 @@ type trace_section =
   | Trace_tool_calls
   | Trace_metrics_logs
   | Trace_runtime
+  | Trace_causal
 
 type context_subtab =
   | Ctx_composition
@@ -112,6 +113,10 @@ type prompt_read =
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
+  causal_waterfall : (string * Wire_causal_waterfall.waterfall) Observed.t;
+  causal_waterfall_generation : int;
+  causal_waterfall_auth_denied : bool;
+  causal_waterfall_scroll_offset : int;
   turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
   subtab : context_subtab;
@@ -214,6 +219,46 @@ val set_trace_section : keeper:string -> trace_section -> t -> t
 val cycle_trace_section : keeper:string -> delta:int -> t -> t
 val move_runtime_trace_scroll :
   keeper:string -> ?max_scroll:int -> delta:int -> t -> t
+
+val causal_waterfall_for_selected_turn :
+  keeper_state -> Wire_causal_waterfall.waterfall option
+val next_causal_waterfall_generation : keeper_state -> int
+val reserve_causal_waterfall :
+  keeper:string ->
+  turn_ref:string ->
+  generation:int ->
+  read:Observed.read ->
+  t ->
+  t
+val causal_waterfall_request_current :
+  keeper:string -> turn_ref:string -> generation:int -> t -> bool
+val apply_causal_waterfall :
+  observed_at:Clock.Mono.t ->
+  keeper:string ->
+  turn_ref:string ->
+  Wire_causal_waterfall.waterfall ->
+  t ->
+  t
+val mark_causal_waterfall_denied :
+  at:Clock.Mono.t ->
+  keeper:string ->
+  turn_ref:string ->
+  reason:string ->
+  t ->
+  t
+val mark_causal_waterfall_failed :
+  at:Clock.Mono.t ->
+  keeper:string ->
+  turn_ref:string ->
+  reason:string ->
+  retryable:bool ->
+  t ->
+  t
+val move_causal_waterfall_scroll :
+  keeper:string -> ?max_scroll:int -> delta:int -> t -> t
+val clear_causal_waterfalls : t -> t
+(** Wipe cached causal waterfalls and advance their request generations across
+    all Keepers (used on RBAC demotion and account/session switch). *)
 
 val equal_context_subtab : context_subtab -> context_subtab -> bool
 val all_context_subtabs : context_subtab list

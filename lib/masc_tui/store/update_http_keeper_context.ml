@@ -703,6 +703,50 @@ let keeper_turn_flow ~now ~generation ~keeper ~turn_ref
         ~source:(Health.Source_keeper keeper) ~ko:"턴 흐름 트레이스 조회"
         ~en:"Turn flow trace fetch" err m
 
+let keeper_causal_waterfall ~now ~keeper ~turn_ref ~generation
+    (result : (Wire_causal_waterfall.waterfall, Msg.http_error) result)
+    (m : Model.t) =
+  let current =
+    Keeper_context_store.causal_waterfall_request_current ~keeper ~turn_ref
+      ~generation m.keeper_context
+  in
+  match result with
+  | Ok _ when not current -> (m, [])
+  | Error err when not current ->
+      Update_reply_failure.stale_err_reply ~now
+        ~source:(Health.Source_keeper keeper) ~ko:"인과 트리 조회"
+        ~en:"Causal waterfall fetch" err m
+  | Ok waterfall ->
+      ( {
+          m with
+          keeper_context =
+            Keeper_context_store.apply_causal_waterfall ~observed_at:now ~keeper
+              ~turn_ref waterfall m.keeper_context;
+        }
+      , [] )
+  | Error (Msg.Http_error { status = 401 | 403; _ } as err) ->
+      ( {
+          m with
+          keeper_context =
+            Keeper_context_store.mark_causal_waterfall_denied ~at:now ~keeper
+              ~turn_ref ~reason:(Msg.http_error_detail err) m.keeper_context;
+        }
+      , [] )
+  | Error
+      (( Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+       | Msg.Decode_error _ ) as err) ->
+      Update_reply_failure.err_reply ~now
+        ~fail:(fun m ->
+          {
+            m with
+            keeper_context =
+              Keeper_context_store.mark_causal_waterfall_failed ~at:now ~keeper
+                ~turn_ref ~reason:(Msg.http_error_detail err)
+                ~retryable:(Msg.http_error_retryable err) m.keeper_context;
+          })
+        ~source:(Health.Source_keeper keeper) ~ko:"인과 트리 조회"
+        ~en:"Causal waterfall fetch" err m
+
 let keeper_checkpoints ~now ~keeper
     (result : (Wire_keeper_checkpoints.keeper_checkpoints_inventory,
        Msg.http_error)

@@ -344,7 +344,9 @@ let test_discovery_failures () =
     match rows "errors" response with
     | [error] ->
       Alcotest.(check string) (label ^ " discloses no paths or Keeper details")
-        "Causal history unavailable" (string "message" error)
+        "Causal history unavailable" (string "message" error);
+      Alcotest.(check string) (label ^ " emits typed UNAVAILABLE code")
+        "UNAVAILABLE" (Json.member "extensions" error |> string "code")
     | [] | _ :: _ :: _ -> Alcotest.fail "expected a single discovery error"
   in
   (* A file in place of a store fails even with elevated filesystem permissions. *)

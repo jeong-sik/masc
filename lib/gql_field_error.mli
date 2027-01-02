@@ -18,11 +18,16 @@ type t =
       (** [Query.keepers], [Query.node] on a Keeper id, or an edge to a Keeper
           could not read the Keeper census. Only the typed runtime failure of the roster tool
           produces this code. *)
+  | Unavailable of string
+      (** A backing store or discovery scan is temporarily unavailable.
+          Serializes with [extensions = { "code": "UNAVAILABLE" }] and must
+          carry a generic message that leaks no paths, Keeper names, or counts. *)
   | Failed of string
       (** Server misconfiguration, input validation, query budget, or backing
           store/I/O failure. *)
 
 val forbidden : string -> t
+val unavailable : string -> t
 val failed : string -> t
 
 val message_of_field_error : t -> string

@@ -890,7 +890,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:Cycle_memory_view ~key_display:"t"
         ~hint_label:(Say.make ~ko:"섹션/기억" ~en:"Sec/Mem")
-        ~help_desc:(Say.make ~ko:"트레이스 섹션 순환 (컨텍스트/도구/로그/런타임) · 기억 보기 전환 · 기억 상세에서 다음 턴" ~en:"Cycle Trace section (Context/Tools/Logs/Runtime) or Memory view or next turn in a memory")
+        ~help_desc:(Say.make ~ko:"트레이스 섹션 순환 (컨텍스트/도구/로그/런타임/인과 트리) · 기억 보기 전환 · 기억 상세에서 다음 턴" ~en:"Cycle Trace section (Context/Tools/Logs/Runtime/Causal) or Memory view or next turn in a memory")
         ~footer_priority:0 (bare_char 't');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Toggle_memory_sort ~key_display:"s"

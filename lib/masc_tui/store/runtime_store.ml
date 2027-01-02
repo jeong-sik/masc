@@ -334,6 +334,8 @@ let mark_stale_all ~now t =
     models_metrics = Observed.invalidate t.Runtime_state.models_metrics;
     runtime_metrics = Observed.invalidate t.Runtime_state.runtime_metrics;
     runtime_resolved = Observed.invalidate t.Runtime_state.runtime_resolved;
+    reliability_scorecard =
+      Observed.invalidate t.Runtime_state.reliability_scorecard;
     setup_inventory = Observed.invalidate t.Runtime_state.setup_inventory;
     exact_lane_runs = Observed.invalidate t.Runtime_state.exact_lane_runs;
     exact_run_detail = Observed.invalidate t.Runtime_state.exact_run_detail;

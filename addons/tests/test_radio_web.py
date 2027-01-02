@@ -2686,6 +2686,13 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                 first = asyncio.ensure_future(self.client.get("/discover?q=Sakamoto"))
                 try:
                     await waiting.wait()
+                    await self.air.speak(actor="host-a", channel="main", text="On air", consent=True)
+                    current = await (await self.client.get("/on-air?ch=main")).json()
+                    voice = await self.client.get(current["playing"]["audio_url"], headers={"Range": "bytes=0-3"})
+                    self.assertEqual((voice.status, await voice.read()), (206, b"ID30"))
+                    accepted = await self.client.post("/request", headers={"Origin": self.origin},
+                                                      json={"channel": "cinema", "track_id": self.track["id"]})
+                    self.assertEqual(accepted.status, 201)
                     self.assertEqual((await self.client.get("/playlist?ch=main")).status, 200)
                     parallel = await self.client.get("/discover?q=Sakamoto")
                     self.assertEqual(parallel.status, 200)

@@ -405,6 +405,8 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 (f"https://youtu.be/{NEW_VIDEO}", NEW_VIDEO),
                 (caption, f"{caption} ({NEW_VIDEO})"),
                 (another, f"{another} ({NEW_VIDEO})"),
+                ("가" * 160, "가" * 144 + f" ({NEW_VIDEO})"),
+                ("가" * 161, NEW_VIDEO),
             ):
                 with self.subTest(query=query):
                     outcome = await self.sends(both, "/request", {"query": query, "video": NEW_VIDEO})

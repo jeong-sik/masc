@@ -12,9 +12,10 @@ type t = {
   mutable file : Db.db option;
 }
 
-let open_ ~directory =
-  let+ db = Files.notes ~directory in
-  { serial = Cross_context_mutex.create (); file = Some db }
+let connection db = { serial = Cross_context_mutex.create (); file = Some db }
+
+let open_ ~directory = Result.map connection (Files.notes ~directory)
+let archive ~directory = Result.map (Option.map connection) (Files.notes_archive ~directory)
 
 let close t =
   Cross_context_mutex.with_lock t.serial (fun () ->

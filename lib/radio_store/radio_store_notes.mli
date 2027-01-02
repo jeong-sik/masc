@@ -3,6 +3,14 @@
 
 type t
 val open_ : directory:string -> (t, string) result
+(** Open the collector's writable cache, creating it if necessary. *)
+
+val archive : directory:string -> (t option, string) result
+(** Open an initialized cache read-only. Read transactions see the
+    collector's committed WAL changes. [None] means the database file
+    does not exist in an otherwise valid directory. No directory or
+    database is created and no migration is performed. *)
+
 val close : t -> unit
 
 type entity

@@ -87,6 +87,7 @@ let folder path =
 
 let station_file = "radio.sqlite3"
 let broadcast_file = "broadcast.sqlite3"
+let notes_file = "song-notes.sqlite3"
 let journal = Sqlite_file.Wal
 
 (* The station plays at once. *)
@@ -156,20 +157,35 @@ let reader file path validate =
   | Error _ as error -> close (); error
   | exception exn -> close (); raise exn
 
-(* Replay also reads a live station. It must see its committed WAL. *)
+(* Readers of live databases must see the writer's committed WAL. *)
+let live_reader path ~name ~schema =
+  reader (Sqlite_file.Owned journal) path (fun db -> check db ~name ~schema)
+
 let archive ~state =
   Db.caught (fun () ->
     let* () = check_folder state in
     let* path = check_file (Filename.concat state station_file) in
-    reader (Sqlite_file.Owned journal) path (fun db -> check db ~name:station_file ~schema:Radio_store_ddl.text))
+    live_reader path ~name:station_file ~schema:Radio_store_ddl.text)
 
 let broadcast ~state =
   open_file ~state ~name:broadcast_file ~schema:Radio_store_ddl.broadcast ~durable:true
     ~initialize:(fun _ -> Ok ())
 
 let notes ~directory =
-  open_file ~state:directory ~name:"song-notes.sqlite3" ~schema:Radio_store_ddl.notes ~durable:false
+  open_file ~state:directory ~name:notes_file ~schema:Radio_store_ddl.notes ~durable:false
     ~initialize:(fun _ -> Ok ())
+
+let notes_archive ~directory =
+  Db.caught (fun () ->
+    let* () = check_folder directory in
+    (* Only a missing directory entry is optional. A failure after the
+       ownership check must reach the caller, even if the file vanished. *)
+    match check_file (Filename.concat directory notes_file) with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+    | checked ->
+      let* path = checked in
+      let+ db = live_reader path ~name:notes_file ~schema:Radio_store_ddl.notes in
+      Some db)
 
 (* The comparison reads two closed backups. Even a read-only SQLite
    connection may create a WAL index in a writable directory. Inspect the

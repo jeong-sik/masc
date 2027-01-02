@@ -11,7 +11,6 @@ import math
 from pathlib import Path
 import re
 import tomllib
-from zoneinfo import ZoneInfo
 
 from fed_program import read_bulletin
 from models import PlaybackMode, ReportUse, read_private_file, slug
@@ -25,7 +24,6 @@ with Path(__file__).resolve().with_name("weather-bulletin.toml").open("rb") as _
     _bulletin = tomllib.load(_source)
 URL = _bulletin["source"]
 VALID_FOR = _bulletin["valid_seconds"]
-KST = ZoneInfo("Asia/Seoul")
 
 
 @dataclass(frozen=True)
@@ -74,11 +72,6 @@ def _report(data: dict, now: float) -> Report:
     return Report(observed=data["observed"], expires=data["expires"], hour=data["hour"],
                   national=data["national"], closing=data["closing"], readings=readings,
                   local=local, batch_size=data["batch_size"])
-
-
-def parse_observations(raw: bytes, now: float, *, program: str = "masc-addon-worker") -> Report:
-    request = json.dumps(["observe", now, raw.decode("utf-8-sig")], ensure_ascii=False, allow_nan=False)
-    return _report(read_bulletin([program, "radio-weather"], (request + "\n").encode(), timeout=15), now)
 
 
 def enabled_channels(home: Path | None) -> frozenset[str]:
@@ -205,7 +198,7 @@ class WeatherDesk:
             return None
         return clip
 
-    async def refresh(self, air, home: Path, *, fetch=None, render=None) -> bool:
+    async def refresh(self, air, home: Path) -> bool:
         self.home = home
         now = air.clock()
         self._reconcile()
@@ -216,12 +209,8 @@ class WeatherDesk:
         if not any(c.enabled and c.id in self.channels for c in air.config.station.channels):
             return False
         requested = self.channels
-        if fetch is None:
-            data = await asyncio.to_thread(read_bulletin, [self.program, "radio-weather", "--fetch"], b"", timeout=30)
-            report = _report(data, air.clock())
-        else:
-            raw = await fetch()
-            report = await asyncio.to_thread(parse_observations, raw, air.clock(), program=self.program)
+        data = await asyncio.to_thread(read_bulletin, [self.program, "radio-weather", "--fetch"], b"", timeout=30)
+        report = _report(data, air.clock())
         self.next_check = now + 120
         if self.latest and report.observed <= self.latest.report.observed:
             return True
@@ -258,10 +247,7 @@ class WeatherDesk:
 
         if not eligible():
             return True
-        if render is None:
-            audio = await prepare(air.voice, report, eligible, reader=air.station_voice(), publish=publish)
-        else:
-            audio = await render(air.voice, report, eligible)
+        audio = await prepare(air.voice, report, eligible, reader=air.station_voice(), publish=publish)
         publish(audio)
         return True
 

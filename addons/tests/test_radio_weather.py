@@ -12,12 +12,13 @@ import tempfile
 import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
-from fed_program import run_fed
+from fed_program import BulletinError, read_bulletin, run_fed
 from models import LiveConfig, PlaybackMode, ReplyDecision
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -26,12 +27,13 @@ from voice_buffer import VoiceBuffer
 import weather_audio
 from weather_audio import ObservationAudio
 from weather_desk import (
+    VALID_FOR,
+    _report,
     _sanitize_error_detail,
     enabled_channels,
     next_weather_retry_delay_s,
     weather_loop,
 )
-from weather_desk import KST, VALID_FOR, parse_observations
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -56,13 +58,34 @@ def table(hour=14, *, date="2026.12.15", missing=(), time_in_rows=None, extra=()
             '<th>현재일기&nbsp;</th><th>현재<br>기온</th></tr>' + "".join(rows) + '</table>').encode()
 
 
+KST = ZoneInfo("Asia/Seoul")
 AT = int(datetime(2026, 12, 15, 14, 0, tzinfo=KST).timestamp())
+
+
+def observation_frame(raw: bytes, now: float) -> bytes:
+    return json.dumps(["observe", now, raw.decode("utf-8-sig")], ensure_ascii=False, allow_nan=False).encode() + b"\n"
+
+
+def parse_observations(raw: bytes, now: float):
+    data = read_bulletin(["masc-addon-worker", "radio-weather"], observation_frame(raw, now), timeout=15)
+    return _report(data, now)
 
 
 def worker_reply(raw, now):
     """Get a complete edition before corrupting one part of the worker's reply."""
-    frame = json.dumps(["observe", now, raw.decode()]).encode() + b"\n"
-    return run_fed(["masc-addon-worker", "radio-weather"], frame, timeout=15, check=True).stdout
+    return run_fed(["masc-addon-worker", "radio-weather"], observation_frame(raw, now), timeout=15, check=True).stdout
+
+
+def weather_fetch(raw: bytes | None, now: float, *, program: str = "masc-addon-worker"):
+    """Use a fixed KMA page with the real companion and the desk's normal reply reader."""
+    def answer(command, source, *, timeout):
+        if command != [program, "radio-weather", "--fetch"] or source != b"" or timeout != 30:
+            raise AssertionError("Expected the station's own weather fetch without caller input")
+        if raw is None:
+            return subprocess.CompletedProcess(command, 1, stdout=b"")
+        return run_fed([program, "radio-weather"], observation_frame(raw, now), timeout=timeout)
+
+    return patch("fed_program.run_fed", side_effect=answer)
 
 
 class FedProgramTests(unittest.TestCase):
@@ -86,11 +109,13 @@ class KmaTests(unittest.TestCase):
             probe = subprocess.run(
                 [sys.executable, "-I", "-B", "-c",
                  "import json, sys\nsys.path[:0] = sys.argv[2:]\n"
-                 "from weather_desk import parse_observations\n"
-                 "report = parse_observations(sys.stdin.buffer.read(), float(sys.argv[1]))\n"
+                 "from fed_program import read_bulletin\n"
+                 "from weather_desk import _report\n"
+                 "data = read_bulletin(['masc-addon-worker', 'radio-weather'], sys.stdin.buffer.read(), timeout=15)\n"
+                 "report = _report(data, float(sys.argv[1]))\n"
                  "print(json.dumps(report.readings[251]))",
                  str(AT), str(checkout), str(ADDONS / "radio"), str(ADDONS)],
-                input=table(), capture_output=True, timeout=30,
+                input=observation_frame(table(), AT), capture_output=True, timeout=30,
             )
             self.assertEqual(probe.returncode, 0, probe.stderr)
             self.assertEqual(json.loads(probe.stdout), {
@@ -190,10 +215,11 @@ class KmaTests(unittest.TestCase):
         self.assertEqual(report.local[108], "서울 관측소입니다. 기온 영하 영 점 삼 도입니다.")
 
     def test_only_typed_bulletin_failures_reach_the_station_warning(self):
-        with self.assertRaises(ValueError) as refused:
+        with self.assertRaises(BulletinError) as refused:
             parse_observations(b"<p>private weather copy</p>", AT)
         self.assertEqual(_sanitize_error_detail(refused.exception), "Bulletin refused (weather_observation)")
         for cause, detail in (
+            ("weather_status", "Bulletin refused (weather_status)"),
             ("html_allocation", "Bulletin refused (html_allocation)"),
             ("html_cpu", "Bulletin refused (html_cpu)"),
             ("html_recoveries", "Bulletin refused (html_recoveries)"),
@@ -202,43 +228,9 @@ class KmaTests(unittest.TestCase):
         ):
             child = subprocess.CompletedProcess([], 0, stdout=json.dumps({"refused": cause}).encode())
             with (self.subTest(cause=cause), patch("fed_program.run_fed", return_value=child),
-                  self.assertRaises(ValueError) as rejected):
+                  self.assertRaises(BulletinError) as rejected):
                 parse_observations(table(), AT)
             self.assertEqual(_sanitize_error_detail(rejected.exception), detail)
-
-    def test_rejects_ambiguous_incomplete_or_misdirected_worker_replies(self):
-        raw = table()
-        reply = worker_reply(raw, AT)
-        edition = json.loads(reply)["ok"]
-        first, *others = edition["readings"]
-        local = edition["local"]
-        bad = {
-            "two answers": reply + reply,
-            "duplicate key": b'{"ok":null,"ok":' + json.dumps(edition).encode() + b"}",
-            "refusal and success": json.dumps({"refused": "bad table", "ok": edition}).encode(),
-            "invalid UTF-8": b"\xff",
-        }
-        for fault, changed in {
-            "another source": {"source": "https://example.org/weather"},
-            "unobserved": {"observed": AT + 1, "expires": AT + 1 + VALID_FOR},
-            "extended validity": {"expires": AT + VALID_FOR + 1},
-            "empty lead": {"national": ""},
-            "boolean batch size": {"batch_size": True},
-            "wrong number of areas": {"batch_size": 1},
-            "oversized batch": {"batch_size": len(local) + 1},
-            "repeated station": {"readings": [first, first, *others]},
-            "boolean temperature": {"readings": [dict(first, celsius=False), *others]},
-            "one coordinate": {"readings": [dict(first, lat=None), *others]},
-            "missing ending": {"local": local[1:]},
-            "duplicate ending": {"local": [local[0], *local]},
-            "unknown station": {"local": [[999, local[0][1]], *local[1:]]},
-        }.items():
-            bad[fault] = json.dumps({"ok": {**edition, **changed}}).encode()
-        for fault, answer in bad.items():
-            result = subprocess.CompletedProcess([], 0, stdout=answer)
-            with (self.subTest(fault=fault), patch("fed_program.run_fed", return_value=result),
-                  self.assertRaises(ValueError)):
-                parse_observations(raw, AT)
 
 
 CONFIG = """
@@ -275,7 +267,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.air = AirEngine(self.db, self.config, None, clock=lambda: self.now)
         self.addAsyncCleanup(self.air.shutdown)
         self.desk = self.air.weather
-        self.fetch = AsyncMock(return_value=table())
+        self.page = table()
         self.render = AsyncMock(side_effect=self.make_voice)
         clips = []
         for kind in ["bumper", "original"]:
@@ -284,7 +276,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             clips.append(StationClip(kind, "notice", name, 10, 2 if kind == "original" else None, Rotation(kind)))
         self.air.breaks = StationBreaks(self.db.audio_dir, clips)
 
-    def make_voice(self, voice, report, eligible):
+    def make_voice(self, voice, report, eligible, *, reader=None, publish=None):
         self.assertTrue(eligible())
         name = f"weather-{report.observed}.mp3"
         prefix = b"ID3" + bytes(512)
@@ -292,8 +284,59 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         clip = StationClip("Weather", report.national, name, 20, None, Rotation("weather", end=report.expires))
         return ObservationAudio(clip, report.national, prefix, {"108": (report.local[108], b"capital")})
 
-    async def update(self):
-        await self.desk.refresh(self.air, self.home, fetch=self.fetch, render=self.render)
+    async def update(self, air=None):
+        if air is None:
+            air = self.air
+        with (weather_fetch(self.page, self.now, program=air.weather.program) as run,
+              patch("weather_desk.prepare", self.render)):
+            await air.weather.refresh(air, self.home)
+        return run
+
+    async def timeout_update(self):
+        command = [self.desk.program, "radio-weather", "--fetch"]
+        with (patch("fed_program.run_fed", side_effect=subprocess.TimeoutExpired(command, 30)) as run,
+              self.assertRaises(BulletinError)):
+            await self.desk.refresh(self.air, self.home)
+        run.assert_called_once_with(command, b"", timeout=30)
+
+    async def test_rejects_ambiguous_incomplete_or_misdirected_worker_replies(self):
+        self.now = AT
+        reply = worker_reply(self.page, self.now)
+        edition = json.loads(reply)["ok"]
+        first, *others = edition["readings"]
+        local = edition["local"]
+        bad = {
+            "two answers": reply + reply,
+            "duplicate key": b'{"ok":null,"ok":' + json.dumps(edition).encode() + b"}",
+            "refusal and success": json.dumps({"refused": "bad table", "ok": edition}).encode(),
+            "invalid UTF-8": b"\xff",
+        }
+        for fault, changed in {
+            "another source": {"source": "https://example.org/weather"},
+            "unobserved": {"observed": AT + 1, "expires": AT + 1 + VALID_FOR},
+            "extended validity": {"expires": AT + VALID_FOR + 1},
+            "empty lead": {"national": ""},
+            "boolean batch size": {"batch_size": True},
+            "wrong number of areas": {"batch_size": 1},
+            "oversized batch": {"batch_size": len(local) + 1},
+            "repeated station": {"readings": [first, first, *others]},
+            "boolean temperature": {"readings": [dict(first, celsius=False), *others]},
+            "one coordinate": {"readings": [dict(first, lat=None), *others]},
+            "missing ending": {"local": local[1:]},
+            "duplicate ending": {"local": [local[0], *local]},
+            "unknown station": {"local": [[999, local[0][1]], *local[1:]]},
+        }.items():
+            bad[fault] = json.dumps({"ok": {**edition, **changed}}).encode()
+        for fault, answer in bad.items():
+            result = subprocess.CompletedProcess([], 0, stdout=answer)
+            with (self.subTest(fault=fault), patch("fed_program.run_fed", return_value=result) as run,
+                  patch("weather_desk.prepare", self.render)):
+                with self.assertRaises(ValueError):
+                    await self.desk.refresh(self.air, self.home)
+                run.assert_called_once_with(["masc-addon-worker", "radio-weather", "--fetch"], b"", timeout=30)
+                self.render.assert_not_awaited()
+                self.assertIsNone(self.desk.latest)
+                self.assertEqual(self.desk.next_check, 0.0)
 
     async def test_selected_companion_failure_keeps_the_previous_cut_and_allows_retry(self):
         program = shutil.which("masc-addon-worker")
@@ -303,43 +346,58 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         air.breaks = self.air.breaks
         desk = air.weather
 
-        async def refresh():
-            await desk.refresh(air, self.home, fetch=self.fetch, render=self.render)
-
-        await refresh()
+        await self.update(air)
         previous = desk.latest
         self.assertEqual(previous.report.observed, AT)
         self.render.reset_mock()
         self.now = AT + 3600.5
-        self.fetch.return_value = table(15)
-        command = [program, "radio-weather"]
-        fresh = worker_reply(self.fetch.return_value, self.now)
-        for fault, failure in (
-            ("failed despite valid output", subprocess.CompletedProcess(command, 1, stdout=fresh)),
-            ("timed out", subprocess.TimeoutExpired(command, 15)),
-            ("incomplete output", subprocess.CompletedProcess(command, 0, stdout=b'{"ok":{}}')),
+        self.page = table(15)
+        command = [program, "radio-weather", "--fetch"]
+        fresh = worker_reply(self.page, self.now)
+        for fault, failure, exception in (
+            ("failed despite valid output", subprocess.CompletedProcess(command, 1, stdout=fresh), BulletinError),
+            ("timed out", subprocess.TimeoutExpired(command, 30), BulletinError),
+            ("missing", FileNotFoundError(2, "unavailable", "/private/companion"), BulletinError),
+            ("incomplete output", subprocess.CompletedProcess(command, 0, stdout=b'{"ok":{}}'), ValueError),
         ):
-            with self.subTest(fault=fault), patch("fed_program.run_fed", side_effect=[failure]) as worker:
-                with self.assertRaises(ValueError):
-                    await refresh()
-                worker.assert_called_once()
-                argv, frame = worker.call_args.args
-                self.assertEqual(argv, command)
-                self.assertEqual(json.loads(frame), ["observe", self.now, self.fetch.return_value.decode()])
+            with (self.subTest(fault=fault), patch("fed_program.run_fed", side_effect=[failure]) as worker,
+                  patch("weather_desk.prepare", self.render)):
+                with self.assertRaises(exception) as refused:
+                    await desk.refresh(air, self.home)
+                self.assertNotIn("/private/companion", _sanitize_error_detail(refused.exception))
+                worker.assert_called_once_with(command, b"", timeout=30)
                 self.render.assert_not_awaited()
                 self.assertIs(desk.latest, previous)
                 self.assertIs(desk.fill(self.db, "main", self.now, None), previous.audio.clip)
 
-        await refresh()
+        await self.update(air)
         self.render.assert_awaited_once()
         self.assertEqual(desk.latest.report.observed, AT + 3600)
+
+    async def test_an_edition_that_expires_during_fetch_never_reaches_the_voice(self):
+        reply = worker_reply(self.page, self.now)
+
+        def late(command, source, *, timeout):
+            self.now = AT + VALID_FOR
+            return subprocess.CompletedProcess(command, 0, stdout=reply)
+
+        with (patch("fed_program.run_fed", side_effect=late) as run, patch("weather_desk.prepare", self.render),
+              self.assertRaises(ValueError)):
+            await self.desk.refresh(self.air, self.home)
+        run.assert_called_once_with(["masc-addon-worker", "radio-weather", "--fetch"], b"", timeout=30)
+        self.render.assert_not_awaited()
+        self.assertIsNone(self.desk.latest)
+        self.page = table(15)
+        await self.update()
+        self.assertEqual(self.desk.latest.report.observed, AT + 3600)
 
     async def test_live_weather_uses_the_selected_companion_and_never_takes_a_source_from_a_listener(self):
         reply = worker_reply(table(), self.now)
         self.desk.program = "station-companion"
-        with patch("fed_program.run_fed", return_value=subprocess.CompletedProcess([], 0, reply)) as run:
-            await self.desk.refresh(self.air, self.home, render=self.render)
-            await self.desk.refresh(self.air, self.home, render=self.render)
+        with (patch("fed_program.run_fed", return_value=subprocess.CompletedProcess([], 0, reply)) as run,
+              patch("weather_desk.prepare", self.render)):
+            await self.desk.refresh(self.air, self.home)
+            await self.desk.refresh(self.air, self.home)
         run.assert_called_once_with(["station-companion", "radio-weather", "--fetch"], b"", timeout=30)
         self.render.assert_awaited_once()
         self.assertEqual(self.desk.latest.report.observed, AT)
@@ -355,8 +413,8 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             await finish.wait()
             return replace(audio, endings={**audio.endings, "159": (report.local[159], b"seaside")})
 
-        with patch("weather_desk.prepare", phased):
-            task = asyncio.create_task(self.desk.refresh(self.air, self.home, fetch=self.fetch))
+        with weather_fetch(self.page, self.now), patch("weather_desk.prepare", phased):
+            task = asyncio.create_task(self.desk.refresh(self.air, self.home))
             try:
                 await asyncio.wait_for(ready.wait(), timeout=3)
                 await self.air.tick()
@@ -387,10 +445,10 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
                         return replace(audio, endings={**audio.endings, "159": (report.local[159], b"seaside")})
                     return None
 
-                with patch("weather_desk.prepare", phased):
-                    await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+                with weather_fetch(self.page, self.now), patch("weather_desk.prepare", phased):
+                    await self.desk.refresh(self.air, self.home)
                     self.now += 15
-                    await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+                    await self.desk.refresh(self.air, self.home)
                 self.assertEqual(self.desk.channels, frozenset(after))
                 readings = self.desk.catalog("main", self.now)["readings"]
                 self.assertEqual({r["id"] for r in readings if r["audio"]}, {108, 159})
@@ -402,7 +460,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.now = AT + 3658
         await self.air.tick()
         current = self.air.public_on_air("main")["playing"]
-        self.fetch.return_value = table(15)
+        self.page = table(15)
         self.now += 2
         short = {"channel": "main", "audio_file": "weather-national.mp3"}
 
@@ -413,8 +471,8 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             self.now += 8
             return audio
 
-        with patch("weather_desk.prepare", stalled):
-            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        with weather_fetch(self.page, self.now), patch("weather_desk.prepare", stalled):
+            await self.desk.refresh(self.air, self.home)
         still = self.air.public_on_air("main")["playing"]
         self.assertEqual(still["id"], current["id"])
         self.assertEqual(still["weather"], current["weather"])
@@ -446,9 +504,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
     async def test_clock_returns_from_expiry_without_a_replacement_edition(self):
         await self.update()
         self.now = AT + VALID_FOR
-        self.fetch.side_effect = TimeoutError()
-        with self.assertRaises(TimeoutError):
-            await self.update()
+        await self.timeout_update()
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
         self.now = AT + 1
         await self.air.tick()
@@ -464,8 +520,8 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             publish(audio)
             return audio
 
-        with patch("weather_desk.prepare", withdrawn):
-            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        with weather_fetch(self.page, self.now), patch("weather_desk.prepare", withdrawn):
+            await self.desk.refresh(self.air, self.home)
         self.assertIsNone(self.desk.catalog("main", self.now))
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
 
@@ -525,8 +581,8 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(national, "chosen.mp3")
             return self.make_voice(voice, report, lambda: True)
 
-        with patch("weather_audio._voices", master):
-            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        with weather_fetch(self.page, self.now), patch("weather_audio._voices", master):
+            await self.desk.refresh(self.air, self.home)
         self.assertEqual(self.desk.fill(self.db, "main", self.now, None).rotation.kind, "weather")
         self.air.voice.synthesize.assert_not_awaited()
 
@@ -560,16 +616,18 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_external_calls_without_opt_in_or_live_playout(self):
         self.db.set_mode(PlaybackMode.REHEARSAL, now=self.now)
-        await self.update()
+        rehearsal = await self.update()
         self.db.set_mode(PlaybackMode.LIVE, now=self.now)
         (self.home / "weather.json").unlink()
-        await self.update()
+        disabled = await self.update()
         self.assertIsNone(self.desk.catalog("main", self.now))
-        self.fetch.assert_not_awaited()
+        rehearsal.assert_not_called()
+        disabled.assert_not_called()
+        self.render.assert_not_awaited()
 
     async def test_rejects_custom_source_and_withdrawal_while_rendering(self):
         path = self.home / "weather.json"
-        def disable(voice, report, eligible):
+        def disable(voice, report, eligible, *, reader, publish):
             made = self.make_voice(voice, report, eligible)
             path.unlink()
             self.assertFalse(eligible())
@@ -585,7 +643,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
     async def test_once_per_channel_even_after_reselection_without_a_listener(self):
         issued = int(datetime(2027, 1, 1, 17, tzinfo=KST).timestamp())
         self.now = issued + 600
-        self.fetch.return_value = table(17, date="2027.01.01", time_in_rows="2027.1.1.17:00")
+        self.page = table(17, date="2027.01.01", time_in_rows="2027.1.1.17:00")
         await self.update()
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, 19.5))
         self.assertIsNone(self.desk.fill(self.db, "cinema", self.now, 200))
@@ -670,9 +728,7 @@ panelists = ["guest"]''')
     async def test_old_data_expires_during_failed_refresh(self):
         await self.update()
         self.now = AT + VALID_FOR - 19
-        self.fetch.side_effect = TimeoutError()
-        with self.assertRaises(TimeoutError):
-            await self.update()
+        await self.timeout_update()
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
         self.now += 19
         self.assertFalse(self.desk.catalog("main", self.now)["readings"])
@@ -686,8 +742,8 @@ panelists = ["guest"]''')
         await self.update()
         self.assertIsNotNone(self.desk.fill(self.db, "main", self.now, None))
         self.now = AT + 3600
-        self.fetch.return_value = table(15)
-        def withdraw(voice, report, eligible):
+        self.page = table(15)
+        def withdraw(voice, report, eligible, *, reader, publish):
             (self.home / "weather.json").unlink()
             self.assertFalse(eligible())
             return None
@@ -707,7 +763,7 @@ panelists = ["guest"]''')
         self.now = AT + 3595
         await self.air.tick()
         self.now += 10
-        self.fetch.return_value = table(15)
+        self.page = table(15)
         await self.update()
         self.assertEqual(self.desk.latest.report.observed, AT + 3600)
         self.assertEqual(self.air.public_on_air("main")["playing"]["weather"]["observed_at"], AT)
@@ -885,19 +941,15 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
         fetch_times = []
         sleeps = []
         refresh_results = []
-        attempts = 0
+        command = ["masc-addon-worker", "radio-weather", "--fetch"]
 
-        async def flaky_fetch():
-            nonlocal attempts
-            attempts += 1
+        def flaky_fetch(argv, source, *, timeout):
             fetch_times.append(elapsed)
-            if attempts <= 4:
-                raise RuntimeError(f"upstream down #{attempts}")
-            if attempts == 5:
-                return table()
-            raise RuntimeError("post-recovery failure")
+            if len(fetch_times) == 5:
+                return subprocess.CompletedProcess(argv, 0, stdout=worker_reply(table(), air.clock()))
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"private weather copy")
 
-        def make_voice(voice, report, eligible):
+        def make_voice(voice, report, eligible, *, reader, publish):
             name = f"weather-{report.observed}.mp3"
             prefix = b"ID3" + bytes(512)
             (db.audio_dir / name).write_bytes(prefix + b"country")
@@ -919,12 +971,7 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
         orig_refresh = air.weather.refresh
 
         async def wrapped_refresh(engine, data_home):
-            result = await orig_refresh(
-                engine,
-                data_home,
-                fetch=flaky_fetch,
-                render=AsyncMock(side_effect=make_voice),
-            )
+            result = await orig_refresh(engine, data_home)
             refresh_results.append(result)
             return result
 
@@ -938,26 +985,33 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
             elif len(sleeps) >= 8:
                 raise asyncio.CancelledError()
 
-        with (patch.object(air.weather, "refresh", side_effect=wrapped_refresh),
+        with (patch("fed_program.run_fed", side_effect=flaky_fetch) as run,
+              patch("weather_desk.prepare", side_effect=make_voice) as render,
+              patch.object(air.weather, "refresh", side_effect=wrapped_refresh),
               patch("weather_desk.asyncio.sleep", side_effect=fake_sleep),
               self.assertLogs("radio.weather", level="WARNING") as captured):
             with self.assertRaises(asyncio.CancelledError):
                 await weather_loop(air, home)
 
         self.assertEqual(fetch_times, [0.0, 30.0, 90.0, 210.0, 450.0, 3000.0])
+        for args, kwargs in run.call_args_list:
+            self.assertEqual((args, kwargs), ((command, b""), {"timeout": 30}))
+        render.assert_awaited_once()
+        self.assertEqual(air.weather.latest.report.observed, AT)
         self.assertEqual(sleeps, [30.0, 60.0, 120.0, 240.0, 15.0, 15.0, 15.0, 30.0])
         self.assertEqual(refresh_results, [True, False, False])
         self.assertEqual(len(captured.output), 5)
         for idx, want_delay in enumerate((30, 60, 120, 240)):
             self.assertIn(f"retrying in {want_delay}s", captured.output[idx])
             self.assertEqual(fetch_times[idx] + want_delay, fetch_times[idx + 1])
-        self.assertIn("post-recovery failure", captured.output[4])
+        for line in captured.output:
+            self.assertNotIn("private weather copy", line)
         self.assertIn("retrying in 30s", captured.output[4])
 
     async def test_parse_failure_leaves_next_check_unbumped(self):
         home, _, air = self._make_station(clock=lambda: AT + 600)
-        with self.assertRaises(ValueError):
-            await air.weather.refresh(air, home, fetch=AsyncMock(return_value=b"<html>bad</html>"))
+        with weather_fetch(b"<html>bad</html>", air.clock()), self.assertRaises(ValueError):
+            await air.weather.refresh(air, home)
         self.assertEqual(air.weather.next_check, 0.0)
 
     async def test_real_weather_desk_reconcile_permission_error_redacts_path_and_backs_off(self):

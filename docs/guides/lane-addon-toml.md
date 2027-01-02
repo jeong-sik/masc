@@ -202,6 +202,31 @@ Docker 볼륨의 내용은 자동으로 옮기지 않는다. 같은 설치 ID에
 observation sampling은 해당 호스트 계약을 연결하기 전까지 거절한다. Chrome의 전용
 유지 프로필은 패키지 상태와 별도인 브라우저 설정이다.
 
+### 재부팅 뒤 남은 호스트 실행
+
+호스트 실행은 커널의 부팅 UUID와 프로세스 시작 정보를 기록한다. 잠금 소유자와 원래 프로세스가
+없다면 다른 부팅에서 재사용한 그룹 번호는 분리를 막지 않는다. 같은 부팅의 자식 프로세스가
+남아 있거나 부팅을 구별할 수 없으면 기다린다. 그룹 번호로 종료 신호를 보내지 않는다.
+
+macOS에서 부팅 UUID 없이 남은 실행은 먼저 일반 분리를 시도한다. 그룹 번호 재사용 때문에
+분리가 보류된 경우, 운영자가 원래 호스트의 부팅 이력과 실행 로그에서 **그 실행 당시의 부팅 UUID**를
+독립적으로 확인했을 때만 아래 명령을 쓴다. 시작 시각만으로 추정하거나 새 UUID를 발급하지 않는다.
+확인할 수 없으면 그룹이 끝난 뒤 일반 분리를 다시 시도한다.
+
+`slot`은 `<lane-addons 저장소>/native-claims/<설치 ID의 SHA-256 소문자 16진수>`의 절대 경로다.
+`masc_lane_inspect`가 반환한 실행 ID, `resource.pid`, `resource.started`를 `owner.json`과 대조한다.
+
+```sh
+masc-native-addon-launcher confirm-previous-boot \
+  --instance "$instance_id" --slot "$slot" --pid "$pid" \
+  --started "$started" --boot-id "$previous_boot_uuid"
+```
+
+명령은 실행이 이미 철회됐고 잠금 소유자와 해당 PID가 없으며 현재 부팅보다 앞선 실행인지 확인한다.
+입력한 UUID의 출처는 운영자가 검증한다. 확인한 값은 `confirmed_boot`로 한 번만 기록된다.
+이후 해당 인스턴스에 `masc_lane_detach`를 다시 요청하고 `native_released` 결과를 확인한다.
+선언으로 관리하는 인스턴스를 분리하면 선언도 지워질 수 있으므로 실행 대상을 먼저 확인한다.
+
 ## Ego 설치별 Space
 
 Ego 설치 하나는 Space 하나를 맡는다. `[binding]`의 `space`에 Space 선언 하나를 둘 수 있다.

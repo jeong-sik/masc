@@ -100,12 +100,56 @@ let intent_of_json = function
       | _ -> Error (State_invalid "invalid native admission intent"))
   | _ -> Error (State_invalid "invalid native admission intent")
 let read_intent slot = parse slot.intent intent_of_json
+(* Linux's birth token already names the kernel. On Darwin keep the kernel
+   UUID alongside the original token so that callers still see the precise
+   value captured by the process manager. A clock reading alone never
+   establishes that the process group has ended. *)
+type boot = Unnamed | Linux of Uuidm.t | Darwin of Uuidm.t | Confirmed of Uuidm.t
+type owner = { process : process; boot : boot }
+let boot_uuid raw = match Uuidm.of_string raw with
+  | Some id when not (Uuidm.equal id Uuidm.nil) &&
+                 String.equal (String.lowercase_ascii raw) (Uuidm.to_string id) -> Some id
+  | Some _ | None -> None
+let current_boot () = Option.bind (Kernel_boot.id ()) boot_uuid
+let darwin_time started =
+  match Scanf.sscanf_opt started "darwin:%d.%d%!" (fun sec us -> sec,us) with
+  | Some (sec,us) when sec>0 && us>=0 && us<1_000_000 &&
+      String.equal started (Printf.sprintf "darwin:%d.%06d" sec us) -> Some (sec,us)
+  | Some _ | None -> None
+let start_token started =
+  match String.split_on_char ':' started with
+  | ["proc";raw;ticks] ->
+      (match Int64.of_string_opt ("0u" ^ ticks) with
+       | Some n when Printf.sprintf "%Lu" n=ticks ->
+           Option.map (fun id -> `Proc id) (boot_uuid raw)
+       | Some _ | None -> None)
+  | ["darwin";_] -> Option.map (fun time -> `Darwin time) (darwin_time started)
+  | _ -> None
+let boot_of_receipt started fields =
+  let invalid = Error (State_invalid "invalid native process start or boot identity") in
+  let parse_boot raw make = match boot_uuid raw with Some id -> Ok (make id) | None -> invalid in
+  match start_token started,fields with
+  | Some (`Proc id),[] -> Ok (Linux id)
+  | Some (`Darwin _),[] -> Ok Unnamed
+  | Some (`Darwin _),["kernel_boot",`String raw] -> parse_boot raw (fun id -> Darwin id)
+  | Some (`Darwin _),["confirmed_boot",`String raw] -> parse_boot raw (fun id -> Confirmed id)
+  | None,_ | Some (`Darwin _ | `Proc _),_::_ -> invalid
 let owner_of_json = function
-  | `Assoc fields -> (match sorted fields with
+  | `Assoc fields ->
+      let boots,rest = List.partition (function ("kernel_boot"|"confirmed_boot"),_ -> true | _ -> false) fields in
+      (match sorted rest with
       | ["instance_id",`String instance_id;"pid",`Int pid;"started",`String started]
-        when String.trim instance_id<>"" && pid>1 && String.trim started<>"" -> Ok {instance_id;pid;started}
+        when String.trim instance_id<>"" && pid>1 && pid<=Int32.to_int Int32.max_int ->
+          let* boot = boot_of_receipt started boots in
+          Ok {process={instance_id;pid;started};boot}
       | _ -> Error (State_invalid "invalid native process receipt"))
   | _ -> Error (State_invalid "invalid native process receipt")
+let owner_json {instance_id;pid;started} boot =
+  let fields = match boot with
+    | Unnamed | Linux _ -> []
+    | Darwin id -> ["kernel_boot",`String (Uuidm.to_string id)]
+    | Confirmed id -> ["confirmed_boot",`String (Uuidm.to_string id)] in
+  `Assoc (("instance_id",`String instance_id)::("pid",`Int pid)::("started",`String started)::fields)
 let read_owner slot = parse slot.owner owner_of_json
 let write_metadata slot name value =
   replace_private_file slot.directory name (Yojson.Safe.to_string value)
@@ -156,9 +200,18 @@ let original_alive process =
     | Some started -> Ok (String.equal started process.started)
     | None -> Error Identity_unavailable
   with Unix.Unix_error (Unix.ESRCH,_,_) -> Ok false
-let cleared process =
+let other_boot = function
+  | Unnamed -> Ok false
+  | Linux id | Darwin id | Confirmed id ->
+      (match current_boot () with
+       | Some now -> Ok (not (Uuidm.equal now id))
+       | None -> Error Identity_unavailable)
+(* Both callers have ruled out a kernel holder under the slot gate. *)
+let cleared {process;boot} =
   let* alive = original_alive process in
-  Ok (not alive && not (Posix_spawn_detached.group_id_has_members process.pid))
+  if alive then Ok false
+  else if Posix_spawn_detached.group_id_has_members process.pid then other_boot boot
+  else Ok true
 (* The other process that holds the lease, [None] when no other does. *)
 let lease_holder slot =
   match Owner_process_identity.lease_holder ~lease_fd:slot.lease with
@@ -176,7 +229,7 @@ let predecessor_clear slot =
         if gone then Ok ()
         else Error (Busy (Printf.sprintf
           "native claim %s predecessor instance %s (pid %d) or its foreground process group is not released"
-          slot.path previous.instance_id previous.pid))
+          slot.path previous.process.instance_id previous.process.pid))
 let rec sync_ancestry path =
   let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd);
@@ -344,9 +397,9 @@ let peek path =
    gate, the coordinator, fsync or [create]: a deploy check reads the slots of a
    server that may still be running and must never wait on or change them.
    Intents and histories are replaced by rename, so each read sees one whole
-   version. The owner receipt is written in place once, by the launcher before
-   it execs, so a read during that write can refuse once; a second run reads it
-   whole. *)
+   version. The launcher writes the owner in place before exec, so a read
+   during that write can refuse once. A boot confirmation replaces it
+   atomically while holding the same gate. *)
 let inspect ~directory =
   let path name = Filename.concat directory name in
   let refuse ?instance name error =
@@ -417,17 +470,54 @@ let retire t = with_slots t.directories (fun slots ->
     | Reserved -> write_history slot t.instance_id {history with state=Revoked}; Ok ()
     | Revoked | Consumed -> Ok ())) slots in
   List.iter (fun slot -> write_intent slot t.instance_id "retired") slots;Ok ())
+(* Only the operator can supply the missing fact, after checking the
+   original launch against the host's boot history. The time of Darwin's
+   init process can contradict that attestation but never grant it. *)
+let confirm_previous_boot ~directory ~(expected:process) ~previous_boot =
+  let refused detail = Error (Invalid_claim detail) in
+  let* boot = match boot_uuid previous_boot,current_boot () with
+    | Some earlier,Some now when not (Uuidm.equal earlier now) -> Ok earlier
+    | Some _,Some _ | None,_ -> refused "expected a different kernel boot UUID"
+    | Some _,None -> Error Identity_unavailable in
+  let* t = claim ~create:false ~directories:[directory] ~instance_id:expected.instance_id () in
+  with_slots t.directories (function
+    | [slot] ->
+        let* retired = check_current t slot in
+        if not retired then refused "the instance has not been retired" else
+        let* history = with_history slot t.instance_id (fun fd -> read_history fd t.instance_id) in
+        if history.state <> Consumed then refused "the instance did not consume its admission" else
+        let* owner = read_owner slot in
+        (match owner with
+         | Some {process;boot=Unnamed} when process=expected ->
+             let* holder = lease_holder slot in
+             if Option.is_some holder then refused "the native lease is held" else
+             (match Unix.kill process.pid 0 with
+              | () -> refused "the process number is still in use"
+              | exception Unix.Unix_error (Unix.ESRCH,_,_) ->
+                  (match darwin_time process.started,
+                         Option.bind (Posix_spawn_detached.process_start 1) darwin_time with
+                   | Some start,Some init when start < init ->
+                       write_metadata slot "owner.json" (owner_json process (Confirmed boot));
+                       Ok ()
+                   | Some _,Some _ | None,_ | Some _,None ->
+                       refused "cannot confirm a Darwin start before this boot"))
+         | Some _ | None -> refused "expected the exact owner receipt without a boot identity")
+    | [] | _::_::_ -> refused "expected one native installation slot")
 let slot_status t slot =
   let* retired = check_current t slot in
   let* owner = read_owner slot in
   let* holder = lease_holder slot in
   match owner with
-  | Some owner when owner.instance_id=t.instance_id ->
+  | Some {boot=Confirmed _;_} when Option.is_some holder ->
+      Error (State_invalid "a confirmed previous boot cannot own a current kernel lease")
+  | Some ({process=owner;boot} as receipt) when owner.instance_id=t.instance_id ->
       if holder=Some owner.pid then
         let* alive = original_alive owner in
-        if alive then Ok (Live owner) else Error (State_invalid "kernel lease holder has a different process incarnation")
+        let* different = other_boot boot in
+        if alive && not different then Ok (Live owner)
+        else Error (State_invalid "kernel lease holder has a different process incarnation")
       else if Option.is_some holder then Error (State_invalid "native receipt differs from kernel lease holder")
-      else let* gone = cleared owner in
+      else let* gone = cleared receipt in
         if gone then Ok (if retired then Settled else Cleanup_pending owner)
         else Ok (Cleanup_pending owner)
   | None | Some _ ->
@@ -496,12 +586,16 @@ let exec ~instance_id ~directories ~command ~arguments =
       let* () = predecessor_clear slot in
       reserved_instance slot instance_id) slots in
     let* started = Option.to_result ~none:Identity_unavailable (Posix_spawn_detached.process_start (Unix.getpid ())) in
+    let* boot = match start_token started with
+      | Some (`Darwin _) -> (match current_boot () with Some id -> Ok (Darwin id) | None -> Error Identity_unavailable)
+      | Some (`Proc id) -> Ok (Linux id)
+      | None -> Error Identity_unavailable in
+    let receipt = owner_json {instance_id;pid=Unix.getpid ();started} boot in
     List.iter (fun slot -> Unix.lockf slot.lease Unix.F_TLOCK 0) slots;
     let* ()=traverse (fun slot -> with_history slot instance_id (fun fd ->
       let* history=read_history fd instance_id in
       write_history slot instance_id {history with state=Consumed};Ok ())) slots in
-    List.iter (fun slot -> write_json slot slot.owner
-      (`Assoc ["instance_id",`String instance_id;"pid",`Int (Unix.getpid ());"started",`String started])) slots;
+    List.iter (fun slot -> write_json slot slot.owner receipt) slots;
     (* Closing ANY descriptor for a POSIX lease inode drops that process's lock.
        Keep only the exact lease descriptor through exec; gates/metadata close. *)
     List.iter (fun slot -> Unix.clear_close_on_exec slot.lease) slots;

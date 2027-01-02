@@ -152,18 +152,90 @@ let test_leftover_group () = with_fixture (fun fixture ->
   rejected (Lease.prepare ~cleanup_context:None ~directories ~instance_id:"b");
   write release "release";settled a;
   let b = prepare directories "b" in ok (Lease.retire b);settled b)
+let current_boot () = match Kernel_boot.id () with
+  | Some id -> id | None -> Alcotest.fail "the fixture needs a kernel boot ID"
+let prior_boot = "7b650bef-b361-4d94-b447-02e38214c170"
+let write_owner directory instance pid started extra =
+  write (Filename.concat directory "owner.json")
+    (Yojson.Safe.to_string (`Assoc (["instance_id",`String instance;
+      "pid",`Int pid;"started",`String started] @ extra)))
 let test_receipt_not_signal_authority () = with_fixture (fun fixture ->
   let directory = path fixture "slot" in
   let a = prepare [directory] "a" in
   let pid = start fixture a "a-started" in
-  let process = live a in
-  let receipt started = Yojson.Safe.to_string (`Assoc ["instance_id",`String "a";
-    "pid",`Int pid;"started",`String started]) in
-  write (Filename.concat directory "owner.json") (receipt "different incarnation");
+  let owner = Filename.concat directory "owner.json" in
+  let original = In_channel.with_open_bin owner In_channel.input_all in
+  write_owner directory "a" pid "darwin:1.000000" [];
   rejected (Lease.request_termination a);
   Unix.kill pid 0;
-  write (Filename.concat directory "owner.json") (receipt process.started);
+  write_owner directory "a" pid "darwin:1.000000" ["kernel_boot",`String prior_boot];
+  rejected (Lease.request_termination a);
+  rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"b");
+  write owner original;
   stop fixture a pid)
+let test_reused_group () = with_fixture (fun fixture ->
+  let directory = path fixture "retired" in
+  let old = prepare [directory] "old" in
+  stop fixture old (start fixture old "old-started");
+  (* Another real launcher holds its own slot and foreground group. Model
+     reuse of this number in the old receipt, never in the kernel. *)
+  let other = prepare [path fixture "other"] "other" in
+  let pid = start fixture other "other-started" in
+  let darwin fields = write_owner directory "old" pid "darwin:1.000000" fields in
+  let pending () =
+    ok (Lease.request_termination old);
+    check "unproven group blocks cleanup" true
+      (match ok (Lease.status old) with Lease.Cleanup_pending _ -> true
+       | Lease.Awaiting_exec | Lease.Live _ | Lease.Settled -> false);
+    rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"next") in
+  darwin []; pending ();
+  darwin ["kernel_boot",`String (String.uppercase_ascii (current_boot ()))]; pending ();
+  List.iter (fun fields ->
+    darwin fields;
+    rejected (Lease.status old);
+    rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"next"))
+    [["kernel_boot",`String "invalid"];
+     ["kernel_boot",`String (prior_boot ^ "x")];
+     ["kernel_boot",`String prior_boot;"confirmed_boot",`String prior_boot]];
+  darwin ["kernel_boot",`String prior_boot];
+  ok (Lease.request_termination old);settled old;
+  write_owner directory "old" pid ("proc:" ^ prior_boot ^ ":1") [];
+  settled (ok (Lease.current ~directories:[directory]));
+  let next = prepare [directory] "next" in
+  stop fixture next (start fixture next "next-started");
+  check "independent worker still owns its lease" true ((live other).pid=pid);
+  stop fixture other pid)
+let test_operator_boot_confirmation () = with_fixture (fun fixture ->
+  let directory = path fixture "slot" in
+  let old = prepare [directory] "old" in
+  let pid = start fixture old "started" in
+  let process = live old in
+  let confirm instance started boot =
+    let args = [|!launcher;"confirm-previous-boot";"--instance";instance;"--slot";directory;
+      "--pid";string_of_int pid;"--started";started;"--boot-id";boot|] in
+    let child = Unix.create_process !launcher args Unix.stdin Unix.stdout Unix.stderr in
+    snd (Unix.waitpid [] child) in
+  let denied label result = check label true (result=Unix.WEXITED 1) in
+  denied "no confirmation of live admission" (confirm "old" process.started prior_boot);
+  stop fixture old pid;
+  let start = "darwin:1.000000" in
+  let receipt = Filename.concat directory "owner.json" in
+  let read () = In_channel.with_open_bin receipt In_channel.input_all in
+  write_owner directory "old" pid process.started [];
+  denied "no confirmation of current run" (confirm "old" process.started prior_boot);
+  write_owner directory "old" pid start [];
+  let before = read () in
+  denied "instance must match" (confirm "different" start prior_boot);
+  denied "birth must match" (confirm "old" "darwin:2.000000" prior_boot);
+  denied "different boot required" (confirm "old" start (current_boot ()));
+  check "rejection preserves the owner" true (read ()=before);
+  let result = confirm "old" start prior_boot in
+  match String.split_on_char ':' process.started with
+  | ["darwin";_] ->
+      check "operator confirmed the retired launch" true (result=Unix.WEXITED 0);
+      denied "a confirmation cannot be replaced" (confirm "old" start prior_boot);
+      settled (ok (Lease.reopen ~directories:[directory] ~instance_id:"old"))
+  | _ -> denied "cannot attest Darwin from another platform" result)
 let test_private_inodes () = with_fixture (fun fixture ->
   let directory = path fixture "real" in Unix.mkdir directory 0o700;
   let alias = path fixture "symlink" in Unix.symlink directory alias;
@@ -301,6 +373,8 @@ let () =
        "partial slot replacement",test_partial_slot_replacement;
        "live descendant blocks release",test_leftover_group;
        "receipt is not signaling authority",test_receipt_not_signal_authority;
+       "a reused group cannot block the previous boot",test_reused_group;
+       "an operator can identify one retired Darwin launch",test_operator_boot_confirmation;
        "private inode enforcement",test_private_inodes;
        "reopen exact ownership after lost handles",test_reopen_after_handle_loss;
        "reopen never recreates missing authority",test_reopen_never_creates;

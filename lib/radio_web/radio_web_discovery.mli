@@ -1,0 +1,17 @@
+(** Public discovery. No catalogue writes, recording jobs or request submissions. *)
+
+val longest_words : int
+val longest_link_text : int
+
+type answer = Items of Yojson.Safe.t list | No_answer | Bad_request of string
+
+val find :
+  Radio_store.Database.t -> Radio_search.Public.access -> country:string -> text:string -> limit:string option ->
+  (answer, string) result
+(** Keep a partial answer. A service failure is visible only when no song can be shown. *)
+
+val protocol : Yojson.Safe.t
+
+val exchange : Radio_store.Database.t -> Radio_search.Services.t -> string -> Yojson.Safe.t
+(** One private frame from the station. The station supplies its own network
+    policy and country. A listener supplies only the text and the page size. *)

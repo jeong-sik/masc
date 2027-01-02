@@ -42,9 +42,27 @@ val most_kib : int
 val check_time : float -> (unit, string) result
 (** Accept finite Unix seconds from the epoch through the supported calendar. *)
 
-val parse : string -> date:string -> age:string -> now:float -> (t, string) result
+type refusal =
+  | Source
+  | Status
+  | Content_type
+  | Size
+  | Encoding
+  | Clock
+  | Freshness
+  | Observation
+
+val observe : string -> date:string -> age:string -> now:float -> (t, refusal) result
 (** [date] and [age] are the headers with these names, [age] ["0"] when there
-    is none. The sender's timestamp and cache age must meet {!bulletin}. *)
+    is none. [Clock] concerns the local receipt time. [Freshness] means the
+    headers are missing, malformed or outside the limits in {!bulletin}.
+    The transport reports [Source], [Status] and [Content_type]. *)
+
+val reason : refusal -> string
+(** Stable station log code without response data or exception text. *)
+
+val parse : string -> date:string -> age:string -> now:float -> (t, string) result
+(** The same observation with refusals rendered by {!reason}. *)
 
 val expires : t -> float
 (** A report must finish playing by this instant. *)

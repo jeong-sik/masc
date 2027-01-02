@@ -37,6 +37,8 @@ class NewsDeskCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.air.shutdown)
         search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
         self.worker = RadioWorker(self.store, self.cfg, search, self.air)
+        from radio_fixture import attach_station_host
+        attach_station_host(self, self.worker)
         self.item = self.add_lead(1)
         self.published = self.store.get_newsroom_item(self.item)["source"]["published_at"]
         self.recommend = {"action": "resolve", "item_id": self.item, "status": "approved",

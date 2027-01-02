@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
 from air import AirEngine, LocalPlayback
 from models import (
     LiveConfig,
@@ -46,6 +46,7 @@ class BroadcastCase(unittest.IsolatedAsyncioTestCase):
             clock=lambda: self.now,
         )
         self.worker = RadioWorker(self.store, self.config, self.search, self.air)
+        attach_station_host(self, self.worker)
         # Seed one verified track
         self.track = self.store.upsert_track(
             track_id="dQw4w9WgXcQ",

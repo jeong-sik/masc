@@ -246,14 +246,14 @@ export async function checkStage3Observability({ page, origin, size, capture, ch
     await choose('carbon')
     await waitForColours(page.locator('.ap-topbar'))
     assert.equal(await page.evaluate(() => document.documentElement.dataset.dashboardLook), 'carbon')
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark')
     await assertNoHorizontalOverflow(page, 'desktop workbench carbon')
     await capture(page, 'stage3-workbench-desktop-carbon')
 
     await choose('cloud')
     await waitForColours(page.locator('.ap-topbar'))
     assert.equal(await page.evaluate(() => document.documentElement.dataset.dashboardLook), 'cloud')
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light')
     await assertNoHorizontalOverflow(page, 'desktop workbench cloud')
     await capture(page, 'stage3-workbench-desktop-cloud')
 
@@ -284,12 +284,14 @@ export async function checkStage3Observability({ page, origin, size, capture, ch
     await choose('carbon')
     await waitForColours(page.locator('.ap-topbar'))
     assert.equal(await page.evaluate(() => document.documentElement.dataset.dashboardLook), 'carbon')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark')
     await assertNoHorizontalOverflow(page, 'phone workbench carbon')
     await capture(page, 'stage3-workbench-phone-carbon')
 
     await choose('cloud')
     await waitForColours(page.locator('.ap-topbar'))
     assert.equal(await page.evaluate(() => document.documentElement.dataset.dashboardLook), 'cloud')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light')
     await assertNoHorizontalOverflow(page, 'phone workbench cloud')
     await capture(page, 'stage3-workbench-phone-cloud')
 

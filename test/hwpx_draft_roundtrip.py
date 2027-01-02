@@ -135,8 +135,10 @@ class DraftRoundtrip(unittest.TestCase):
                 self.assertEqual((heading != "", "10월" in before), (name != "page.md", name == "page.md"))
                 if heading:
                     self.assertIn("10월", after)
-                # What the author folded stays where it was, under the name that the author gave it.
-                self.assertRegex(before, "표보기.단위:건.*16시")
+                # What the author folded stays where it was, in one part with the name that the author gave it.
+                # The reader of a slide tells its table before its text.
+                part = next(part for part in before.split("##") if "16시" in part)
+                self.assertRegex(part, "표보기.단위:건")
                 self.assertNotIn("원본데이터표", joined, "a document has no part that unfolds")
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
         for word in ("지점", "12월", "서울", "✅"):

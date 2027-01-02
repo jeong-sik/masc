@@ -15,7 +15,8 @@ import radio_script_desk_case as desk  # noqa: E402
 from script_desk import Verdict  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from song_cards import SongCards  # noqa: E402
-from song_notes import NotesShelf, Song  # noqa: E402
+from store import RadioStore  # noqa: E402
+from test_radio_song_cards import StationCards  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from worker import RadioWorker  # noqa: E402
 # Kept as a module, so that this file does not run its tests again.
@@ -542,12 +543,40 @@ id = "cinema"''')
         brief = await self.call("editor", "radio_newsroom", action="brief", **slot)
         self.assertEqual([song["track_id"] for song in brief["song_list"]], [self.sea["id"]])
 
+    async def test_reading_the_private_catalogue_never_enqueues_a_lookup(self):
+        # No queue, playout, show lists or search requests at this station.
+        # Exercise the published process with its real clock and an empty shelf.
+        records = RadioStore(self.home / "empty-state")
+        self.addCleanup(records.close)
+        track = records.upsert_track(track_id="DEFGHIJKLMN", source=TrackSource.YOUTUBE,
+                                     artist="새벽", title="처음 듣는 노래", seconds=221, isrc=ISRC)
+        directory = self.home / "empty-notes"
+        for _ in range(2):
+            cards = SongCards("masc-addon-worker", records.state_dir, directory, "ko-KR")
+            try:
+                cards.start()
+                self.assertEqual(await cards.card(track["id"], whole=True), {
+                    "track_id": track["id"], "artist": track["artist"], "title": track["title"],
+                    "state": "not_looked_up",
+                })
+                self.assertEqual(await cards.recent("main"), [])
+                self.assertIsNone(await cards.card("ZZZZZZZZZZZ"))
+                self.assertTrue((directory / "song-notes.sqlite3").is_file())
+            finally:
+                await cards.close()
+
     async def test_notes_are_collected_for_the_list_until_its_show_ends(self):
-        shelf = NotesShelf(self.home / "song-notes.sqlite3")
-        cards = SongCards(self.store.db, shelf)
+        clock = self.now
+        cards = StationCards(self.store.state_dir, self.home, lambda: clock)
+        self.addAsyncCleanup(cards.close)
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "not_looked_up")
         await self.choose(self.new)
-        self.assertEqual(cards.ahead(self.now), [Song(self.new["id"], ISRC)])
-        self.assertEqual(cards.ahead(self.now + 86400), [])
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "looking_up")
+        _, _, end = self.config.station.channel("main").current_show(self.now, self.config.station.tz())
+        clock = end - 1
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "looking_up")
+        clock = end
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "not_looked_up")
 
 
 class ClosingIntroduction(desk.ScriptDeskCase):

@@ -109,7 +109,7 @@ class NotesShelf:
             yield db
 
     def artwork(self, videos: set[str], isrc: str | None, now: float) -> tuple[dict[str, str], dict | None]:
-        if not videos and not isrc:
+        if (not videos and not isrc) or not self.path.exists():
             return {}, None
         try:
             with self._open() as db:

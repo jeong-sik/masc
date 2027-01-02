@@ -12,6 +12,10 @@ val is_path_flocked : string -> bool
     held on another open-file description (in this or another process).
     Probing never releases an existing holder's lock. *)
 
+val is_path_exclusively_flocked : string -> bool
+(** Probe with a nonblocking shared lock. Other readers, including concurrent
+    probes, do not count as an exclusive owner. *)
+
 val reclaim_sibling : directory:Unix.file_descr -> leaf:Capability_leaf.t -> bool
 (** For a reserved staging name in a pinned directory only. Reclaim a single
     link owned by the current uid under a nonblocking descriptor lock. Also

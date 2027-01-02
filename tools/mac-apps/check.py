@@ -1943,6 +1943,25 @@ def browsers_are_used(s: Stage) -> None:
             s.expect(f'window {ran.window} "Chat"' in back.words, f"{app}: a tab comes up when it is pressed", back.words)
 
 
+def fields_in_frames_are_filled(s: Stage) -> None:
+    """The near frame is of the origin of its page, and the far one is not. Only one part of a page has the keyboard,
+    and each of these fields is in another one than the field before it. Two are filled again when they hold a text.
+    After a page has loaded again while a frame had the keyboard, no part has it."""
+    fields = ("Near text", "Far text", "Near secret", "Far secret", "Near text", "Outside", "Far text", "Near rich",
+              "Far rich")
+    ran = s.worker.run(None, step("open", app="Safari", file=str(HERE / "electron" / "frames.html")),
+                       step("waitForWindow", title="Frames"))
+    s.went_well(ran)
+    for where, names in (("in the back", fields), ("in the back, loaded again", ("Outside", "Far area", "Near area")),
+                         ("in front", fields)):
+        s.went_well(s.worker.run(ran.window, step("waitForText", text="last: started", milliseconds=10_000)))
+        look = s.worker.look(ran.window)
+        ways = [Way(f"fills {name}", [step("fill", element=look.named(name), text=f"rye {nth}")],
+                    f"text {name} rye {nth}", is_hidden="secret" in name) for nth, name in enumerate(names)]
+        use_a_page(s, f"Safari, {where}", ran.window, ways, front=where == "in front")
+        s.went_well(s.worker.run(ran.window, press("Meta+r")))
+
+
 def the_tool_bar_of_safari_comes_on(s: Stage, window: int) -> None:
     """macOS has it in a window of its own. In another space it is off until Safari takes itself for the app in front."""
     look = s.worker.look(window)
@@ -2016,7 +2035,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_file_is_chosen_by_its_name, a_run_goes_on_where_a_field_does_not_show_its_text, an_electron_app_is_used,
     nothing_else_is_pressed_on_a_busy_mac,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
-    browsers_are_used, pages_are_used_from_another_space,
+    browsers_are_used, fields_in_frames_are_filled, pages_are_used_from_another_space,
 )
 
 

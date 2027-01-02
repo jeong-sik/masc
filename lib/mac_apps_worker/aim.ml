@@ -154,18 +154,28 @@ module Make (Mac : S) = struct
     | Some now -> Tree_of.is_in now element
     | None -> says_that_it_has_it element
 
-  (* WebKit has the app come to the front when a field of a page gets the keyboard while the page is without it, or has
-     not heard yet that it has it:
+  (* WebKit has the app come to the front when AXFocused goes to something in a page that is without the keyboard, or in
+     a frame of it that is:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.cpp
-     The view around the page is the app's own, and takes the keyboard where the app is. *)
-  let give_the_keyboard run element =
-    let to_its_page view =
-      try_to_write view "AXFocused" (Flag true);
-      let has_it () = Active_of.focused_window run.pid = Mac.window_of view in
-      (* The app draws its window anew before it answers, and tells the page after that. *)
-      if until run ~most:longest_to_hear has_it then run.clock.sleep moment in
-    if not run.front then Option.iter to_its_page (Pages_of.view_around element);
-    try_to_write element "AXFocused" (Flag true)
+     The view around the page is the app's own, and takes the keyboard where the app is. In there it goes to a field
+     with what the field has selected:
+     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityRenderObject.cpp
+     A rich text in another frame gets it only from a press. What tells of no selection takes no text. *)
+  let give_the_keyboard ?(press = Fun.const false) run element =
+    let take_it () = try_to_write element "AXFocused" (Flag true) in
+    let in_its_page view page =
+      let page_has_it () = says_that_it_has_it page in
+      let comes () = until run ~most:longest_to_hear page_has_it in
+      let with_what_is_selected (from, length) =
+        try_to_write view "AXFocused" (Flag true);
+        try_to_write element "AXSelectedTextRange" (Span (from, length));
+        if not (comes ()) && press () then ignore (comes () : bool);
+        if not (page_has_it () && says_that_it_has_it element) then take_it () in
+      if page_has_it () then take_it ()
+      else Option.iter with_what_is_selected (Value.only Value.span (Mac.read element [ "AXSelectedTextRange" ])) in
+    match if run.front then None else Pages_of.view_around element with
+    | Some view -> Option.iter (in_its_page view) (Tree_of.page_around element)
+    | None -> take_it ()
 
   let is_missing run { goal; before } =
     let now = focused run in

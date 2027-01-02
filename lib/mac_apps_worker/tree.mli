@@ -115,6 +115,9 @@ module Make (Mac : S) : sig
   (** The first is a list, a table or the like, and the second is in it. The name
       of a file looks like a field, and what is typed goes to the list. *)
 
+  val page_around : Mac.element -> Mac.element option
+  (** The page that this is in. A frame of one is a page of its own. *)
+
   val is_in_a_page : Mac.element -> bool
 
   val in_the_way_of : Mac.element -> Mac.element -> Mac.element item option

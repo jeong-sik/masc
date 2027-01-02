@@ -241,9 +241,11 @@ a password that is put there as a whole, so the worker types it there.
 Safari comes to the front when a field of its page gets the keyboard while something else in
 the window has it, such as the address, or before the page has heard that its app is in front.
 With a field for a password it would stay there. So in the back the worker gives the keyboard
-to the page first, and to the field once the app says that this window has it. That does not
-help with a field in a frame of the page while the keyboard is outside that frame: a fill
-still brings Safari up then. A press on the field does not, nor does what is typed after it.
+to the page first, and then sets in the field what is selected there already, which takes the
+keyboard to it and leaves Safari where it is. A frame in the page is a page of its own here,
+and only one of them has the keyboard. A rich text in another one gets it only from a press,
+and the worker does that with the mouse. It does not when something else lies over the text,
+and then Safari comes up for a moment.
 
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the field still holds what it did before, holds nothing, or no longer says

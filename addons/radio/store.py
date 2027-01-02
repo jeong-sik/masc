@@ -338,16 +338,19 @@ class RadioStore(
     def clear_mic_wait(self, channel: str):
         self.db.execute("DELETE FROM meta WHERE key=?", (f"mic_wait:{channel}",))
 
-    def mic_wait(self, channel: str, scope: str, programme: str, now: float) -> float | None:
-        """Recover a presenter's clock, never a previous delivery receipt."""
+    def saved_mic_wait(self, channel: str, programme: str, now: float) -> tuple[str, float] | None:
+        """Return the recorded owner and time only for a wait still anchored to this programme."""
         raw = self.get_meta(f"mic_wait:{channel}")
         if not raw:
             return None
         try:
-            owner, segment, since = json.loads(raw)
+            record = json.loads(raw)
         except (ValueError, TypeError):
             return None
-        if (owner != scope or not isinstance(segment, str)
+        if not isinstance(record, list) or len(record) != 3:
+            return None
+        owner, segment, since = record
+        if (not isinstance(owner, str) or not owner or not isinstance(segment, str)
                 or type(since) not in (float, int) or not 0 <= since <= now):
             return None
         # Boot may have completed the last item before the first clock tick.
@@ -361,7 +364,7 @@ class RadioStore(
             return None
         if last["id"] != segment and last["kind"] != SegmentKind.SPOT and self.segment_role(last["id"]) != "newsroom":
             return None
-        return since
+        return owner, since
 
     def station_reel_required(self) -> bool:
         return self.get_meta("station_reel_required") == "yes"

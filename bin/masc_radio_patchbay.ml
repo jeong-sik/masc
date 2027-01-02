@@ -13,7 +13,7 @@ let protocol = Radio_install.Programs.protocol
 
 (* Invoked by the station after interrupted recordings have been accounted
    for. Neither a host reconnect nor an operator tool starts recovery. *)
-let recover state input =
+let recovery_request input =
   let module Field = Radio_store.Fields in
   let read fields =
     let* () = Field.only [ "installation"; "at"; "station_outputs" ] fields in
@@ -24,11 +24,25 @@ let recover state input =
     let+ outputs = Field.need (fun _ -> Field.station_outputs) "station_outputs" fields in
     installation, now, outputs in
   let* value = Addon_records.Json.of_string input in
-  let* installation, now, outputs = Field.as_object read "recovery" value in
-  let* db = Database.resume ~state in
+  Field.as_object read "recovery" value
+
+type recovery_failure = Request | Open_station | Transaction
+
+let recover state input =
+  let* installation, now, outputs = Result.map_error (fun _ -> Request) (recovery_request input) in
+  let* db = Result.map_error (fun _ -> Open_station) (Database.resume ~state) in
   Fun.protect ~finally:(fun () -> Database.close db) (fun () ->
     Database.transaction db (fun writer ->
-      Result.map ignore (Radio_store.Expiry.on_boot writer ~installation ~outputs ~now)))
+      Result.map ignore (Radio_store.Expiry.on_boot writer ~installation ~outputs ~now))
+    |> Result.map_error (fun _ -> Transaction))
+
+(* Never include private paths, database diagnostics or script text in
+   the station's log. The stage names describe operations, not guesses
+   about which input or database error caused the failure. *)
+let recovery_stage = function
+  | Request -> "request"
+  | Open_station -> "open_station"
+  | Transaction -> "transaction"
 
 let prepare env db ~reader ~load ~now ~max_reply_bytes () =
   let fetch url =
@@ -107,6 +121,8 @@ let main = function
   | [ "--recover"; "--state"; state ] ->
     (match recover state (In_channel.input_all stdin) with
      | Ok () -> print_endline (Yojson.Safe.to_string (`Assoc [ "recovered", `Bool true ])); 0
-     | Error _ -> prerr_endline "Could not recover the station queue and notices"; 1)
+     | Error step ->
+       print_endline (Yojson.Safe.to_string (`Assoc [ "failed_at", `String (recovery_stage step) ]));
+       1)
   | "--routes" :: arguments -> Masc_radio_routes.main arguments
   | arguments -> Cmd.eval' ~argv:(Array.of_list ("radio-patchbay" :: arguments)) command

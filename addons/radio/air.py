@@ -278,10 +278,11 @@ class AirEngine(
         programme = self._programme_key(ch, now)
         # The presenter may still withdraw a scheduled bulletin. Only an
         # actual reading returns the microphone, handled in _queued_start.
-        if host and programme and self.store.only_queued_bulletins(ch.id):
+        if (host and programme and (wait := self.store.saved_mic_wait(ch.id, programme, now)) is not None
+                and self.store.only_queued_bulletins(ch.id)):
+            owner, since = wait
             scope = self.scripts.host_call_key(ch.id, host, f"{host}:{programme}")
-            since = self.store.mic_wait(ch.id, scope, programme, now)
-            if since is not None:
+            if owner == scope:
                 self._host_silent_since[ch.id] = (host, programme, since)
                 self._pending_wake_at[(ch.id, host)] = (start, since)
                 self._saved_mic_waits.add(ch.id)

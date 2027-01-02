@@ -900,11 +900,14 @@ let cancel_unplayed db id removal ~at =
 let recover_notices db ~installation ~now =
   let* () = restore_invitations db ~installation in
   (* Before the queue and the desk shared a transaction, a cancelled piece
-     could still be announced to its author as queued. *)
+     could still be announced to its author as queued. Only read the script
+     copy for a candidate that has passed the same retention boundary. *)
+  let oldest = Piece.oldest ~now in
   let* scripts =
     found (Database.reading db)
-      "s.state = 'queued' AND voice.status = 'cancelled' AND voice.started_at IS NULL" [] in
-  let dropped (piece : Piece.kept) = Playout.never_played (Piece.oldest ~now) piece.piece in
+      "s.state = 'queued' AND voice.status = 'cancelled' AND voice.started_at IS NULL \
+       AND voice.created_at < ?" [ Db.real (Instant.instant oldest) ] in
+  let dropped (piece : Piece.kept) = Playout.never_played oldest piece.piece in
   let recover kept =
     if Option.fold ~none:false ~some:dropped kept.voice then cancel_pair db kept Expired ~at:now
     else Ok [] in

@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import { dashboardFiles } from './dev/dashboard-files'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
@@ -14,6 +14,9 @@ export default defineConfig({
     environment: 'happy-dom',
     include: ['src/**/*.test.{ts,mjs}', 'design-system/**/*.test.ts'],
     globals: true,
+    // `vitest related` follows imports, and no test imports these two. A change to either can change any package a test
+    // runs on, so it runs every test, as a changed package.json does.
+    forceRerunTriggers: [...configDefaults.forceRerunTriggers, '**/pnpm-lock.yaml', '**/pnpm-workspace.yaml'],
     setupFiles: ['./vitest-setup.ts'],
     // Vitest replaces every CSS import with an empty string unless it matches
     // css.include, and that covers `?raw` imports too. The artifact foundation

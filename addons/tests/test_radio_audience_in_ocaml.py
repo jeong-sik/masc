@@ -1,13 +1,16 @@
-"""The OCaml station counts its listeners as the Python station does.
+"""Compare the station with raw listening intervals and snapshots of active tabs.
 
-As in test_radio_store_in_ocaml.py, radio-store-driver and listener_tally.py do
-the same random work in a folder each, and must answer alike and leave the same
-rows. A part of the work is what one run of the station does: the next part
-starts with nobody in memory, and with the hours of the one before.
+Restarts discard open intervals and the sampling warm-up. The reference keeps
+only confirmed intervals and raw sample sizes across runs and sums them on read.
 """
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
+from collections.abc import Iterator
+from itertools import pairwise
+import json
+from math import ceil
 from pathlib import Path
 import random
 import shutil
@@ -17,16 +20,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_store_in_ocaml as records  # noqa: E402
-from listener_tally import (  # noqa: E402
-    PERIODS_BEFORE_GONE, Admission, HourRange, ListenerSampler, ListenerTally, ReceiverSource, hour_start,
-    parse_report,
-)
-from models import ListenerLimits  # noqa: E402
-from store import RadioStore  # noqa: E402
 
 FOLDERS = 20
 RUNS = 3
@@ -34,57 +29,109 @@ STEPS = 90
 HOUR = 3600
 MORNING = 1_800_000_000
 APART = 2.0 ** -20
+PERIODS_BEFORE_GONE = 3
 ENABLED = ("main", "pop")
+SOURCES = ("idle", "voice", "station", "youtube", "local", "spotify", "apple_music", "soundcloud", "vault")
 RECEIVERS = tuple(f"receiver_{number}-abcdefghijk"[:22] for number in range(8))
 
 type Step = list[object]
-type Body = dict[str, object]
 
 
-class Station:
-    """One run of the Python station, as far as it counts listeners."""
+def hour_start(at: float) -> int:
+    return int(at) // HOUR * HOUR
 
-    def __init__(self, store: RadioStore) -> None:
-        self.store = store
-        self.tally = ListenerTally(store.db, store.transaction)
-        self.sampler = ListenerSampler()
+
+class Report(dict):
+    """The generator records the expected validity outside the JSON body."""
+
+    valid = True
+
+
+class Observations:
+    def __init__(self) -> None:
+        self.spans: list[tuple[float, float, Report]] = []
+        self.samples: defaultdict[tuple[int, str | None], list[int]] = defaultdict(list)
+        self.tabs: dict[str, tuple[float, Report]] = {}
+        self.warm_until: float | None = None
+
+    def restart(self) -> None:
+        self.tabs.clear()
+        self.warm_until = None
+
+    def active(self, now: float, period: int) -> dict[str, tuple[float, Report]]:
+        return {key: tab for key, tab in self.tabs.items() if now - tab[0] <= period * PERIODS_BEFORE_GONE}
 
     def answer(self, step: Step) -> list[object]:
-        try:
-            return ["ok", self.said(step)]
-        except ValueError:
-            return ["refused"]
-
-    def said(self, step: Step) -> object:
         match step:
-            case ["report", dict() as body, list() as enabled, int() as period, int() as tabs, float() as now]:
-                def channel(name: str) -> str:
-                    if name not in enabled:
-                        raise ValueError("no such channel")
-                    return name
-                return self.tally.report(parse_report(body, channel), now=now,
-                                         limits=ListenerLimits(period, tabs)) is Admission.COUNTED
-            case ["counts", int() as period, int(), float() as now]:
-                counts = self.tally.counts(now=now, period=period)
-                return [counts.listening, counts.hidden, counts.apple, counts.station]
-            case ["sample", limits, list() as channels, float() as now]:
-                self.sampler.tick(self.tally, ListenerLimits(*limits) if limits else None, channels, now)
-                if not limits:
-                    # Python keeps the receivers while it does not count, and OCaml forgets them.
-                    self.tally = ListenerTally(self.store.db, self.store.transaction)
-                return None
+            case ["report", Report() as body, _, int() as period, int() as limit, float() as now]:
+                if not body.valid:
+                    return ["refused"]
+                key = body["receiver"]
+                live = self.active(now, period)
+                if body["listening"] and key not in live and len(live) >= limit:
+                    return ["ok", False]
+                if key in live:
+                    start, prior = live.pop(key)
+                    if start < now:
+                        self.spans.append((start, now, prior))
+                if body["listening"]:
+                    live[key] = now, body
+                self.tabs = live
+                return ["ok", True]
+            case ["counts", int() as period, _, float() as now]:
+                tabs = [body for _, body in self.active(now, period).values()]
+                return ["ok", [len(tabs), sum(tab["hidden"] for tab in tabs), sum(tab["apple"] for tab in tabs),
+                               sum(tab["source"] == "station" for tab in tabs)]]
+            case ["sample", None, _, _]:
+                self.restart()
+                return ["ok", None]
+            case ["sample", [int() as period, _], list() as channels, float() as now]:
+                self.tabs = self.active(now, period)
+                if self.warm_until is None:
+                    self.warm_until = now + period * PERIODS_BEFORE_GONE
+                if now >= self.warm_until:
+                    hour = hour_start(now)
+                    heard = Counter(body["channel"] for _, body in self.tabs.values())
+                    self.samples[hour, None].append(len(self.tabs))
+                    for channel in set(channels) | heard.keys():
+                        self.samples[hour, channel].append(heard[channel])
+                return ["ok", None]
             case ["hours", int() as first, int() as last]:
-                return [[numbers(one) for one in self.tally.station_hours(first=first, last=last)],
-                        {channel: [numbers(one) for one in there]
-                         for channel, there in self.tally.channel_hours(first=first, last=last).items()}]
+                station, channels = [], {}
+                for channel, at, n, low, high, total in self.ranges():
+                    if first <= at <= last:
+                        rows = station if channel is None else channels.setdefault(channel, [])
+                        rows.append([at, n, low, high, total, total / n])
+                return ["ok", [station, channels]]
             case ["hour start", float() as at]:
-                return hour_start(at)
+                return ["ok", hour_start(at)]
             case _:
                 raise AssertionError(f"not a step: {step}")
 
+    def ranges(self) -> Iterator[tuple[str | None, int, int, int, int, int]]:
+        for hour, channel in sorted(self.samples, key=lambda key: key[0]):
+            counts = self.samples[hour, channel]
+            yield channel, hour, len(counts), min(counts), max(counts), sum(counts)
 
-def numbers(one: HourRange) -> list[object]:
-    return [one.hour_start, one.samples, one.low, one.high, one.total, one.average]
+    def rows(self) -> dict[str, list[str]]:
+        # Each tab contributes its own time, including overlaps with other tabs.
+        elapsed = defaultdict(float)
+        for start, stop, prior in self.spans:
+            cuts = range(hour_start(start) + HOUR, ceil(stop), HOUR)
+            for left, right in pairwise([start, *cuts, stop]):
+                elapsed[prior["channel"], hour_start(left), int(prior["hidden"]),
+                        int(prior["apple"]), prior["source"]] += right - left
+        rows = {"listener_hours": [], "listener_station_samples": [], "listener_channel_samples": []}
+        for (channel, at, hidden, apple, source), seconds in elapsed.items():
+            rows["listener_hours"].append({"channel": channel, "hour_start": at, "hidden": hidden,
+                                           "apple": apple, "source": source, "seconds": seconds})
+        for channel, at, n, low, high, total in self.ranges():
+            row = {"hour_start": at, "samples": n, "low": low, "high": high, "total": total}
+            if channel is None:
+                rows["listener_station_samples"].append(row)
+            else:
+                rows["listener_channel_samples"].append({"channel": channel, **row})
+        return {table: sorted(json.dumps(row, sort_keys=True) for row in items) for table, items in rows.items()}
 
 
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
@@ -97,24 +144,26 @@ class AudienceInOcaml(unittest.TestCase):
     def test_the_same_reports_leave_the_same_hours(self) -> None:
         rng = random.Random(65_100)
         done: dict[str, int] = {}
+        records.ask(self.folder / "blank", [])
+        blank = records.rows(self.folder / "blank" / "radio.sqlite3")
         for folder in range(FOLDERS):
-            ours, theirs = self.folder / f"ocaml-{folder}", self.folder / f"python-{folder}"
-            store = RadioStore(theirs)
-            try:
-                work = Work(rng)
-                runs = [work.run() for _ in range(RUNS)]
-                expected = [[station.answer(step) for step in run]
-                            for run in runs for station in [Station(store)]]
-            finally:
-                store.close()
+            ours = self.folder / f"ocaml-{folder}"
+            observed = Observations()
+            work = Work(rng)
+            runs = [work.run() for _ in range(RUNS)]
+            expected = []
+            for run in runs:
+                observed.restart()
+                expected.append([observed.answer(step) for step in run])
             said = records.ask(ours, [["audience", run] for run in runs])
             for run, wanted, reply in zip(runs, expected, said, strict=True):
                 for step, one, other in zip(run, wanted, reply["ok"], strict=True):
                     with self.subTest(folder=folder, step=step):
                         self.assertEqual(other, one)
                     count(done, step, one)
-            self.assertEqual(records.rows(ours / "radio.sqlite3"), records.rows(theirs / "radio.sqlite3"), folder)
-        # The comparison means something only while the work is done and finds something.
+            self.assertEqual(records.rows(ours / "radio.sqlite3"), blank | observed.rows(), folder)
+        self.assertEqual(set(done), {"report: counted", "report: full", "report: refused", "sample", "hour start",
+                                     "hours: none", "hours: some", "counts: none", "counts: some"})
         self.assertGreater(min(done.values()), 10, done)
 
     def test_a_report_that_was_not_written_is_added_by_the_next_one(self) -> None:
@@ -168,9 +217,7 @@ class Work:
         self.tabs = rng.randint(1, 7)
 
     def run(self) -> list[Step]:
-        """The clock moves back only for the last report of a run, right after a sample. Python forgets a silent
-        receiver when it next looks at the oldest report, and OCaml asks the clock each time, so later on they
-        would not agree about one that is silent now and was not at the earlier time."""
+        """The final report follows a backwards clock adjustment just after sampling."""
         steps = [self.step() for _ in range(STEPS)]
         limits: list[object] = [self.period, self.tabs]
         back = self.clock - self.rng.choice((APART, 2.0, float(HOUR)))
@@ -198,18 +245,18 @@ class Work:
                 hour = float(hour_start(self.clock))
                 return ["hour start", rng.choice((self.clock, hour, hour + HOUR - APART))]
 
-    def body(self) -> Body:
+    def body(self) -> Report:
         rng = self.rng
-        body: Body = {"receiver": rng.choice(RECEIVERS), "channel": rng.choice(ENABLED),
-                      "listening": rng.random() < 0.85, "hidden": rng.random() < 0.4, "apple": rng.random() < 0.3,
-                      "source": rng.choice(tuple(ReceiverSource)).value}
+        body = Report(receiver=rng.choice(RECEIVERS), channel=rng.choice(ENABLED), listening=rng.random() < 0.85,
+                      hidden=rng.random() < 0.4, apple=rng.random() < 0.3, source=rng.choice(SOURCES))
         if rng.random() < 0.15:
             self.spoil(body)
         return body
 
-    def spoil(self, body: Body) -> None:
-        """What another program may send. A receiver that stops may name a channel that is off."""
+    def spoil(self, body: Report) -> None:
+        """A stop may name a channel that is no longer enabled."""
         rng = self.rng
+        body.valid = False
         match rng.randrange(8):
             case 0:
                 del body[rng.choice(tuple(body))]
@@ -220,6 +267,7 @@ class Work:
                                                str(body["receiver"])[1:] + rng.choice("+ \n가")))
             case 3 | 4:
                 body["channel"] = rng.choice(("off", "", None))
+                body.valid = body["channel"] == "off" and not body["listening"]
             case 5:
                 body["source"] = rng.choice(("radio", "", "Idle", None))
             case _:

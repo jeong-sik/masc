@@ -25,7 +25,7 @@ import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } fro
 import { RevisionRequest } from './design-revision'
 import { useSheets } from './design-sheets'
 import { besideDrafts, DesignStage, selectableSheets } from './design-stage'
-import { troubleIn, type Design } from './design-store'
+import { isChosen, troubleIn, type Design } from './design-store'
 
 const STEPS = [
   '고칠 요소를 누릅니다.',
@@ -118,12 +118,11 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     pinning.point(null)
     navigate(designDraftLink(installationId, design.design, made, { compare: from, frame }))
   }
-  const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   // Somebody has chosen this one, so it is to be built next. Another is still to be changed.
-  const isNext = picked(draft.n)
+  const isNext = isChosen(design, draft.n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!
-    return n !== null && picked(n)
+    return n !== null && isChosen(design, n)
       ? html`<i className="db-band" aria-hidden="true" /><span className="db-clip" data-shut="true"><small>${name}</small>이것</span>`
       : html`<span className="db-clip">${name}</span>`
   }

@@ -1,15 +1,14 @@
 /** A request to change a drawing is an ordinary message, separate from the answer to a round. */
 
-import { signal, type Signal } from '@preact/signals-react'
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { isImeComposing } from '../../lib/keyboard'
-import { conversation, receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
+import { conversation, keptRequests, receipt, send, useRecipients, type Writing } from './design-request'
 import type { Pin } from './design-answers'
 import type { Board } from './design-board'
-import { admit, freshDesign, guestsFor } from './design-readers'
+import { admit, cameIn, comesIn, guestsFor, lookAgain, notFor } from './design-readers'
 import type { Reference } from './design-reference'
-import type { Design, DesignStore } from './design-store'
+import type { Design } from './design-store'
 
 interface Revision extends Writing {
   readonly recipient: string | null
@@ -21,19 +20,8 @@ interface Revision extends Writing {
   readonly include: Reference | null
 }
 
-type RevisionState = RequestState<Revision>
 const blank: Revision = { kind: 'writing', recipient: null, critic: null, text: '', changed: [], include: null }
-// Changing the comparison or revisiting this drawing must not lose an outstanding request's identity.
-const requests = new WeakMap<Board, Map<string, Signal<RevisionState>>>()
-
-function requestOf(board: Board, design: string, draft: number): Signal<RevisionState> {
-  const here = requests.get(board) ?? new Map<string, Signal<RevisionState>>()
-  requests.set(board, here)
-  const key = JSON.stringify([design, draft])
-  const request = here.get(key) ?? signal<RevisionState>(blank)
-  here.set(key, request)
-  return request
-}
+const requestOf = keptRequests(blank)
 
 const isTicked = ({ changed }: Revision, { id, who }: Pin) => changed.includes(id) !== (who === undefined)
 
@@ -86,11 +74,9 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
-async function confirmRecipients(store: DesignStore, name: string, recipient: string, critic: string | null) {
-  const current = await freshDesign(store, name).catch(() => null)
-  if (!current) return '이 디자인의 최신 Keeper 명단을 확인하지 못했습니다.'
-  const names = revisionRecipients(current)
-  if (!names.includes(recipient)) return `${recipient}에게는 이 디자인을 보낼 수 없습니다.`
+function missing(now: Design, recipient: string, critic: string | null) {
+  const names = revisionRecipients(now)
+  if (!names.includes(recipient)) return notFor(recipient)
   if (critic !== null && !names.includes(critic)) return `이 디자인의 명단에서 ${critic}을 찾을 수 없습니다.`
   return null
 }
@@ -123,8 +109,8 @@ export function RevisionRequest({ board, design, draft, reference }: {
       if (!ready) return
       const message = messageOf(design.design, draft, selected, state.text, include, critic)
       void send(request, state, recipient.name, message, include?.image?.file, {
-        prepare: guest === null ? undefined : () => admit(board, design.design, guest, true),
-        check: () => confirmRecipients(board.store, design.design, recipient.name, critic),
+        guest: guest === null ? null : { name: guest, admit: () => admit(board, design.design, guest, true) },
+        check: () => lookAgain(board.store, design.design, now => missing(now, recipient.name, critic)),
       })
     }
     return html`
@@ -135,10 +121,8 @@ export function RevisionRequest({ board, design, draft, reference }: {
             onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
               if (request.peek() !== state || !reachable.some(one => one.name === currentTarget.value)) return
               request.value = {
-                ...blank,
-                text: state.text,
-                changed: state.changed,
-                include: state.include,
+                ...state,
+                error: undefined,
                 recipient: currentTarget.value,
                 critic: state.critic === currentTarget.value ? null : state.critic,
               }
@@ -166,8 +150,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
       </div>
       ${missed !== null && html`
         <p role="alert">${missed}에게는 지금 의견을 부탁할 수 없습니다. 이대로 보내면 의견을 듣지 않고 고칩니다.</p>`}
-      ${guest !== null && html`
-        <p className="db-quiet" role="status">보내면 ${guest}도 이 디자인을 고칠 수 있습니다. 빼는 곳은 내력의 「고칠 수 있는 Keeper」입니다.</p>`}
+      ${guest !== null && comesIn(guest)}
       ${pins.map(pin => html`
         <label key=${pin.id}>
           <input type="checkbox" checked=${isTicked(state, pin)}
@@ -212,5 +195,5 @@ export function RevisionRequest({ board, design, draft, reference }: {
         ${recipient && conversation(recipient.name)}
       </div>`
   }
-  return html`<div className="db-hand db-revision" role="group" aria-label="시안 수정 요청">${body()}</div>`
+  return html`<div className="db-hand db-revision" role="group" aria-label="시안 수정 요청">${body()}${cameIn(state, candidates)}</div>`
 }

@@ -10,12 +10,11 @@ import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
 import { designDraftLink, entityPath, ROUTE } from '../../routes/paths'
-import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
 import type { Card } from './design-answers'
 import type { Board } from './design-board'
 import { beginning } from './design-note'
 import { ReferenceEditor, ReferencePicture, referenceOf, type Reference } from './design-reference'
-import { receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
+import { nobodyToChoose, receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import { RevisionRequest } from './design-revision'
 import { troubleIn } from './design-store'
 import './design-start.css'
@@ -158,7 +157,8 @@ export function DesignStart({ board, designs }: StartProps) {
 
 function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<State>; owners: readonly string[] }) {
   const state = request.value
-  const { people, roster } = useRecipients()
+  const recipients = useRecipients()
+  const { people } = recipients
   const { choices, loading, unavailable } = useGoalChoices()
   const [editingReference, setEditingReference] = useState(false)
   if (state.kind !== 'writing') return receipt(request, state, blank, people)
@@ -250,12 +250,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
           <button type="button" onClick=${() => { void goalsRead.refresh('manual') }}>Goal 다시 읽기</button>
         </p>`}
       ${goal && html`<a href=${`#${entityPath(ROUTE.workGoals, goal.goalId)}`}>Goal 보기 · ${goal.title}</a>`}
-      ${roster.kind === 'loading' ? html`<p role="status">Keeper를 읽고 있습니다.</p>`
-        : roster.kind !== 'value' || people.length === 0
-          ? html`<p><span role="alert">${roster.kind === 'value' ? '대화할 수 있는 Keeper가 없습니다.' : 'Keeper 목록을 읽지 못했습니다.'}</span>
-              <button type="button" onClick=${() => { void loadKeeperRosterSource('listing', 'manual') }}>Keeper 다시 읽기</button>
-            </p>`
-          : state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`}
+      ${nobodyToChoose(recipients) ?? (state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`)}
       ${state.error && html`<p role="alert">${state.error}</p>`}
       <div className="db-start-send">
         <p>${kind === 'parts' ? '색·글꼴·간격과 사용 예를 한 화면에 요청해요.' : '따로 정하지 않으면 시안 두 개를 요청해요.'}</p>

@@ -187,8 +187,9 @@ async function packed(design, sources, files, begin) {
   return { tar: sha, bytes: bytes.length }
 }
 
-/** 「코드 받기」 from a release that went out before there was code for apps, and then beside the draft. */
-async function checkCode({ page, size, capture, studio, files, kept, pack }) {
+/** 「코드 받기」 from a release that went out before there was code for apps, then for a Keeper beside the draft that did not go
+ *  out, and at the end beside the draft of that release. */
+async function checkCode({ page, size, capture, studio, files, kept, pack, messages }) {
   const { design } = kept
   const web = {
     'DESIGN.md': '# ' + design + '\n\nHow to begin.\n',
@@ -257,7 +258,7 @@ async function checkCode({ page, size, capture, studio, files, kept, pack }) {
     // A line without a word can have a space in it.
     assert.equal((await shown.allTextContents()).map(line => line.trimEnd()).join('\n') + '\n', sources[path])
   }
-  const fits = async what => assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), what + ' must fit into the window')
+  const fits = async (what, at = dialog) => assert(await at.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), what + ' must fit into the window')
   const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native', 'flutter': 'Flutter', 'other': '그 밖의 앱' }
   const stand = new Set()
   for (const { kit, needs, opens, writes, takes } of begin) {
@@ -303,11 +304,52 @@ async function checkCode({ page, size, capture, studio, files, kept, pack }) {
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
 
-  // Beside the draft it is the same code, at the kind that somebody took last.
-  await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
-  await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
-  await page.locator('.db-room').getByRole('button', { name: '코드 받기', exact: true }).click()
-  assert.equal(await kits.getByRole('radio', { checked: true }).innerText(), names[begin.at(-1).kit])
+  /** Opens the window beside a draft. */
+  const beside = async (draft, link) => {
+    await page.getByRole('link', { name: link, exact: true }).click()
+    await page.locator(`figure[data-draft="${draft}"] img.db-page[src]`).first().evaluate(image => image.decode())
+    await page.locator('.db-room').getByRole('button', { name: '코드 받기', exact: true }).click()
+    return page.getByRole('dialog', { name: `${design} 시안 ${draft}` })
+  }
+  const byKeeperIn = opened => opened.getByRole('region', { name: 'Keeper에게 맡기기' })
+
+  // Nobody chose this draft. One press lets the Keeper in to the design and asks it.
+  const other = await beside(2, '시안 2 보기')
+  await other.getByRole('radiogroup', { name: '플랫폼' }).getByRole('radio', { name: names.react, exact: true }).click()
+  const byKeeper = byKeeperIn(other)
+  const recipient = byKeeper.getByRole('combobox', { name: '받는 Keeper' })
+  const keeper = 'mist', where = '동네 리그 앱의 첫 화면'
+  await recipient.locator(`option[value="${keeper}"]`).waitFor({ state: 'attached' })
+  await recipient.selectOption(keeper)
+  const place = byKeeper.getByRole('textbox', { name: '넣을 곳' })
+  await place.fill(where)
+  await fits('the request', other)
+  await capture(page, size + '-design-code-for-a-keeper')
+  // The Keeper is in the design by the time that its message is turned away, and the form says both.
+  await page.route(url => url.pathname === '/api/v1/keepers/chat/stream', route => route.fulfill({
+    status: 409, json: { error: { code: 'owner_unavailable', message: '지금은 메시지를 받지 않습니다.' } },
+  }), { times: 1 })
+  await place.press('Enter')
+  await byKeeper.getByRole('alert').waitFor()
+  assert((await byKeeper.getByRole('status').innerText()).includes(keeper))
+  await fits('a request that was turned away', other)
+  await capture(page, size + '-design-code-turned-away')
+  await place.press('Enter')
+  await byKeeper.getByText(/서버가 접수했습니다/).waitFor()
+  await capture(page, size + '-design-code-at-a-keeper')
+  // The rest of the walk counts its own requests.
+  const request = messages.pop()
+  assert.equal(request.name, keeper)
+  assert(request.message.includes(design + '/2') && request.message.includes(where))
+  assert(kept.readers.includes(keeper))
+  await page.keyboard.press('Escape')
+  await other.waitFor({ state: 'hidden' })
+  await page.goBack()
+
+  // Beside the draft that went out it is the same code, at the kind that somebody took last. A Keeper would get the release.
+  await beside(1, '시안 1 비교')
+  assert.equal(await kits.getByRole('radio', { checked: true }).innerText(), names.react)
+  assert.equal(await byKeeperIn(dialog).count(), 0)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
   console.info(size, 'the code of a draft for every kind of app or site, and an old release as it went out, were read and saved byte by byte')
@@ -1103,7 +1145,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   await board.getByRole('link', { name: `${remark.who}의 메모 보기: ${remark.say}` }).waitFor()
   await capture(page, size + '-design-story')
-  await checkCode({ page, size, capture, studio, files, kept, pack })
+  await checkCode({ page, size, capture, studio, files, kept, pack, messages })
   // The comparison link already opened this draft. Navigating to the same
   // URL can reload the document while it is refreshing the saved pins.
   assert.equal(page.url(), origin + '/dashboard/#' + designDraftLink(installation, design, 1))

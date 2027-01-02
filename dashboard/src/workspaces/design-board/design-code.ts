@@ -17,33 +17,12 @@ import { err } from '../../lib/result'
 import { formatBytes } from '../settings/settings-number-format'
 import type { Code, Release, ReleasedFile, Start } from './design-answers'
 import type { Board } from './design-board'
+import { BuildRequest } from './design-build-request'
+import { KITS, needed, PLACES, type Kit, type Lines } from './design-kits'
 import type { Line, Reply } from './design-line'
 import { allOf, codeOf, filesOf, readFile, readTar, someOf, type Content, type Cut } from './design-release-content'
+import { choiceOf } from './design-store'
 
-type Kit = Start['kit']
-type Lines = Start['writes'][number]
-
-/** What each kind of code is called here, and where its folder goes. Where there are no lines to copy, an agent can be `ask`ed to write them. */
-const KITS: Readonly<Record<Kit, { readonly name: string; readonly folder: string; readonly ask?: (design: string) => string }>> = {
-  'web': { name: '웹', folder: '페이지 옆에 둡니다.' },
-  'react': { name: 'React', folder: '소스 폴더에 넣습니다.' },
-  'swiftui': { name: 'iOS', folder: 'Xcode의 File → Add Package Dependencies… → Add Local…에서 고릅니다.' },
-  'compose': { name: 'Android', folder: '앱 프로젝트에 넣습니다.' },
-  'react-native': { name: 'React Native', folder: '소스 폴더에 넣습니다.' },
-  'flutter': { name: 'Flutter', folder: '앱 폴더에 넣습니다.' },
-  'other': { name: '그 밖의 앱', folder: '앱 프로젝트에 넣습니다.', ask: design => `${design}/DESIGN.md를 읽고, 이 프로젝트에 ${design} 화면을 만들어 줘.` },
-}
-/** What to do with lines that name no file. */
-const PLACES: Readonly<Record<Extract<Lines['at'], string> | 'ask', string>> = {
-  'start': '앱이 시작하는 파일에 한 번만 적습니다.',
-  'page': '디자인을 보여 줄 곳에 적습니다.',
-  'address': '화면 전체는 이 주소로 열립니다.',
-  'part': '부품 하나만 쓸 때는 보여 줄 곳에 적습니다.',
-  'shell': '터미널을 열고 앱 폴더에서 실행합니다.',
-  'shell-without-expo': 'Expo 없이 만든 앱이면 앱 폴더에서 먼저 실행합니다.',
-  'ask': 'AI에게 이렇게 부탁합니다.',
-}
-const needed = ({ name, from, or }: Start['needs'][number]) => `${name} ${from} 이상${or ? ` 또는 ${or.name} ${or.from} 이상` : ''}`
 /** Whoever takes the code of one design for an app takes that of the next one for the same app. */
 const lastKit = persistentSignal<string>({ key: 'dashboard:design-board:kit', defaultValue: 'web' })
 const startIn = (begin: readonly Start[] = []): Start | undefined => begin.find(({ kit }) => kit === lastKit.value) ?? begin[0]
@@ -139,12 +118,14 @@ interface Source {
   readonly called: string
   /** The name of a file with it, without what stands after that. */
   readonly saves: string
+  /** None for a draft. */
+  readonly version?: string
   readonly code: Code
 }
 const ofDraft = (design: string, draft: number, code: Code): Source =>
   ({ called: `시안 ${draft}`, saves: `${design}-draft-${draft}`, code })
 const ofRelease = (design: string, { version }: Release, code: Code): Source =>
-  ({ called: version, saves: `${design}-${version}`, code })
+  ({ called: version, saves: `${design}-${version}`, version, code })
 
 interface Choice {
   readonly source: Source
@@ -174,9 +155,10 @@ interface Props {
   readonly className: string
 }
 
-export function TakeCode({ board: { line }, design, draft, release, className }: Props) {
+export function TakeCode({ board, design, draft, release, className }: Props) {
+  const { line } = board
   const [panel, set] = useState<Panel | null>(null)
-  const title = useId()
+  const title = useId(), byHand = useId()
   const request = useRef(0)
   useEffect(() => () => { request.current += 1 }, [])
 
@@ -215,14 +197,24 @@ export function TakeCode({ board: { line }, design, draft, release, className }:
     })
   }
 
+  /** The release that this draft went out as. The studio lets it out again only after a person chose it again. */
+  function wentOut(): Release | undefined {
+    const known = board.store.design(design).peek()
+    if (known.kind !== 'known') return
+    const round = choiceOf(known.value, draft)?.round
+    return known.value.releases.find(one => one.draft === draft && one.chosen?.round === round)
+  }
+
   function open() {
-    if (!release) return pack()
+    const out = release ?? wentOut()
+    if (!out) return pack()
     set({ kind: 'waiting', say: '파일 목록을 읽고 있습니다.' })
-    load(current => filesOf(line, design, release, current), reply => {
-      if (!reply.ok) return set({ kind: 'failed', say: reply.error })
-      const source = ofRelease(design, release, reply.value)
-      if (source.code.begin) begin({ source })
-      else pack(source)
+    load(current => filesOf(line, design, out, current), reply => {
+      if (!reply.ok) return release ? set({ kind: 'failed', say: reply.error }) : pack()
+      const source = ofRelease(design, out, reply.value)
+      if (!source.code.begin) pack(source)
+      else if (release) begin({ source })
+      else pack()
     })
   }
 
@@ -240,7 +232,9 @@ export function TakeCode({ board: { line }, design, draft, release, className }:
   }
 
   function whole(shown: Shown) {
-    const { source: { code, saves }, start, file, content } = shown, { files } = code, kit = start && KITS[start.kit]
+    const { source: { code, saves, version }, other, start, file, content } = shown, { files } = code, kit = start && KITS[start.kit]
+    // A Keeper that asks for this draft gets the other release, which does not say how to begin.
+    const isForKeepers = other === undefined
     const folders = [...new Set([folderOf(start?.opens ?? ''), ...files.map(({ path }) => folderOf(path))])]
     const all: Tar = { line, code, cut: allOf(code), name: `${saves}.tar` }
     return html`
@@ -250,15 +244,19 @@ export function TakeCode({ board: { line }, design, draft, release, className }:
           options=${(code.begin ?? []).map(({ kit: value }) => ({ value, label: KITS[value].name }))}
           onChange=${(next: Kit) => { lastKit.value = next; begin(shown) }} />
         ${start.needs.length > 0 && html`<p className="db-code-needs">${start.needs.map(needed).join(', ')}</p>`}
-        <ol className="db-code-steps" role="list">
-          <li>
-            <p>내려받은 묶음을 풀고, <code>${design}</code> 폴더를 ${kit.folder}</p>
-            <${Download} key=${`${code.tar} ${start.kit}`} className="db-code-main" say="내려받기"
-              ...${{ ...all, cut: someOf(code, start.takes), name: `${saves}-${start.kit}.tar` }} />
-          </li>
-          ${start.writes.map((lines, index) => html`<${Step} key=${`${start.kit} ${index}`} ...${lines} />`)}
-          ${kit.ask && html`<${Step} key=${start.kit} at="ask" language="text" code=${kit.ask(design)} />`}
-        </ol>`}
+        ${isForKeepers && html`<${BuildRequest} board=${board} design=${design} draft=${draft} version=${version} kit=${start.kit} />`}
+        <section className="db-code-way" aria-labelledby=${isForKeepers ? byHand : undefined}>
+          ${isForKeepers && html`<h3 id=${byHand}>직접 넣기</h3>`}
+          <ol className="db-code-steps" role="list">
+            <li>
+              <p>내려받은 묶음을 풀고, <code>${design}</code> 폴더를 ${kit.folder}</p>
+              <${Download} key=${`${code.tar} ${start.kit}`} className="db-code-main" say="내려받기"
+                ...${{ ...all, cut: someOf(code, start.takes), name: `${saves}-${start.kit}.tar` }} />
+            </li>
+            ${start.writes.map((lines, index) => html`<${Step} key=${`${start.kit} ${index}`} ...${lines} />`)}
+            ${kit.ask && html`<${Step} key=${start.kit} at="ask" language="text" code=${kit.ask(design)} />`}
+          </ol>
+        </section>`}
       <section className="db-code-read" aria-label="코드 보기">
         <div className="db-code-file">
           <select aria-label="파일 선택" value=${file.path}

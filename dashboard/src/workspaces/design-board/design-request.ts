@@ -1,6 +1,6 @@
-/** Both kinds of design requests travel as ordinary Keeper messages. A reply
+/** Every kind of design request travels as an ordinary Keeper message. A reply
  *  lost after admission must be retried with the same recipient and operation. */
-import type { Signal } from '@preact/signals-react'
+import { signal, type Signal } from '@preact/signals-react'
 import { useEffect } from 'react'
 import { uploadAttachment, type AttachmentRef } from '../../api/attachments'
 import { resolveAttachmentMimeType } from '../../components/attachments/validation'
@@ -13,10 +13,13 @@ import { acceptedReplyState } from '../keepers/chat-stream-notices'
 import { enqueueKeeperChat } from '../keepers/chat-submit'
 import { canAccessKeeperChat } from '../keepers/keeper-access'
 import { loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
+import type { Board } from './design-board'
 
 export interface Writing {
   readonly kind: 'writing'
   readonly error?: string
+  /** The Keepers that earlier tries let in to the design. They stay there, whatever became of the message. */
+  readonly cameIn?: readonly string[]
 }
 
 interface Letter {
@@ -27,6 +30,12 @@ interface Letter {
 }
 
 type Check = () => Promise<string | null>
+interface Conditions {
+  /** Comes in to the design before the message goes. */
+  readonly guest?: { readonly name: string; readonly admit: Check } | null
+  /** Says why the message cannot go to whom it is for. A retry asks again. */
+  readonly check?: Check | undefined
+}
 type Delivery<T extends Writing> =
   | { readonly kind: 'sending'; readonly keeper: string }
   | { readonly kind: 'unconfirmed'; readonly letter: Letter; readonly original: T
@@ -35,12 +44,36 @@ type Delivery<T extends Writing> =
 
 export type RequestState<T extends Writing> = T | Delivery<T>
 
+/** One request for each thing that somebody can ask about. It stays while its board does: whoever closes the form, or looks
+ *  at something else, finds their words again, and the message that is still under way. */
+export function keptRequests<T extends Writing>(blank: T) {
+  const kept = new WeakMap<Board, Map<string, Signal<RequestState<T>>>>()
+  return (board: Board, ...about: readonly (string | number)[]): Signal<RequestState<T>> => {
+    const here = kept.get(board) ?? new Map<string, Signal<RequestState<T>>>()
+    kept.set(board, here)
+    const key = JSON.stringify(about)
+    const request = here.get(key) ?? signal<RequestState<T>>(blank)
+    here.set(key, request)
+    return request
+  }
+}
+
 export function useRecipients() {
   useEffect(() => { void loadKeeperRosterSource('listing', 'mount') }, [])
   const { roster } = readKeeperRosterSources()
   const session = authSession.value
   const people = roster.kind === 'value' ? roster.data.rows.filter(k => canAccessKeeperChat(k.ownership, session)) : []
   return { roster, people }
+}
+
+/** Why there is nobody to choose, if that is so. */
+export function nobodyToChoose({ roster, people }: ReturnType<typeof useRecipients>) {
+  if (roster.kind === 'loading') return html`<p role="status">Keeper를 읽고 있습니다.</p>`
+  if (roster.kind === 'value' && people.length > 0) return null
+  return html`
+    <p><span role="alert">${roster.kind === 'value' ? '보낼 수 있는 Keeper가 없습니다.' : 'Keeper 목록을 읽지 못했습니다.'}</span>
+      <button type="button" onClick=${() => { void loadKeeperRosterSource('listing', 'manual') }}>Keeper 다시 읽기</button>
+    </p>`
 }
 
 async function deliver<T extends Writing>(
@@ -73,43 +106,48 @@ async function deliver<T extends Writing>(
 }
 
 export async function send<T extends Writing>(
-  request: Signal<RequestState<T>>, original: T, keeper: string, message: string, file?: File,
-  conditions?: { readonly prepare?: Check | undefined; readonly check: Check },
+  request: Signal<RequestState<T>>, original: T, keeper: string, message: string, file?: File, { guest, check }: Conditions = {},
 ) {
   if (request.peek() !== original) return
   const epoch = currentSessionEpoch()
   request.value = { kind: 'sending', keeper }
-  const trouble = await conditions?.prepare?.() ?? null
-  if (!isEpochCurrent(epoch)) return
-  if (trouble !== null) {
-    request.value = { ...original, error: `요청을 보내지 않았습니다. ${trouble}` }
-    return
+  let written = original
+  if (guest) {
+    const trouble = await guest.admit()
+    if (!isEpochCurrent(epoch)) return
+    if (trouble !== null) {
+      request.value = { ...original, error: `요청을 보내지 않았습니다. ${trouble}` }
+      return
+    }
+    written = { ...original, cameIn: [...original.cameIn ?? [], guest.name] }
   }
   const attachments: AttachmentRef[] = []
   if (file) {
     const uploaded = await uploadAttachment(file, { mimeType: resolveAttachmentMimeType(file) })
     if (!isEpochCurrent(epoch)) return
     if (!uploaded.ok) {
-      request.value = { ...original, error: `첨부하지 못해 요청을 보내지 않았습니다. ${uploaded.error.message}` }
+      request.value = { ...written, error: `첨부하지 못해 요청을 보내지 않았습니다. ${uploaded.error.message}` }
       return
     }
     attachments.push(uploaded.value)
   }
-  await deliver(request, original, { keeper, message, attachments, operationId: `op-${randomUuid()}` }, epoch, conditions?.check)
+  await deliver(request, written, { keeper, message, attachments, operationId: `op-${randomUuid()}` }, epoch, check)
 }
 
 export const conversation = (keeper: string) =>
   html`<a className="db-key db-soft" href=${`#${keeperPath(keeper, 'chat')}`}>대화 보기</a>`
 
+/** `then` says where somebody sees what comes of it. */
 export function receipt<T extends Writing>(
   request: Signal<RequestState<T>>, state: Delivery<T>, blank: T, people: readonly { readonly name: string }[],
+  then = '시안은 Keeper가 올리면 보드에 나타납니다.',
 ) {
   if (state.kind === 'sending') return html`<p role="status">${state.keeper}에게 요청을 보내고 있습니다.</p>`
   const keeper = state.kind === 'accepted' ? state.keeper : state.letter.keeper
   const available = people.some(p => p.name === keeper)
   return html`
     ${state.kind === 'accepted'
-      ? html`<p role="status">${keeper}에게 보낼 요청을 서버가 접수했습니다. 시안은 Keeper가 올리면 보드에 나타납니다.</p>`
+      ? html`<p role="status">${keeper}에게 보낼 요청을 서버가 접수했습니다. ${then}</p>`
       : html`<p role="alert">${keeper}에게 보낸 요청의 접수 여부를 확인하지 못했습니다. 새 요청을 써도 이전 요청은 취소되지 않습니다.
           ${state.retryError && html`<br />다시 보내지 않았습니다. ${state.retryError}`}</p>`}
     <div className="db-reference-row">

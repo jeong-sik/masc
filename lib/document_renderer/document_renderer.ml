@@ -1046,11 +1046,22 @@ type faint_letters =
   ; stopped : string option
   }
 
+type open_question =
+  { label : string
+  ; pattern : string
+  }
+
+type open_questions =
+  { open_count : int
+  ; first_open : open_question list
+  }
+
 type look =
   { pictures : (int * string) list
   ; screens : int
   ; wider_by : int
   ; faint_letters : faint_letters
+  ; open_questions : open_questions
   ; formulas : formulas option
   }
 
@@ -1135,6 +1146,23 @@ let faint_letters_of_json json =
   else Ok { count; listed; stopped }
 ;;
 
+let open_question_of_json json =
+  let* fields = expect_object json in
+  let* label = assoc_field fields "label" >>= expect_string "label" in
+  let+ pattern = assoc_field fields "pattern" >>= expect_string "pattern" in
+  { label; pattern }
+;;
+
+let open_questions_of_json json =
+  let* fields = expect_object json in
+  let* open_count = expect_count fields "count" in
+  let* listed = assoc_field fields "listed" >>= expect_list "listed" in
+  let* first_open = Masc_result_list.map open_question_of_json listed in
+  if List.length first_open > open_count
+  then Error "more questions than count"
+  else Ok { open_count; first_open }
+;;
+
 let validate_look_tar ~first archive =
   let picture_number = parse_numbered_png ~prefix:"screen-" in
   let* entries =
@@ -1164,6 +1192,11 @@ let validate_look_tar ~first archive =
   let* faint_letters =
     assoc_field fields "faint_letters"
     >>= faint_letters_of_json
+    |> Result.map_error (fun m -> Output_invalid m)
+  in
+  let* open_questions =
+    assoc_field fields "takes_any_answer"
+    >>= open_questions_of_json
     |> Result.map_error (fun m -> Output_invalid m)
   in
   let* formulas =
@@ -1196,7 +1229,7 @@ let validate_look_tar ~first archive =
     let+ _ =
       Masc_result_list.map (fun (index, bytes) -> verify_png_bytes ~index bytes) pictures
     in
-    { pictures; screens; wider_by; faint_letters; formulas }
+    { pictures; screens; wider_by; faint_letters; open_questions; formulas }
 ;;
 
 type workbook_loss =

@@ -51,7 +51,7 @@ MARK_CHART_TABLES = """(() => {
 })()"""
 
 # A document has no field to write in. Its reader writes on a line.
-LEAVE_BLANKS = "for (const field of document.querySelectorAll('input[pattern]')) field.replaceWith('________')"
+LEAVE_BLANKS = "for (const field of document.querySelectorAll('.masc-quiz > label > input[pattern]')) field.replaceWith('________')"
 
 PICTURES_READY = "[...document.images].every((picture) => picture.complete)"
 

@@ -826,6 +826,7 @@ def handle_look(screen: str, first: str, payload: bytes) -> None:
                 "screens": seen.screens,
                 "wider_by": seen.wider_by,
                 "faint_letters": page_letters.told(seen.faint),
+                "takes_any_answer": seen.open_questions.told(),
             }
             if seen.formulas > 0:
                 manifest["formulas"] = told_formulas(files, workdir, seen.formulas)

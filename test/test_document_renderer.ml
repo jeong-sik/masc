@@ -1172,9 +1172,16 @@ let test_page_export_formats () =
 
 let no_faint_letters = {|{"count":0,"listed":[]}|}
 
-let look_tar ?(screens = 5) ?(faint_letters = no_faint_letters) ?(more = "") pictures =
+let look_tar
+      ?(screens = 5)
+      ?(faint_letters = no_faint_letters)
+      ?(takes_any_answer = {|{"count":0,"listed":[]}|})
+      ?(more = "")
+      pictures
+  =
   let manifest =
-    Printf.sprintf {|{"screens":%d,"wider_by":12,"faint_letters":%s%s}|} screens faint_letters more
+    Printf.sprintf {|{"screens":%d,"wider_by":12,"faint_letters":%s,"takes_any_answer":%s%s}|}
+      screens faint_letters takes_any_answer more
   in
   Document_renderer_tar.create_tar
     (("manifest.json", manifest)
@@ -1185,8 +1192,16 @@ let look_tar ?(screens = 5) ?(faint_letters = no_faint_letters) ?(more = "") pic
 let test_a_look_holds_the_screens_that_were_asked_for () =
   let numbers ~first tar =
     Document_renderer.validate_look_tar ~first tar
-    |> Result.map (fun { Document_renderer.pictures; screens; wider_by; faint_letters = _; formulas = _ } ->
-      List.map fst pictures, screens, wider_by)
+    |> Result.map
+         (fun
+           { Document_renderer.pictures
+           ; screens
+           ; wider_by
+           ; faint_letters = _
+           ; open_questions = _
+           ; formulas = _
+           }
+         -> List.map fst pictures, screens, wider_by)
     |> Result.to_option
   in
   let check name expected actual =
@@ -1297,6 +1312,30 @@ let test_a_look_tells_of_faint_letters () =
     ]
 ;;
 
+let test_a_look_tells_of_questions_that_take_any_answer () =
+  let read takes_any_answer =
+    Document_renderer.validate_look_tar ~first:1
+      (look_tar ~screens:1 ~takes_any_answer [ 1, test_png_1x1 ])
+    |> Result.map (fun look -> look.Document_renderer.open_questions)
+    |> Result.to_option
+  in
+  let check name expected actual = Alcotest.(check bool) name true (actual = expected) in
+  let question = {|{"label":"명령","pattern":"a\\-b"}|} in
+  let told count question = Printf.sprintf {|{"count":%d,"listed":[%s]}|} count question in
+  check "every answer is compared" (Some { Document_renderer.open_count = 0; first_open = [] })
+    (read (told 0 ""));
+  check "the first of nine"
+    (Some
+       { Document_renderer.open_count = 9; first_open = [ { label = "명령"; pattern = {|a\-b|} } ] })
+    (read (told 9 question));
+  List.iter
+    (fun (name, takes_any_answer) -> check name None (read takes_any_answer))
+    [ "nothing was asked", "null"
+    ; "more questions than it counted", told 0 question
+    ; "a question without its pattern", told 1 {|{"label":"명령"}|}
+    ]
+;;
+
 let losses_tar manifest =
   Document_renderer_tar.create_tar [ "manifest.json", manifest ] |> Result.get_ok
 ;;
@@ -1386,6 +1425,8 @@ let () =
             test_a_look_holds_the_screens_that_were_asked_for
         ; Alcotest.test_case "a look tells of letters that are hard to read" `Quick
             test_a_look_tells_of_faint_letters
+        ; Alcotest.test_case "a look tells of questions that take any answer" `Quick
+            test_a_look_tells_of_questions_that_take_any_answer
         ; Alcotest.test_case "a look tells of the formulas of the page" `Quick
             test_a_look_tells_of_the_formulas_of_the_page
         ] )

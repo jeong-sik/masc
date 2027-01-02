@@ -433,6 +433,12 @@ let faint_letters_to_json { Document_renderer.count; listed; stopped } =
     ([ "count", `Int count; "listed", `List (List.map group listed) ]
      @ if_any "stopped" (fun reason -> `String reason) stopped)
 
+let open_questions_to_json { Document_renderer.open_count; first_open } =
+  let question { Document_renderer.label; pattern } =
+    `Assoc [ "label", `String label; "pattern", `String pattern ]
+  in
+  `Assoc [ "count", `Int open_count; "listed", `List (List.map question first_open) ]
+
 let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen ~first () =
   match
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
@@ -464,12 +470,13 @@ let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen
          ; screens
          ; wider_by = _
          ; faint_letters = _
+         ; open_questions = _
          ; formulas = _
          } ->
        fail Tool_result.Policy_rejection
          (Printf.sprintf "On a %s the page has %d screens, so it has no screen %d."
             (Document_renderer.screen_to_string screen) screens first)
-     | Ok { Document_renderer.pictures; screens; wider_by; faint_letters; formulas } ->
+     | Ok { Document_renderer.pictures; screens; wider_by; faint_letters; open_questions; formulas } ->
        let data =
          `Assoc
            ([ "artifact_id", `String artifact_id
@@ -480,6 +487,9 @@ let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen
             ; "wider_than_screen_px", `Int wider_by
             ; "faint_letters", faint_letters_to_json faint_letters
             ]
+            @ (if open_questions.open_count = 0
+               then []
+               else [ "takes_any_answer", open_questions_to_json open_questions ])
             @ (match formulas with
                | None -> []
                | Some formulas -> [ "formulas", formulas_to_json formulas ]))

@@ -326,11 +326,12 @@ def read_faint_letters(
     return Read(grouped(found, pictures), None)
 
 
-def told(read: Read) -> dict[str, object]:
-    def shorter(text: str) -> str:
-        line = " ".join(text.split())
-        return line if len(line) <= LONGEST_TEXT else line[: LONGEST_TEXT - 1] + "…"
+def shorter(text: str) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= LONGEST_TEXT else line[: LONGEST_TEXT - 1] + "…"
 
+
+def told(read: Read) -> dict[str, object]:
     def one(group: Faint) -> dict[str, object]:
         return {
             "colors": list(group.colors),

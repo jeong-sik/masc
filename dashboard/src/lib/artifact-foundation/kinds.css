@@ -381,9 +381,10 @@
 .masc-quiz > label:has(:checked):has(+ [data-answer="yes"]) { background: var(--ok-soft); }
 .masc-quiz > label:has(:checked):has(+ [data-answer="no"]) { background: var(--err-soft); }
 
-/* An answer to write: the label holds <input type="text" pattern="…" required>, then
-   [data-answer="yes"] and [data-answer="no"] follow it in that order. The browser
-   compares the two once the reader leaves the field or presses Enter. */
+/* An answer to write: the label holds <input type="text" pattern="…" placeholder="…"
+   required>, then [data-answer="yes"] and [data-answer="no"] follow it in that order.
+   The browser compares the two once the reader leaves the field or presses Enter.
+   An emptied field shows its placeholder again, and neither of the two. */
 .masc-quiz > label:has(> [pattern]) { flex-wrap: wrap; cursor: text; }
 .masc-quiz > label > [pattern] {
   box-sizing: border-box;
@@ -397,9 +398,9 @@
   font-variant-numeric: tabular-nums;
 }
 .masc-quiz > label > [pattern]::placeholder { color: var(--fg-3); opacity: 1; }
-.masc-quiz > label:has(> [pattern]:user-valid) + [data-answer="yes"] { display: block; }
+.masc-quiz > label:has(> [pattern]:user-valid:not(:placeholder-shown)) + [data-answer="yes"] { display: block; }
 .masc-quiz > label:has(> [pattern]:user-invalid:not(:placeholder-shown)) + [data-answer="yes"] + [data-answer="no"] { display: block; }
-.masc-quiz > label:has(> [pattern]:user-valid) { background: var(--ok-soft); }
+.masc-quiz > label:has(> [pattern]:user-valid:not(:placeholder-shown)) { background: var(--ok-soft); }
 .masc-quiz > label:has(> [pattern]:user-invalid:not(:placeholder-shown)) { background: var(--err-soft); }
 
 /* A remark beside the text, and inside it where there is no room beside. */

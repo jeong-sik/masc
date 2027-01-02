@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_radio_receiver_version as receiver
 from audio_files import MAX_VOICE_BYTES
 from models import NewsroomKind, NewsroomStatus, SegmentKind, SegmentStatus, ShiftStatus, TrackSource, programme_identity
-from stdio_decider import ExchangeFailure, StdioLineProcess
+from stdio_decider import ExchangeFailure, StdioLineProcess, exchange_line
 
 ORIGIN = "https://radio.example"
 ADDRESS = {"Host": "radio.example"}
@@ -577,6 +577,46 @@ exec masc-addon-worker "$@"
         self.assertEqual((await self.read(SUBMISSION))[0]["state"], "received")
         self.assertEqual(self.store.count_pending_requests(), 1)
         self.assertEqual(self.store.db.execute("PRAGMA data_version").fetchone()[0], before)
+
+    async def recover_submission(self, *, lost: bool) -> None:
+        body = {"channel": "main", "query": QUERY, "submission_id": SUBMISSION, "note": "Private message"}
+
+        async def damage_reply(process, line):
+            # The real station has committed the request before the pipe fails.
+            reply = await exchange_line(process, line)
+            if lost:
+                return b""
+            frame = json.loads(reply)
+            frame["ok"]["body"]["note"] = body["note"]
+            return (json.dumps(frame) + "\n").encode()
+
+        with patch("stdio_decider.exchange_line", side_effect=damage_reply) as sent:
+            failed = await self.receiver.post("/request", headers=HEADERS, json=body)
+            sent.assert_awaited_once()
+        self.assertEqual(failed.status, 503)
+        self.assertEqual(await failed.json(), {"error": "Request submission unavailable"})
+
+        def saved():
+            (request,), = self.store.db.execute("SELECT id FROM listener_requests")
+            (signal, payload), = self.store.db.execute(
+                "SELECT id, payload_json FROM signals WHERE kind='radio_listener_request'")
+            self.assertEqual(json.loads(payload)["request_id"], request)
+            return request, signal
+
+        request, signal = saved()
+        recovered = await self.receiver.post("/request", headers=HEADERS, json={**body, "receipt_only": True})
+        self.assertEqual(recovered.status, 201)
+        self.assertEqual(await recovered.json(), {
+            "accepted": True, "repeated": True, "request_id": request, "channel": "main", "query": QUERY,
+        })
+        self.assertEqual((await self.read(SUBMISSION))[0]["state"], "received")
+        self.assertEqual(saved(), (request, signal))
+
+    async def test_no_resubmission_when_the_station_reply_is_lost(self) -> None:
+        await self.recover_submission(lost=True)
+
+    async def test_no_resubmission_or_private_fields_when_the_station_reply_is_invalid(self) -> None:
+        await self.recover_submission(lost=False)
 
     async def test_only_the_original_browser_can_follow_the_receipt(self) -> None:
         missing = "e" * 32

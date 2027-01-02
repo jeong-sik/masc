@@ -6,8 +6,9 @@ import logging
 import math
 from pathlib import Path
 
+from fed_program import distinct_fields
 from inputs import Refusal
-from models import HOST_PIPE_TIMEOUT_SECONDS, STATION_HANDSHAKE_TIMEOUT
+from models import HOST_PIPE_TIMEOUT_SECONDS, KEY_RE, STATION_HANDSHAKE_TIMEOUT, ReactionKind, slug
 from protocol import webhook_event_id as event_id
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
@@ -20,15 +21,8 @@ class ReceiptMismatch(Exception):
     """The receiver retained an event with a different identity."""
 
 
-def _distinct_fields(fields: list[tuple]) -> dict:
-    result = dict(fields)
-    if len(fields) != len(result):
-        raise ValueError("Repeated field in radio protocol reply")
-    return result
-
-
 def decode_reply(line: str | bytes):
-    return json.loads(line, object_pairs_hook=_distinct_fields)
+    return json.loads(line, object_pairs_hook=distinct_fields)
 
 
 def has_protocol(line: str, name: str, expected: int) -> bool:
@@ -50,13 +44,13 @@ def compatible(line: str) -> bool:
 
 
 class Audience(StdioLineProcess[str]):
-    """One pipe for browser reports and station totals. Never replay a report."""
+    """One pipe for listener writes and station totals. Never replay a write."""
 
     def __init__(self, program: str, state: Path, station: Path, clock):
         super().__init__(
             program, name="radio-audience", logger=logging.getLogger("radio.audience"),
             greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
-            same_names=lambda line: has_protocol(line, "radio_audience", 1),
+            same_names=lambda line: has_protocol(line, "radio_audience", 2),
             not_runnable="unavailable", other_names="incompatible",
             arguments=("radio-audience", "--state", str(state), "--station", str(station)),
             stream_limit=2 * 1024 * 1024, retry_incomplete_greeting=True,
@@ -64,7 +58,8 @@ class Audience(StdioLineProcess[str]):
         self.clock = clock
 
     async def _ask(self, request: list):
-        line = json.dumps([float(self.clock()), request], allow_nan=False, separators=(",", ":"))
+        at = None if self.clock is None else float(self.clock())
+        line = json.dumps([at, request], allow_nan=False, separators=(",", ":"))
         reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
         if isinstance(reply, ExchangeFailure):
             raise OSError("The audience service did not reply")
@@ -79,6 +74,62 @@ class Audience(StdioLineProcess[str]):
                 raise Refusal(code, reason)
             case _:
                 raise OSError("The audience is unavailable")
+
+    async def _receipt(self, action: str, body: dict, *extra, success: int, effect: str) -> tuple[int, dict, bool]:
+        """Only a complete public response can carry a committed effect to the host."""
+        try:
+            frame = await self._ask([action, body, *extra])
+        except Refusal:
+            # A private tool refusal has no public representation on these routes.
+            raise OSError("Unexpected audience refusal") from None
+        if (not isinstance(frame, dict) or frame.keys() != {"status", "body", effect}
+                or type(frame["status"]) is not int or not isinstance(frame["body"], dict)
+                or type(frame[effect]) is not bool):
+            raise OSError("Invalid audience receipt")
+        status, reply, changed = frame["status"], frame["body"], frame[effect]
+        if status == success:
+            try:
+                channel = slug(reply.get("channel"), "channel")
+            except ValueError:
+                raise OSError("Invalid audience channel") from None
+            if body.get("channel") not in (None, "", channel):
+                raise OSError("Unexpected audience channel")
+        else:
+            if (status not in (400, 404, 409, 429, 500) or changed
+                    or reply.keys() not in ({"error"}, {"error", "reason"})
+                    or not isinstance(reply["error"], str) or not reply["error"]):
+                raise OSError("Invalid audience error")
+            if "reason" in reply and (status, reply["reason"]) not in (
+                (404, "receipt_not_found"), (409, "reading_programme"), (409, "submission_mismatch"),
+            ):
+                raise OSError("Invalid audience error reason")
+        return status, reply, changed
+
+    async def submit(self, body: dict, outputs: set[str]) -> tuple[int, dict, bool]:
+        status, reply, ready = await self._receipt(
+            "submit", body, sorted(outputs), success=201, effect="signals_ready",
+        )
+        if status == 201:
+            fields = {"accepted", "request_id", "channel", "query"}
+            if "submission_id" in body:
+                fields.add("repeated")
+            repeated = reply.get("repeated", False)
+            if (reply.keys() != fields or reply["accepted"] is not True
+                    or not isinstance(reply["request_id"], str) or not KEY_RE.fullmatch(reply["request_id"])
+                    or not isinstance(reply["query"], str) or not reply["query"]
+                    or type(repeated) is not bool or (repeated and ready)):
+                raise OSError("Invalid listener request receipt")
+        return status, reply, ready
+
+    async def react(self, body: dict) -> tuple[int, dict, bool]:
+        status, reply, counted = await self._receipt("react", body, success=200, effect="counted")
+        if status == 200:
+            counts = reply.get("reactions")
+            if (reply.keys() != {"channel", "reactions"} or not isinstance(counts, dict)
+                    or counts.keys() != {kind.value for kind in ReactionKind}
+                    or any(type(n) is not int or n < 0 for n in counts.values())):
+                raise OSError("Invalid listener reaction receipt")
+        return status, reply, counted
 
     async def report(self, body: dict) -> str:
         result = await self._ask(["report", body])

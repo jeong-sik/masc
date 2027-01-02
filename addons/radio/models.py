@@ -1514,6 +1514,7 @@ class StationConfig:
         try:
             frame = json.loads(raw.decode("utf-8"), object_pairs_hook=distinct_fields)
         except (ValueError, RecursionError) as exc:
+            _station_reply.cache_clear()
             raise ValueError("Malformed station reader response") from exc
         if isinstance(frame, dict) and frame.keys() == {"refused"} and isinstance(frame["refused"], str):
             raise ValueError(frame["refused"])
@@ -1526,6 +1527,9 @@ class StationConfig:
                 raise ValueError
             return cls._from_settings(settings, frame["revision"])
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+            # Only the reader's explicit refusal is about the document.
+            # Retry a broken exchange even if no station file changed.
+            _station_reply.cache_clear()
             raise ValueError("Invalid or incompatible station settings response") from exc
 
     @classmethod

@@ -401,12 +401,16 @@ class StationInOcaml(unittest.TestCase):
     def test_the_reader_must_return_the_revision_of_the_exact_settings(self):
         raw = SOURCE.encode()
         frame = json.loads(subprocess.check_output([PROGRAM, "radio-settings", "--read"], input=raw, timeout=10))
+        expected = frame["revision"]
         frame["settings"]["allow_open_hosting"] = not frame["settings"]["allow_open_hosting"]
         for i, reply in enumerate((json.dumps(frame).encode(), b'{"settings":{},"revision":""}',
                                    b'{"settings":{},"settings":{},"revision":""}', b"not a reply")):
-            with self.subTest(i=i), patch("models.run_fed", return_value=subprocess.CompletedProcess([], 0, reply)):
-                with self.assertRaises(ValueError):
-                    StationConfig.from_toml(raw + b"# case %d" % i)
+            source = raw + b"\n# case %d" % i
+            with self.subTest(i=i):
+                with patch("models.run_fed", return_value=subprocess.CompletedProcess([], 0, reply)):
+                    with self.assertRaises(ValueError):
+                        StationConfig.from_toml(source)
+                self.assertEqual(StationConfig.from_toml(source).revision, expected)
 
     def test_the_same_stations_have_the_same_identity_and_programmes(self) -> None:
         rng = random.Random(62_000)

@@ -41,6 +41,15 @@ let observed path ~was text event =
     | _ -> Error "unknown sync event" in
   let intervention = ref (Ok ()) in
   let directory = Unix.stat (Filename.dirname path) in
+  (* Model an external editor that does not participate in the dashboard
+     lock. Check the expected file before intervening at either boundary. *)
+  let intervene expected replacement =
+    let check () =
+      match Radio_station.Desk.read path with
+      | Ok current when String.equal current expected -> Ok ()
+      | Ok _ | Error _ -> Error (`Changed "unexpected station during intervention") in
+    Addon_records.Disk.replace_checked ~fsync:Unix.fsync ~check path replacement
+    |> Result.map_error (function `Io_error why | `Changed why -> why) in
   let fsync descriptor =
     let target = Unix.fstat descriptor in
     let kind = target.st_kind in
@@ -50,10 +59,10 @@ let observed path ~was text event =
     | Directory_sync when kind = Unix.S_DIR -> fail ()
     | Another other when kind = Unix.S_REG ->
       Unix.fsync descriptor;
-      intervention := Edit.save None path ~was other
+      intervention := intervene was other
     | After_rename other when target.st_dev = directory.st_dev && target.st_ino = directory.st_ino ->
       Unix.fsync descriptor;
-      intervention := Edit.save None path ~was:text other
+      intervention := intervene text other
     | File_sync | Directory_sync | Observe | Another _ | After_rename _ -> Unix.fsync descriptor in
   let transfer, answer = Addon_records.Writes.observe ~fsync (fun writes -> Edit.save (Some writes) path ~was text) in
   let* () = !intervention in

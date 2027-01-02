@@ -8,8 +8,10 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from contextlib import closing
+import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import shutil
@@ -528,6 +530,21 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved, await self.invoke("save", revision=saved["revision"], values=values))
             await self.invoke("save", expected="failed_before_effect", revision=page["revision"], values=values)
             changed.assert_not_called()
+
+    async def test_voice_editor_excludes_a_simultaneous_settings_save(self):
+        revision = (await self.invoke("status"))["revision"]
+        values = [{"key": "song_cooldown_hours", "integer": 22}]
+        parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with mock.patch.object(self.air, "notify_change") as changed:
+                await self.invoke("save", revision=revision, values=values, expected="failed_before_effect")
+                changed.assert_not_called()
+            self.assertEqual(self.path.read_text(), SOURCE)
+        finally:
+            os.close(parent)
+        await self.invoke("save", revision=revision, values=values)
+        self.assertEqual(self.config.station.song_cooldown_hours, 22)
 
     async def test_dropped_acknowledgement_never_replays_a_change(self):
         original = (await self.invoke("status"))["revision"]

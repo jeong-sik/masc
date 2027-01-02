@@ -1,4 +1,4 @@
-"""Station fixtures shared by the editors, and tests of on-air limits.
+"""Check the limits used by on-air speech and the station clock.
 No live station, cloud APIs or device audio."""
 
 from pathlib import Path
@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 ADDONS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
+sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS), str(ADDONS / "tests")]
 
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, SegmentKind, StationConfig
@@ -18,65 +18,7 @@ import voice
 from voice import DialogueModel, DialogueVoices, VoiceSynthesizer
 import voice_buffer
 
-SOURCE = """# station notes stay
-[station]
-name = "연습실"   # shown on the page
-prefer_auto_sources = true # rank automatic sources first
-song_cooldown_hours = 30
-station_music = "on_failure"
-unavailable_youtube_embeds = ["8AHCfZTRGiI"]
-
-[participants]
-hosts = ["radio.dj"]
-"""
-
-TIMETABLE = SOURCE + """panelists = ["ann", "ben"]
-credits = { ann = "앤" }
-
-[[channels]]
-id = "main"
-name = "메인"
-default_host = "radio.dj"
-
-  # the morning
-  [[channels.shows]]
-  start_hour = 8
-  end_hour = 10
-  title = "아침 대담" # as on the page
-  concept = "둘이 따져 묻는 풍자 대담"
-  panelists = [
-    "ann", # first
-    "ben",
-  ] # both
-
-  # a book
-  [[channels.shows]]
-  start_hour = 14
-  end_hour = 16
-  title = "낭독"
-  format = "reading"
-
-[[channels]]
-id = "cinema"
-name = "영화"
-
-  [[channels.shows]]
-  start_hour = 8
-  end_hour = 9
-  title = "첫 상영"
-  host = "ben"
-"""
-
-
-STATION_KNOBS = (
-    ("handover_seconds", 240, 30, 900, 360),
-    ("voice_lookahead_seconds", 20, 5, 120, 45),
-    ("tts_http_timeout_seconds", 25, 5, 120, 60),
-    ("dialogue_first_audio_timeout_seconds", 5, 1, 60, 12),
-    ("ffmpeg_encode_timeout_seconds", 20, 5, 120, 55),
-    ("local_tts_timeout_seconds", 45, 5, 900, 180),
-    ("speech_retry_seconds", 30, 5, 600, 60),
-)
+from test_radio_station_in_ocaml import STATION_KNOBS
 
 
 class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):

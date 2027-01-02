@@ -36,7 +36,7 @@ from voice_desk import VoiceDesk  # noqa: E402
 from air import AirEngine, LocalPlayback  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from stdio_decider import ExchangeFailure  # noqa: E402
-from test_radio_station_settings import SOURCE, TIMETABLE  # noqa: E402
+from test_radio_station_in_ocaml import SOURCE, TIMETABLE  # noqa: E402
 from voice import VoiceSynthesizer  # noqa: E402
 from worker import RadioWorker, StationHost  # noqa: E402
 

@@ -38,6 +38,66 @@ STATIONS = 240
 BROKEN = 400
 ANSWER_SECONDS = 120
 
+SOURCE = """# station notes stay
+[station]
+name = "연습실"   # shown on the page
+prefer_auto_sources = true # rank automatic sources first
+song_cooldown_hours = 30
+station_music = "on_failure"
+unavailable_youtube_embeds = ["8AHCfZTRGiI"]
+
+[participants]
+hosts = ["radio.dj"]
+"""
+
+TIMETABLE = SOURCE + """panelists = ["ann", "ben"]
+credits = { ann = "앤" }
+
+[[channels]]
+id = "main"
+name = "메인"
+default_host = "radio.dj"
+
+  # the morning
+  [[channels.shows]]
+  start_hour = 8
+  end_hour = 10
+  title = "아침 대담" # as on the page
+  concept = "둘이 따져 묻는 풍자 대담"
+  panelists = [
+    "ann", # first
+    "ben",
+  ] # both
+
+  # a book
+  [[channels.shows]]
+  start_hour = 14
+  end_hour = 16
+  title = "낭독"
+  format = "reading"
+
+[[channels]]
+id = "cinema"
+name = "영화"
+
+  [[channels.shows]]
+  start_hour = 8
+  end_hour = 9
+  title = "첫 상영"
+  host = "ben"
+"""
+
+
+STATION_KNOBS = (
+    ("handover_seconds", 240, 30, 900, 360),
+    ("voice_lookahead_seconds", 20, 5, 120, 45),
+    ("tts_http_timeout_seconds", 25, 5, 120, 60),
+    ("dialogue_first_audio_timeout_seconds", 5, 1, 60, 12),
+    ("ffmpeg_encode_timeout_seconds", 20, 5, 120, 55),
+    ("local_tts_timeout_seconds", 45, 5, 900, 180),
+    ("speech_retry_seconds", 30, 5, 600, 60),
+)
+
 # Hours that come twice or never, by half an hour, at midnight and for a day.
 ZONES = ("Asia/Seoul", "UTC", "America/New_York", "Europe/Dublin", "Australia/Lord_Howe", "America/Havana",
          "Pacific/Chatham", "Pacific/Apia", "Africa/Casablanca", "Asia/Beirut", "America/St_Johns")

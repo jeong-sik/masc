@@ -28,7 +28,7 @@ import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from models import SpeechProfile, StationConfig  # noqa: E402
 from store import RadioStore  # noqa: E402
-from test_radio_station_settings import SOURCE, STATION_KNOBS, TIMETABLE  # noqa: E402
+from test_radio_station_in_ocaml import SOURCE, STATION_KNOBS, TIMETABLE  # noqa: E402
 from worker import StationHost  # noqa: E402
 
 type Document = dict[str, object]

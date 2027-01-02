@@ -1704,10 +1704,10 @@ console.log(JSON.stringify([first, retry, next?.substitute, video(end)]));
         library = self.root / "library.json"
         library.write_text(json.dumps(entries), encoding="utf-8")
         library.chmod(0o600)
-        seeded, local = await import_library(
+        counts = await import_library(
             "masc-addon-worker", self.store.state_dir, seed_file=library, music_dir=None, ffprobe=None,
         )
-        self.assertEqual((seeded, local), (len(entries), 0))
+        self.assertEqual(counts, {"seeded_tracks": len(entries), "local_tracks": 0, "skipped": 0})
 
     async def test_seed_preserves_provider_ids_and_urls_ahead_of_an_old_video(self):
         spotify, other = "z" * 22, "y" * 22

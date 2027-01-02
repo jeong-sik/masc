@@ -48,13 +48,50 @@ class Worker(BroadcastCase):
 
         counts = await import_library("masc-addon-worker", self.store.state_dir, seed_file=path,
                                       music_dir=None, ffprobe=None, before_install=other_edit)
-        self.assertEqual(counts, (1, 0))
+        self.assertEqual(counts, {"seeded_tracks": 1, "local_tracks": 0, "skipped": 0})
         self.assertEqual(self.store.get_track("apple:12345678901")["title"], "First")
         reply = await self._call_op("radio_configure", {"action": "reload"})
         result = reply["structuredContent"]
         self.assertEqual(result["status"], "confirmed", result)
         self.assertEqual((result["result"]["seeded_tracks"], result["result"]["local_tracks"]), (1, 0))
         self.assertEqual(self.store.get_track("apple:12345678901")["title"], "Next")
+
+    async def test_a_fixed_column_export_preserves_null_and_counts_rejected_songs(self):
+        path = self.library_song()
+        song, = json.loads(path.read_text())
+        selected = dict(song, source="apple_music", spotify_uri=None, soundcloud_url=None)
+        other = dict(song, source=None, spotify_uri=None, apple_song=None, soundcloud_url=None,
+                     id="12345678901", video=None, title="Video")
+        rows = [selected, other, dict(other, source="tape"), dict(other, apple_song=3), dict(other, source="")]
+        path.write_text(json.dumps(rows), encoding="utf-8-sig")
+        response = (await self._call_op("radio_configure", {"action": "reload"}))["structuredContent"]
+        self.assertEqual(response["status"], "confirmed", response)
+        page = response["result"]
+        self.assertEqual((page["seeded_tracks"], page["local_tracks"], page["skipped"]), (2, 0, 3))
+        self.assertEqual(self.store.get_track("apple:12345678901")["title"], "First")
+        self.assertEqual(self.store.get_track("12345678901")["title"], "Video")
+
+    async def test_invalid_catalogue_names_the_input_only_on_the_private_error_stream(self):
+        path = self.library_song()
+
+        async def refused(option, content):
+            path.write_bytes(content)
+            child = await asyncio.create_subprocess_exec(
+                "masc-addon-worker", "radio-library", "--state", str(self.store.state_dir), option, str(path),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            out, err = await child.communicate()
+            self.assertNotEqual(child.returncode, 0)
+            self.assertEqual(json.loads(out), {"refused": "library"})
+            self.assertIn(path.name.encode(), err)
+            self.assertNotIn(b"private-content", err)
+            return err
+
+        malformed = await refused("--seed-file", b'[private-content')
+        wrong_shape = await refused("--seed-file", b'{"title":"private-content"}')
+        folder = await refused("--music-dir", b"private-content")
+        self.assertEqual(len({malformed, wrong_shape, folder}), 3)
+        self.assertIsNone(self.store.get_track("apple:12345678901"))
 
     async def test_unreadable_library_and_rejected_settings_do_not_install_songs(self):
         path = self.library_song()

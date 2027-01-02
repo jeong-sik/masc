@@ -1321,10 +1321,10 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             {"soundcloud_url": "https://soundcloud.com/MixedCase/TrackName", "artist": "SC", "title": "SC Track", "seconds": 180},
         ]), encoding="utf-8")
         library.chmod(0o600)
-        seeded, local = await import_library(
+        counts = await import_library(
             "masc-addon-worker", self.store.state_dir, seed_file=library, music_dir=None, ffprobe=None,
         )
-        self.assertEqual((seeded, local), (4, 0))
+        self.assertEqual(counts, {"seeded_tracks": 4, "local_tracks": 0, "skipped": 0})
         t10 = self.store.get_track("apple:1440857781")
         t11 = self.store.get_track("apple:12345678901")
         self.assertIsNotNone(t10)
@@ -4214,11 +4214,12 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
                 encoding="utf-8",
             )
             probe.chmod(0o700)
-            seeded, local = await import_library(
+            counts = await import_library(
                 "masc-addon-worker", self.store.state_dir, seed_file=None, music_dir=music_dir, ffprobe=str(probe),
             )
             self.assertCountEqual(measured.read_text(encoding="utf-8").splitlines(), [str(f.resolve()) for f in files])
-            self.assertEqual((seeded, local), (0, 0 if seconds is None else len(files)))
+            self.assertEqual(counts, {"seeded_tracks": 0, "local_tracks": 0 if seconds is None else len(files),
+                                     "skipped": len(files) if seconds is None else 0})
 
         await scan(120, local_file)
         loc_track, = self.store.list_tracks(source=TrackSource.LOCAL)

@@ -108,12 +108,12 @@ def _load_wired_outputs(manifest_path: Path) -> tuple[str, set[str]]:
 async def import_library(
     program: str, state: Path, *, seed_file: Path | None, music_dir: Path | None, ffprobe: str | None,
     before_install: Callable[[], Awaitable[None]] | None = None,
-) -> tuple[int, int]:
+) -> dict[str, int]:
     """Prepare once outside the writer. A failed settings reload discards the batch."""
     if seed_file is None and music_dir is None:
         if before_install is not None:
             await before_install()
-        return 0, 0
+        return {"seeded_tracks": 0, "local_tracks": 0, "skipped": 0}
     locations = {"seed-file": seed_file, "music-dir": music_dir, "ffprobe": ffprobe}
     try:
         child = await asyncio.create_subprocess_exec(
@@ -153,7 +153,7 @@ async def import_library(
                 raise OSError("Invalid station catalogue receipt")
         if batch["skipped"]:
             LOG.warning("Station catalogue skipped %d entries or unreadable files", batch["skipped"])
-        return batch["seeded_tracks"], batch["local_tracks"]
+        return batch
     finally:
         if child.returncode is None:
             with contextlib.suppress(ProcessLookupError):
@@ -399,12 +399,12 @@ class RadioWorker:
                 mark_effect()
                 self.search.invalidate_spotify_token()
 
-            seeded, local_scanned = await import_library(
+            counts = await import_library(
                 self.air.companion, self.store.state_dir, seed_file=self.config.seed_library_path,
                 music_dir=self.search.music_dir, ffprobe=self.search.ffprobe, before_install=apply_settings,
             )
             self.air.notify_change(None, "channel_config", category="config")
-            return {**info, "seeded_tracks": seeded, "local_tracks": local_scanned}
+            return {**info, **counts}
 
         if action == "close_channel":
             cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")

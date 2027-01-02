@@ -24,10 +24,23 @@ val song_page :
 val videos : Radio_store.Cards.airing list -> Yojson.Safe.t
 (** A map for distinct segments whose credits are already known. *)
 
-val identifiers :
-  Radio_store.Database.t -> string list -> (Yojson.Safe.t, string) result
-(** Map already public segment IDs to their matching video IDs, omitting
-    broadcasts without one. The caller selects the channel and time window. *)
+(** Both receivers check the listener's cursor and filter before opening
+    the archive. The page and its public credits come from one snapshot.
+    Optional artwork is consulted only after releasing that snapshot. *)
+type song_selection
+type script_selection
+
+val song_selection : (string -> string option) -> (song_selection, string) result
+val script_selection : (string -> string option) -> (script_selection, string) result
+
+val song_list :
+  ?artwork:(Radio_store.Cards.airing list -> ((string * string) list, string) result) ->
+  Radio_store.Database.t -> channel:string -> now:float -> warn:(string -> unit) ->
+  song_selection -> (Yojson.Safe.t, string) result
+
+val script_list :
+  Radio_store.Database.t -> channel:string -> station:string -> credit:(string -> string) ->
+  script_selection -> (Yojson.Safe.t, string) result
 
 val request_status :
   Radio_store.Database.t -> Radio_station.Config.t -> warn:(string -> unit) ->

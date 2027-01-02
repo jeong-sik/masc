@@ -45,7 +45,8 @@ val columns : string
 
 val read : Addon_database.row -> (kept, string) result
 
-val for_history : Addon_database.row -> (kept option, string) result
-(** Read the catalog side of a historical left join. No link for an
-    unrecognised identity. Invalid optional ISRC and year are omitted.
-    Current catalog reads and all writes retain their own checks. *)
+val identity : string -> string -> (Track.t, string) result
+(** Check a recorded track ID against its source. *)
+
+val release : int -> int option
+(** Omit years outside the catalog's accepted range. *)

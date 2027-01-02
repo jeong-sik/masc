@@ -846,6 +846,8 @@ let () =
           using state Radio_tally_cases.reopened);
         station "the sampler and operator see both waiting reports" Radio_tally_cases.concurrent ];
       "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
+      "script history", [
+        station "pages continue within ties using only ordered ranges" Radio_history_cases.scripts ];
       "stage", [ case "the active cue and the public vault inventory" test_stage_view;
                  case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);

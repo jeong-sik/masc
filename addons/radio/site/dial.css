@@ -1699,6 +1699,13 @@ body {
   margin: 0 0 28px;
 }
 
+.playlist-status:not(:empty) {
+  margin-top: 10px;
+  color: var(--accent);
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
 /* ---- Lists: a picture, what it is, and when. Songs, talk and the timetable share it ---- */
 
 .mark {

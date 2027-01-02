@@ -80,7 +80,7 @@ let identity written source =
   if String.equal source (Track.source_to_string (Track.source id)) then Ok id
   else Error (Printf.sprintf "%s is not a song of %s" written source)
 
-let read_details row id ~code =
+let read_details row id =
   let* de_artist = Db.text_at row 2 in
   let* de_title = Db.text_at row 3 in
   let* de_seconds = Db.number_at row 4 in
@@ -90,7 +90,7 @@ let read_details row id ~code =
   let* de_tags = Radio_store_column.texts_at row 8 in
   let* added_by = Db.text_or_null_at row 9 in
   let* added_at = Db.real_at row 10 in
-  let* de_isrc = code row 11 in
+  let* de_isrc = isrc_at row 11 in
   let* de_album = given_at row 12 in
   let* de_year = Db.number_or_null_at row 13 in
   Ok { id; address; added_by; added_at;
@@ -100,25 +100,7 @@ let read row =
   let* written = Db.text_at row 0 in
   let* source = Db.text_at row 1 in
   let* id = identity written source in
-  read_details row id ~code:isrc_at
-
-(* A historical credit is still a broadcast even if the service no longer
-   has a usable identity. Do not manufacture a playback link for it. *)
-let for_history row =
-  let* written = Db.text_or_null_at row 0 in
-  match written with
-  | None -> Ok None
-  | Some written ->
-    let* source = Db.text_at row 1 in
-    match identity written source with
-    | Error _ -> Ok None
-    | Ok id ->
-      let code row column =
-        let+ value = Db.text_or_null_at row column in
-        Option.bind value Radio_recording.isrc_of_string in
-      let+ kept = read_details row id ~code in
-      let about = { kept.about with de_year = Option.bind kept.about.de_year release } in
-      Some { kept with about }
+  read_details row id
 
 (* -- Questions. -- *)
 

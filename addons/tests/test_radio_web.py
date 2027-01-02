@@ -2613,6 +2613,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/on-air?ch=cinema")).status, 400)
         self.assertEqual((await self.client.get("/scripts?ch=cinema")).status, 400)
         self.assertEqual((await self.client.get("/scripts?ch=main")).status, 200)
+        self.assertEqual((await self._history_page("/playlist", ch="cinema"))["channel"], "cinema")
         self.assertEqual((await self.client.get(cin_voice)).status, 404)
 
         # Spoofed Host header rejected (DNS rebinding guard)
@@ -2886,14 +2887,21 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(spot_request["voice_settings"]["stability"], talk_request["voice_settings"]["stability"])
         self.assertGreater(spot_request["voice_settings"]["style"], talk_request["voice_settings"]["style"])
 
-    async def test_script_history_endpoint_filters_paginates_and_renders_in_ui(self):
-        from models import SegmentStatus
-        # Seed DJ voice, panel reply, CM spot, a music track (must be excluded), and an unstarted queued voice (excluded)
+    async def _history_page(self, path, **params):
+        async with self.client.get(path, params=params) as reply:
+            self.assertEqual(reply.status, 200)
+            self._assert_security_headers(reply)
+            return await reply.json()
+
+    async def test_scripts_publish_only_aired_words_and_prefer_the_recorded_credit(self):
+        from models import NewsroomKind, NewsroomStatus, SegmentStatus
+
         s_dj = self.store.enqueue_segment(
             channel="main", kind=SegmentKind.VOICE, duration=15.0,
             speaker="host-a", speaker_name="Host Alpha",
             text="Good evening listeners, welcome back to main!",
             title="Evening", audio_file="voice_dj_hist1234.mp3", now=self.now - 300,
+            thread_id="evening-talk", programme_key="private-rundown",
         )
         self.store.start_segment(s_dj["id"], self.now - 300)
         self.store.finish_segment(s_dj["id"], SegmentStatus.FINISHED, self.now - 285)
@@ -2909,7 +2917,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
 
         s_panel = self.store.enqueue_segment(
             channel="main", kind=SegmentKind.VOICE, duration=12.0,
-            speaker="guest-c", speaker_name="Guest Charlie", is_panel=True,
+            speaker="guest-c", is_panel=True,
             text="That score always gives me chills.",
             title="Panel", audio_file="voice_panel_1234.mp3", now=self.now - 90,
         )
@@ -2923,74 +2931,139 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             title="Midnight Mandu", audio_file="spot_mandu_12345.mp3", now=self.now - 40,
         )
         self.store.start_segment(s_spot["id"], self.now - 40)
-        from models import NewsroomKind, NewsroomStatus
         self.store.create_newsroom_item(
             kind=NewsroomKind.SPOT, author="producer", title=s_spot["title"], body=s_spot["text"],
             status=NewsroomStatus.AIRED, aired_segment_id=s_spot["id"], now=self.now - 40,
         )
 
-        # Queued (unstarted) voice must NOT appear in /scripts yet
         self.store.enqueue_segment(
             channel="main", kind=SegmentKind.VOICE, duration=10.0,
             speaker="host-a", speaker_name="Host Alpha",
             text="Not aired yet!", title="Future", now=self.now - 10,
         )
 
-        # All scripts (newest first): spot -> panel -> dj (no track, no queued, no audio_file leak)
-        r_all = await self.client.get("/scripts?ch=main&limit=2")
-        self.assertEqual(r_all.status, 200)
-        d_all = await r_all.json()
-        self.assertEqual([x["id"] for x in d_all["items"]], [s_spot["id"], s_panel["id"]])
-        self.assertEqual(d_all["items"][0]["kind"], "spot")
-        self.assertTrue(d_all["items"][0]["is_newsroom"])
-        self.assertFalse(d_all["items"][0]["is_standby"])
-        self.assertFalse(d_all["items"][1]["is_newsroom"])
-        self.assertTrue(d_all["items"][1]["is_panel"])
-        for item in d_all["items"]:
-            self.assertNotIn("audio_file", item)
+        page = await self._history_page("/scripts", ch="main")
+        self.assertEqual((page["channel"], page["kind"]), ("main", "all"))
+        spot, panel, dj = page["items"]
+        self.assertEqual([spot["id"], panel["id"], dj["id"]], [s_spot["id"], s_panel["id"], s_dj["id"]])
+        self.assertEqual((spot["kind"], spot["speaker"]), ("spot", "Test FM"))
+        self.assertTrue(spot["is_newsroom"])
+        self.assertFalse(spot["is_standby"])
+        self.assertFalse(panel["is_newsroom"])
+        self.assertTrue(panel["is_panel"])
+        self.assertEqual(panel["speaker"], "Guest Charlie")
+        # The saved name wins over the roster's DJ Alpha. Private fields
+        # such as the audio filename and programme key stay in the studio.
+        self.assertEqual(dj, {
+            "id": s_dj["id"], "channel": "main", "kind": "voice", "speaker": "Host Alpha",
+            "title": "Evening", "text": s_dj["text"], "thread_id": "evening-talk",
+            "started_at": self.now - 300, "duration": 15, "is_panel": False,
+            "is_newsroom": False, "is_standby": False, "source": None,
+        })
+        for item in (spot, panel):
+            self.assertEqual(set(item), set(dj))
 
-        # Cursor pagination via before= returns older DJ script
-        r_old = await self.client.get(f"/scripts?ch=main&limit=2&before={d_all['next_before']}")
-        self.assertEqual(r_old.status, 200)
-        d_old = await r_old.json()
-        self.assertEqual([x["id"] for x in d_old["items"]], [s_dj["id"]])
-
-        # kind=voice excludes spots; kind=spot excludes voice; invalid kind -> 400
-        r_voice = await self.client.get("/scripts?ch=main&kind=voice")
-        self.assertEqual(r_voice.status, 200)
-        self.assertEqual([x["id"] for x in (await r_voice.json())["items"]], [s_panel["id"], s_dj["id"]])
-
-        r_spot = await self.client.get("/scripts?ch=main&kind=spot")
-        self.assertEqual(r_spot.status, 200)
-        self.assertEqual([x["id"] for x in (await r_spot.json())["items"]], [s_spot["id"]])
-
-        r_bad = await self.client.get("/scripts?ch=main&kind=track")
-        self.assertEqual(r_bad.status, 400)
-
-        r_nan = await self.client.get("/scripts?ch=main&before=nan")
-        self.assertEqual(r_nan.status, 400)
-
-    async def test_script_history_cursor_includes_the_segment_id(self):
-        for sid in ("a", "c", "b"):
+    async def test_script_filters_resume_within_equal_start_times_across_kinds(self):
+        at = self.now - 10.25
+        for sid, kind, start, channel, words in (
+            ("d", SegmentKind.SPOT, at - 1, "main", "d"),
+            ("a", SegmentKind.VOICE, at, "main", "a"),
+            ("c", SegmentKind.VOICE, at, "main", "c"),
+            ("b", SegmentKind.SPOT, at, "main", "b"),
+            ("e", SegmentKind.VOICE, at + 1, "cinema", "other channel"),
+            ("f", SegmentKind.SPOT, at + 2, "main", "   "),
+            ("g", SegmentKind.VOICE, at + 3, "main", None),
+            ("h", SegmentKind.VOICE, at + 4, "main", ""),
+        ):
             self.store.enqueue_segment(
-                channel="main", kind=SegmentKind.VOICE, duration=1.0, seg_id=sid,
-                speaker="host-a", text=sid, now=self.now,
+                channel=channel, kind=kind, duration=1, seg_id=sid, text=words, now=start,
+                speaker="host-b" if kind == SegmentKind.VOICE else None, speaker_name="",
             )
-            self.store.start_segment(sid, self.now)
-            self.store.finish_segment(sid, now=self.now + 1)
+            self.assertIsNotNone(self.store.start_segment(sid, start))
+            self.store.finish_segment(sid, now=start + 1)
 
-        page = await (await self.client.get("/scripts?ch=main&limit=2")).json()
-        self.assertEqual([row["id"] for row in page["items"]], ["c", "b"])
-        self.assertEqual(page.get("next_before_id"), "b")
-        params = {"limit": "2", "ch": "main", "before": str(page["next_before"])}
-        legacy = await (await self.client.get("/scripts", params=params)).json()
-        self.assertEqual(legacy["items"], [])
-        params["before_id"] = page["next_before_id"]
-        last = await (await self.client.get("/scripts", params=params)).json()
-        self.assertEqual([row["id"] for row in last["items"]], ["a"])
+        async def scripts(expected, **params):
+            page = await self._history_page("/scripts", **params)
+            self.assertEqual([row["id"] for row in page["items"]], expected)
+            return page
+
+        await scripts(["c", "b", "a", "d"])
+        await scripts(["e"], ch="cinema")
+        page = await scripts(["c", "b"], ch="main", kind="all", limit=2)
+        self.assertEqual([row["speaker"] for row in page["items"]], ["DJ Beta", "Receiver Test FM"])
+        self.assertEqual((page["next_before"], page["next_before_id"]), (at, "b"))
+        await scripts(["d"], before=page["next_before"])
+        last = await scripts(["a", "d"], limit=2, before=page["next_before"], before_id=page["next_before_id"])
         self.assertIsNone(last["next_before"])
         self.assertIsNone(last["next_before_id"])
-        self.assertEqual((await self.client.get("/scripts?before_id=b")).status, 400)
+        voices = await scripts(["c", "a"], kind=" VOICE ", before="")
+        self.assertEqual(voices["kind"], "voice")
+        await scripts(["a"], kind="voice", before=at, before_id="b")
+        await scripts(["b", "d"], kind="spot")
+
+    async def test_history_rejects_incomplete_cursors_and_invalid_filters(self):
+        for path, query in (
+            ("/scripts", {"before_id": "b"}), ("/scripts", {"before": "", "before_id": "b"}),
+            ("/scripts", {"before": self.now, "before_id": ""}), ("/scripts", {"before": "nan"}),
+            ("/scripts", {"kind": ""}), ("/scripts", {"kind": "track"}), ("/scripts", {"kind": "other"}),
+            ("/scripts", {"limit": ""}), ("/playlist", {"limit": ""}), ("/playlist", {"before": "bad"}),
+        ):
+            with self.subTest(path=path, query=query):
+                async with self.client.get(path, params=query) as reply:
+                    self.assertEqual(reply.status, 400)
+                    self._assert_security_headers(reply)
+                    self.assertIn("error", await reply.json())
+
+    async def test_private_catalog_damage_does_not_hide_either_song_on_the_public_page(self):
+        other = self.store.upsert_track(
+            track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="New artist",
+            title="Second song", seconds=60, tags=["studio only"], added_by="host-b",
+        )
+        for row, at in ((self.track, self.now - 200), (other, self.now - 100)):
+            song = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK,
+                                               track_id=row["id"], duration=60, now=at)
+            self.store.start_segment(song["id"], at)
+            self.store.finish_segment(song["id"], now=at + 60)
+        for invalid in ("", "not JSON"):
+            with self.subTest(tags=invalid):
+                self.store.db.execute("UPDATE tracks SET tags_json=? WHERE id=?", (invalid, other["id"]))
+                page = await self._history_page("/playlist", ch="main")
+                songs = [item["track"] for item in page["items"]]
+                self.assertEqual([(song["id"], song["artist"], song["title"]) for song in songs],
+                                 [(row["id"], row["artist"], row["title"]) for row in (other, self.track)])
+                for song in songs:
+                    self.assertFalse(song.keys() & {"tags", "tags_json", "local_path", "added_by", "added_at"})
+
+    async def test_playlist_uses_only_the_broadcast_title_when_the_credit_is_missing(self):
+        early, late = self.now - 100.5, self.now - 50.25
+        for sid, start in (("first", early), ("second", late)):
+            self.store.enqueue_segment(
+                channel="main", kind=SegmentKind.TRACK, duration=180, seg_id=sid, track_id=self.track["id"],
+                speaker="host-a", title="On-air title", text="Piano solo", now=start,
+                programme_key="private-rundown",
+            )
+            self.assertIsNotNone(self.store.start_segment(sid, start, until=start + 25))
+            self.store.finish_segment(sid, now=start + 25)
+        # A recording still exists in the catalogue, but only the second play
+        # has a saved connection to its artist and title.
+        self.store.db.execute("DELETE FROM track_air_credits WHERE segment_id=?", ("first",))
+
+        page = await self._history_page("/playlist", ch="main", limit=1, before="")
+        recent, = page["items"]
+        self.assertEqual((recent["id"], page["next_before"]), ("second", late))
+        self.assertEqual((recent["performer"], recent["title"]), (self.track["artist"], self.track["title"]))
+        self.assertEqual(recent["track"]["id"], self.track["id"])
+        self.assertNotIn("added_by", recent["track"])
+
+        older = await self._history_page("/playlist", before=page["next_before"])
+        self.assertEqual(older["items"], [{
+            "id": "first", "channel": "main", "speaker": None, "title": "On-air title",
+            "performer": None, "track": None, "listen_for": "Piano solo",
+            "station_original": False, "started_at": early, "duration": 25,
+        }])
+        self.assertEqual(older["next_before"], early)
+        end = await self._history_page("/playlist", before=older["next_before"])
+        self.assertEqual((end["items"], end["next_before"]), ([], None))
 
     async def test_station_reports_country_and_on_air_apple_song_validation(self):
         r_st = await self.client.get("/station?ch=main")
@@ -3085,55 +3158,6 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await r_on.json())["recording_decider"], True)
 
 
-class RadioScriptHistoryStoreTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.store = RadioStore(Path(directory.name))
-        self.addCleanup(self.store.close)
-
-    def test_script_kinds_merge_in_cursor_order_and_reject_unknown_filters(self):
-        for sid, kind, started in (
-            ("a", SegmentKind.VOICE, 2),
-            ("b", SegmentKind.SPOT, 2),
-            ("c", SegmentKind.VOICE, 2),
-            ("d", SegmentKind.SPOT, 1),
-        ):
-            self.store.enqueue_segment(kind=kind, duration=1, seg_id=sid, text=sid, now=started)
-            self.store.start_segment(sid, started)
-            self.store.finish_segment(sid, now=started + 1)
-
-        def ids(**kwargs):
-            return [row["id"] for row in self.store.script_history(**kwargs)]
-
-        self.assertEqual(ids(), ["c", "b", "a", "d"])
-        self.assertEqual(ids(kind="all", limit=2), ["c", "b"])
-        self.assertEqual(ids(before=2, before_id="b"), ["a", "d"])
-        self.assertEqual(ids(before=2), ["d"])
-        self.assertEqual(ids(kind="voice"), ["c", "a"])
-        self.assertEqual(ids(kind="spot"), ["b", "d"])
-        for kind in ("", "track", "other"):
-            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "kind"):
-                ids(kind=kind)
-
-    def test_script_pages_use_the_ordered_index_without_a_temporary_sort(self):
-        queries = []
-        self.store.db.set_trace_callback(queries.append)
-        try:
-            self.store.script_history()
-            self.store.script_history(kind="all", before=2, before_id="b")
-            self.store.script_history(kind="voice", before=2)
-            self.store.script_history(kind="spot")
-        finally:
-            self.store.db.set_trace_callback(None)
-        self.assertEqual(len(queries), 4)
-        for query in queries:
-            with self.subTest(query=query):
-                plan = [row["detail"] for row in self.store.db.execute("EXPLAIN QUERY PLAN " + query)]
-                self.assertIn("idx_segments_channel_kind_started", " ".join(plan))
-                self.assertNotIn("TEMP B-TREE", " ".join(plan))
-
-
 class RadioScriptHistoryUiTests(unittest.TestCase):
     def test_scripts_follow_filter_channel_and_cursor(self):
         self.assertIn('id="scripts-latest"', (RADIO_DIR / "site" / "index.html").read_text(encoding="utf-8"))
@@ -3195,6 +3219,9 @@ async function run() {
   const intervals = new Map();
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const requests = [];
+  const playlists = [];
+  let holdPlaylist = true;
+  let language = "en";
   let holdScripts = false;
   let playingId = "seg-v1";
 
@@ -3218,7 +3245,7 @@ async function run() {
       if (path.startsWith("/station")) {
         return Promise.resolve({
           ok: true, status: 200,
-          json: async () => ({ station: { name: "Radio 24", motto: "" }, selected_channel: path.includes("ch=next") ? "next" : "main",
+          json: async () => ({ station: { name: "Radio 24", motto: "", language }, selected_channel: path.includes("ch=next") ? "next" : "main",
             channels: [{ id: "main", name: "Main" }, { id: "next", name: "Next" }], schedule: [] }),
         });
       }
@@ -3235,6 +3262,18 @@ async function run() {
         });
       }
       if (path.startsWith("/playlist")) {
+        if (holdPlaylist) return new Promise((resolve, reject) => playlists.push({
+          params: new URLSearchParams(path.split("?")[1]),
+          async respond(items, status = 200) {
+            const data = { items, next_before: items?.at(-1)?.started_at ?? null };
+            resolve({ ok: status === 200, status, json: async () => data });
+            await settle();
+          },
+          async fail(name) {
+            reject(Object.assign(new Error(), { name }));
+            await settle();
+          },
+        }));
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
       }
       if (path.startsWith("/scripts")) {
@@ -3266,6 +3305,73 @@ async function run() {
   vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
   await settle();
 
+  const head = intervals.get(30000);
+  const playlist = els.get("playlist");
+  const retry = els.get("playlist-retry");
+  const olderTracks = els.get("more");
+  const notice = els.get("playlist-status");
+  const olderNotice = els.get("playlist-more-status");
+  const tracks = (top, count = 20) => Array.from({ length: count }, (_, i) => ({
+    id: "song-" + (top - i), title: "Song " + (top - i), started_at: top - i,
+  }));
+  const titles = () => playlist.children.map(row => row.children[0]?.textContent);
+
+  // Only a successful empty page can claim that nothing has played.
+  await playlists.shift().respond([], 503);
+  assert.ok(notice.textContent && !retry.hidden && !retry.disabled);
+  assert.strictEqual(playlist.children.length, 0);
+  retry.click();
+  assert.strictEqual(playlists[0].params.get("before"), null);
+  await playlists.shift().respond([]);
+  assert.ok(retry.hidden && !notice.textContent && playlist.children[0].textContent);
+  head();
+  await playlists.shift().respond(null);
+  assert.ok(notice.textContent && !retry.hidden);
+  assert.strictEqual(playlist.children.length, 0);
+
+  retry.click();
+  const late = playlists.shift();
+  head();
+  await playlists.shift().respond(tracks(40));
+  await late.respond([], 503);
+  assert.ok(retry.hidden && !notice.textContent && !olderTracks.hidden);
+  const first = tracks(40).map(song => song.title);
+  assert.deepStrictEqual(titles(), first);
+  olderTracks.click();
+  await playlists.shift().fail("AbortError");
+  assert.ok(!olderNotice.textContent && !olderTracks.disabled);
+
+  head();
+  const staleTracks = playlists.shift();
+  head();
+  await playlists.shift().respond([], 503);
+  await staleTracks.respond(tracks(50));
+  assert.ok(notice.textContent && !retry.hidden && !olderTracks.hidden);
+  assert.deepStrictEqual(titles(), first);
+
+  // A successful live refresh does not settle an older page.
+  olderTracks.click();
+  olderTracks.click();
+  assert.strictEqual(playlists.length, 1);
+  const interrupted = playlists.shift();
+  assert.strictEqual(interrupted.params.get("before"), "21");
+  await interrupted.fail("TypeError");
+  assert.ok(olderNotice.textContent && !olderTracks.hidden && !olderTracks.disabled);
+  assert.deepStrictEqual(titles(), first);
+  const englishNotice = olderNotice.textContent;
+  language = "ko";
+  head();
+  await playlists.shift().respond(tracks(40));
+  assert.ok(!notice.textContent && retry.hidden && olderNotice.textContent);
+  assert.notStrictEqual(olderNotice.textContent, englishNotice);
+  olderTracks.click();
+  const resumed = playlists.shift();
+  assert.strictEqual(resumed.params.get("before"), interrupted.params.get("before"));
+  await resumed.respond(tracks(20, 2));
+  assert.deepStrictEqual(titles(), [...first, "Song 20", "Song 19"]);
+  assert.ok(!olderNotice.textContent && olderTracks.hidden);
+  holdPlaylist = false;
+
   const log = els.get("script-log");
   assert.strictEqual(log.children.length, 2, "expected 2 script entries rendered");
   assert.ok(log.children[0].className.includes("is-live"), "active voice segment must be marked live");
@@ -3282,7 +3388,6 @@ async function run() {
 
   holdScripts = true;
   const more = els.get("scripts-more");
-  const head = intervals.get(30000);
   const poll = intervals.get(3000);
   const page = (top, count = 20) => Array.from({ length: count }, (_, i) => ({
     id: "voice-" + (top - i), text: String(top - i), kind: "voice", started_at: top - i,
@@ -3380,7 +3485,9 @@ async function run() {
   await requests.shift().respond(page(296));
   assert.deepStrictEqual(values(), expected(296, 20));
   assert.ok(latest.hidden && !more.hidden);
+  holdPlaylist = true;
   head();
+  const previousPlaylist = playlists.shift();
   await requests.shift().respond(page(297));
   assert.deepStrictEqual(values(), expected(297, 21));
 
@@ -3397,6 +3504,12 @@ async function run() {
   await previousChannel.respond(page(100));
   assert.strictEqual(log.children.length, 0);
   assert.ok(more.hidden);
+  const nextPlaylist = playlists.shift();
+  assert.strictEqual(nextPlaylist.params.get("ch"), "next");
+  await nextPlaylist.respond(tracks(51, 1));
+  await previousPlaylist.respond([], 503);
+  assert.deepStrictEqual(titles(), ["Song 51"]);
+  assert.ok(retry.hidden && !notice.textContent && !olderNotice.textContent);
 }
 
 run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.error(e); process.exit(1); });

@@ -626,7 +626,7 @@ def build_app(
         extra = ("--notes", str(directory)) if directory is not None else ()
         child = StdioLineProcess(
             companion, name="radio-archive", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
-            same_names=lambda line: has_protocol(line, "radio_archive", 2),
+            same_names=lambda line: has_protocol(line, "radio_archive", 3),
             not_runnable="unavailable", other_names="incompatible",
             arguments=("radio-archive", "--state", str(store.state_dir), *extra),
             stream_limit=limit, retry_incomplete_greeting=True,
@@ -1657,54 +1657,43 @@ def build_app(
         result = await asyncio.to_thread(spotify.stop, again=True)
         return web.json_response(result)
 
+    async def history_page(channel, *question, playlist=False):
+        reply = await archive_exchange(*question)
+        if not isinstance(reply, dict):
+            raise archive_error()
+        if reply.keys() == {"bad_query"} and isinstance(reply["bad_query"], str):
+            raise ValueError(reply["bad_query"])
+        if playlist and reply.keys() == {"ok", "artwork"} and reply["artwork"] == "unavailable":
+            logging.getLogger("radio.song_notes").warning("Cannot read the retained artwork")
+        elif reply.keys() != {"ok"}:
+            raise archive_error()
+        page = reply["ok"]
+        if (not isinstance(page, dict) or page.get("channel") != channel or not isinstance(page.get("items"), list)
+                or not all(isinstance(item, dict) and item.get("channel") == channel for item in page["items"])):
+            raise archive_error()
+        return page
+
     async def handle_playlist(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"))
-        limit_raw = request.query.get("limit", "30")
-        try:
-            limit = max(1, min(int(limit_raw), 60))
-        except ValueError:
-            raise ValueError("Invalid limit")
-        before = None
-        if "before" in request.query and request.query["before"]:
-            try:
-                before = float(request.query["before"])
-            except ValueError:
-                raise ValueError("Invalid before timestamp")
-            if not math.isfinite(before):
-                raise ValueError("before timestamp must be finite")
-        rows = store.playlist(cid, limit=limit, before=before, now=float(air.clock()))
-        items = []
-        for seg in rows:
-            tr = public_track(seg.get("track"))
-            items.append({
-                "id": seg["id"],
-                "channel": seg["channel"],
-                "title": seg["song_title"],
-                "performer": seg["performer"],
-                "speaker": seg["speaker_name"],
-                "listen_for": seg["text"],
-                "station_original": seg["music_at"] is not None,
-                "started_at": seg["started_at"],
-                "duration": seg["duration"],
-                "track": tr,
-            })
-        next_before = items[-1]["started_at"] if items else None
-        await add_covers(items)
-        return web.json_response({"channel": cid, "items": items, "next_before": next_before})
-
-    async def add_covers(items: list[dict]) -> None:
-        songs = [item for item in items if item.get("track")]
-        if shelf is None or not songs:
-            return
-        try:
-            ids = await published("identifiers", [item["id"] for item in songs])
-            images, _ = await shelf.artwork(videos(ids), None, float(air.clock()))
-        except web.HTTPServiceUnavailable:
-            # A playlist is still useful without its optional artwork.
-            return
-        for item in songs:
-            if cover := images.get(ids.get(item["id"])):
-                item["cover"] = cover
+        query = {k: request.query[k] for k in ("limit", "before") if k in request.query}
+        page = await history_page(cid, "playlist", float(air.clock()), cid, query, playlist=True)
+        resolve_channel_id(cid)
+        if page.keys() != {"channel", "items", "next_before"}:
+            raise archive_error()
+        fields = {"id", "channel", "title", "performer", "speaker", "listen_for", "station_original",
+                  "started_at", "duration", "track"}
+        for item in page["items"]:
+            if item.keys() not in (fields, fields | {"cover"}):
+                raise archive_error()
+            if "cover" in item and (not isinstance(item["cover"], str)
+                                    or not re.fullmatch(r"/notes/pictures/[0-9a-f]{64}", item["cover"])):
+                raise archive_error()
+            track = item["track"]
+            if track is not None and (not isinstance(track, dict) or not track.keys() <= {
+                    "id", "video", "source", "artist", "title", "seconds", "channel", "url", "album", "release_year",
+                    "isrc", "apple_song", "spotify_uri", "spotify_id", "soundcloud_url", "audio_url", "vault_asset"}):
+                raise archive_error()
+        return web.json_response(page)
 
     async def handle_notes(request: web.Request) -> web.Response:
         if not notes_limiter.allow(client_ip(request)):
@@ -1757,57 +1746,24 @@ def build_app(
 
     async def handle_scripts(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
-        limit_raw = request.query.get("limit", "25")
-        try:
-            limit = max(1, min(int(limit_raw), 60))
-        except ValueError:
-            raise ValueError("Invalid limit")
-        kind = request.query.get("kind", "all").strip().lower()
-        if kind not in ("all", "voice", "spot"):
-            raise ValueError("kind must be 'all', 'voice', or 'spot'")
-        before = None
-        if "before" in request.query and request.query["before"]:
-            try:
-                before = float(request.query["before"])
-            except ValueError:
-                raise ValueError("Invalid before timestamp")
-            if not math.isfinite(before):
-                raise ValueError("before timestamp must be finite")
-        st = config.station
-        rows = store.script_history(
-            cid,
-            limit=limit + 1,
-            before=before,
-            before_id=request.query.get("before_id"),
-            kind=None if kind == "all" else kind,
-        )
-        items = []
-        roles = store.segment_roles([seg["id"] for seg in rows[:limit]])
-        for seg in rows[:limit]:
-            role = roles.get(seg["id"])
-            items.append({
-                "id": seg["id"],
-                "channel": seg["channel"],
-                "kind": seg["kind"],
-                "is_panel": bool(seg["is_panel"]),
-                "is_newsroom": role == "newsroom",
-                "is_standby": role == "standby",
-                "speaker": seg["speaker_name"] or st.participant_credit(seg["speaker"]),
-                "title": seg["title"],
-                "text": seg["text"],
-                "started_at": seg["started_at"],
-                "duration": float(seg["duration"]),
-                "thread_id": seg["thread_id"],
-                "source": store.bulletin_source(seg["id"]),
-            })
-        cursor = items[-1] if len(rows) > limit else None
-        return web.json_response({
-            "channel": cid,
-            "kind": kind,
-            "items": items,
-            "next_before": cursor["started_at"] if cursor else None,
-            "next_before_id": cursor["id"] if cursor else None,
-        })
+        query = {k: request.query[k] for k in ("limit", "before", "before_id", "kind") if k in request.query}
+        station = config.station
+        page = await history_page(cid, "scripts", cid, query, station.name, station.credits)
+        resolve_channel_id(cid, require_enabled=True)
+        latest = config.station
+        if latest.name != station.name or latest.credits != station.credits:
+            raise archive_error()
+        if page.keys() != {"channel", "kind", "items", "next_before", "next_before_id"}:
+            raise archive_error()
+        for item in page["items"]:
+            if item.keys() != {"id", "channel", "kind", "is_panel", "is_newsroom", "is_standby", "speaker",
+                               "title", "text", "started_at", "duration", "thread_id", "source"}:
+                raise archive_error()
+            source = item["source"]
+            if source is not None and (not isinstance(source, dict) or source.keys() != {
+                    "publisher", "url", "published_at", "expires_at", "verified_at"}):
+                raise archive_error()
+        return web.json_response(page)
 
     async def handle_songs(request: web.Request) -> web.Response:
         q = request.query.get("q", "").strip()[:160]

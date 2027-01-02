@@ -288,8 +288,13 @@
             <ul id="up-next" class="rows"></ul>
           </div>
           <h3 id="played-heading">Recently Played</h3>
+          <div id="playlist-status" class="playlist-status" role="status"></div>
+          <button type="button" id="playlist-retry" class="btn-secondary full" aria-controls="playlist"
+            aria-describedby="playlist-status" hidden>Retry Playlist</button>
           <ul id="playlist" class="rows"></ul>
-          <button type="button" id="more" class="btn-secondary full" hidden>Load Older Tracks</button>
+          <div id="playlist-more-status" class="playlist-status" role="status"></div>
+          <button type="button" id="more" class="btn-secondary full" aria-controls="playlist"
+            aria-describedby="playlist-more-status" hidden>Load Older Tracks</button>
         </section>
 
         <section class="card request-card">

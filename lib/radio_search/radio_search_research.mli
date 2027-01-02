@@ -2,11 +2,17 @@
     its queue to the search and presenter services. *)
 
 type t
+
+type picture_failure = Too_large of { status : int } | No_reply
+type fetch_picture = most:int -> string -> (Radio_search_services.reply, picture_failure) result
+(** A public GET bounded by the shelf's picture limit. Preserve the HTTP
+    status when the body is too large to retain. *)
+
 val create :
   Radio_store.Notes.t -> mono:_ Eio.Time.Mono.t -> language:(unit -> string) ->
-  send:Radio_search_services.send -> t
-(** [send] is a public, bounded GET transport with an eight second timeout.
-    It must neither follow redirects nor attach station credentials. *)
+  send:Radio_search_services.send -> fetch_picture:fetch_picture -> t
+(** Both transports use a bounded GET with an eight second timeout.
+    Neither may follow redirects or attach station credentials. *)
 
 val queue : t -> Radio_search_lookups.t
 

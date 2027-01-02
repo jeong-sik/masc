@@ -27,7 +27,8 @@ let serve env ~sw ~state ~directory ~language =
     | Ok shelf ->
       Eio.Switch.on_release sw (fun () -> Notes.close shelf);
       let send = Web.metadata (Web.send clock) in
-      let researcher = Research.create shelf ~mono:(Eio.Stdenv.mono_clock env) ~language ~send in
+      let researcher = Research.create shelf ~mono:(Eio.Stdenv.mono_clock env) ~language ~send
+          ~fetch_picture:(Web.picture clock) in
       let queue = Research.queue researcher in
       let input = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) (Eio.Stdenv.stdin env) in
       let write value =

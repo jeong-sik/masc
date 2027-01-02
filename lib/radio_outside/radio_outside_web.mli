@@ -19,6 +19,10 @@ val search : send -> Radio_search.Services.send
 (** For a search, which a person waits for. *)
 
 val metadata : send -> Radio_search.Services.send
-(** For the metadata reader's song notes and pictures. Reject forms
+(** For the metadata reader's JSON documents. Reject forms
     and caller-provided headers before sending. The station transport
     supplies its own User-Agent. *)
+
+val picture : _ Eio.Time.clock -> Radio_search.Research.fetch_picture
+(** Request a public picture without credentials. Preserve the HTTP
+    status of an oversized body for the station's collection decision. *)

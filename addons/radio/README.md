@@ -2758,7 +2758,13 @@ in broadcast order even if the station clock went back. A spoken introduction
 must have aired in full on the same channel before the song. A changed
 catalogue entry cannot supply another recording's picture or artist page.
 
-The station looks the song up while it waits in the queue. It sends MusicBrainz
+The station runs one `masc-addon-worker radio-research` process. It reads the
+station catalogue, owns the song notes database and looks songs up while
+they wait in the queue. A private pipe lets presenters request research and
+retrieve saved cards during a lookup. Before returning a card, the worker
+checks the current roster, invitation and recording credit again.
+
+The researcher sends MusicBrainz
 the recording's ISRC and the ids of its artist and its song, Wikidata and
 Wikipedia the pages of both, and YouTube the id of the video. A listener's page reads only what the
 station has kept, so nothing about a listener reaches those services. The

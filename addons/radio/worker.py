@@ -454,8 +454,9 @@ class RadioWorker:
 
     async def dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *, grant: str | None = None) -> dict:
         files = AutomaticFiles(self.search.music_dir, lambda: self.hub.vault)
-        cards = self.air.song_cards
-        references = References(cards) if cards and tool in ("radio_scripts", "radio_inbox", "radio_song_notes") else None
+        references = None
+        if tool in ("radio_scripts", "radio_inbox", "radio_song_notes") and self.air.song_cards:
+            references = References(self.air.song_cards, self.store.get_track)
         result = await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files, references=references)
         check_files = tool in ("radio_status", "radio_scripts", "radio_requests") and files.pending
         if check_files or (references is not None and references.pending):

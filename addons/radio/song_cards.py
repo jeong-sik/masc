@@ -84,8 +84,9 @@ class References:
     """Only a permitted read can request references. Its final read takes
     answers only for the same track identity, credit or channel."""
 
-    def __init__(self, cards: SongCards):
+    def __init__(self, cards: SongCards, get_track):
         self.cards = cards
+        self.get_track = get_track
         self.tracks: dict[tuple, dict] = {}
         self.channels: dict[str, list[dict]] = {}
 
@@ -94,7 +95,9 @@ class References:
         return self.tracks.setdefault(key, {"state": "unreadable"})
 
     def recent(self, channel: str) -> list[dict]:
-        return self.channels.setdefault(channel, [])
+        return [item for item in self.channels.setdefault(channel, [])
+                if (track := self.get_track(item["track_id"])) is not None
+                and (item["artist"], item["title"]) == (track["artist"], track["title"])]
 
     @property
     def pending(self):

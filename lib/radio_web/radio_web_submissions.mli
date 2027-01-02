@@ -11,9 +11,6 @@ type 'a answer = {
 
 type reaction = { channel : string; counts : Yojson.Safe.t; at : float }
 
-val longest_words : int
-val longest_link_text : int
-
 val submit :
   Radio_store.Database.t -> now:(unit -> float) ->
   load:(Radio_store.Database.t -> (Radio_station.Config.t, string) result) ->

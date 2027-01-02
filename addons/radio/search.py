@@ -44,7 +44,6 @@ from models import (
     normalize_isrc,
     normalize_text,
     plain,
-    public_track,
     read_private_file,
     soundcloud_track_url,
     spotify_track_uri,
@@ -59,7 +58,6 @@ MIN_TRACK_SECONDS = 45
 MAX_TRACK_SECONDS = 900
 YOUTUBE_CACHE_TTL = 600.0
 YOUTUBE_QUERY_TIMEOUT = 12.0
-DISCOVER_CACHE_TTL = 300.0
 MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
 USER_AGENT = "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"
@@ -553,7 +551,6 @@ class TrackSearcher:
         self._yt_cache: dict[str, tuple[float, list[dict]]] = {}
         self._spotify_cache: dict[str, tuple[float, list[dict]]] = {}
         self._apple_cache: dict[str, tuple[float, list[dict]]] = {}
-        self._discover_cache: dict[str, tuple[float, list[dict]]] = {}
         self._spotify_token: tuple[str, float] | None = None
         self._spotify_cooldown_until: float = 0.0
         self._spotify_stamp_seen: tuple[int, ...] | None = None
@@ -2334,198 +2331,3 @@ class TrackSearcher:
             if out:
                 return out
         return []
-
-    async def discover_public(
-        self, query: str, *, limit: int = 8, country: str = "US", gaps: Gaps | None = None
-    ) -> list[dict]:
-        """Public web discovery endpoint: never mutates catalog, never spawns yt-dlp, never leaks private fields.
-
-        Only a complete answer is kept for the next listener.
-        """
-        q = query.strip()
-        if not q:
-            return []
-        unanswered = (gaps or Gaps()).unanswered
-        lim = max(1, min(int(limit), 12))
-        now = time.time()
-        safe_cc = _safe_country(country)
-        self._prune_cache(self._discover_cache, DISCOVER_CACHE_TTL, now)
-
-        direct_vid = video_id(q)
-        is_explicit_yt_url = bool(direct_vid) and not VIDEO_RE.fullmatch(q)
-        if direct_vid:
-            existing = self.store.get_track(direct_vid)
-            if existing:
-                proj = public_track({**existing, "provider": "catalog", "store": "Catalog", "ref": existing["id"]})
-                return [proj] if proj else []
-            vid_key = f"vid:{direct_vid}"
-            cached_v = self._discover_cache.get(vid_key)
-            if cached_v and now - cached_v[0] <= DISCOVER_CACHE_TTL:
-                if cached_v[1] or is_explicit_yt_url:
-                    return [dict(item) for item in cached_v[1]]
-            elif not self.allow_live_network:
-                if is_explicit_yt_url:
-                    return []
-            else:
-                found = await self._look_up_youtube(direct_vid, measure=False)
-                if found is None or found.unread:
-                    unanswered.add(TrackSource.YOUTUBE)
-                    if is_explicit_yt_url:
-                        return []
-                elif found.rows:
-                    meta, = found.rows
-                    proj = public_track({
-                        "id": meta["id"],
-                        "video": meta["id"],
-                        "source": TrackSource.YOUTUBE.value,
-                        "provider": "youtube",
-                        "artist": meta["artist"],
-                        "title": meta["title"],
-                        "seconds": meta["seconds"],
-                        "channel": meta["channel"],
-                        "url": f"https://www.youtube.com/watch?v={meta['id']}",
-                        "store": "YouTube",
-                        "ref": meta["id"],
-                    })
-                    out_v = [proj] if proj else []
-                    self._discover_cache[vid_key] = (now, [dict(item) for item in out_v])
-                    if out_v or is_explicit_yt_url:
-                        return out_v
-                else:
-                    self._discover_cache[vid_key] = (now, [])
-                    if is_explicit_yt_url:
-                        return []
-
-        direct_sp = spotify_track_uri(q)
-        if direct_sp:
-            existing = self.store.get_track(direct_sp)
-            if existing:
-                proj = public_track({**existing, "provider": "catalog", "store": "Spotify", "ref": existing["id"]})
-                return [proj] if proj else []
-            sp_key = f"spurl:{direct_sp}"
-            cached_sp = self._discover_cache.get(sp_key)
-            if cached_sp and now - cached_sp[0] <= DISCOVER_CACHE_TTL:
-                return [dict(item) for item in cached_sp[1]]
-            if not self.allow_live_network:
-                return []
-            meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
-            if meta is None:
-                unanswered.add(TrackSource.SPOTIFY)
-                return []
-            out_sp: list[dict] = []
-            if meta:
-                proj = public_track({
-                    "id": meta["id"],
-                    "source": TrackSource.SPOTIFY.value,
-                    "provider": "spotify",
-                    "artist": meta["artist"],
-                    "title": meta["title"],
-                    "seconds": meta["seconds"],
-                    "url": meta["url"],
-                    "store": "Spotify",
-                    "ref": meta["id"],
-                })
-                if proj:
-                    out_sp.append(proj)
-            self._discover_cache[sp_key] = (now, [dict(item) for item in out_sp])
-            return out_sp
-
-        direct_ap = apple_song_id(q)
-        if direct_ap:
-            existing = self.store.get_track(f"apple:{direct_ap}")
-            if existing:
-                proj = public_track({**existing, "provider": "catalog", "store": "Apple Music", "ref": existing["id"]})
-                return [proj] if proj else []
-            ap_key = f"apurl:{safe_cc}:{direct_ap}"
-            cached_ap = self._discover_cache.get(ap_key)
-            if cached_ap and now - cached_ap[0] <= DISCOVER_CACHE_TTL:
-                return [dict(item) for item in cached_ap[1]]
-            if not self.allow_live_network:
-                return []
-            meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_ap, safe_cc)
-            if meta is None:
-                unanswered.add(TrackSource.APPLE_MUSIC)
-                return []
-            out_ap: list[dict] = []
-            if meta:
-                proj = public_track({
-                    "id": meta["id"],
-                    "apple_song": direct_ap,
-                    "source": TrackSource.APPLE_MUSIC.value,
-                    "provider": "apple_music",
-                    "artist": meta["artist"],
-                    "title": meta["title"],
-                    "seconds": meta["seconds"],
-                    "url": meta["url"],
-                    "store": "Apple Music",
-                    "ref": meta["url"],
-                })
-                if proj:
-                    out_ap.append(proj)
-            self._discover_cache[ap_key] = (now, [dict(item) for item in out_ap])
-            return out_ap
-
-        direct_sc = soundcloud_track_url(q)
-        if direct_sc:
-            sc_id = f"sc:{identity('radio-sc-v1', direct_sc)[:32]}"
-            existing = self.store.get_track(sc_id)
-            if existing:
-                proj = public_track({**existing, "provider": "catalog", "store": "SoundCloud", "ref": existing["id"]})
-                return [proj] if proj else []
-            sc_key = f"scurl:{sc_id}"
-            cached_sc = self._discover_cache.get(sc_key)
-            if cached_sc and now - cached_sc[0] <= DISCOVER_CACHE_TTL:
-                return [dict(item) for item in cached_sc[1]]
-            if not self.allow_live_network:
-                return []
-            meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc, measure=False)
-            if meta is None:
-                unanswered.add(TrackSource.SOUNDCLOUD)
-                return []
-            out_sc: list[dict] = []
-            if meta:
-                proj = public_track({
-                    "id": sc_id,
-                    "source": TrackSource.SOUNDCLOUD.value,
-                    "provider": "soundcloud",
-                    "artist": meta["artist"],
-                    "title": meta["title"],
-                    "seconds": meta["seconds"],
-                    "url": meta["url"],
-                    "store": "SoundCloud",
-                    "ref": meta["url"],
-                })
-                if proj:
-                    out_sc.append(proj)
-            self._discover_cache[sc_key] = (now, [dict(item) for item in out_sc])
-            return out_sc
-
-        cache_key = f"{safe_cc}:{normalize_text(q)}:{lim}"
-        cached = self._discover_cache.get(cache_key)
-        if cached and now - cached[0] <= DISCOVER_CACHE_TTL:
-            return [dict(item) for item in cached[1]]
-
-        results: list[dict] = []
-        seen_keys: set[str] = set()
-        for tr in self.store.list_tracks(query=q, limit=lim):
-            k = normalize_text(f"{tr['artist']} {tr['title']}")
-            if k not in seen_keys:
-                seen_keys.add(k)
-                proj = public_track({**tr, "provider": "catalog", "store": "Catalog", "ref": tr["id"]})
-                if proj:
-                    results.append(proj)
-
-        if len(results) < lim and self.allow_live_network:
-            itunes = await asyncio.to_thread(
-                self._discover_itunes_sync, q, lim - len(results), safe_cc, unanswered)
-            for item in itunes:
-                k = normalize_text(f"{item['artist']} {item['title']}")
-                if k not in seen_keys:
-                    seen_keys.add(k)
-                    proj = public_track(item)
-                    if proj:
-                        results.append(proj)
-
-        if not unanswered:
-            self._discover_cache[cache_key] = (now, [dict(item) for item in results[:lim]])
-        return results[:lim]

@@ -41,7 +41,9 @@ import test_radio_finds_in_ocaml as finds  # noqa: E402
 import test_radio_links_in_ocaml as links  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-from models import identity  # noqa: E402
+from models import (  # noqa: E402
+    APPLE_SONG_RE, TrackSource, apple_song_id, identity, normalize_text, soundcloud_track_url, spotify_track_uri, video_id,
+)
 from store import RadioStore  # noqa: E402
 
 FOLDERS = 24
@@ -55,6 +57,7 @@ PIN = "1d" * 32
 SOURCES = ("all",) * 8 + ("catalog", "spotify", "apple_music", "youtube", "youtube", "soundcloud", "local")
 SOUNDCLOUD = "https://soundcloud.com/user-a/{}"
 NOBODY = "https://soundcloud.com/user-a/nobody"
+
 
 class Services(asks.Services):
     """Services that are asked at the same time. The same request has the same reply."""
@@ -163,8 +166,7 @@ async def found_by_python(station: asks.Station, step: Step, services: Services)
 def for_a_listener(said: dict[str, object]) -> list[object]:
     match said:
         case {"ok": [list() as offers, list() as unanswered, list() as asked]}:
-            # A song of iTunes has the address of the American shop, where Python's has that of the shop that sells it.
-            return [[one[:5] for one in offers], sorted(set(unanswered)), at_the_same_time(asked)]
+            return [offers, sorted(set(unanswered)), at_the_same_time(asked)]
         case _:
             raise AssertionError(said)
 
@@ -285,24 +287,55 @@ def linked_choices(host: Host, songs: list[str]) -> list[object]:
             for one in choices]
 
 
-def listener_text(text: str) -> str:
-    """The Python station knows the id of a song on Apple Music only from a presenter."""
-    return text.replace("apple:", "https://music.apple.com/kr/song/")
-
-
 async def offered_by_python(station: asks.Station, step: Step, services: Services) -> list[object]:
-    """What a listener is shown, whether a service did not answer, and what the services were asked."""
-    of_itunes, gaps, most = station._discover_itunes_sync, search.Gaps(), min(step.most, MOST_OFFERS)
+    """Each step has a fresh set of replies. Use only the catalog and individual service readers."""
+    text, most = step.text.strip(), min(step.most, MOST_OFFERS)
+    missed: set[TrackSource] = set()
+    video, spotify, cloud = video_id(text), spotify_track_uri(text), soundcloud_track_url(text)
+    prefix, _, number = text.partition(":")
+    apple = number if prefix == "apple" and APPLE_SONG_RE.fullmatch(number) else apple_song_id(text)
+    direct = video or spotify or (f"apple:{apple}" if apple else None) or (name_of(cloud) if cloud else None)
+    found = []
+    if direct:
+        row = station.store.get_track(direct)
+        if row is None:
+            if video:
+                result = await station._look_up_youtube(video, measure=False)
+                if result is not None and not result.unread:
+                    row = next(iter(result.rows), {})
+                    if row:
+                        row = {**row, "url": f"https://www.youtube.com/watch?v={video}"}
+            elif spotify:
+                row = station._verify_spotify_oembed_sync(spotify)
+            elif apple:
+                row = station._verify_apple_lookup_sync(apple, step.country)
+            elif cloud:
+                row = station._verify_soundcloud_oembed_sync(cloud, measure=False)
+            if row is None:
+                missed.add(catalog.source_of(direct))
+        if row:
+            found.append({"id": direct, **row})
 
-    def whole_page(name: str, _missing: int, country: str, unanswered: set[search.TrackSource]) -> list[dict]:
-        """The OCaml station asks for a whole page, so that it can remember the answer for any listener."""
-        return of_itunes(name, most, country, unanswered)
+    # A bare video ID can also be ordinary words. A URL only names its own song.
+    if text and (not direct or (text == video and not found)):
+        names: dict[str, dict] = {}
 
-    with mock.patch.object(station, "_discover_itunes_sync", whole_page):
-        found = await station.discover_public(listener_text(step.text), limit=most, country=step.country, gaps=gaps)
-    return [[[one["id"] or f"apple:{one['apple_song']}", one["artist"], one["title"], one["seconds"],
-              one["channel"] or ""] for one in found],
-            sorted(map(str, gaps.unanswered)), at_the_same_time(services.asked + station.asked())]
+        def add_names(rows: list[dict]) -> None:
+            for song in rows:
+                names.setdefault(normalize_text(song["artist"] + " " + song["title"]), song)
+
+        add_names(station.store.list_tracks(query=text, limit=most))
+        if len(names) < most:
+            add_names(station._discover_itunes_sync(text, most, step.country, missed))
+        found = list(names.values())[:most]
+
+    offers = []
+    for song in found:
+        aid = song.get("apple_song")
+        address = f"https://music.apple.com/us/song/{aid}" if aid else song["url"]
+        offers.append([song["id"] or f"apple:{aid}", song["artist"], song["title"], song["seconds"],
+                       song.get("channel") or "", address])
+    return [offers, sorted(map(str, missed)), at_the_same_time(services.asked + station.asked())]
 
 
 @dataclass
@@ -330,12 +363,12 @@ async def by_python(folder: Path, world: links.World, songs: list[records.Reques
                 ["find songs", logins, step.country, [step.state.written()] * 2, step.at, step.source, step.most,
                  [step.text], services.replies_told(), step.videos],
                 ["choices", step.state.written(), list(dict.fromkeys(shown))]]
-            # Only the OCaml station uses its own login for a listener's link to Spotify.
+            # Both listeners use Spotify's public page.
             station.spotify_toml, services = None, station_services(station, step, world)
             with asking(services, clock):
                 done.offers.append(await offered_by_python(station, step, services))
             done.requests.append(["for a listener", [logins[0], str(folder / "none")], step.country, step.at,
-                                  min(step.most, MOST_OFFERS), listener_text(step.text), services.replies_told()])
+                                  min(step.most, MOST_OFFERS), step.text, services.replies_told()])
     return done
 
 

@@ -1,16 +1,12 @@
 module Config = Radio_station.Config
 module Database = Radio_store.Database
-module Json = Addon_records.Json
-module Laws = Radio_web_laws
+module Discovery = Radio_web_discovery
 module Live = Radio_web_live
-module Public = Radio_search.Public
 module Reply = Radio_web_reply
 module Server = Radio_web_server
 module Submissions = Radio_web_submissions
-module Song = Radio_web_song
 module Tally = Radio_store.Tally
 module Text = Radio_station.Text
-module Track = Radio_station.Track
 module Visits = Radio_web_visits
 
 type station = {
@@ -41,60 +37,35 @@ type t = {
 
 open Result.Syntax
 
-(* So many listeners' searches ask the music services at once. *)
-let most_searching = 2
-
 let create ?notes ~mono station live =
   let pictures = Radio_web_pictures.create ~mono ~now:station.now ~warn:station.warn notes in
   { station; live; notes; pictures; pages = Visits.create ();
     seconds = (fun () -> Visits.seconds mono); searches = Visits.create ();
     requests = Visits.create (); receipts = Visits.create (); clicks = Visits.create (); reports = Visits.create ();
-    searching = Eio.Semaphore.make most_searching;
+    searching = Eio.Semaphore.make Discovery.most_searching;
     tally = Tally.create station.records ~config:station.config ~now:station.now }
 
 let tally t = t.tally
 
 let allows t visits ~most (asked : Server.asked) = Visits.allows visits ~most asked.client ~now:(t.seconds ())
 
-(* What went wrong here, and what the listener did wrong. *)
 let own t result = Reply.own ~warn:t.station.warn result
-let theirs result = Result.map_error (Reply.problem 400) result
 
 (* -- Looking for a song. -- *)
 
-let searches_a_minute = 20
-let most_found = 12
-let usually_found = 8
-
-(* Strip before either limit. Only a link needs more than the words limit. *)
-let searched text =
-  if not (String.is_valid_utf_8 text) then Error "q is not UTF-8 text"
-  else
-    let text = Text.beginning ~most:Submissions.longest_link_text (Json.stripped text) in
-    Ok (match Track.of_link text with
-      | Some _ -> text
-      | None -> Text.beginning ~most:Submissions.longest_words text)
-
-let shown ({ offers; unanswered } : Public.offers) =
-  match offers, unanswered with
-  | [], _ :: _ -> Reply.problem 503 "A music service did not answer"
-  | _, _ -> Reply.json (`Assoc [ "items", `List (List.map Song.offer offers) ])
-
 let discover t (asked : Server.asked) =
-  if not (allows t t.searches ~most:searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
+  if not (allows t t.searches ~most:Discovery.searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
   else
-    Reply.either
-      (let* text = theirs (searched (Option.value (asked.query "q") ~default:"")) in
-       let count = Radio_web_query.count (asked.query "limit") in
-       match Laws.discover usually_found most_found (String.equal text "") count with
-       | Laws.No_search -> Ok (shown { offers = []; unanswered = [] })
-       | Laws.Bad_limit -> Error (Reply.problem 400 "Invalid limit")
-       | Laws.Search_for most ->
-         let { records; services; config; _ } = t.station in
-         let country = (config ()).country in
-         Eio.Semaphore.acquire t.searching;
-         Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
-           Result.map shown (own t (Public.offers records services ~country ~most text))))
+    let { records; services; config; _ } = t.station in
+    let text = Option.value (asked.query "q") ~default:"" and limit = asked.query "limit" in
+    Eio.Semaphore.acquire t.searching;
+    Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
+        match Discovery.find records (Online services) ~country:(config ()).country ~text ~limit with
+        | Ok (Items items) -> Reply.json (`Assoc [ "items", `List items ])
+        | Ok No_answer -> Reply.problem 503 "A music service did not answer"
+        | Ok Invalid_encoding -> Reply.problem 400 "q is not UTF-8 text"
+        | Ok Invalid_limit -> Reply.problem 400 "Invalid limit"
+        | Error why -> t.station.warn why; Reply.trouble)
 
 (* -- Asking for one. -- *)
 

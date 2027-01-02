@@ -1,0 +1,16 @@
+# Public receiver only. A full catalogue page needs no music service call.
+default_results = 8
+maximum_results = 12
+requests_per_minute = 20
+concurrent_searches = 2
+
+# Search and song requests count Unicode characters after trimming.
+# A selected video also needs room for its identifier in parentheses.
+query_characters = 160
+link_characters = 1024
+video_caption_characters = 144
+
+# One request and one reply per line. Allow JSON escaping of the HTTP request line.
+request_bytes = 65536
+reply_bytes = 1048576
+timeout_seconds = 30

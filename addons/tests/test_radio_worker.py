@@ -458,20 +458,7 @@ class Worker(BroadcastCase):
         self.assertEqual(self.store.list_channel_slots(), {"cinema": [slot]})
         self.assertEqual(changes, [])
 
-    async def test_cross_channel_request_auth_control_limits_and_discover_redaction(self):
-        # Discover public must NEVER expose local_path or added_by on local tracks
-        local_id = "local:" + ("a" * 64)
-        self.store.upsert_track(
-            track_id=local_id, source=TrackSource.LOCAL,
-            artist="Local Quartet", title="Midnight Tape", seconds=190,
-            local_path="/private/host/music/tape.mp3", added_by="local-scan",
-        )
-        with patch.object(self.search, "_discover_itunes_sync", return_value=[]):
-            pub = await self.search.discover_public("Midnight Tape")
-        self.assertEqual(len(pub), 1)
-        self.assertNotIn("local_path", pub[0])
-        self.assertNotIn("added_by", pub[0])
-
+    async def test_cross_channel_request_auth_control_limits(self):
         # host-a cannot dismiss listener request belonging to cinema while host-b hosts cinema
         cin_req = seed_request(self.store,
             channel="cinema", listener_name="Lee", query_text="OST track", now=self.now
@@ -547,21 +534,10 @@ class Worker(BroadcastCase):
             hits_online = await self.search.search("Tchaikovsky", allow_live_youtube=True)
         self.assertEqual([t["id"] for t in hits_online], ["tchTrack999"])
 
-        # 3. discover_public() also falls through for bare 11-char word on oEmbed miss
-        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])), \
-             patch.object(self.search, "_discover_itunes_sync", return_value=[]):
-            pub_hits = await self.search.discover_public("Tchaikovsky")
-            # Second call hits negative cache and still falls through to local catalog
-            pub_hits_cached = await self.search.discover_public("Tchaikovsky")
-        self.assertEqual(len(pub_hits), 1)
-        self.assertEqual(pub_hits[0]["artist"], "Tchaikovsky")
-        self.assertEqual(len(pub_hits_cached), 1)
-
-        # 4. Explicit https:// YouTube URL short-circuits to [] on miss (does NOT fall through)
+        # 3. Explicit https:// YouTube URL short-circuits to [] on miss (does NOT fall through)
         with patch.object(self.search, "_look_up_youtube", return_value=Videos([])), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             self.assertEqual(await self.search.search("https://www.youtube.com/watch?v=deadbeef123", allow_live_youtube=True), [])
-            self.assertEqual(await self.search.discover_public("https://www.youtube.com/watch?v=deadbeef123"), [])
 
     async def test_live_config_retains_valid_config_on_dynamic_channel_conflict(self):
         opened = await self._call_op("radio_configure", {

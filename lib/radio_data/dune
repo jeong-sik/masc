@@ -9,7 +9,13 @@
 (library
  (name radio_data)
  (public_name masc.radio_data)
- (modules clock_material site_routes weather_points weather_bulletin traffic_bulletin news_sources))
+ (modules clock_material site_routes weather_points weather_bulletin traffic_bulletin news_sources public_search))
+
+(rule
+ (target public_search.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:embed.exe} %{dep:../../addons/radio/public-search.toml}))))
 
 (rule
  (target clock_material.ml)

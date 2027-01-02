@@ -126,6 +126,7 @@ class ReportTests(unittest.TestCase):
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
         for name, inputs in (("models", ("station-reader.toml",)),
                              ("traffic", ("traffic-bulletin.toml",)),
+                             ("web", ("site-routes.toml", "public-search.toml")),
                              ("news_wire", ("news-sources.toml",)),
                              ("spot_mix", ("spot-mix.toml",)),
                              ("store", ("station-schema.sql",)),
@@ -133,7 +134,8 @@ class ReportTests(unittest.TestCase):
                              ("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
                              ("script_desk", ("recording-approval.sql",)),
                              ("receiver_version", ("receiver-inputs.toml",))):
-            modules = [*self.modules, module(self.release / f"{name}.py")]
+            inactive = [item for item in self.modules if Path(item.__file__).stem != name]
+            modules = [*inactive, module(self.release / f"{name}.py")]
             for root in (self.package, self.release):
                 shutil.copyfile(RADIO / f"{name}.py", root / f"{name}.py")
                 for table in inputs:
@@ -155,7 +157,7 @@ class ReportTests(unittest.TestCase):
                         changed.observe(original, NOW, page=self.site)
                         self.assertEqual(changed.fields(NOW)["receiver_code"], "different")
                         idle = ReceiverWatch(self.package)
-                        idle.observe(self.report(), NOW, page=self.site)
+                        idle.observe(self.report(modules=inactive), NOW, page=self.site)
                         self.assertEqual(idle.fields(NOW)["receiver_code"], "same")
                     finally:
                         path.write_bytes(data)

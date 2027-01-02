@@ -16,7 +16,7 @@ let heard row =
 
 type credit = { performer : string; title : string }
 
-let track_columns = "c.artist, c.title, " ^ Song.history_columns
+let track_columns = "c.artist, c.title, " ^ Song.public_columns
 
 let track_links =
   " LEFT JOIN track_air_credits c ON c.segment_id = s.id \
@@ -30,7 +30,7 @@ let read_track row first =
       let+ title = Db.text_at row (first + 1) in
       Some { performer; title } in
   let at = first + 2 in
-  let+ recording = Song.for_history row at in
+  let+ recording = Song.public_at row at in
   credit, recording
 
 type song = {

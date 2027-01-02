@@ -151,6 +151,34 @@ def attach_station_host(test, worker):
     test.addAsyncCleanup(host.close)
 
 
+@contextmanager
+def discovery_replies(replies):
+    """Put a scripted transport behind the actual reader, recording every requested address."""
+    import web
+
+    asked = []
+    create = web._discovery_reader
+
+    def reader(_program, state):
+        child = create("radio-store-driver", state)
+        child._arguments = ("--discover", str(state))
+        exchange = child.request_until
+
+        async def request(line, deadline):
+            observation = await exchange(json.dumps([replies, line]), deadline)
+            if not isinstance(observation, bytes):
+                raise AssertionError(f"Discovery fixture failed: {observation}")
+            frame, outgoing = json.loads(observation)
+            asked.extend(outgoing)
+            return (json.dumps(frame) + "\n").encode()
+
+        child.request_until = request
+        return child
+
+    with patch.object(web, "_discovery_reader", reader):
+        yield asked
+
+
 def publication_companion(folder: Path) -> str:
     """Exercise the planner of this build. Mutating a test copy must never touch PATH."""
     program = shutil.which("masc-addon-worker")

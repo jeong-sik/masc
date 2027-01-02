@@ -4,7 +4,7 @@
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | radio-news | radio-audience | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
-             radio-weather | radio-traffic | radio-archive | radio-library | radio-research | \
+             radio-weather | radio-traffic | radio-archive | radio-discover | radio-library | radio-research | \
              signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
 
 let () =
@@ -103,6 +103,8 @@ let () =
   | [ "radio-archive"; "--state"; state ] -> exit (Masc_radio_archive.main state)
   | [ "radio-archive"; "--state"; state; "--notes"; directory ] ->
     exit (Masc_radio_archive.main ~notes:directory state)
+  | [ "radio-discover"; "--protocol" ] -> print_endline Radio_install.Programs.discovery_protocol
+  | [ "radio-discover"; "--state"; state ] -> exit (Masc_radio_discover.main ~state)
   | [ "radio-research"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_search.Desk.protocol)
   | [ "radio-research"; "--state"; state; "--data"; directory; "--language"; language ] ->
     exit (Masc_radio_research.main ~state ~directory ~language)

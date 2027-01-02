@@ -2,6 +2,7 @@ module Database = Radio_store_database
 module Db = Addon_database
 module Json = Addon_records.Json
 module Laws = Radio_catalog_laws
+module Song = Radio_store_song
 module Text = Radio_station.Text
 module Track = Radio_station.Track
 module Tracks = Radio_store_tracks
@@ -63,13 +64,42 @@ let texts db source =
       let* tags = Radio_store_column.texts_at row 4 in
       Ok (id, String.concat " " (artist :: title :: channel :: tags)))
 
+let ranked needle query rows =
+  let asked = Laws.looked_for says (words query) in
+  let ranked = List.filter_map (fun (item, text) ->
+      Option.map (fun rank -> rank, item) (rank ~needle ~asked text)) rows in
+  let order (a, _) (b, _) = if Laws.before a b then -1 else if Laws.before b a then 1 else 0 in
+  List.map snd (List.stable_sort order ranked)
+
 let songs db ?source query =
   match normal query with
   | "" -> Tracks.recent db ?source ~most:max_int ~without:[] ()
   | needle ->
-    let asked = Laws.looked_for says (words query) in
-    let* texts = texts db source in
-    let ranked = List.filter_map (fun (id, text) ->
-        Option.map (fun rank -> rank, id) (rank ~needle ~asked text)) texts in
-    let order (a, _) (b, _) = if Laws.before a b then -1 else if Laws.before b a then 1 else 0 in
-    Tracks.by_ids db (List.map snd (List.stable_sort order ranked))
+    let* rows = texts db source in
+    Tracks.by_ids db (ranked needle query rows)
+
+let public_link db id =
+  let+ rows = Database.rows db
+      ("SELECT " ^ Song.public_columns ^ " FROM tracks t WHERE t.id = ?")
+      [ Db.text (Track.to_string id) ] (fun row -> Song.public_at row 0) in
+  List.find_map Fun.id rows
+
+(* One read captures the searchable words and their public credits. Tags
+   help match a name but never appear in an offer. Older catalogues can
+   have unreadable tags, in which case only the public names are indexed. *)
+let public_matches db ~most query =
+  let read row =
+    let+ song = Song.public_at row 1 in
+    Option.map (fun (item : Song.t) ->
+        let names = [item.artist; item.title; Option.value item.channel ~default:""] in
+        let words = match Radio_store_column.texts_at row 0 with
+          | Ok tags -> names @ tags
+          | Error _ -> names in
+        item, String.concat " " words) song in
+  let+ rows = Database.rows db
+      ("SELECT t.tags_json," ^ Song.public_columns ^ " FROM tracks t ORDER BY t.added_at DESC") [] read in
+  let rows = List.filter_map Fun.id rows in
+  let matches = match normal query with
+    | "" -> List.map fst rows
+    | needle -> ranked needle query rows in
+  List.take most matches

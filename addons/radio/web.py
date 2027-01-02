@@ -45,13 +45,11 @@ from models import (
     PlaybackMode,
     SegmentKind,
     TrackSource,
-    apple_song_id,
     identity,
     normalize_isrc,
     public_track,
     read_private_file,
     slug,
-    soundcloud_track_url,
     spotify_track_uri,
     video_id,
 )
@@ -61,7 +59,7 @@ from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_he
 import studio
 from studio_output import Output, Permit
 from studio_sound import master as output_master
-from search import Gaps, TrackSearcher
+from search import TrackSearcher
 from snapshot_reads import PublicReads
 from stdio_decider import ExchangeFailure, StdioLineProcess
 from song_rotation import expand
@@ -367,6 +365,56 @@ class Artwork:
         raise web.HTTPInternalServerError(text="Picture unavailable")
 
 
+def _search_limits():
+    with SITE_DIR.with_name("public-search.toml").open("rb") as source:
+        limits = tomllib.load(source)
+    if not all(type(value) is int and value > 0 for value in limits.values()):
+        raise ValueError("Public search limits must be positive integers")
+    if limits["default_results"] > limits["maximum_results"]:
+        raise ValueError("Public search defaults exceed the page size")
+    return MappingProxyType(limits)
+
+
+SEARCH_LIMITS = _search_limits()
+
+
+def _discovery_reader(program, state):
+    return StdioLineProcess(
+        program, name="radio-discover", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
+        same_names=lambda line: has_protocol(line, "radio_discover", 1),
+        not_runnable="unavailable", other_names="incompatible",
+        arguments=("radio-discover", "--state", str(state)),
+        stream_limit=SEARCH_LIMITS["reply_bytes"], retry_incomplete_greeting=True,
+    )
+
+
+def _discovery_response(reply):
+    if isinstance(reply, bytes):
+        try:
+            body = decode_reply(reply)
+        except (ValueError, RecursionError):
+            body = None
+        match body:
+            case {"items": list(items)} if len(body) == 1 and len(items) <= SEARCH_LIMITS["maximum_results"]:
+                # A malformed or private catalogue row cannot become a public offer.
+                for item in items:
+                    if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                            or not all(value is None or type(value) in (int, str) for value in item.values())
+                            or not all(isinstance(item.get(key), str) for key in
+                                       ("title", "artist", "provider", "source", "store", "ref"))
+                            or public_track(item) != item):
+                        break
+                else:
+                    return web.json_response(body)
+            case {"invalid": "limit"} if len(body) == 1:
+                return web.json_response({"error": "Invalid limit"}, status=400)
+            case {"invalid": "encoding"} if len(body) == 1:
+                return web.json_response({"error": "q is not UTF-8 text"}, status=400)
+            case {"unavailable": "service"} if len(body) == 1:
+                return web.json_response({"error": "A music service did not answer"}, status=503)
+    return web.json_response({"error": "Song search unavailable"}, status=503)
+
+
 def build_app(
     store: RadioStore,
     config: LiveConfig,
@@ -475,7 +523,7 @@ def build_app(
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
     inbox_limiter = RateLimiter(limit=30, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
-    discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
+    discover_limiter = RateLimiter(limit=SEARCH_LIMITS["requests_per_minute"], window_seconds=60.0)
     replay_limiter = RateLimiter(limit=30, window_seconds=60.0)
     notes_limiter = RateLimiter(limit=30, window_seconds=60.0)
     # A list asks for up to 60 covers at once. A browser then keeps each for a day.
@@ -485,7 +533,9 @@ def build_app(
     # Sized from listener_tab_limit on each report, so a reload takes effect.
     listening_limiter = RateLimiter(limit=0, window_seconds=60.0)
     sse_connect_limiter = RateLimiter(limit=30, window_seconds=60.0)
-    discover_sem = asyncio.Semaphore(2)
+    discover_sem = asyncio.Semaphore(SEARCH_LIMITS["concurrent_searches"])
+    search_readers = []
+    idle_searches = []
     media_sem = asyncio.Semaphore(4)
     voice_cache: OrderedDict[str, tuple[AudioStamp, bytes]] = OrderedDict()
     voice_reads = VoiceReads()
@@ -618,6 +668,11 @@ def build_app(
         broadcaster.close_all()
 
     app.on_shutdown.append(_shutdown_sse)
+
+    async def close_searches(_app):
+        await asyncio.gather(*(child.close() for child in search_readers))
+
+    app.on_cleanup.append(close_searches)
     # Keep the two permission checks of a voice request out of the
     # programme listing queue. Both pipes start only on first use.
     def reader(limit, *, directory=None):
@@ -1776,28 +1831,26 @@ def build_app(
         ip = client_ip(request)
         if not discover_limiter.allow(ip):
             return web.json_response({"error": "Too many discovery requests"}, status=429)
-        raw_q = request.query.get("q", "").strip()[:1024]
-        if not raw_q:
-            return web.json_response({"items": []})
-        if (
-            video_id(raw_q)
-            or spotify_track_uri(raw_q)
-            or apple_song_id(raw_q)
-            or soundcloud_track_url(raw_q)
-        ):
-            q = raw_q
-        else:
-            q = raw_q[:160]
+        deadline = asyncio.get_running_loop().time() + SEARCH_LIMITS["timeout_seconds"]
         try:
-            limit = max(1, min(int(request.query.get("limit", "8")), 12))
-        except ValueError:
-            raise ValueError("Invalid limit")
-        gaps = Gaps()
-        async with discover_sem:
-            items = await search.discover_public(q, limit=limit, country=config.station.country, gaps=gaps)
-        if not items and gaps.unanswered:
-            return web.json_response({"error": "A music service did not answer"}, status=503)
-        return web.json_response({"items": [public_track(item) for item in items]})
+            async with asyncio.timeout_at(deadline), discover_sem:
+                # Reuse a warm reader first. No search shares the recording or submission queue.
+                if not idle_searches:
+                    child = _discovery_reader(companion, store.state_dir)
+                    search_readers.append(child)
+                else:
+                    child = idle_searches.pop()
+                try:
+                    line = json.dumps([config.station.country, search.allow_live_network,
+                                       request.query.get("q", ""), request.query.get("limit")],
+                                      separators=(",", ":"))
+                    if len(line) + 1 > SEARCH_LIMITS["request_bytes"]:
+                        return web.json_response({"error": "Search request too long"}, status=400)
+                    return _discovery_response(await child.request_until(line, deadline))
+                finally:
+                    idle_searches.append(child)
+        except TimeoutError:
+            return web.json_response({"error": "Song search unavailable"}, status=503)
 
     async def handle_request(request: web.Request) -> web.Response:
         check_write_origin(request)

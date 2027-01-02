@@ -119,7 +119,7 @@ let song id address (about : Tracks.details) =
   shown id about.de_artist about.de_title (Some about.de_seconds) about.de_channel address
 
 let offer : Public.offer -> Yojson.Safe.t = function
-  | Known { id; address; about; _ } -> song id address about
+  | Known entry -> shown entry.id entry.artist entry.title entry.seconds entry.channel entry.address
   | Sold { song = { place; about }; _ } -> song place.id place.address about
   | Described page -> shown page.place.id page.artist page.title page.seconds page.channel page.place.address
 
@@ -182,7 +182,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
         `String text; `List replies ] ->
     let* scene = scene replies `Null in
     let+ { offers; unanswered } =
-      Eio_main.run (fun _ -> Public.offers db (services scene ~apple ~spotify ~at) ~country ~most text) in
+      Eio_main.run (fun _ -> Public.offers db (Online (services scene ~apple ~spotify ~at)) ~country ~most text) in
     `List [ `List (List.map offer offers); missed unanswered; asked scene ]
   | `List
       [ `String "while it plays"; `List [ `String apple; `String spotify ]; `String country; `Float at; `String song;

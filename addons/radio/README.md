@@ -2676,7 +2676,13 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 
 Publish with `--decide <path to masc-radio-decide>`. The
 [installer](#recording-search-and-selection-binary) puts the program in the
-package. Live playout prepares it in the background. When a song starts,
+package. The installer and live playout both start it with `--songs`.
+This interface announces only the song and plan fields. It rejects
+whole-channel questions and continues accepting songs on the same
+connection. The original command without arguments still serves both
+question types. Use a clock built from the same source as the station.
+
+Live playout prepares the clock in the background. When a song starts,
 the station asks how the next booking affects that song's end (RFC #60381,
 section 3.6). It waits up to `decide_timeout_seconds` (default and maximum
 0.2 seconds). If the process is still starting, the song keeps its usual end.

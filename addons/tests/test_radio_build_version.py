@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
-import clock_model  # noqa: E402
+import clock_decider  # noqa: E402
 import recording_decider  # noqa: E402
 import test_radio_publication as publication  # noqa: E402
 
@@ -341,7 +341,7 @@ class PublishedRecordTests(unittest.TestCase):
     def test_local_diff_order_cannot_invalidate_the_same_build(self):
         self.git("fetch", "-q", "origin")
         stamp = self.stamp()
-        flags = ("--decide", self.program("clock", clock_model.names_line()),
+        flags = ("--decide", self.program("clock", clock_decider.names_line()),
                  "--recording", self.program("recorder", recording_decider.names_line()))
         installed = self.install(*flags)
         before = self.declaration.read_bytes(), self.patch.read_bytes()
@@ -362,7 +362,7 @@ class PublishedRecordTests(unittest.TestCase):
         self.commit("lib/radio_recording/radio_recording.ml", "Seed radio_recording library")
         self.git("fetch", "-q", "origin")
 
-        decide = self.program("masc-radio-decide-unicode", clock_model.names_line())
+        decide = self.program("masc-radio-decide-unicode", clock_decider.names_line())
         recording = self.program("masc-radio-recording-unicode", recording_decider.names_line())
         initial = self.install("--decide", decide, "--recording", recording)
         live_package = Path(initial["manifest_path"]).parent
@@ -467,7 +467,7 @@ class PublishedRecordTests(unittest.TestCase):
                     self.assert_source_conflict(refusal, before_record["source"], new_record["source"])
                     self.assertEqual(self.installed_state(), installed)
 
-                    decide = self.program(f"masc-radio-decide-{step_ts}", clock_model.names_line())
+                    decide = self.program(f"masc-radio-decide-{step_ts}", clock_decider.names_line())
                     recording = self.program(f"masc-radio-recording-{step_ts}", recording_decider.names_line())
                     self.assertIn("Published", self.upgrade("--decide", decide, "--recording", recording))
                     live_package = Path(tomllib.loads(self.declaration.read_text(encoding="utf-8"))["manifest_path"]).parent
@@ -505,7 +505,7 @@ class PublishedRecordTests(unittest.TestCase):
                     self.env = saved_env
 
     def test_publishing_with_an_older_compatible_decider_never_reports_same(self):
-        old_decide = self.program("masc-radio-decide-old", clock_model.names_line())
+        old_decide = self.program("masc-radio-decide-old", clock_decider.names_line())
         old_recording = self.program("masc-radio-recording-old", recording_decider.names_line())
         initial_flags = ("--decide", old_decide, "--recording", old_recording)
         initial = self.install(*initial_flags)
@@ -523,7 +523,7 @@ class PublishedRecordTests(unittest.TestCase):
         # Staging the older compatible decide binary (or a legacy binary without --source-id)
         # from the newer checkout must be refused rather than stamping HEAD's source ID.
         fresh_recording = self.program("masc-radio-recording-new", recording_decider.names_line())
-        legacy_decide = self.program("masc-radio-decide-legacy", clock_model.names_line(), source_id="")
+        legacy_decide = self.program("masc-radio-decide-legacy", clock_decider.names_line(), source_id="")
         for label, bad_decide in (("older binary", old_decide), ("legacy binary", legacy_decide)):
             with self.subTest(case=label):
                 for mode in (["--dry-run"], []):
@@ -534,7 +534,7 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
 
         # Same check when passing the older compatible recording binary alongside a fresh decide binary.
-        fresh_decide = self.program("masc-radio-decide-new", clock_model.names_line())
+        fresh_decide = self.program("masc-radio-decide-new", clock_decider.names_line())
         legacy_recording = self.program("masc-radio-recording-legacy", recording_decider.names_line(), source_id="")
         for label, bad_recording in (("older recording", old_recording), ("legacy recording", legacy_recording)):
             with self.subTest(case=label):
@@ -558,7 +558,7 @@ class PublishedRecordTests(unittest.TestCase):
             self.commit(path, f"Seed {path}")
         self.git("fetch", "-q", "origin")
 
-        old_decide = self.program("masc-radio-decide-v1", clock_model.names_line())
+        old_decide = self.program("masc-radio-decide-v1", clock_decider.names_line())
         old_recording = self.program("masc-radio-recording-v1", recording_decider.names_line())
         initial = self.install("--decide", old_decide, "--recording", old_recording)
         live_package = Path(initial["manifest_path"]).parent
@@ -589,7 +589,7 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertEqual(new_stamp, f"{new_source}@{step_ts}")
                 self.assertEqual(readings(prior_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
 
-                fresh_decide = self.program(f"masc-radio-decide-v{index}", clock_model.names_line())
+                fresh_decide = self.program(f"masc-radio-decide-v{index}", clock_decider.names_line())
                 fresh_recording = self.program(f"masc-radio-recording-v{index}", recording_decider.names_line())
 
                 for label, decide_bin, recording_bin in (
@@ -679,7 +679,7 @@ class PublishedRecordTests(unittest.TestCase):
         # Simulate publishing from a clean checkout with a decider binary compiled
         # while a decider file was dirty: its generated stamp is None so --source-id
         # exits 1, and the publisher refuses to publish or upgrade with it.
-        initial_decide = self.program("masc-radio-decide-clean", clock_model.names_line())
+        initial_decide = self.program("masc-radio-decide-clean", clock_decider.names_line())
         initial_recording = self.program("masc-radio-recording-clean", recording_decider.names_line())
         initial = self.install("--decide", initial_decide, "--recording", initial_recording)
         initial_package = Path(initial["manifest_path"]).parent
@@ -695,7 +695,7 @@ class PublishedRecordTests(unittest.TestCase):
         decider_src = self.repo / "bin/masc_radio_decide.ml"
         decider_src.write_text(decider_src.read_text() + "\n(* uncommitted tweak *)\n")
         self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
-        dirty_decide = self.program("masc-radio-decide-dirty", clock_model.names_line(), source_id="")
+        dirty_decide = self.program("masc-radio-decide-dirty", clock_decider.names_line(), source_id="")
         self.git("checkout", "HEAD", "--", "bin/masc_radio_decide.ml")
         fresh_recording = self.program("masc-radio-recording-new", recording_decider.names_line())
 
@@ -741,7 +741,7 @@ class PublishedRecordTests(unittest.TestCase):
 
     def test_staged_file_or_head_mismatch_fails_closed_and_keeps_live_installation_and_patch(self):
         self.git("fetch", "-q", "origin")
-        decide = self.program("masc-radio-decide-clean", clock_model.names_line())
+        decide = self.program("masc-radio-decide-clean", clock_decider.names_line())
         recording = self.program("masc-radio-recording-clean", recording_decider.names_line())
         initial = self.install("--decide", decide, "--recording", recording)
         initial_package = Path(initial["manifest_path"]).parent
@@ -781,7 +781,7 @@ class PublishedRecordTests(unittest.TestCase):
         # The checkout is clean. Only the copy inside the package changes
         # during its greeting, after the publisher collected the files.
         original_worker = (self.repo / "addons/radio/worker.py").read_bytes()
-        editing = Path(self.program("edit-staged-worker", clock_model.names_line()))
+        editing = Path(self.program("edit-staged-worker", clock_decider.names_line()))
         with editing.open("a", encoding="utf-8") as stream:
             stream.write("printf '\\n# changed during staging\\n' >> ./worker.py\n")
         flags = ("--decide", str(editing), "--recording", recording)
@@ -796,13 +796,13 @@ class PublishedRecordTests(unittest.TestCase):
         first_head = self.git("rev-parse", "HEAD")
         second_head = self.commit("addons/radio/worker.py", "Advance main during staging")
         self.git("switch", "-q", "--detach", first_head)
-        moving_decide = Path(self.program("masc-radio-decide-move", clock_model.names_line()))
+        moving_decide = Path(self.program("masc-radio-decide-move", clock_decider.names_line()))
         # Move HEAD onto main during the decider greeting, after the
         # publisher pinned first_head and before it admits the package.
         with moving_decide.open("a", encoding="utf-8") as stream:
             stream.write(f"git -C {shlex.quote(str(self.repo))} switch -q main\n")
         # Preview on first_head, then let the program move to second_head.
-        clean_decide = self.program("masc-radio-decide-first", clock_model.names_line())
+        clean_decide = self.program("masc-radio-decide-first", clock_decider.names_line())
         plan = self.install("--dry-run", "--web-port", "19424", "--decide", clean_decide, "--recording", recording)
         moved_err = self.refusal(
             "--web-port", "19424", "--decide", str(moving_decide), "--recording", recording,

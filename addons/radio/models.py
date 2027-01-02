@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from fed_program import distinct_fields, run_fed
-from spot_mix import infer_spot_kind, normalize_spot_mood
+from spot_mix import DEFAULT_KIND, SpotFieldError, spot_profile, spot_settings
 
 LOG = logging.getLogger("radio.models")
 
@@ -897,8 +897,8 @@ class Spot:
     id: str
     title: str
     words: str
-    kind: str = "bumper"
-    mood: str = "soul"
+    kind: str = DEFAULT_KIND
+    mood: str = spot_settings(DEFAULT_KIND)[1]
     voice: str = "station"
 
 
@@ -1662,6 +1662,7 @@ def load_spots(path: Path | None) -> list[Spot]:
     if not isinstance(raw, list):
         raise ValueError("spots.json must be a JSON array")
     result: list[Spot] = []
+    using_default = []
     seen: set[str] = set()
     for row in raw:
         if not isinstance(row, dict):
@@ -1670,16 +1671,17 @@ def load_spots(path: Path | None) -> list[Spot]:
         if sid in seen:
             continue
         seen.add(sid)
-        raw_kind = row.get("kind") if isinstance(row.get("kind"), str) else None
-        kind = infer_spot_kind(sid, raw_kind)
-        raw_mood = row.get("mood") if isinstance(row.get("mood"), str) else None
-        mood = normalize_spot_mood(raw_mood, kind)
+        kind, mood = spot_profile(row, origin=f"spots.json id={sid!r}")
+        if "kind" not in row:
+            using_default.append(sid)
         raw_voice = row.get("voice") if isinstance(row.get("voice"), str) else None
         voice = plain(raw_voice, 40) if raw_voice and raw_voice.strip() else "station"
         result.append(Spot(
             id=sid, title=plain(row["title"], 80), words=spoken(row["words"], 480),
             kind=kind, mood=mood, voice=voice,
         ))
+    for sid in using_default:
+        LOG.warning("spots.json id=%r omits kind. Using the packaged default %r.", sid, DEFAULT_KIND)
     return result
 
 
@@ -1731,6 +1733,7 @@ class LiveConfig:
             self._file_error = "station.toml missing in configured data directory"
         self._spots: list[Spot] = load_spots(self.spots_path)
         self._spots_mtime = self._stamp(self.spots_path)
+        self._invalid_spots_stamp = None
 
     @property
     def last_error(self) -> str | None:
@@ -1939,10 +1942,14 @@ class LiveConfig:
     @property
     def spots(self) -> list[Spot]:
         stamp = self._stamp(self.spots_path)
-        if stamp != self._spots_mtime:
+        if stamp != self._spots_mtime and (stamp is None or stamp != self._invalid_spots_stamp):
             try:
                 self._spots = load_spots(self.spots_path) if stamp is not None else []
                 self._spots_mtime = stamp
+                self._invalid_spots_stamp = None
+            except SpotFieldError as exc:
+                self._invalid_spots_stamp = stamp
+                LOG.warning("Keeping the previous spots. %s", exc)
             except (OSError, ValueError, KeyError) as exc:
                 LOG.warning("spots.json reload failed: %s", type(exc).__name__)
         return self._spots
@@ -1978,6 +1985,7 @@ class LiveConfig:
         self._station_mtime = stamp
         self._failed_stamp = None
         self._spots_mtime = self._stamp(self.spots_path)
+        self._invalid_spots_stamp = None
         self.last_error = None
         return {
             "station_name": merged.name,

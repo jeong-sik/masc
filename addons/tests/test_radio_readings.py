@@ -393,7 +393,7 @@ class PrepareScriptTest(unittest.TestCase):
 
         def checked(_voice, _texts):
             return self.script.EngineCheck(tuple(refused), next(versions))
-        with patch.object(sys, "argv", argv), patch.object(self.script.shutil, "which", return_value="/bin/true"), \
+        with patch.object(sys, "argv", argv), patch.object(self.script, "shutil", autospec=True) as tools, \
                 patch.object(synth, "_synth_elevenlabs_sync", autospec=True, side_effect=take) as voice, \
                 patch.object(synth, "_synth_supertonic_sync", autospec=True, side_effect=local_take) as local, \
                 patch.object(synth, "_elevenlabs_key", return_value=key), \
@@ -401,6 +401,8 @@ class PrepareScriptTest(unittest.TestCase):
                 patch.object(self.script, "probe_audio_duration", side_effect=_fake_length), \
                 patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(loader_length(*a, **k))), \
                 contextlib.redirect_stdout(out):
+            # Only the preparation script looks up the stubbed audio tools.
+            tools.which.return_value = "/bin/true"
             try:
                 self.script.main()
             except SystemExit as exc:

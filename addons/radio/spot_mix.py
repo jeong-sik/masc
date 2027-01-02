@@ -11,69 +11,98 @@ Turns dry TTS spot utterances into broadcast-ready radio commercials:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from typing import assert_never
 
-SPOT_KINDS = ("ad", "promo", "bumper")
-VALID_MOODS = ("funk", "jazz", "soul", "folk", "ambient")
-WARM_MOODS = frozenset(("jazz", "soul", "folk", "ambient"))
+
+def _profiles():
+    with Path(__file__).with_name("spot-mix.toml").open("rb") as file:
+        rows = tomllib.load(file)
+    default = rows.pop("default_kind", None)
+    warm, bright = rows.pop("warm_moods", None), rows.pop("bright_moods", None)
+    fallback = rows.pop("fallback_genres", None)
+    if not isinstance(default, str) or set(rows) != {"ad", "promo", "bumper"} or default not in rows:
+        raise ValueError("Invalid spot mix profiles")
+    if not isinstance(warm, list) or not isinstance(bright, list) or not all(
+            isinstance(word, str) and word and word == word.strip().lower() for word in warm + bright):
+        raise ValueError("Invalid spot moods")
+    moods = frozenset(warm + bright)
+    if len(moods) != len(warm) + len(bright):
+        raise ValueError("A spot mood must belong to one mix")
+    if (not isinstance(fallback, list) or not all(isinstance(genre, str) and genre in moods for genre in fallback)
+            or len(fallback) != len(set(fallback))):
+        raise ValueError("Invalid spot background genres")
+    kinds = {name: name for name in rows}
+    for name, row in rows.items():
+        if (not isinstance(row, dict) or row.keys() != {"aliases", "mood", "voice", "fallback_voices"}
+                or not isinstance(row["mood"], str) or row["mood"] not in moods or not isinstance(row["aliases"], list)):
+            raise ValueError(f"Invalid {name} spot profile")
+        choices = row["fallback_voices"]
+        if (not isinstance(choices, list) or not all(isinstance(key, str) and key and key == key.strip() for key in choices)
+                or len(choices) != len(set(choices))):
+            raise ValueError(f"Invalid {name} fallback voices")
+        for alias in row["aliases"]:
+            if not isinstance(alias, str) or not alias or alias != alias.strip().lower() or alias in kinds:
+                raise ValueError(f"Invalid or repeated alias in {name} spot profile")
+            kinds[alias] = name
+        voice = row["voice"]
+        scales = {"stability", "similarity_boost", "style"}
+        if (not isinstance(voice, dict) or voice.keys() != scales | {"use_speaker_boost"}
+                or type(voice["use_speaker_boost"]) is not bool
+                or any(type(voice[key]) not in (int, float) or not 0 <= voice[key] <= 1 for key in scales)):
+            raise ValueError(f"Invalid {name} spot voice")
+    return default, rows, kinds, moods, frozenset(warm), frozenset(fallback)
 
 
-def infer_spot_kind(spot_id: str | None, explicit_kind: str | None = None) -> str:
-    raw = (explicit_kind or "").strip().lower()
-    if raw in ("ad", "cm", "commercial"):
-        return "ad"
-    if raw in ("promo", "teaser"):
-        return "promo"
-    if raw in ("bumper", "timecheck", "id"):
-        return "bumper"
-    sid = (spot_id or "").strip().lower()
-    if sid.startswith(("ad-", "ad_", "cm-", "cm_")):
-        return "ad"
-    if sid.startswith(("promo-", "promo_", "teaser-", "teaser_")):
-        return "promo"
-    return "bumper"
+DEFAULT_KIND, _PROFILES, _KINDS, _MOODS, WARM_MOODS, FALLBACK_GENRES = _profiles()
 
 
-def normalize_spot_mood(mood: str | None, kind: str = "ad") -> str:
-    raw = (mood or "").strip().lower()
-    if raw in VALID_MOODS:
-        return raw
-    if kind == "ad":
-        return "funk"
-    if kind == "promo":
-        return "jazz"
-    return "soul"
+class SpotFieldError(ValueError):
+    def __init__(self, origin: str, field: str, value: object, choices):
+        self.origin = origin
+        self.field = field
+        self.allowed = tuple(sorted(choices))
+        # Do not print other fields or a whole object supplied as a value.
+        if isinstance(value, str):
+            shown = ascii(value[:40])
+        elif value is None or type(value) in (int, float, bool):
+            shown = json.dumps(value)[:40]
+        else:
+            shown = type(value).__name__
+        super().__init__(f"{origin} {field}={shown}. Choose one of {', '.join(self.allowed)}.")
+
+
+def spot_profile(fields: dict, *, origin: str) -> tuple[str, str]:
+    """Only an omitted field requests a packaged default."""
+    kind = fields.get("kind", DEFAULT_KIND)
+    if not isinstance(kind, str) or (name := _KINDS.get(kind.strip().lower())) is None:
+        raise SpotFieldError(origin, "kind", kind, _KINDS)
+    mood = fields.get("mood", _PROFILES[name]["mood"])
+    if not isinstance(mood, str) or (chosen := mood.strip().lower()) not in _MOODS:
+        raise SpotFieldError(origin, "mood", mood, _MOODS)
+    return name, chosen
+
+
+def spot_settings(kind: str, mood: str | None = None) -> tuple[str, str]:
+    fields = {"kind": kind}
+    if mood is not None:
+        fields["mood"] = mood
+    return spot_profile(fields, origin="Spot mix")
 
 
 def elevenlabs_spot_voice_settings(kind: str) -> dict[str, float | bool]:
-    """Return expressive ElevenLabs voice_settings tuned for commercial/promo spots."""
-    resolved = infer_spot_kind(None, kind)
-    if resolved == "ad":
-        return {
-            "stability": 0.22,
-            "similarity_boost": 0.78,
-            "style": 0.90,
-            "use_speaker_boost": True,
-        }
-    if resolved == "promo":
-        return {
-            "stability": 0.30,
-            "similarity_boost": 0.80,
-            "style": 0.72,
-            "use_speaker_boost": True,
-        }
-    return {
-        "stability": 0.40,
-        "similarity_boost": 0.78,
-        "style": 0.45,
-        "use_speaker_boost": True,
-    }
+    return dict(_PROFILES[kind]["voice"])
+
+
+def fallback_voice(kind: str, voices: dict[str, str]) -> str | None:
+    return next((voices[key] for key in _PROFILES[kind]["fallback_voices"] if key in voices), None)
 
 
 def _resolve_ffprobe(ffmpeg: str | Path, ffprobe: str | Path | None = None) -> str | None:
@@ -256,8 +285,7 @@ def build_spot_filter_complex(
     lead_s: float = 1.0,
     outro_s: float = 1.25,
 ) -> str:
-    resolved_kind = infer_spot_kind(None, kind)
-    resolved_mood = normalize_spot_mood(mood, resolved_kind)
+    resolved_kind, resolved_mood = spot_settings(kind, mood)
     layout = "mono" if channels == 1 else "stereo"
 
     if resolved_kind == "ad":
@@ -333,8 +361,8 @@ def mix_spot_sync(
     raw_voice_bytes: bytes,
     *,
     input_suffix: str = ".mp3",
-    kind: str = "ad",
-    mood: str = "funk",
+    kind: str,
+    mood: str,
     bgm_path: Path | None = None,
     cbr_live: bool = False,
     work_dir: Path | None = None,

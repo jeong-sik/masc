@@ -2759,6 +2759,60 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now + 60)
         self.assertIsNone(self.air._standby["cinema"].pending)
 
+    async def test_spot_ids_never_select_a_mix_or_change_the_announcer(self):
+        from spot_mix import SpotFieldError
+        from worker import build_parser, run_station
+
+        spots = self.data_dir / "spots.json"
+
+        def publish(*items):
+            spots.write_text(json.dumps([dict(title="Interlude", words="Next up", **row) for row in items]))
+            spots.chmod(0o600)
+            self.config.reload_strict()
+
+        with self.assertLogs("radio.models", "WARNING") as messages:
+            publish({"id": "ad-intro"}, {"id": "promo-intro"}, {"id": "other"},
+                    {"id": "ad-disguised", "kind": "promo"}, {"id": "promo-reversed", "kind": "cm"})
+        self.assertEqual([r.args for r in messages.records],
+                         [("ad-intro", "bumper"), ("promo-intro", "bumper"), ("other", "bumper")])
+        first, second, other, teaser, ad = self.config.spots
+        for item in (first, second, other):
+            self.assertEqual((item.kind, item.mood, item.voice), ("bumper", "soul", "station"))
+        self.assertEqual((teaser.kind, teaser.mood), ("promo", "jazz"))
+        self.assertEqual((ad.kind, ad.mood), ("ad", "funk"))
+        before = self.config.spots
+        profiles = tomllib.loads((RADIO_DIR / "spot-mix.toml").read_text())
+        kinds = {name for name, row in profiles.items() if isinstance(row, dict)}
+        choices = {
+            "kind": kinds.union(*(profiles[k]["aliases"] for k in kinds)),
+            "mood": set(profiles["warm_moods"] + profiles["bright_moods"]),
+        }
+        for field, wrong in (("kind", "campaign"), ("mood", "bright")):
+            for value in (None, 3, "", wrong):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(SpotFieldError) as refused:
+                        publish({"id": "valid", "kind": "ad"}, {"id": "promo-intro", field: value})
+                    problem = refused.exception
+                    self.assertEqual((problem.origin, problem.field), ("spots.json id='promo-intro'", field))
+                    self.assertEqual(set(problem.allowed), choices[field])
+                    with self.assertLogs("radio.models", "WARNING") as logged:
+                        self.assertEqual(self.config.spots, before)
+                        self.assertEqual(self.config.spots, before)
+                    warning, = logged.records
+                    self.assertEqual(warning.args[0].field, field)
+                    self.assertIsNone(self.config.last_error)
+
+        args = build_parser().parse_args(["--state-dir", str(self.root / "startup-state"),
+                                          "--data-dir", str(self.data_dir), "--no-youtube"])
+        with self.assertRaises(SpotFieldError) as startup:
+            await run_station(args, None)
+        self.assertEqual((startup.exception.origin, startup.exception.field),
+                         ("spots.json id='promo-intro'", "mood"))
+        spots.write_text(json.dumps([dict(id="promo-intro", title="Interlude", words="Next up",
+                                          kind="timecheck", mood="folk")]))
+        current, = self.config.spots
+        self.assertEqual((current.kind, current.mood), ("bumper", "folk"))
+
     async def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):
         import math
         import struct
@@ -2780,6 +2834,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             },
             {
                 "id": "promo-cinema",
+                "kind": "promo",
                 "title": "영화음악 예고",
                 "words": "오후 네 시에 만나요!",
             },
@@ -2879,8 +2934,10 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test-key"}), \
              patch("urllib.request.urlopen", side_effect=answer):
             spot, _ = await synth.synthesize_spot("host-a", "Dumplings at midnight!", kind="ad")
+            alias, _ = await synth.synthesize_spot("host-a", "Dumplings at midnight!", kind="commercial")
             talk, _ = await synth.synthesize("host-a", "Dumplings at midnight!")
         self.assertIsNotNone(spot)
+        self.assertEqual(alias, spot)
         self.assertIsNotNone(talk)
         spot_request, talk_request = requests
         self.assertEqual(spot_request["model_id"], "set-by-the-station")

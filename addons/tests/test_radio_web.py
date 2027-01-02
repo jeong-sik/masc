@@ -3219,6 +3219,9 @@ async function run() {
   const intervals = new Map();
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const requests = [];
+  const playlists = [];
+  let holdPlaylist = true;
+  let language = "en";
   let holdScripts = false;
   let playingId = "seg-v1";
 
@@ -3242,7 +3245,7 @@ async function run() {
       if (path.startsWith("/station")) {
         return Promise.resolve({
           ok: true, status: 200,
-          json: async () => ({ station: { name: "Radio 24", motto: "" }, selected_channel: path.includes("ch=next") ? "next" : "main",
+          json: async () => ({ station: { name: "Radio 24", motto: "", language }, selected_channel: path.includes("ch=next") ? "next" : "main",
             channels: [{ id: "main", name: "Main" }, { id: "next", name: "Next" }], schedule: [] }),
         });
       }
@@ -3259,6 +3262,18 @@ async function run() {
         });
       }
       if (path.startsWith("/playlist")) {
+        if (holdPlaylist) return new Promise((resolve, reject) => playlists.push({
+          params: new URLSearchParams(path.split("?")[1]),
+          async respond(items, status = 200) {
+            const data = { items, next_before: items?.at(-1)?.started_at ?? null };
+            resolve({ ok: status === 200, status, json: async () => data });
+            await settle();
+          },
+          async fail(name) {
+            reject(Object.assign(new Error(), { name }));
+            await settle();
+          },
+        }));
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
       }
       if (path.startsWith("/scripts")) {
@@ -3290,6 +3305,73 @@ async function run() {
   vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
   await settle();
 
+  const head = intervals.get(30000);
+  const playlist = els.get("playlist");
+  const retry = els.get("playlist-retry");
+  const olderTracks = els.get("more");
+  const notice = els.get("playlist-status");
+  const olderNotice = els.get("playlist-more-status");
+  const tracks = (top, count = 20) => Array.from({ length: count }, (_, i) => ({
+    id: "song-" + (top - i), title: "Song " + (top - i), started_at: top - i,
+  }));
+  const titles = () => playlist.children.map(row => row.children[0]?.textContent);
+
+  // Only a successful empty page can claim that nothing has played.
+  await playlists.shift().respond([], 503);
+  assert.ok(notice.textContent && !retry.hidden && !retry.disabled);
+  assert.strictEqual(playlist.children.length, 0);
+  retry.click();
+  assert.strictEqual(playlists[0].params.get("before"), null);
+  await playlists.shift().respond([]);
+  assert.ok(retry.hidden && !notice.textContent && playlist.children[0].textContent);
+  head();
+  await playlists.shift().respond(null);
+  assert.ok(notice.textContent && !retry.hidden);
+  assert.strictEqual(playlist.children.length, 0);
+
+  retry.click();
+  const late = playlists.shift();
+  head();
+  await playlists.shift().respond(tracks(40));
+  await late.respond([], 503);
+  assert.ok(retry.hidden && !notice.textContent && !olderTracks.hidden);
+  const first = tracks(40).map(song => song.title);
+  assert.deepStrictEqual(titles(), first);
+  olderTracks.click();
+  await playlists.shift().fail("AbortError");
+  assert.ok(!olderNotice.textContent && !olderTracks.disabled);
+
+  head();
+  const staleTracks = playlists.shift();
+  head();
+  await playlists.shift().respond([], 503);
+  await staleTracks.respond(tracks(50));
+  assert.ok(notice.textContent && !retry.hidden && !olderTracks.hidden);
+  assert.deepStrictEqual(titles(), first);
+
+  // A successful live refresh does not settle an older page.
+  olderTracks.click();
+  olderTracks.click();
+  assert.strictEqual(playlists.length, 1);
+  const interrupted = playlists.shift();
+  assert.strictEqual(interrupted.params.get("before"), "21");
+  await interrupted.fail("TypeError");
+  assert.ok(olderNotice.textContent && !olderTracks.hidden && !olderTracks.disabled);
+  assert.deepStrictEqual(titles(), first);
+  const englishNotice = olderNotice.textContent;
+  language = "ko";
+  head();
+  await playlists.shift().respond(tracks(40));
+  assert.ok(!notice.textContent && retry.hidden && olderNotice.textContent);
+  assert.notStrictEqual(olderNotice.textContent, englishNotice);
+  olderTracks.click();
+  const resumed = playlists.shift();
+  assert.strictEqual(resumed.params.get("before"), interrupted.params.get("before"));
+  await resumed.respond(tracks(20, 2));
+  assert.deepStrictEqual(titles(), [...first, "Song 20", "Song 19"]);
+  assert.ok(!olderNotice.textContent && olderTracks.hidden);
+  holdPlaylist = false;
+
   const log = els.get("script-log");
   assert.strictEqual(log.children.length, 2, "expected 2 script entries rendered");
   assert.ok(log.children[0].className.includes("is-live"), "active voice segment must be marked live");
@@ -3306,7 +3388,6 @@ async function run() {
 
   holdScripts = true;
   const more = els.get("scripts-more");
-  const head = intervals.get(30000);
   const poll = intervals.get(3000);
   const page = (top, count = 20) => Array.from({ length: count }, (_, i) => ({
     id: "voice-" + (top - i), text: String(top - i), kind: "voice", started_at: top - i,
@@ -3404,7 +3485,9 @@ async function run() {
   await requests.shift().respond(page(296));
   assert.deepStrictEqual(values(), expected(296, 20));
   assert.ok(latest.hidden && !more.hidden);
+  holdPlaylist = true;
   head();
+  const previousPlaylist = playlists.shift();
   await requests.shift().respond(page(297));
   assert.deepStrictEqual(values(), expected(297, 21));
 
@@ -3421,6 +3504,12 @@ async function run() {
   await previousChannel.respond(page(100));
   assert.strictEqual(log.children.length, 0);
   assert.ok(more.hidden);
+  const nextPlaylist = playlists.shift();
+  assert.strictEqual(nextPlaylist.params.get("ch"), "next");
+  await nextPlaylist.respond(tracks(51, 1));
+  await previousPlaylist.respond([], 503);
+  assert.deepStrictEqual(titles(), ["Song 51"]);
+  assert.ok(retry.hidden && !notice.textContent && !olderNotice.textContent);
 }
 
 run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.error(e); process.exit(1); });

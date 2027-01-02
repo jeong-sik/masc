@@ -32,7 +32,8 @@
   let channelSeq = 0;
   let onAirSeq = 0;
   let stationSeq = 0;
-  let playlistSeq = 0;
+  const recentTracks = { request: null, failure: null };
+  const olderTracks = { request: null, failure: null };
   let scriptRequest = null;
   let discoverSeq = 0;
   let activeAbort = null;
@@ -349,7 +350,7 @@
       const el = $(id);
       if (el) el.textContent = "";
     }
-    $("more").hidden = true;
+    renderPlaylistControls();
     schedule = null;
     notes?.show(null);
     cabinet?.show({ shows: [], now: -1, live: false, spoken: new Set() });
@@ -395,7 +396,10 @@
     channelSeq += 1;
     onAirSeq += 1;
     stationSeq += 1;
-    playlistSeq += 1;
+    for (const page of [recentTracks, olderTracks]) {
+      page.request = null;
+      page.failure = null;
+    }
     onAirFailures = 0;
     cancelAirReads();
     for (const ctrl of [activeAbort, stationAbort]) {
@@ -771,37 +775,56 @@
     }
   }
 
-  function renderPlaylist(items, append) {
-    const ul = $("playlist");
-    const moreBtn = $("more");
-    if (!ul) return;
-    if (append) {
-      const existingIds = new Set(playlistItems.map((x) => x.id));
-      for (const item of items) {
-        if (!existingIds.has(item.id)) playlistItems.push(item);
+  function renderPlaylistControls() {
+    function status(id, failure, en, ko) {
+      const el = $(id);
+      if (!el) return;
+      let message = "";
+      if (failure) {
+        const reason = Number.isInteger(failure.status) ? `HTTP ${failure.status}`
+          : failure.invalid ? requestText("Invalid playlist response", "선곡 기록 형식 오류")
+            : requestText("No response from the station", "방송국 응답 없음");
+        message = `${requestText(en, ko)} (${reason})`;
       }
-    } else if (playlistItems.length > 0) {
-      const known = new Set(items.map((x) => x.id));
-      const tail = playlistItems.filter((x) => !known.has(x.id));
-      playlistItems = [...items, ...tail];
-    } else {
-      playlistItems = [...items];
+      if (el.textContent !== message) el.textContent = message;
     }
+    status("playlist-status", recentTracks.failure, "Could not load recent tracks.", "최근 노래를 불러오지 못했습니다.");
+    status("playlist-more-status", olderTracks.failure, "Could not load older tracks.", "지난 노래를 불러오지 못했습니다.");
+    const retry = $("playlist-retry");
+    if (retry) {
+      retry.hidden = !recentTracks.failure;
+      retry.disabled = Boolean(recentTracks.request);
+    }
+    const more = $("more");
+    more.hidden = playlistNextBefore === null;
+    more.disabled = Boolean(olderTracks.request);
+    more.textContent = olderTracks.failure
+      ? requestText("Retry Older Tracks", "지난 노래 다시 불러오기")
+      : requestText("Load Older Tracks", "지난 노래 더 보기");
+  }
 
-    ul.textContent = "";
-    if (!playlistItems.length) {
+  function renderPlaylist(items, append, nextBefore) {
+    const ul = $("playlist");
+    if (!ul) return;
+    const [first, last] = append ? [playlistItems, items] : [items, playlistItems];
+    const known = new Set(first.map(item => item.id));
+    const combined = [...first, ...last.filter(item => !known.has(item.id))];
+    // Prepare the whole page before replacing the visible rows or advancing More.
+    const rows = combined.map(item => {
+      const li = document.createElement("li");
+      songRow(li, item, clockText(item.started_at));
+      return li;
+    });
+    if (!rows.length) {
       const li = document.createElement("li");
       li.className = "muted";
       li.textContent = requestText("No tracks played on this channel yet", "아직 나온 노래가 없습니다");
-      ul.appendChild(li);
-    } else {
-      for (const item of playlistItems) {
-        const li = document.createElement("li");
-        songRow(li, item, clockText(item.started_at));
-        ul.appendChild(li);
-      }
+      rows.push(li);
     }
-    if (moreBtn) moreBtn.hidden = !playlistNextBefore;
+    ul.textContent = "";
+    for (const row of rows) ul.appendChild(row);
+    if (append || !playlistItems.length) playlistNextBefore = nextBefore;
+    playlistItems = combined;
   }
 
   function resetScripts() {
@@ -1564,25 +1587,38 @@
   }
 
   async function refreshPlaylist(before) {
-    const mySeq = channelSeq;
-    const myPlaylistSeq = before ? playlistSeq : (playlistSeq += 1);
-    const sig = activeAbort ? activeAbort.signal : undefined;
+    if (pageSuspended) return;
+    // A live update cannot settle a listener's attempt to read older tracks.
+    const older = before !== null;
+    const page = older ? olderTracks : recentTracks;
+    if (older && page.request) return;
+    const request = { channelSeq, signal: activeAbort?.signal };
+    page.request = request;
+    const current = () => page.request === request && request.channelSeq === channelSeq && !request.signal?.aborted;
+    renderPlaylistControls();
     try {
       const q = new URLSearchParams();
       if (activeChannel) q.set("ch", activeChannel);
       q.set("limit", String(PLAYLIST_PAGE_SIZE));
-      if (before) q.set("before", String(before));
-      const data = await fetchJson(`/playlist?${q.toString()}`, sig);
-      if (mySeq !== channelSeq || (!before && myPlaylistSeq !== playlistSeq)) return;
-      const hasMore = Array.isArray(data.items) && data.items.length >= PLAYLIST_PAGE_SIZE && Boolean(data.next_before);
-      if (before) {
-        playlistNextBefore = hasMore ? data.next_before : null;
-        renderPlaylist(data.items, true);
-      } else {
-        if (!playlistItems.length) playlistNextBefore = hasMore ? data.next_before : null;
-        renderPlaylist(data.items, false);
+      if (older) q.set("before", String(before));
+      const data = await fetchJson(`/playlist?${q.toString()}`, request.signal);
+      if (!current()) return;
+      if (!Array.isArray(data?.items) || data.items.some(item => item?.id == null)
+          || (data.next_before !== null && !Number.isFinite(data.next_before))) {
+        throw new SyntaxError("Invalid playlist page");
       }
-    } catch (_) {}
+      renderPlaylist(data.items, older, data.items.length >= PLAYLIST_PAGE_SIZE ? data.next_before : null);
+      page.failure = null;
+    } catch (err) {
+      if (!current() || err?.name === "AbortError") return;
+      page.failure = { status: err?.status, invalid: err?.name === "SyntaxError" };
+      if (!older && !playlistItems.length) $("playlist").textContent = "";
+    } finally {
+      if (page.request === request) {
+        page.request = null;
+        renderPlaylistControls();
+      }
+    }
   }
 
   async function refreshScripts(cursor) {
@@ -2001,12 +2037,13 @@
       "replay-about": requestText("Talk from the last seven days. Songs show their titles only.",
         "최근 7일 동안 방송에서 한 이야기입니다. 노래는 제목만 보여 드립니다."),
       "played-heading": requestText("Recently Played", "앞서 나온 노래"),
-      "more": requestText("Load Older Tracks", "지난 노래 더 보기"),
+      "playlist-retry": requestText("Retry Playlist", "최근 노래 다시 불러오기"),
     };
     for (const [id, text] of Object.entries(labels)) {
       const el = $(id);
       if (el) el.textContent = text;
     }
+    renderPlaylistControls();
     $("req-listener").placeholder = requestText("Listener", "청취자");
     requestQuery.placeholder = requestText("Song title or artist", "곡명 또는 가수 이름");
     $("req-note").placeholder = requestText("Say hello or share a story", "이 곡을 듣고 싶은 이유가 있나요?");
@@ -2351,8 +2388,11 @@
     });
   }
 
+  $("playlist-retry")?.addEventListener("click", () => {
+    if (recentTracks.failure && !recentTracks.request) refreshPlaylist(null);
+  });
   $("more").addEventListener("click", () => {
-    if (playlistNextBefore) refreshPlaylist(playlistNextBefore);
+    if (playlistNextBefore !== null) refreshPlaylist(playlistNextBefore);
   });
 
   const scriptsLatestBtn = $("scripts-latest");
@@ -2464,6 +2504,9 @@
       cancelAirReads();
       forgetPlayback();
       channelSeq += 1; // Ignore responses started before this page was cached.
+      recentTracks.request = null;
+      olderTracks.request = null;
+      renderPlaylistControls();
       closeEvents();
       syncSseUi("polling");
     });

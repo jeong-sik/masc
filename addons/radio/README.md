@@ -4594,8 +4594,15 @@ the selected edition. If the reader is unavailable, request a fresh page.
 
 Only a station started without `--data-dir` uses the packaged read-only
 `standalone-station.toml`. This mode has open hosting on the main channel.
-An explicitly configured station must have its own readable `station.toml`.
-Losing it cannot grant permission to present a show.
+If the configured directory has no `station.toml` at first startup, both
+the worker and the listener desk use `unconfigured-station.toml`. They
+accept requests and reactions on the main channel and keep the missing
+configuration warning. No presenter is authorized by that roster. After
+the first accepted settings, a missing or invalid edit keeps the last
+accepted file. A removed channel's stored schedule cannot redirect a
+request for a remaining channel. The station error stream identifies
+the failed listener operation and transaction stage. Neither the message
+nor the underlying database error is included.
 
 For `radio_voices`, the native host serves `status` and `save`. It reads
 `station.toml` and `voices.json` in the station directory. Replacing an

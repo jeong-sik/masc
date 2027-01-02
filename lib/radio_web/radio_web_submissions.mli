@@ -1,5 +1,7 @@
 (** The station's two listener writes. Read the current settings under the
-    writer lock. Signal the sender or publish counts only after commit. *)
+    writer lock. Signal the sender or publish counts only after commit.
+    [warn] receives a JSON diagnostic with the operation and failed stage,
+    without the original request, configuration or database error. *)
 
 type 'a answer = {
   status : int;

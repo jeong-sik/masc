@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import closing
 from datetime import datetime
 import json
@@ -727,6 +728,34 @@ exec masc-addon-worker "$@"
             ("mic-host-a", {"channel": "main", "host": "host-a", "request_id": original}),
             ("requests", {"channel": "pop", "host": None, "request_id": pop}),
         ])
+
+    async def test_only_the_private_error_stream_identifies_the_failed_submission_stage(self) -> None:
+        self.store.db.execute("""CREATE TRIGGER reject_request BEFORE INSERT ON listener_requests
+                                 BEGIN SELECT RAISE(ABORT, 'private storage detail'); END""")
+        # This child has no station file. Only the request has a last
+        # accepted document and can reach the failing write.
+        child = await asyncio.create_subprocess_exec(
+            "masc-addon-worker", "radio-audience", "--state", str(self.store.state_dir),
+            "--station", str(self.root / "absent.toml"),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        accepted = base64.b64encode(self.config.active_document).decode("ascii")
+        messages = [
+            ["react", {"channel": "main", "kind": "music"}, None],
+            ["submit", {"channel": "main", "query": QUERY, "note": "Private message"}, [], accepted],
+        ]
+        out, err = await child.communicate(b"".join(json.dumps([self.at, msg]).encode() + b"\n" for msg in messages))
+        self.assertEqual(child.returncode, 0)
+        self.assertEqual([json.loads(line) for line in err.splitlines()], [
+            {"radio_listener": "reaction", "failed_at": "read_station"},
+            {"radio_listener": "request", "failed_at": "apply_submission"},
+        ])
+        _, click, request = [json.loads(line) for line in out.splitlines()]
+        for receipt, key in ((click, "counted"), (request, "signals_ready")):
+            self.assertEqual(receipt, {"ok": {"status": 500, "body": {"error": "Something went wrong here"},
+                                              key: False}})
+        self.assertEqual(self.store.count_pending_requests(), 0)
+        self.assertEqual(self.request_alerts(), [])
 
     async def test_an_invalid_popup_cannot_hide_a_failed_schedule_read(self) -> None:
         db = self.store.db

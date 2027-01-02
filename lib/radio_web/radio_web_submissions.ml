@@ -181,21 +181,43 @@ let receipt_only sent submission =
   | Some (`Assoc _ | `String _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) ->
     Error "receipt_only must be a boolean"
 
-let receive db ~now ~load ~warn sent act =
+type operation = Request | Reaction
+type stage = Begin_transaction | Read_station | Apply_submission | Commit_transaction
+
+let diagnostic operation stage =
+  let action = match operation with Request -> "request" | Reaction -> "reaction" in
+  let failed_at = match stage with
+    | Begin_transaction -> "begin_transaction"
+    | Read_station -> "read_station"
+    | Apply_submission -> "apply_submission"
+    | Commit_transaction -> "commit_transaction" in
+  Yojson.Safe.to_string (`Assoc [ "radio_listener", `String action; "failed_at", `String failed_at ])
+
+let receive operation db ~now ~load ~warn sent act =
+  (* Mark the operation we actually enter. SQLite and parser errors can
+     include private text, and do not determine where the failure occurred. *)
+  let stage = ref Begin_transaction in
   let result = Command.in_one_piece db ~now (fun writer ~now:at ->
     let reading = Database.reading writer in
+    stage := Read_station;
     let* config = Command.failed (load reading) in
-    let* channel = theirs (channel config sent) in
-    act writer config channel ~at) in
+    stage := Apply_submission;
+    let outcome =
+      let* channel = theirs (channel config sent) in
+      act writer config channel ~at in
+    (match outcome with
+     | Ok _ | Error (Command.Refused _) -> stage := Commit_transaction
+     | Error (Command.Failed _) -> ());
+    outcome) in
   match result with
   | Ok response -> response
   | Error (Command.Refused { reason; _ }) -> reject 400 reason
-  | Error (Command.Failed why) ->
-    warn why;
+  | Error (Command.Failed _) ->
+    warn (diagnostic operation !stage);
     reject 500 "Something went wrong here"
 
 let submit db ~now ~load ~warn ~outputs sent =
-  receive db ~now ~load ~warn sent (fun writer config channel ~at ->
+  receive Request db ~now ~load ~warn sent (fun writer config channel ~at ->
     let* submission = theirs (submission_of sent) in
     let* checking = theirs (receipt_only sent submission) in
     let accepting = not checking && not (reads_a_book (Schedule.at config.zone channel (Instant.second at))) in
@@ -237,7 +259,7 @@ let start_of sent =
   | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `String _) -> Error "start must be a whole number"
 
 let react db ~now ~load ~warn sent =
-  receive db ~now ~load ~warn sent (fun writer config channel ~at ->
+  receive Reaction db ~now ~load ~warn sent (fun writer config channel ~at ->
     let* kind = theirs (kind_of sent) in
     let* shown = theirs (start_of sent) in
     let start = (Schedule.at config.zone channel (Instant.second at)).starts and channel = channel.id in

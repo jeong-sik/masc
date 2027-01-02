@@ -1,0 +1,3 @@
+# Only used by a station supervised separately from its MASC controller.
+handshake_seconds = 5.0
+connect_retry_seconds = 0.05

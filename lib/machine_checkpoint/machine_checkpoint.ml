@@ -186,7 +186,7 @@ module Meta = struct
 
   let add items json =
     if Buffer.length items > 1 then Buffer.add_char items ',';
-    Buffer.add_string items (of_json json)
+    Buffer.add_string items (Yojson.Safe.to_string json)
   ;;
 
   let array items = [ First (Buffer.length items, items); Text "]" ]

@@ -670,7 +670,7 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
   const unreadCount = useMemo(() => unreadCounts.reduce((sum, { count }) => sum + count, 0), [unreadCounts])
   // Every line is on the page and the list still does not reach its beginning.
   const readBackTo = remaining === 0 && reach?.from !== undefined
-    && reach.from > (later.from ? dayStart(later.from) : 0) && gaps.some(gap => gap.until <= reach.from! && gap.until > -Infinity) ? reach.from : undefined
+    && reach.from > (later.from ? dayStart(later.from) : 0) && gaps.some(gap => gap.from === undefined && gap.until <= reach.from! && gap.until > -Infinity) ? reach.from : undefined
   const columns = useMemo(() => windowColumns(lines), [lines])
   // Each day names the columns above its first window.
   const heads = useMemo(() => {

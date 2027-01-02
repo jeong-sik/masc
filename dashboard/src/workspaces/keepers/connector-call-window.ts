@@ -61,8 +61,7 @@ export function readCallWindow(raw: unknown, period?: CallRange) {
     if (raw.scope !== scope || raw.from !== period.from || raw.until !== period.until) {
       throw new Error('커넥터 호출 조회 범위가 다릅니다.')
     }
-    return { truncated: raw.truncated, scope,
-      partial: typeof raw.ledger_from === 'number' && raw.ledger_from > period.from }
+    return { truncated: raw.truncated, scope }
   }
   return { truncated: raw.truncated }
 }

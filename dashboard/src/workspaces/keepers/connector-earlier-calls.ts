@@ -16,6 +16,8 @@ export interface EarlierCalls {
   readonly warning?: string
   /** The log keeps no call of any Keeper from before this. */
   readonly keptFrom?: number
+  /** As far back as an answer covered the log. Absent before the first one. */
+  readonly answeredFrom?: number
   /** The periods read in which the log lost calls. */
   readonly lost: readonly Stretch[]
 }
@@ -86,7 +88,7 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
     const next: EarlierCalls = {
       name: source.name, rows: [...held.rows, ...page.rows.filter(row => !known.has(row.id))],
       from: reached, failed: page.failed === true || stuck, warning: page.warning ?? held.warning,
-      keptFrom: page.keptFrom ?? held.keptFrom,
+      keptFrom: page.keptFrom ?? held.keptFrom, answeredFrom: page.failed ? held.answeredFrom : reached,
       lost: (part.lost || part.failed) && reached < held.from ? [...held.lost, { from: reached, until: held.from }] : held.lost,
     }
     calls.set(source.name, next)

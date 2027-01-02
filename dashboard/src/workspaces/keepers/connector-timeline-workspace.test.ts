@@ -3812,6 +3812,27 @@ describe('Keeper workspace connector timeline', () => {
       expect(Array.from(view.container.querySelectorAll('details bdi'), name => name.textContent)).toEqual(health === 'ok' ? [] : ['studio'])
     })
 
+    it('does not take a time for one without calls while nobody has said where the log begins', async () => {
+      const server = receiptServer([{ ...incoming, keeper: 'studio', ts: at(20, 50) }, { ...incoming, id: 'e'.repeat(64), keeper: 'studio', ts: at(20, 10) }])
+      const call = { tool: 'github_get_pr_info', ts: at(20, 40), executionId: 'pr', turnRef: 'trace#studio#1' }
+      let broken = true
+      fold()
+      network({ roster: studio, extra: (url, init) => {
+        const read = toolCallsRead(url, init)
+        if (!read) return server.answer(url)
+        return broken && read.kind === 'calls' ? Response.json({}, { status: 503 }) : toolCallsReply(read, { calls: [call] })
+      } })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      // The log holds a call of 20:40, so it is known to reach back to there.
+      await waitFor(() => expect(view.container.querySelectorAll('details bdi')).toHaveLength(1))
+      expect(totals(view)).toEqual({ '20:45–21:00': '1건', '20:30–20:45': '1건 이상', '20:00–20:15': '1건 이상' })
+      broken = false
+      fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+      await waitFor(() => expect(totals(view)).toEqual({ '20:45–21:00': '1건', '20:30–20:45': '1건', '20:00–20:15': '1건' }))
+      expect(view.queryByRole('button', { name: /이전 더 보기$/ })).toBeNull()
+    })
+
     it('does not take the time before the log begins for a time without calls', async () => {
       const server = receiptServer([{ ...incoming, keeper: 'studio', ts: at(20, 50) }, { ...incoming, id: 'e'.repeat(64), keeper: 'studio', ts: at(20, 10) }])
       fold()

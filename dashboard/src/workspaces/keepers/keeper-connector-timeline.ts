@@ -434,23 +434,28 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     const gaps = decisionGaps(decisions.pages, new Set(sources.flatMap(source => source.connections.map(c => c.providerId))))
     // Whose calls are missing is not known until the connections are.
     if (props.resolving || props.unavailable) gaps.push({ kind: 'tool', until: Infinity })
-    // The log begins at one moment for everyone.
-    const keptFrom = Math.max(...[...pages?.values() ?? [], ...earlier.values()].map(calls => calls.keptFrom ?? -Infinity))
+    // The log begins at one moment for everyone. Until an answer says when, or
+    // covers all the list shows, it is only known to hold the oldest call read.
+    const newest = [...pages?.values() ?? []]
+    const keptFrom = Math.max(...[...newest, ...earlier.values()].map(calls => calls.keptFrom ?? -Infinity))
+    const heldFrom = Math.min(...newest.map(page => page.from ?? Infinity), ...Array.from(earlier.values(), calls => calls.answeredFrom ?? Infinity))
+    const startUnknown = complete && !summaries && keptFrom === -Infinity && heldFrom > (reach?.from ?? -Infinity)
+    const logFrom = startUnknown ? heldFrom : keptFrom
     for (const { name, connections } of sources) {
       const page = pages?.get(name)
       const before = earlier.get(name)
       const services = new Set(connections.map(c => c.providerId))
       const until = !page || page.failed ? Infinity
-        : page.lost ? before?.from ?? Infinity
-          : page.full ? before?.from ?? page.from ?? Infinity : keptFrom
+        : page.lost ? before?.answeredFrom ?? Infinity
+          : page.full ? before?.from ?? page.from ?? Infinity : logFrom
       if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services })
       for (const { from, until: end } of before?.lost ?? []) gaps.push({ kind: 'tool', from, until: end, keeper: name, services })
     }
-    const ends = [...pages?.values() ?? []].flatMap(page => page.from ?? [])
+    const ends = newest.flatMap(page => page.from ?? [])
     if (Number.isFinite(receiptRead.unread.readFrom)) ends.push(receiptRead.unread.readFrom)
     return { receipts: { ...receiptRead.unread, counts: receiptRead.unread.counts.filter(readable) }, gaps,
       newestEnd: ends.length ? Math.max(...ends) : undefined }
-  }, [decisions.pages, props.resolving, props.unavailable, sources, pages, earlier, receiptRead.unread, readable])
+  }, [decisions.pages, props.resolving, props.unavailable, sources, pages, complete, summaries, reach?.from, earlier, receiptRead.unread, readable])
   const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
     ...all.flatMap(page => page.rows), ...[...earlier.values()].flatMap(calls => calls.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),

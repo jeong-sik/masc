@@ -36,7 +36,8 @@ const WIDE = 640
 const NARROW = 320
 
 
-const CHART_PALETTE: readonly string[] = [
+/** The color of each series in turn. The export gives Excel the same ones. */
+export const CHART_PALETTE: readonly string[] = [
   'var(--brass-1)',
   'var(--info)',
   'var(--ok)',

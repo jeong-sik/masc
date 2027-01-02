@@ -19,6 +19,7 @@ HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+INK = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 CHARTS = (("first.png", b"\xd2\x31\x44"), ("second.png", b"\x11\x77\x22"), ("third.png", b"\x14\x55\xc1"))
 
@@ -297,6 +298,7 @@ class DraftRoundtrip(unittest.TestCase):
             text = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
             channels = ET.fromstring(book.read("xl/worksheets/sheet3.xml"))
             chart = ET.fromstring(book.read("xl/charts/chart1.xml"))
+            fills = {color.get("rgb") for color in ET.fromstring(book.read("xl/styles.xml")).iter(SHEET + "fgColor")}
         said = {cell.get("r"): words[int(cell.findtext(SHEET + "v", ""))] for cell in text.iter(SHEET + "c") if cell.get("t") == "s"}
         self.assertEqual(said["A1"], "운영 보고")
         self.assertIn("접힌 설명", said.values())
@@ -312,6 +314,10 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertEqual(filtered.get("ref"), "A1:C3")
         plotted = [formula.text for formula in chart.iter(CHART + "f")]
         self.assertEqual(plotted, ["'월별 건수'!$B$1", "'월별 건수'!$A$2:$A$3", "'월별 건수'!$B$2:$B$3"])
+        # The bars have the color of this chart in the page, and the heads of the tables that of the page.
+        bars, = [series.find(f"{CHART}spPr/{INK}solidFill/{INK}srgbClr") for series in chart.iter(CHART + "ser")]
+        self.assertEqual(bars.get("val"), "8A2BE2")
+        self.assertIn("FFE7F0EE", fills)
         # The first row of the table is the top bar, and every bar starts at the left.
         directions = [
             [scale.get("val") for scale in axis.iter(CHART + "orientation")]

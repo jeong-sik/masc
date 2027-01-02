@@ -19,6 +19,7 @@ let image_inputs =
     ; { path = "hwpx_inline.py"; contents = Document_renderer_image_source.hwpx_inline_py }
     ; { path = "page_blocks.py"; contents = Document_renderer_image_source.page_blocks_py }
     ; { path = "page_browser.py"; contents = Document_renderer_image_source.page_browser_py }
+    ; { path = "page_color.py"; contents = Document_renderer_image_source.page_color_py }
     ; { path = "page_export.py"; contents = Document_renderer_image_source.page_export_py }
     ; { path = "page_letters.py"; contents = Document_renderer_image_source.page_letters_py }
     ; { path = "page_look.py"; contents = Document_renderer_image_source.page_look_py }

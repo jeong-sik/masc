@@ -17,6 +17,7 @@ import re
 from typing import Literal
 import unicodedata
 
+import page_color
 import sheet_formula
 from sheet_formula import EXACT_DIGITS
 
@@ -25,8 +26,9 @@ INK = "#1F2937"
 MUTED = "#64748B"
 LINE = "#D5DCE5"
 HEAD_LINE = "#94A3B8"
-HEAD_FILL = "#E8EDF4"
-LABEL_FILL = "#F6F8FB"
+HEAD_FILL, LABEL_FILL = "#E8EDF4", "#F6F8FB"
+# How much of the color of the page is in each of them.
+HEAD_SHARE, LABEL_SHARE = 0.10, 0.04
 INPUT_FILL = "#FFF6CC"
 LINK = "#1D5FBF"
 HEAT_LOW, HEAT_HIGH = "#F4F8FE", "#86AEEA"
@@ -87,6 +89,7 @@ class Sheet:
     merged: tuple[Merge, ...] = ()
     formulas: tuple[tuple[int, int, str], ...] = ()  # row, column and what the page wrote there
     chart: ChartKind | None = None  # the data-masc-chart that the page drew from this table
+    colors: Sequence[page_color.Color] = ()  # what that chart has for each series in turn
 
     @property
     def width(self) -> int:
@@ -514,8 +517,10 @@ def amount_shape(amounts: list[Number]) -> str:
 
 
 class Writer:
-    def __init__(self, book: object) -> None:
+    def __init__(self, book: object, accent: page_color.Color | None) -> None:
         self.book = book
+        self.head_fill = HEAD_FILL if accent is None else "#" + accent.tint(HEAD_SHARE)
+        self.label_fill = LABEL_FILL if accent is None else "#" + accent.tint(LABEL_SHARE)
         self.formats: dict[tuple[tuple[str, object], ...], object] = {}
 
     def format(self, **looks: object) -> object:
@@ -531,11 +536,11 @@ class Writer:
     def looks(self, sheet: Sheet, row: int, column: int, numbers: set[int]) -> dict[str, object]:
         side: dict[str, object] = {"align": "right"} if column in numbers else {}
         if row < sheet.head:
-            return {**side, "bold": True, "bg_color": HEAD_FILL, "bottom_color": HEAD_LINE, "valign": "vcenter"}
+            return {**side, "bold": True, "bg_color": self.head_fill, "bottom_color": HEAD_LINE, "valign": "vcenter"}
         if row not in sheet.body:
-            return {**side, "bold": True, "top": 1, "top_color": HEAD_LINE, "bg_color": LABEL_FILL}
+            return {**side, "bold": True, "top": 1, "top_color": HEAD_LINE, "bg_color": self.label_fill}
         if column < sheet.labels:
-            return {"bold": True, "bg_color": LABEL_FILL}
+            return {"bold": True, "bg_color": self.label_fill}
         return side
 
     def cell(
@@ -676,8 +681,9 @@ class Writer:
             case _:
                 raise ValueError(f"unknown chart {kind}")
         words = {"name": FONT, "size": 9, "color": MUTED}
+        colors = tuple("#" + color.code for color in sheet.colors) or SERIES_COLORS
         for number, column in enumerate(range(1, sheet.width)):
-            color = SERIES_COLORS[number % len(SERIES_COLORS)]
+            color = colors[number % len(colors)]
             series: dict[str, object] = {
                 "name": [name, 0, column],
                 "categories": [name, first, 0, last, 0],
@@ -690,7 +696,7 @@ class Writer:
                 case "pie":
                     series |= {
                         "points": [
-                            {"fill": {"color": SERIES_COLORS[place % len(SERIES_COLORS)]}, "border": {"color": "#FFFFFF"}}
+                            {"fill": {"color": colors[place % len(colors)]}, "border": {"color": "#FFFFFF"}}
                             for place in range(len(sheet.body))
                         ],
                         "data_labels": {"percentage": True, "leader_lines": True, "position": "outside_end", "font": words},
@@ -751,13 +757,13 @@ def says_more(sheets: list[Sheet], lines: Sequence[Line]) -> bool:
     return any(isinstance(line, Words) or isinstance(line, Heading) and line.text not in names for line in lines)
 
 
-def write(sheets: list[Sheet], path: str, lines: Sequence[Line] = ()) -> None:
+def write(sheets: list[Sheet], path: str, lines: Sequence[Line] = (), accent: page_color.Color | None = None) -> None:
     import xlsxwriter
 
     used: set[str] = set()
     tables = fill(sheets, [sheet_name(sheet.name, index, used) for index, sheet in enumerate(sheets, start=1)])
     with xlsxwriter.Workbook(path, {"in_memory": True}) as book:
-        writer = Writer(book)
+        writer = Writer(book, accent)
         if says_more(sheets, lines):
             writer.text(lines, tables, sheet_name(TEXT_SHEET, 0, used))
         for table in tables:

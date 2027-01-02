@@ -136,7 +136,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <tbody><tr><td>앱</td><td class="n">1,042</td><td>결제 문의가 가장 많았고 업데이트한 날에 몰렸습니다.</td></tr>
 <tr><td>전화</td><td class="n">311</td><td>0215771234</td></tr></tbody>
 <tfoot><tr><td>합계</td><td class="n">1,353</td><td></td></tr></tfoot></table>
-<figure data-masc-chart="Bar"><figcaption>월별 건수</figcaption><table>
+<figure data-masc-chart="Bar" style="--brass-1: light-dark(#8a2be2, #d0a0ff)"><figcaption>월별 건수</figcaption><table>
 <tr><th>달</th><th>건수</th></tr><tr><td>10월</td><td>7</td></tr><tr><td>11월</td><td>9</td></tr></table></figure>
 <details><summary>근거</summary><p>접힌 설명</p></details>
 <div class="masc-tabs"><input type="radio" name="t" id="t1" checked><label for="t1">요약</label>

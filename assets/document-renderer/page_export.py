@@ -12,6 +12,7 @@ import re
 import time
 
 import page_browser
+import page_color
 
 PICTURES_POLL_SECONDS = 0.05
 # A stored picture in one of these is used as it is; Word and Hangul take both.
@@ -30,6 +31,7 @@ DRAW_CHARTS = """(() => {
   if (document.querySelector('style[data-masc-artifact-foundation]') === null) return
   %s
   mascCharts.enhanceMascChartFigures(document)
+  globalThis.colorsOfCharts = mascCharts.CHART_PALETTE
 })()"""
 
 LOAD_PICTURES = """(() => {
@@ -40,16 +42,34 @@ LOAD_PICTURES = """(() => {
 # Paper cannot be clicked, so nothing on it may stay folded.
 UNFOLD = "for (const folded of document.querySelectorAll('details')) folded.open = true"
 
+# Six digits of a color of the style sheet as it is where [holder] stands. Only a
+# canvas says what light-dark() and oklch() come to.
+PAINTED = """((color, holder) => {
+  const probe = document.createElement('i')
+  probe.style.color = color
+  holder.append(probe)
+  const canvas = new OffscreenCanvas(1, 1).getContext('2d')
+  canvas.fillStyle = getComputedStyle(probe).color
+  canvas.fillRect(0, 0, 1, 1)
+  probe.remove()
+  return [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(part => part.toString(16).padStart(2, '0')).join('')
+})"""
+
 # The Dashboard folds the table of a chart that it drew. A document has no part
 # to unfold, so the table says for itself that a chart shows its numbers. What
 # the author folded keeps the name that the author gave it.
+# The table also takes the colors that its chart has where it stands, one for
+# each series in turn.
 MARK_CHART_TABLES = """(() => {
+  const painted = %s
   for (const fold of document.querySelectorAll('figure[data-masc-chart] details.masc-chart-data')) {
     const table = fold.querySelector(':scope > table')
+    const chart = fold.closest('figure').querySelector('.masc-chart-wrap') ?? fold
     table.setAttribute('data-masc-chart-table', '')
+    table.setAttribute('data-masc-chart-colors', (globalThis.colorsOfCharts ?? []).map(color => painted(color, chart)).join(' '))
     fold.replaceWith(table)
   }
-})()"""
+})()""" % PAINTED
 
 # A document has no field to write in. Its reader writes on a line.
 LEAVE_BLANKS = "for (const field of document.querySelectorAll('.masc-quiz > label > input[pattern]')) field.replaceWith('________')"
@@ -210,20 +230,14 @@ NAME_LINKED_WORDS = """(() => {
 # The color that the page takes from its subject, or else the one of the shared
 # look. Artifact_foundation gives its style sheet to a page that does not ask for
 # the look, too: such a page has colors of its own, and only says one by name.
+# The answer is '' where there is none to take.
 READ_ACCENT = """(() => {
-  if (document.querySelector('style[data-masc-artifact-foundation]') === null) return null
+  if (document.querySelector('style[data-masc-artifact-foundation]') === null) return ''
   const holder = document.querySelector('.masc-story') ?? document.querySelector('main') ?? document.body
   const asked = ['on', 'theme'].includes(document.documentElement.getAttribute('data-masc-foundation')?.trim().toLowerCase())
-  if (!asked && getComputedStyle(holder).getPropertyValue('--accent').trim() === '') return null
-  const probe = document.createElement('i')
-  probe.style.color = 'var(--accent, var(--brass-1))'
-  holder.append(probe)
-  const canvas = new OffscreenCanvas(1, 1).getContext('2d')
-  canvas.fillStyle = getComputedStyle(probe).color
-  canvas.fillRect(0, 0, 1, 1)
-  probe.remove()
-  return [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)]
-})()"""
+  if (!asked && getComputedStyle(holder).getPropertyValue('--accent').trim() === '') return ''
+  return %s('var(--accent, var(--brass-1))', holder)
+})()""" % PAINTED
 
 # Number the drawings and open what hides them. A stored picture only notes its
 # file here: the browser cannot open that address, and a picture that is gone
@@ -456,7 +470,7 @@ class Readable:
     path: str  # the page with every drawing as a file
     pictures: dict[str, str]  # those files by their address
     title: str  # what the page calls itself, which it leaves out where a heading says it
-    accent: tuple[int, int, int] | None  # red, green and blue, each to 255
+    accent: page_color.Color | None
 
 
 def readable_page(files: dict[str, str], workdir: str) -> Readable:
@@ -472,13 +486,7 @@ def readable_page(files: dict[str, str], workdir: str) -> Readable:
     with open_page(files, workdir) as browser:
         settle(browser)
         title = str(browser.run("document.title"))
-        match browser.run(READ_ACCENT):
-            case None:
-                accent = None
-            case [int(red), int(green), int(blue)]:
-                accent = (red, green, blue)
-            case _:
-                raise page_browser.PageError("the color of the page could not be read")
+        accent = page_color.read(str(browser.run(READ_ACCENT)))
         browser.run(MARK_CHART_TABLES)
         browser.run(LEAVE_BLANKS)
         browser.run(MARK_PICTURE_BOXES)

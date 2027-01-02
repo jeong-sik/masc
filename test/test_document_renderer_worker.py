@@ -25,6 +25,7 @@ sys.path.append(str(PROGRAM.parent))
 
 import page_blocks  # noqa: E402
 import page_browser  # noqa: E402
+import page_color  # noqa: E402
 import page_export  # noqa: E402
 import page_letters  # noqa: E402
 import page_look  # noqa: E402
@@ -606,19 +607,32 @@ class WorkerTests(unittest.TestCase):
             word_reference.reference(packed({**parts, "word/settings.xml": "<w:settings/>"}))
 
         made_once = word_reference.reference(packed(parts))
-        with zipfile.ZipFile(io.BytesIO(word_reference.dressed(made_once, "A & <B>", (11, 107, 87)))) as dressed:
+        with zipfile.ZipFile(io.BytesIO(word_reference.dressed(made_once, "A & <B>", page_color.Color(11, 107, 87)))) as dressed:
             self.assertEqual(dressed.read("word/theme/theme1.xml"), b"<theme/>")
             self.assertEqual(len(dressed.namelist()), len(set(dressed.namelist())))
             self.assertIn("A & <B>", "".join(ET.fromstring(dressed.read("word/footer1.xml")).itertext()))
 
     def test_a_word_heading_takes_only_a_color_that_can_be_read(self) -> None:
-        def colors(accent: tuple[int, int, int]) -> tuple[str, str]:
+        def colors(said: str) -> tuple[str, str]:
+            accent = page_color.read(said)
             styles = ET.fromstring(f'<w:styles xmlns:w="{word_reference.W}">{word_reference.styles(accent)}</w:styles>')
             named = {style.get(WORD + "styleId"): style for style in styles.iter(WORD + "style")}
             return named["Heading2"].find(f".//{WORD}color").get(WORD + "val"), named["Heading1"].find(f".//{WORD}bottom").get(WORD + "color")
 
-        self.assertEqual(colors((0, 107, 87)), ("006B57", "006B57"))
-        self.assertEqual(colors((255, 210, 0)), (word_reference.INK, "FFD200"))
+        self.assertEqual(colors("006b57"), ("006B57", "006B57"))
+        self.assertEqual(colors("ffd200"), (word_reference.INK, "FFD200"))
+
+    def test_a_chart_in_excel_has_the_colors_that_its_page_drew(self) -> None:
+        def read(said: str) -> list[str]:
+            drawn = table([(1, 1, "달"), (1, 1, "수")], [(1, 1, "1월"), (1, 1, "5")])
+            drawn["c"][0][2].append(["masc-chart-colors", said])
+            [sheet], _ = page_blocks.tables({"meta": {}, "blocks": [drawn]})
+            return [color.code for color in sheet.colors]
+
+        self.assertEqual(read("006b57 ffd200"), ["006B57", "FFD200"])
+        # What is not a color was not written by the browser, and then none of them is used.
+        for said in ("", "006b57 red", "006b57 ffd20"):
+            self.assertEqual(read(said), [])
 
     def test_a_document_is_named_by_its_title_or_its_first_heading(self) -> None:
         def header(text: str) -> dict[str, object]:

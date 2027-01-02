@@ -24,6 +24,7 @@ import zipfile
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    import page_color
     import workbook
 
 RENDER_DPI = 110
@@ -517,13 +518,15 @@ def hwpx_text_width(hwpx_path: str) -> int:
         fail_refusal("corrupt", f"failed to read the page size of scaffolded hwpx: {exc}")
 
 
-def write_xlsx(sheets: "list[workbook.Sheet]", out_path: str, lines: "Sequence[workbook.Line]" = ()) -> None:
+def write_xlsx(
+    sheets: "list[workbook.Sheet]", out_path: str, lines: "Sequence[workbook.Line]" = (), accent: "page_color.Color | None" = None
+) -> None:
     import workbook
 
     if not sheets:
         fail_refusal("empty_document", "xlsx export requires at least one table")
     try:
-        workbook.write(sheets, out_path, lines)
+        workbook.write(sheets, out_path, lines, accent)
     except ValueError as exc:
         fail_refusal("corrupt", str(exc))
 
@@ -666,7 +669,7 @@ def write_from_tree(tree: object, options: list[str], out_path: str, workdir: st
 
 
 def write_word(
-    tree: dict[str, object], out_path: str, workdir: str, said: str = "", accent: tuple[int, int, int] | None = None
+    tree: dict[str, object], out_path: str, workdir: str, said: str = "", accent: "page_color.Color | None" = None
 ) -> None:
     import page_blocks
     import word_reference
@@ -763,7 +766,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         return out_path
     if fmt == "xlsx":
         sheets, lines = page_blocks.tables(tree)
-        write_xlsx(sheets, out_path, lines)
+        write_xlsx(sheets, out_path, lines, page.accent)
         return out_path
     tree = page_blocks.with_chart_tables_last(tree)
     if fmt == "docx":

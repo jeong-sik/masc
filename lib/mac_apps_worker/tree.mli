@@ -33,6 +33,9 @@ type 'element seen = {
   cut : cut_short option;  (** Why these are not all of them. *)
 }
 
+val is_field : _ item -> bool
+(** What is typed goes into it. *)
+
 val is_the_same : told -> _ item -> bool
 (** This is what was told of it, and a press does to it what it would have done.
     An app can use one element for something else, and turn one off. *)
@@ -67,6 +70,14 @@ val web_area : string
 
 val text_area : string
 (** The role of a field that has room for several lines. *)
+
+val combo_box : string
+(** The role of a field that opens a list. *)
+
+val slider : string
+
+val knob : string
+(** The role of what moves along a slider. *)
 
 val number : float -> string
 

@@ -208,10 +208,11 @@ module Make () = struct
     | None, _ -> None
 
   (* A sheet comes up with the window that it hangs from, and has the keyboard as long as it is there. The one on top
-     comes first. *)
+     comes first, and can hang from another one. *)
   let with_its_sheets number =
-    let hangs_from ((window : window), it) = match get it "AXRole", get it "AXParent" with
-      | Text "AXSheet", Element parent -> Option.value (window_of parent) ~default:window.number
+    let rec hangs_from ((window : window), it) = match get it "AXRole", get it "AXParent" with
+      | Text "AXSheet", Element parent ->
+        Option.fold (window_of parent) ~none:window.number ~some:(fun under -> hangs_from (with_number under))
       | _, _ -> window.number in
     let from = hangs_from (with_number number) in
     List.partition (fun shown -> hangs_from shown = from) !shown

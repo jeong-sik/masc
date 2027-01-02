@@ -39,7 +39,8 @@ let turned = [ "AXCheckBox"; "AXDisclosureTriangle" ]
 
 (* What is typed goes into one of these. *)
 let text_area = "AXTextArea"
-let fields = [ "AXTextField"; text_area; "AXComboBox" ]
+let combo_box = "AXComboBox"
+let fields = [ "AXTextField"; text_area; combo_box ]
 
 (* These have the keyboard as a whole, and a press on something in them chooses it. *)
 let choosers = [ "AXList"; "AXOutline"; "AXTable"; "AXBrowser"; "AXGrid" ]
@@ -60,6 +61,8 @@ let web_area = "AXWebArea"
 let scroll_area = "AXScrollArea"
 let scroll_bar = "AXScrollBar"
 let static_text = "AXStaticText"
+let slider = "AXSlider"
+let knob = "AXValueIndicator"
 let only_drawn = [ static_text; "AXImage" ]
 
 (* A column repeats the cells of the rows, and the parts of a scroll bar say nothing that it does not. *)
@@ -102,6 +105,7 @@ let holds ({ left; top; wide; high } : frame) (spot : point) =
 let number it = if Float.is_integer it && Float.abs it < 1e15 then Printf.sprintf "%.0f" it else Printf.sprintf "%g" it
 
 let is_text (item : _ item) = item.role = static_text
+let is_field (item : _ item) = List.mem item.role fields
 
 (* macOS has a sign of its own for a letter that it hides, and other apps have a dot. *)
 let dots text =
@@ -497,14 +501,14 @@ module Make (Mac : S) = struct
 
   let window_itself element = first_of [ window ] element
 
-  (* macOS gives it all that is typed for the window that it hangs on. *)
+  (* macOS gives it all that is typed for the window that it hangs on, or for another sheet there. *)
   let is_below_a_sheet ~pid element =
-    let hangs_on used = match Mac.read used [ "AXRole"; "AXParent" ] with
-      | Ok [ role; under ] when text role = sheet -> Value.element under
-      | Ok _ | Error _ -> None in
-    let is_around under = Option.fold (first_of [ window; sheet ] element) ~none:false ~some:(Mac.same under) in
-    let used = Value.only Value.element (Mac.read (Mac.app pid) [ "AXFocusedWindow" ]) in
-    Option.fold (Option.bind used hangs_on) ~none:false ~some:is_around
+    let says it name kind = Value.only kind (Mac.read it [ name ]) in
+    match says (Mac.app pid) "AXFocusedWindow" Value.element with
+    | Some used when says used "AXRole" Value.text = Some sheet ->
+      let hangs_on part = is_in used part && not (Mac.same used part) in
+      Option.fold (first_of [ window; sheet ] element) ~none:false ~some:hangs_on
+    | Some _ | None -> false
 
   let window_around element = Option.bind (window_itself element) Mac.window_of
   let belongs element ~window = window_around element = Some window

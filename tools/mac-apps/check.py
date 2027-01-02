@@ -1999,6 +1999,11 @@ def fields_in_frames_are_filled(s: Stage) -> None:
         use_a_page(s, f"Safari, {where}", ran.window, ways, front=front)
 
     fill_in("in the back", texts, "rye")
+    look = s.worker.look(ran.window)
+    use_a_page(s, "Safari", ran.window, [
+        Way("puts no number for a heading in place of the text around it",
+            [click(look.named("Rye bread")), step("fill", element=look.named("2026"), text="2027")],
+            "text Diary .*", is_refused=True)])
     load_again(s, ran.window)
     fill_in("in front", texts, "rye", front=True)
     load_again(s, ran.window)

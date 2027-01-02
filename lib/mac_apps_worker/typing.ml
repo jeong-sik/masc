@@ -293,10 +293,17 @@ module Make (Mac : S) = struct
         | Press key -> press key
         | Break { behind } -> break ~behind (fun () -> press Keys.line_break))
 
+  let parts element = match Mac.read element [ "AXChildren" ] with
+    | Ok [ parts ] -> Value.elements parts
+    | Ok _ | Error _ -> []
+
   (* What stands in a rich text are elements of their own. An empty one looks like a plain field. *)
-  let is_rich element = match Mac.read element [ "AXChildren" ] with
-    | Ok [ parts ] -> not (List.is_empty (Value.elements parts))
-    | Ok _ | Error _ -> false
+  let is_rich element = not (List.is_empty (parts element))
+
+  (* One that the script of a page moves has no knob of its own, and takes no value. *)
+  let is_a_slider_of_webkit (item : Mac.element Tree.item) =
+    let is_a_knob part = Value.only Value.text (Mac.read part [ "AXRole" ]) = Some Tree.knob in
+    item.role = Tree.slider && Pages_of.is_of_webkit item.element && List.exists is_a_knob (parts item.element)
 
   (* Tapping the keys does not mean that the page received them. Observe
      the selection before the first stroke and compare the entire result.
@@ -551,7 +558,10 @@ module Make (Mac : S) = struct
     | Some _ | None -> Did_not_take
 
   (* Chromium puts a value into a rich text without a word to its page, which goes on as if nothing were there or
-     breaks. It tells the page of every key, and in a plain field of the value, too. *)
+     breaks. It tells the page of every key, and in a plain field of the value, too. WebKit puts one where the caret is,
+     in place of all that is there, whatever it is for:
+     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityRenderObject.cpp
+     Only a field gets the caret first. *)
   let write_over run (item : Mac.element Tree.item) text ~is_below_a_sheet =
     let element = item.element in
     let set_it () = set run element (Text text) ~wanted:text in
@@ -562,6 +572,7 @@ module Make (Mac : S) = struct
     match type_over run item text with
     | (Took _ | Shows_nothing | Broke_off _) as took -> took
     | Did_not_take when not (Tree_of.is_in_a_page element) -> set_it ()
+    | Did_not_take when Pages_of.is_of_webkit element && not (Tree.is_field item) -> Did_not_take
     | Did_not_take when is_below_a_sheet ->
       let hears_only_keys = if Pages_of.is_of_webkit element then item.hides else is_rich element in
       if hears_only_keys then Broke_off (keys_go_to_the_sheet run ~over:"it") else set_in_its_page ()
@@ -583,13 +594,16 @@ module Make (Mac : S) = struct
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
+    (* A combo box opens by it. *)
     let press () =
-      Result.is_ok (Result.bind (Aim_of.at_item run item) (fun spot ->
+      item.role <> Tree.combo_box
+      && Result.is_ok (Result.bind (Aim_of.at_item run item) (fun spot ->
           Hand_of.press run spot { Steps.button = Left; count = 1; held = [] })) in
     Aim_of.give_the_keyboard run item.element ~press;
     let is_below_a_sheet = Tree_of.is_below_a_sheet ~pid:run.pid item.element in
     (* The keys that come next would go to the sheet. *)
-    if is_below_a_sheet then run.missing := Some { Aim_of.goal = In_field item.element; before = Aim_of.focused run };
+    if is_below_a_sheet then run.missing := Some { Aim_of.goal = In_field item.element; before = Aim_of.focused run }
+    else if Aim_of.has_the_keyboard run item.element then run.missing := None;
     let called = Words.called ~number item.told in
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in
@@ -635,9 +649,9 @@ module Make (Mac : S) = struct
     match Value.number (value item.element), float_of_string_opt (String.trim text) with
     | Some _, Some number ->
       let wanted = Tree.number number in
-      (* A slider of WebKit takes its value from a text. It says that it took a number, too, and does nothing with it:
+      (* It takes its value from a text. It says that it took a number, too, and does nothing with it:
          https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilitySlider.cpp *)
-      let content = if Pages_of.is_of_webkit item.element then Text wanted else Number number in
+      let content = if is_a_slider_of_webkit item then Text (Printf.sprintf "%.15g" number) else Number number in
       Result.map filled
         (put wanted ~refused:" takes no value" ~instead:"" (fun () -> set run item.element content ~wanted))
     | Some _, None -> Error (called ^ " holds a number, and this is none")

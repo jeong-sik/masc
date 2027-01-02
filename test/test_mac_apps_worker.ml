@@ -3151,7 +3151,8 @@ module Page () = struct
           gets_it ();
         if name <> "AXFocused" && (!is_chosen || not (is_below_it ())) then keeps name value);
     if keyboard = A_sheet then begin
-      let user = element "AXTextField" (("AXTitle", Text "User Name") :: at 1_100. 300. 200. 24.) in
+      let user = element "AXTextField" (("AXTitle", Text "User Name") :: at 1_100. 300. 200. 24.)
+          ~takes:[ "AXFocused"; "AXValue" ] in
       let not_now = element "AXButton" (("AXTitle", Text "Not Now") :: at 1_100. 350. 80. 24.)
           ~does:[ "AXPress", (fun () -> Mac.close sheet; if !is_chosen then gets_it (); Ok ()) ] in
       let place = { left = 1_050.; top = 250.; wide = 400.; high = 200. } in
@@ -3285,16 +3286,18 @@ let a_rich_text_in_a_frame_is_filled_under_something_else () =
   check (list string) "nothing else is pressed" [] !P.pressed;
   check int "the person has their app" 7 !P.Mac.front
 
-(* The Keeper can take one of them for a field. A press on it does something, and the keyboard is of no use there. *)
+(* The Keeper can take one of them for a field. A press on it does something, and the keyboard is of no use there. A
+   combo box without a field of its own tells of a selection, and nothing comes of writing it. *)
 let what_holds_no_text_is_not_pressed_to_fill_it () =
-  List.iter (fun (role, called) ->
+  List.iter (fun (role, called, tells) ->
       let module P = Page () in
       let came_up = ref false in
       P.is_of_safari ~keyboard:The_address ();
       P.has ~rich:false "";
       P.Mac.on_front := (fun pid -> if pid = P.chat.pid then came_up := true);
-      let other = element role (("AXTitle", Text "Size") :: ("AXValue", Text "Small") :: at 1_100. 300. 200. 30.)
-          ~takes:[ "AXFocused" ] ~does:[ "AXPress", P.note "Size" ] in
+      let other =
+        element role (("AXTitle", Text "Size") :: ("AXValue", Text "Small") :: tells @ at 1_100. 300. 200. 30.)
+          ~takes:("AXFocused" :: List.map fst tells) ~does:[ "AXPress", P.note "Size" ] in
       set other "_AXPrimaryScreenHeight" (Number 1_080.);
       P.others := [ other ];
       P.telling () ();
@@ -3302,7 +3305,27 @@ let what_holds_no_text_is_not_pressed_to_fill_it () =
       check int ("presses on the " ^ called) 0 (P.presses_on other);
       check (list string) "nor does its app press it" [] !P.pressed;
       check bool "the app has come up" false !came_up)
-    [ "AXPopUpButton", "pop up button \"Size\""; "AXButton", "button \"Size\"" ]
+    [ "AXPopUpButton", "pop up button \"Size\"", []; "AXButton", "button \"Size\"", [];
+      "AXComboBox", "combo box \"Size\"", [ "AXSelectedTextRange", Span (0, 0) ] ]
+
+(* WebKit would put it where the caret is, in place of the draft. *)
+let a_text_goes_only_to_a_field_of_safari () =
+  List.iter (fun (role, value, called) ->
+      let module P = Page () in
+      P.is_of_safari ();
+      P.has ~rich:true "Rye";
+      let other = element role (("AXTitle", Text "Year") :: ("AXValue", value) :: at 1_100. 300. 200. 30.)
+          ~takes:[ "AXFocused"; "AXValue" ] in
+      set other "_AXPrimaryScreenHeight" (Number 1_080.);
+      other.keeps <- Some (fun _ value -> match value with
+          | Text text -> P.changes (fun () -> P.put_in text)
+          | _ -> ());
+      P.others := [ other ];
+      P.telling () ();
+      stops_at 0 (P.run [ step "fill" [ on (number_of (P.look ()) called); "text", `String "2027" ] ]);
+      check string ("the draft after a fill of the " ^ called) "Rye" !P.text)
+    [ "AXHeading", Number 1., "heading \"Year\""; "AXSlider", Number 5., "slider \"Year\"";
+      "AXGroup", Text "", "group \"Year\"" ]
 
 (* A key would go to the sheet, and a line break can press a button there. *)
 let a_field_below_a_sheet_is_filled_without_the_keyboard () =
@@ -3337,16 +3360,29 @@ let a_field_below_a_sheet_is_filled_without_the_keyboard () =
     (List.concat_map (fun field -> [ field, false; field, true ])
        [ Plain, "text area \"Draft\""; Hides_its_text, "secure text field \"Draft\""; Rich, "text area \"Draft\"" ])
 
-(* A sheet can have nothing but buttons. *)
-let keys_after_a_fill_do_not_go_to_a_sheet_that_names_no_field () =
+(* One can hang on another, and have nothing but buttons. *)
+let keys_after_a_fill_do_not_go_to_a_sheet_on_a_sheet () =
   let module P = Page () in
   P.is_of_safari ~keyboard:A_sheet ();
   P.has ~rich:false "";
-  P.Mac.names_the_caret := false;
+  let place = { left = 1_100.; top = 300.; wide = 200.; high = 100. } in
+  let replace = P.button "Replace" (at 1_110. 350. 80. 24.) in
+  add (snd (P.Mac.with_number 4)) (P.Mac.window P.chat ~number:5 ~role:"AXSheet" place [ replace ]);
+  P.chat.main <- Some 5;
   let draft = P.draft_in (P.look ()) in
   stops_at 1 (P.run [ step "fill" [ draft; "text", `String "Rye" ]; press "Enter" ]);
   check string "the page has the text" "Rye" !P.heard;
   check bool "no key is sent" false
+    (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
+
+let keys_after_a_fill_in_a_sheet_go_there () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ();
+  P.has ~rich:false "";
+  let told = P.look () in
+  let fill called text = step "fill" [ on (number_of told called); "text", `String text ] in
+  went_well (P.run [ fill "text area \"Draft\"" "Rye"; fill "text field \"User Name\"" "Oat"; press "Enter" ]);
+  check bool "the key is sent" true
     (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
 
 let a_slider_of_safari_is_set () =
@@ -3354,14 +3390,15 @@ let a_slider_of_safari_is_set () =
   P.is_of_safari ();
   let size = element "AXSlider" (("AXTitle", Text "Size") :: ("AXValue", Number 10.) :: at 1_100. 300. 200. 30.)
       ~takes:[ "AXValue" ] in
+  add size (element "AXValueIndicator" (at 1_110. 305. 20. 20.));
   set size "_AXPrimaryScreenHeight" (Number 1_080.);
   size.keeps <- Some (fun name value -> match value with
       | Text text -> set size name (Number (float_of_string text))
       | _ -> ());
   P.others := [ size ];
   P.telling () ();
-  went_well (P.run [ step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "42" ] ]);
-  check bool "it has the number" true (get size "AXValue" = Number 42.)
+  went_well (P.run [ step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "1234.567" ] ]);
+  check bool "it has the number" true (get size "AXValue" = Number 1_234.567)
 
 (* The first line takes longer than the page is waited for when nothing moves. *)
 let lines_are_typed_beside_what_is_there () =
@@ -5791,11 +5828,12 @@ let () =
       case "a rich text in a frame is filled under something else"
         a_rich_text_in_a_frame_is_filled_under_something_else;
       case "what holds no text is not pressed to fill it" what_holds_no_text_is_not_pressed_to_fill_it;
+      case "a text goes only to a field of Safari" a_text_goes_only_to_a_field_of_safari;
       case "a plain field of Safari is not taken for a rich one" a_plain_field_of_safari_is_not_taken_for_a_rich_one;
       case "a field below a sheet is filled without the keyboard"
         a_field_below_a_sheet_is_filled_without_the_keyboard;
-      case "keys after a fill do not go to a sheet that names no field"
-        keys_after_a_fill_do_not_go_to_a_sheet_that_names_no_field;
+      case "keys after a fill do not go to a sheet on a sheet" keys_after_a_fill_do_not_go_to_a_sheet_on_a_sheet;
+      case "keys after a fill in a sheet go there" keys_after_a_fill_in_a_sheet_go_there;
       case "a slider of Safari is set" a_slider_of_safari_is_set;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;

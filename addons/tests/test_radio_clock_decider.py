@@ -18,8 +18,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
-from clock_decider import (Decider, Refusal, SongEnding, SongQuestion, Unanswered, decode,
+from clock_decider import (Decider, Refusal, SongEnding, SongQuestion, Unanswered,
                            names, names_line, same_names, song_ending)
+from fed_program import decode_decision
 from clock_state import Action, Air, Deadline, Head, Panel, Regime, Request, Slot, World, channel_names
 
 
@@ -44,7 +45,7 @@ class ClockModelTests(unittest.TestCase):
 
     def test_the_end_of_a_song_is_two_instants_or_a_refusal(self):
         question = SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,))
-        self.assertEqual(decode(question.line()), {"song": {
+        self.assertEqual(decode_decision(question.line()), {"song": {
             "now": 1000, "served": 0, "intro": 10, "length": 180, "least": 60, "day": 9000,
             "closing": None, "booked": [1100],
         }})
@@ -77,14 +78,14 @@ class ClockModelTests(unittest.TestCase):
             return result.stdout.splitlines()
 
         full, decision, plan = ask()
-        self.assertEqual(decode(full), {"names": {**channel_names(), **names()}})
+        self.assertEqual(decode_decision(full), {"names": {**channel_names(), **names()}})
         self.assertFalse(same_names(full))
-        self.assertEqual(decode(decision), {"action": Action.SONG})
+        self.assertEqual(decode_decision(decision), {"action": Action.SONG})
         self.assertEqual(song_ending(plan), SongEnding(1100, None))
 
         live, refused, accepted = ask("--songs")
         self.assertTrue(same_names(live))
-        self.assertEqual(set(decode(refused)), {"error"})
+        self.assertEqual(set(decode_decision(refused)), {"error"})
         self.assertEqual(song_ending(accepted), SongEnding(1100, None))
 
 
@@ -475,15 +476,35 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         await self.settle(decider)
         self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
 
+    async def test_a_damaged_error_does_not_supply_a_reason_or_consume_the_next_plan(self):
+        decider = self.decider("print(NAMES, flush=True)\n"
+                               "sys.stdin.readline()\n"
+                               "os.write(1, b'{\"error\":\"untrusted \\xff\"}\\n')\n"
+                               "sys.stdin.readline()\n"
+                               "print(LATER, flush=True)\nsys.stdin.read()")
+        first = await self.settle(decider)
+        self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), Refusal("the answer is not UTF-8 text"))
+        later = replace(self.SONG, booked=(1150,))
+        self.assertEqual(decider.ask_song(later, TIMEOUT), SongEnding(1150, None))
+        self.assertIs(decider.ready(), first)
+
     async def test_a_program_that_cannot_serve_is_never_started_again(self):
-        # The station checks even the fields that a song question does not send.
+        # The greeting covers both the question and the answer in field order.
         other = ("greeting = json.loads(NAMES)\ngreeting['names']['plan'].remove('clip')\n"
                  "print(json.dumps(greeting), flush=True)\nsys.stdin.read()")
+
+        def reordered(section):
+            greeting = json.loads(names_line())
+            greeting["names"][section].reverse()
+            return self.program(f"print({json.dumps(greeting)!r}, flush=True)\nsys.stdin.read()")
+
         for name, program, reason in (
             ("missing", str(self.dir / "missing"), Unanswered.NOT_RUNNABLE),
             ("says nothing", self.program("pass"), Unanswered.NOT_RUNNABLE),
             ("stops inside its names", self.program("sys.stdout.write(NAMES)"), Unanswered.NOT_RUNNABLE),
             ("other names", self.program(other), Unanswered.OTHER_NAMES),
+            ("song order", reordered("song"), Unanswered.OTHER_NAMES),
+            ("plan order", reordered("plan"), Unanswered.OTHER_NAMES),
         ):
             with self.subTest(name):
                 decider = Decider(program)

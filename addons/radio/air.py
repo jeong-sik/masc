@@ -107,6 +107,7 @@ class AirEngine(
         wired_outputs: set[str] | None = None,
         presenter_review: PresenterReview = PresenterReview.INVITATION,
         installation: str = "radio",
+        companion: str = "masc-addon-worker",
         stage_active_fn=None,
         vault: MediaVault | None = None,
         clock=None,
@@ -164,7 +165,7 @@ class AirEngine(
         self._song_tasks: dict[str, asyncio.Task[None]] = {}
         # The break's next recording, for the receivers to buffer.
         self._break_upcoming: dict[str, PreparedStep] = {}
-        self.weather = WeatherDesk()
+        self.weather = WeatherDesk(program=companion)
         self.traffic = TrafficDesk()
         self.reserve = MusicReserve(config.data_dir)
         self._updated_reports: set[str] = set()

@@ -1,50 +1,27 @@
-"""Turn a dated KMA observation, never a forecast or a station ID, into speech."""
+"""Transport for the station companion's KMA bulletin."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from html.parser import HTMLParser
+import json
+import math
 from pathlib import Path
-import re
+import subprocess
 import tomllib
-from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
-URL = "https://www.weather.go.kr/w/weather/land/city-obs.do"
+from fed_program import run_fed
+
+# The publisher compares this exact file with the native companion.
+with Path(__file__).resolve().with_name("weather-bulletin.toml").open("rb") as _source:
+    _bulletin = tomllib.load(_source)
+URL = _bulletin["source"]
+VALID_FOR = _bulletin["valid_seconds"]
 KST = ZoneInfo("Asia/Seoul")
-# Hourly observations. Allow the next table time to publish, but never carry
-# yesterday's last fetch through a prolonged interruption.
-VALID_FOR = 75 * 60
+
+# Only the traffic desk still uses these helpers.
 _DIGITS = "영일이삼사오육칠팔구"
 _HOURS = ("열두", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한")
-
-
-def _points() -> dict[int, tuple[str, float | None, float | None]]:
-    # This catalogue ships beside the module, including in a shared checkout.
-    with Path(__file__).resolve().with_name("weather-points.toml").open("rb") as source:
-        stations = tomllib.load(source)
-    if not stations:
-        raise ValueError("No KMA observation points")
-    points = {}
-    for code, row in stations.items():
-        if not re.fullmatch("[1-9][0-9]{1,2}", code) or not isinstance(row, dict):
-            raise ValueError(f"Invalid KMA observation point {code}")
-        name = row.get("name")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError(f"Station {code} has no name")
-        if row.keys() == {"name"}:
-            points[int(code)] = (name, None, None)
-            continue
-        lat, lon = row.get("latitude"), row.get("longitude")
-        if (row.keys() != {"name", "latitude", "longitude"}
-                or type(lat) not in (int, float) or not -90 <= lat <= 90
-                or type(lon) not in (int, float) or not -180 <= lon <= 180):
-            raise ValueError(f"Invalid coordinates for station {code}")
-        points[int(code)] = (name, float(lat), float(lon))
-    return points
-
-
-POINTS = _points()
 
 
 def number(n: int) -> str:
@@ -56,11 +33,6 @@ def number(n: int) -> str:
     return (number(tens) if tens > 1 else "") + "십" + (number(units) if units else "")
 
 
-def temperature(tenths: int) -> str:
-    whole, decimal = divmod(abs(tenths), 10)
-    return ("영하 " if tenths < 0 else "") + number(whole) + (" 점 " + number(decimal) if decimal else "") + " 도"
-
-
 def clock_word(stamp: int) -> str:
     hour = datetime.fromtimestamp(stamp, KST).hour
     if hour in (0, 12):
@@ -69,186 +41,75 @@ def clock_word(stamp: int) -> str:
 
 
 @dataclass(frozen=True)
-class Reading:
-    station: int
-    tenths: int
-    humidity: int | None
-    sky: str
-
-    @property
-    def name(self) -> str:
-        return POINTS[self.station][0]
-
-    def public(self) -> dict:
-        _, lat, lon = POINTS[self.station]
-        return dict(id=self.station, name=self.name, lat=lat, lon=lon, celsius=self.tenths / 10,
-                    humidity=self.humidity, sky=self.sky)
-
-    def local(self) -> str:
-        extra = " " + self.sky + "," if self.sky else ""
-        detail = "" if self.humidity is None else ", 습도 " + number(self.humidity) + " 퍼센트"
-        return f"{self.name} 관측소입니다.{extra} 기온 {temperature(self.tenths)}{detail}입니다."
-
-
-# Require observations from the capital region, Gangwon, central inland,
-# Honam, Yeongnam and Jeju before calling this a national bulletin.
-AREAS = ((108, 112, 119), (105, 101, 114), (133, 131, 239), (156, 146, 165),
-         (159, 143, 152), (184, 189, 188))
-
-
-@dataclass(frozen=True)
 class Report:
     observed: int
-    readings: dict[int, Reading]
-
-    @property
-    def expires(self) -> int:
-        return self.observed + VALID_FOR
-
-    def national(self) -> str:
-        cities = [next(self.readings[n] for n in region if n in self.readings) for region in AREAS]
-        def pair(a, b):
-            return f"{a.name} {temperature(a.tenths)}, {b.name} {temperature(b.tenths)}입니다."
-        a, b, c, d, e, f = cities
-        return (f"전국 날씨입니다. 기상청 {clock_word(self.observed)} 관측입니다. "
-                f"{pair(a, b)} {pair(c, d)} {pair(e, f)}")
-
-    def closing(self) -> str:
-        # Give listeners without a selected location two more observations.
-        extra = [r for k, r in self.readings.items() if all(k not in area for area in AREAS)]
-        if len(extra) >= 2:
-            ordered = sorted(extra, key=lambda r: (r.tenths, r.station))
-            a, b = ordered[0], ordered[-1]
-            return f"이어서 {a.name} {temperature(a.tenths)}, {b.name} {temperature(b.tenths)}입니다."
-        return "기상청 관측 지점에 따라 같은 도시 안에서도 기온은 다를 수 있습니다."
+    expires: int
+    hour: str
+    national: str
+    closing: str
+    readings: dict[int, dict]
+    local: dict[int, str]
+    batch_size: int
 
 
-# Accept known observation codes only. Text and scripts on the remote
-# page are never scripts for the presenter.
-_SKY = {
-    "맑음": "맑음", "구름조금": "구름 조금", "구름많음": "구름 많음", "흐림": "흐림",
-    "비": "비", "눈": "눈", "안개": "안개", "박무": "옅은 안개", "연무": "연무",
-    "소나기": "소나기", "눈 끝": "눈 끝", "비 끝": "비 끝", "황사": "황사",
-}
+def _unique(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate weather field")
+    return fields
 
 
-def _condition(value: str) -> str:
-    if value in _SKY:
-        return _SKY[value]
-    match = re.fullmatch(r"(약한|보통|강한) (비|눈|진눈깨비|소나기)(?: (?:연속적|단속적))?", value)
-    return " ".join(match.groups()) if match else ""
-
-
-class _CityTable(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.in_table = False
-        self.complete = False
-        self.cell = ""
-        self.columns = []
-        self.header = False
-        self.rows = []
-        self.fields = []
-        self.link = ""
-        self.stamp = None
-        self.top = False
-        self.seen = ""
-
-    def handle_starttag(self, tag, attrs):
-        attr = dict(attrs)
-        if tag == "div" and "cmp-table-topinfo" in (attr.get("class") or "").split():
-            self.top = True
-            self.seen = ""
-        if tag == "table" and attr.get("id") == "weather_table":
-            if self.in_table or self.complete:
-                raise ValueError("Ambiguous city observation table")
-            self.in_table = True
-        if not self.in_table:
-            return
-        if tag == "tr":
-            self.fields = []
-            self.link = ""
-            self.header = attr.get("id") == "table_header2"
-        if tag in ("td", "th"):
-            self.cell = tag
-            self.fields.append("")
-        if tag == "a" and len(self.fields) == 1:
-            self.link = attr.get("href") or ""
-
-    def handle_data(self, data):
-        if self.top:
-            self.seen += data
-        if self.cell and self.in_table:
-            self.fields[-1] += data
-
-    def handle_endtag(self, tag):
-        if self.top and tag == "div":
-            self.top = False
-            match = re.fullmatch(r"기상실황표(\d{4}\.\d{2}\.\d{2}\.\d{2}:00)", "".join(self.seen.split()))
-            if match:
-                if self.stamp is not None:
-                    raise ValueError("Ambiguous issue time")
-                self.stamp = match[1]
-        if not self.in_table:
-            return
-        if tag in ("td", "th"):
-            self.cell = ""
-        if tag == "tr":
-            if self.header:
-                self.columns = ["".join(c.split()) for c in self.fields]
-            elif self.link:
-                self.rows.append((self.link, [c.strip() for c in self.fields]))
-        if tag == "table":
-            self.in_table, self.complete = False, True
-
-
-def _same_observation(times: list[str], observed: datetime) -> bool:
-    # KMA pads the header but can drop the leading zero from any of the
-    # month, day and hour in a row link. Never import a neighbouring hour.
-    if len(times) != 1:
-        return False
-    match = re.fullmatch(r"([0-9]{4})\.([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,2}):00", times[0])
-    return match is not None and tuple(map(int, match.groups())) == (
-        observed.year, observed.month, observed.day, observed.hour)
-
-
-def parse_observations(raw: bytes, now: float) -> Report:
-    table = _CityTable()
-    table.feed(raw.decode("utf-8-sig"))
-    table.close()
-    if not table.complete or not table.stamp:
-        raise ValueError("Missing official city observations")
-    observed = datetime.strptime(table.stamp, "%Y.%m.%d.%H:%M").replace(tzinfo=KST)
-    stamp = int(observed.timestamp())
-    if not stamp <= now < stamp + VALID_FOR:
-        raise ValueError("Observations are stale or from the future")
-    labels = ("이름", "현재기온", "습도%", "현재일기")
-    if any(table.columns.count(label) != 1 for label in labels):
-        raise ValueError("Unrecognized observation columns")
-    name, temp, humidity, sky = (table.columns.index(label) for label in labels)
+def _report(data: dict, now: float) -> Report:
+    # Only decode the wire. The companion chooses every word, station and
+    # recording slot. Never synthesize a partial or misdirected reply.
+    if (set(data) != {"source", "observed", "expires", "hour", "national", "closing",
+                      "readings", "local", "batch_size"} or data["source"] != URL
+            or not all(type(data[key]) is int for key in ("observed", "expires", "batch_size"))
+            or data["expires"] != data["observed"] + VALID_FOR or not data["observed"] <= now < data["expires"]
+            or not all(isinstance(data[key], str) and data[key] for key in ("hour", "national", "closing"))
+            or not isinstance(data["readings"], list) or not isinstance(data["local"], list)
+            or not len(_bulletin["areas"]) == data["batch_size"] <= len(data["readings"])):
+        raise ValueError("Invalid weather edition")
     readings = {}
-    for link, row in table.rows:
-        location = urlsplit(link)
-        query = parse_qs(location.query, keep_blank_values=True)
-        if (not location.path.endswith("city-obs.do") or not _same_observation(query.get("tm", []), observed)
-                or len(query.get("stn", [])) != 1 or len(row) != len(table.columns)):
-            continue
-        code = query["stn"][0]
-        if not re.fullmatch("[0-9]{2,3}", code):
-            continue
-        station = int(code)
-        if station not in POINTS or POINTS[station][0] != row[name]:
-            continue
-        if station in readings:
-            raise ValueError("Repeated station observation")
-        if not re.fullmatch(r"-?[0-9]{1,2}(?:\.[0-9])?", row[temp]):
-            continue
-        value = round(float(row[temp]) * 10)
-        rh = int(row[humidity]) if re.fullmatch(r"(?:[0-9]{1,2}|100)", row[humidity]) else None
-        readings[station] = Reading(station, value, rh, _condition(row[sky]))
-    if not all(any(n in readings for n in area) for area in AREAS):
-        raise ValueError("Insufficient regional coverage")
-    return Report(stamp, readings)
+    for row in data["readings"]:
+        if (not isinstance(row, dict) or set(row) != {"id", "name", "lat", "lon", "celsius", "humidity", "sky"}
+                or type(row["id"]) is not int or row["id"] <= 0 or row["id"] in readings
+                or not isinstance(row["name"], str) or not isinstance(row["sky"], str)
+                or type(row["celsius"]) not in (int, float) or not math.isfinite(row["celsius"])
+                or (row["humidity"] is not None and type(row["humidity"]) is not int)
+                or (row["lat"] is None) != (row["lon"] is None)
+                or any(n is not None and (type(n) not in (int, float) or not math.isfinite(n))
+                       for n in (row["lat"], row["lon"]))):
+            raise ValueError("Invalid public weather reading")
+        readings[row["id"]] = row
+    local = {}
+    for item in data["local"]:
+        if (not isinstance(item, list) or len(item) != 2 or type(item[0]) is not int
+                or item[0] not in readings or item[0] in local or not isinstance(item[1], str) or not item[1]):
+            raise ValueError("Invalid regional weather script")
+        local[item[0]] = item[1]
+    if readings.keys() != local.keys():
+        raise ValueError("Incomplete regional weather script")
+    return Report(observed=data["observed"], expires=data["expires"], hour=data["hour"],
+                  national=data["national"], closing=data["closing"], readings=readings,
+                  local=local, batch_size=data["batch_size"])
+
+
+def parse_observations(raw: bytes, now: float, *, program: str = "masc-addon-worker") -> Report:
+    request = json.dumps(["observe", now, raw.decode("utf-8-sig")], ensure_ascii=False, allow_nan=False)
+    try:
+        result = run_fed([program, "radio-weather"], (request + "\n").encode(), timeout=15)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Weather reader timed out") from exc
+    if result.returncode:
+        raise ValueError("Weather reader unavailable")
+    try:
+        frame = json.loads(result.stdout.decode(), object_pairs_hook=_unique)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Invalid weather reply") from exc
+    if not isinstance(frame, dict) or set(frame) != {"ok"} or not isinstance(frame["ok"], dict):
+        raise ValueError("Weather observations unavailable")
+    return _report(frame["ok"], now)
 
 
 async def fetch_observations() -> bytes:

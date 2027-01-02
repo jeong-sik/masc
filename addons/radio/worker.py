@@ -1219,6 +1219,7 @@ async def run_station(args, sock):
             wired_outputs=wired_outputs,
             presenter_review=review,
             installation=args.installation,
+            companion=program,
             stage_active_fn=hub.stage.has_audio,
             on_track_queued=_on_track_queued,
         )

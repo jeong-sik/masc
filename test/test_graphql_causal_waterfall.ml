@@ -818,7 +818,7 @@ let test_scorecard_cache_and_tiebreak () =
   Alcotest.(check int) "in-place overwrite fixtures have identical byte length"
     (String.length b2) (String.length b3);
   save b b1;
-  let equal_mtime = Unix.time () -. 10. in
+  let equal_mtime = Unix.time () -. 30. in
   Unix.utimes a equal_mtime equal_mtime;
   Unix.utimes b equal_mtime equal_mtime;
   Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
@@ -863,14 +863,21 @@ let test_scorecard_cache_and_tiebreak () =
       "campaign-b3" (string "campaignId" (read ()));
     Alcotest.(check int) "re-settled second read recorded cache hit" 3 !hits;
     save b "{";
+    Unix.utimes b equal_mtime equal_mtime;
     Alcotest.(check string) "corrupt overwrite invalidates settled cache"
       "UNAVAILABLE" (string "status" (read ()));
     save c (scorecard ~campaign_id:"campaign-c" ~official_tag:"official_external" ());
-    Unix.utimes c (equal_mtime +. 5.) (equal_mtime +. 5.);
+    Unix.utimes c (equal_mtime +. 10.) (equal_mtime +. 10.);
     Alcotest.(check string) "newer campaign wins over cached older campaign"
       "campaign-c" (string "campaignId" (read ()));
+    Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+    Alcotest.(check string) "settled campaign-c populates cache"
+      "campaign-c" (string "campaignId" (read ()));
+    Alcotest.(check string) "settled campaign-c hits cache"
+      "campaign-c" (string "campaignId" (read ()));
+    Alcotest.(check int) "campaign-c recorded cache hit" 4 !hits;
     save d "{";
-    Unix.utimes d (equal_mtime +. 10.) (equal_mtime +. 10.);
+    Unix.utimes d (equal_mtime +. 20.) (equal_mtime +. 20.);
     Alcotest.(check string) "newer corrupt campaign returns UNAVAILABLE without resurrecting cache"
       "UNAVAILABLE" (string "status" (read ())))
 ;;
@@ -1037,7 +1044,7 @@ let test_real_otel_span_emitters () =
   let module W = Verifier_review_worker in
   let module A = Verification_authority_tools in
   let task_id = "task-otel-span" in
-  let producer = "alpha" in
+  let producer = "review-fixture" in
   let installation_id = "masc.verifier" and package_id = "masc.verifier.review" in
   let addon_store = Lane_addon_store.of_config config in
   let question : AR.verdict_question =

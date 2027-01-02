@@ -620,14 +620,15 @@ let fair_share_no_alphabetical_starvation () =
   let noisy = List.init 8 (fun i -> Printf.sprintf "aa-%02d" (i + 1)) in
   List.iter (Fixture.register_operator_keeper fx) (noisy @ [ "zz-sender"; "zz-target" ]);
   let at = Time_compat.now () -. 15. in
-  (* 13 visible Keepers => fair share is 65536 / 13 = 5041 per Keeper. *)
+  (* 13 visible Keepers => fair share is 65536 / 13 = 5041 per Keeper;
+     8 * 8200 = 65600 > 65536 would exhaust a sequential total budget before zz-*. *)
   List.iter (fun keeper ->
     let loc =
       Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
         ~keeper Dated_jsonl.Store.Keeper.Turn_records
     in
     let path = (Dated_jsonl.Store.dated_path loc ~ts:at).path in
-    append_repeated_lines path (plain_turn_line ~at keeper) 5100)
+    append_repeated_lines path (plain_turn_line ~at keeper) 8200)
     noisy;
   delegate config ~at "zz-sender" "zz-target" 1;
   let origin = turn config ~at:(at -. 1.) "zz-sender" 2 in

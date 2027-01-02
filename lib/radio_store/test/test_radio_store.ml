@@ -930,6 +930,7 @@ let () =
                            station "a citation belongs to one authorised revision" test_script_citation ];
       "returned scripts", [
         station "refuse a retired source but report a broken read" Radio_revision_cases.guest_reply;
+        station "a guest's answer leaves for the patch at once" Radio_guest_reply_cases.prepared;
         station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;

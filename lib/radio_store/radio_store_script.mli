@@ -215,7 +215,7 @@ val for_delivery :
     that the recording has survived expiry or cancellation. *)
 
 val guest_wired : outputs:string list -> string -> (bool, string) result
-(** The editor and the invited guest's own panel line. The guest
+(** Whether the invited guest has a panel line of their own. The guest
     need not have a presenter's script line. *)
 
 val wired : outputs:string list -> string -> (bool, string) result

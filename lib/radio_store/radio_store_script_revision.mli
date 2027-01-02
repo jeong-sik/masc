@@ -6,7 +6,7 @@ val request : Yojson.Safe.t -> (request, Radio_store_command.trouble) result
 type desk = {
   actions : Radio_store_script_actions.desk;
   question : Radio_store_script.kept -> (Radio_store_script_verdict.question, string) result;
-  (** What the patch is asked about a presenter's new words. *)
+  (** What the patch is asked about the new words. *)
   context : Radio_store_script.kept -> (Radio_store_clock.context, string) result;
   replace : Radio_store_script.kept -> prior:Radio_store_copy.recording ->
     Radio_station.Track.t -> (Radio_store_tracks.kept, Radio_store_command.trouble) result;
@@ -24,7 +24,7 @@ val invoke :
   Radio_store_database.t ->
   load:(Radio_store_database.t -> at:float ->
         (Radio_station.Config.t * desk, Radio_store_command.trouble) result) ->
-  installation:string -> actor:string option -> now:(unit -> float) -> mark_effect:(unit -> unit) ->
+  actor:string option -> now:(unit -> float) -> mark_effect:(unit -> unit) ->
   fits:(Yojson.Safe.t -> bool) -> request -> (Yojson.Safe.t, Radio_store_command.trouble) result
-(** The new copy, its question or invitation, microphone changes and complete
+(** The new copy, its question, microphone changes and complete
     reply must fit in this writer. Wake delivery only after success. *)

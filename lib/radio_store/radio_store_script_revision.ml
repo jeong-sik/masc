@@ -60,7 +60,7 @@ let changes db desk (ctx : Clock.context) (kept : Script.kept) =
   Ok { Changes.today; requires_choice = Config.music_choice_required ctx.station;
        choose; origin = desk.origin kept; heard; answer = answer db desk kept ~at:ctx.at }
 
-let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Script.kept) copy =
+let publish writer desk ~at ~fits ~mark_effect (kept : Script.kept) copy =
   let db = Database.reading writer in
   let id = kept.script.sc_id in
   mark_effect ();
@@ -68,26 +68,20 @@ let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Sc
   let* valid = Command.failed (desk.actions.inputs.usable revised) in
   if not valid then Error (Command.Failed "This revision no longer has its turn")
   else
-    let invite () =
-      let+ (_ : string) = Command.failed (Script.invite_first writer ~installation ~station
-          ~current:desk.actions.current_settings revised ~at) in
-      () in
     let retire () =
       let* pending = Command.failed (Script.in_line db ~channel:kept.channel
           ~programme:kept.script.sc_programme ()) in
       Command.failed (desk.actions.retire writer revised pending) in
+    let* question = Command.failed (desk.question revised) in
+    let* (_ : Verdict.asked) = Command.failed (Verdict.ask writer revised question ~at) in
     let* () = match copy with
-      | Copy.Answers _ -> invite ()
-      | Copy.Reads _ -> Result.bind (invite ()) retire
-      | Copy.Presents _ ->
-        let* question = Command.failed (desk.question revised) in
-        let* (_ : Verdict.asked) = Command.failed (Verdict.ask writer revised question ~at) in
-        retire () in
+      | Copy.Answers _ -> Ok ()
+      | Copy.Reads _ | Copy.Presents _ -> retire () in
     let* latest = Command.failed (Script.find db id) in
     let* updated = Option.to_result latest ~none:(Command.Failed "Missing revised script") in
     Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal updated
 
-let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
+let invoke db ~load ~actor ~now ~mark_effect ~fits request =
   let stale () = stale_script "Use the current revision that came back to you" in
   Command.in_one_piece db ~now (fun writer ~now:at ->
     let db = Database.reading writer in
@@ -121,4 +115,4 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
               if Laws.unjudged kept.script then
                 Radio_store_script_submission.check_song_slot db ctx ~except:kept.script.sc_id copy
               else Ok () in
-            publish writer desk ~installation ~station ~at ~fits ~mark_effect kept copy)
+            publish writer desk ~at ~fits ~mark_effect kept copy)

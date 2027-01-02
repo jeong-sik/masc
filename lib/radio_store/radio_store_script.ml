@@ -545,7 +545,7 @@ let wired ~outputs host =
   let+ present = review_lines ~outputs ~role:"script" host in
   List.is_empty outputs || present
 
-let guest_wired ~outputs guest = review_lines ~outputs ~role:"panel" guest
+let guest_wired ~outputs guest = Result.map (fun line -> List.mem line outputs) (Text.port "panel" guest)
 
 let tell_the_author db kept ~queued ~at =
   let kind = if queued then Radio_signals_laws.Script_queued else Radio_signals_laws.Script_changes in

@@ -14,6 +14,7 @@ module Programme = Radio_store_script_programme
 module Retraction = Radio_store_retraction
 module Script = Radio_store_script
 module Talk = Radio_store_talk
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -31,6 +32,7 @@ type desk = {
   station : Radio_station.Config.t;
   lines : Notices.lines;
   observe : Ask.kept -> event:string option -> (observation option, string) result;
+  question : Script.kept -> (Verdict.question, string) result;
   refusal : Script.kept -> string option;
 }
 
@@ -149,7 +151,7 @@ let check_note db (item : Ask.kept) ~at = function
     | Some advice when String.equal advice.about.piece.pc_id note.heard -> Ok ()
     | Some _ | None -> Command.refused "stale_self_review" "Use the last answer shown with this invitation"
 
-let file writer desk (view : observation) ~installation ~fits ~mark_effect ~id (item : Ask.kept) identity copy =
+let file writer desk (view : observation) ~fits ~mark_effect ~id (item : Ask.kept) identity copy =
   let db = Database.reading writer and a = item.ask and at = view.context.at in
   let* origin = Command.failed (Programme.of_context view.context) in
   let* programme = Command.failed (Programme.reply origin ~ask:a.ak_id) in
@@ -167,15 +169,15 @@ let file writer desk (view : observation) ~installation ~fits ~mark_effect ~id (
   | Some _ -> Command.refused "pending_script" "Use the existing answer and its revision"
   | None ->
     let* wired = Command.failed (Script.guest_wired ~outputs:desk.lines.outputs a.ak_guest) in
-    if not wired then Command.refused "review_unavailable" "The editor and guest both need their own line"
+    if not wired then Command.refused "review_unavailable" "The guest needs a line of their own"
     else
       let* () = match copy with
         | Copy.Answers { reflection; _ } -> check_note db item ~at reflection
         | Presents _ | Reads _ -> Error (Command.Failed "Expected an answer draft") in
       let* draft = Command.failed (Script.add writer ~id ~channel:a.ak_channel ~author:a.ak_guest
           ~programme:programme.id ~context:programme.context copy ~at) in
-      let* _ = Command.failed (Script.invite_first writer ~installation ~station:desk.station
-          ~current:desk.current draft ~at) in
+      let* question = Command.failed (desk.question draft) in
+      let* (_ : Verdict.asked) = Command.failed (Verdict.ask writer draft question ~at) in
       let* found = Command.failed (Script.find db id) in
       let* saved = Option.to_result found ~none:(Command.Failed "The new answer was not stored") in
       let+ result = page saved in
@@ -201,7 +203,7 @@ let receive writer desk ~installation ~actor ~at ~finish ~mark_effect ~fits form
       match Laws.guest_route (Option.is_some item.review) view.preparing answer.submit, item.review with
       | File_reply, Some id ->
         let copy = Copy.Answers { words = Some answer.words; reflection = answer.reflection; about } in
-        file writer desk view ~installation ~fits ~mark_effect ~id item identity copy
+        file writer desk view ~fits ~mark_effect ~id item identity copy
       | Record_reply, None ->
         Ok (Record { form; actor; programme; item; prepared = view.preparing; words = answer.words; about; identity })
       | Reject_reply, _ | Record_reply, Some _ | File_reply, None ->

@@ -2,8 +2,8 @@
 
 Each page of the weather service and each answer of the traffic centre is made
 from a seed, in the shape in which they are published, and many are spoiled in
-one place. radio-store-driver and the modules of addons/radio must both take it
-or both refuse it, and for one that they take say the same words.
+one place. The store driver and the weather worker must agree with the Python
+station on which pages to accept and what to say about them.
 """
 
 from __future__ import annotations
@@ -30,11 +30,13 @@ import traffic  # noqa: E402
 import weather_audio  # noqa: E402
 import weather_desk  # noqa: E402
 import weather_kma  # noqa: E402
+from fed_program import run_fed  # noqa: E402
 from weather_kma import POINTS  # noqa: E402
 
 PAGES = 300
 ANSWERS = 300
 SETTINGS = 200
+PAGE_BYTES = 1_048_576
 COLUMNS = ("이름", "현재 일기", "시정 km", "운량 1/10", "현재 기온", "이슬점 온도", "습도 %", "풍속")
 SKIES = ("맑음", "구름조금", "구름많음", "흐림", "비", "눈 끝", "박무", "황사", "", "10", "우박", "약한 비", "강한 눈 연속적",
          "보통 진눈깨비 단속적", "약한 안개", "강한  비", "약한 소나기 가끔")
@@ -243,22 +245,140 @@ def answer(request: Request) -> dict[str, object]:
         return {"refused": str(error)}
 
 
+def frame(*fields: object) -> bytes:
+    return json.dumps(fields, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def worker_answer(expected: dict[str, object]) -> dict[str, object]:
+    """The worker reads one observation. Only the store checks later instants."""
+    match expected:
+        case {"refused": _}:
+            return {"refused": True}
+        case {"ok": {"observed": int() as stamp, "holds": _, **report}}:
+            return {"ok": {**report, "observed": stamp, "source": weather_kma.URL,
+                           "hour": weather_kma.clock_word(stamp), "batch_size": len(weather_kma.AREAS)}}
+        case _:
+            raise AssertionError("Missing Python observation")
+
+
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
 class ReportsInOcaml(unittest.TestCase):
+    def worker(self, frames: list[bytes], *, private: str | None = None) -> list[dict]:
+        result = run_fed(["masc-addon-worker", "radio-weather"], b"\n".join(frames) + b"\n",
+                         timeout=records.ANSWER_SECONDS)
+        self.assertEqual(result.returncode, 0)
+        if private is not None:
+            self.assertFalse(any(private.encode() in data for data in (result.stdout, result.stderr)),
+                             "The worker echoed private source text")
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), len(frames))
+        replies = []
+        for index, line in enumerate(lines):
+            reply = json.loads(line)
+            if private is not None:
+                self.assertFalse(private in json.dumps(reply, ensure_ascii=False), "A reply exposed source text")
+            match reply:
+                case {"ok": dict()} if len(reply) == 1:
+                    pass
+                case {"refused": str() as reason} if len(reply) == 1 and reason.strip():
+                    pass
+                case _:
+                    self.fail(f"Invalid radio-weather reply at line {index + 1}")
+            replies.append(reply)
+        return replies
+
     def test_the_same_pages_become_the_same_words(self) -> None:
         rng = random.Random(64_000)
         done: Counter[str] = Counter()
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder).resolve()
-            requests = [weather(rng) for _ in range(PAGES)] + [roads(rng) for _ in range(ANSWERS)]
+            pages = [weather(rng) for _ in range(PAGES)]
+            requests = pages + [roads(rng) for _ in range(ANSWERS)]
             for index in range(SETTINGS):
                 requests += settings(rng, home, index)
-            for request, said in zip(requests, records.ask(home, requests), strict=True):
+            bulletins = iter(self.worker([frame("observe", now, page) for _, page, now, _ in pages]))
+            for index, (request, said) in enumerate(zip(requests, records.ask(home, requests), strict=True)):
                 wanted = answer(request)
                 done[f"{request[0]}: {'refused' if 'refused' in wanted else 'taken'}"] += 1
-                with self.subTest(request=request, wanted=wanted):
+                with self.subTest(program=records.PROGRAM, operation=request[0], index=index):
                     self.assertEqual(records.comparable(said), records.comparable(wanted))
+                if request[0] == "weather":
+                    with self.subTest(program="radio-weather", index=index):
+                        self.assertEqual(records.comparable(next(bulletins)), worker_answer(wanted))
         self.assertGreater(min(done.values()), 40, done)
+
+    def test_bad_frames_are_private_and_do_not_consume_the_next_observation(self) -> None:
+        at = datetime(2026, 12, 15, 12, tzinfo=weather_kma.KST)
+        stamp = int(at.timestamp())
+        page = Page(random.Random(64_001), at)
+        page.columns = ["이름", "현재 기온", "습도 %", "현재 일기"]
+        page.stations = [251, 184, 159, 156, 133, 105, 108]
+        page.cell = {"현재 기온": "-0.3", "습도 %": "51", "현재 일기": "구름조금"}.__getitem__
+        private = "resident-note-must-stay-private"
+        prefix = page.text() + "<!--" + private
+        valid = prefix + "-->"
+        # Count UTF-8 bytes of the page, independently of the JSON framing.
+        count, tail = divmod(PAGE_BYTES - len(valid.encode()), len("가".encode()))
+        padded = prefix + "가" * count + "." * tail
+        good = frame("observe", stamp, valid)
+        page.first_cell = lambda code: page.name(code, POINTS[code][0], page="other-city-obs.do")
+        bad = {
+            "different page with matching suffix": frame("observe", stamp, page.text()),
+            "truncated": good[:-1],
+            "unexpected field": frame("observe", stamp, valid, True),
+            "boolean clock": frame("observe", True, valid),
+            "negative clock": frame("observe", -1, valid),
+            "infinite clock": b'["observe",1e999,' + json.dumps(valid).encode() + b']',
+            "invalid UTF-8": good.replace(private.encode(), b"\xff" + private.encode()),
+            "missing table": frame("observe", stamp, f"<p>{private}</p>"),
+            "one byte over": frame("observe", stamp, padded + "!-->"),
+        }
+        exact = frame("observe", stamp + 0.25, padded + "-->")
+        *refusals, full, recovered = self.worker([*bad.values(), exact, good], private=private)
+        for name, refusal in zip(bad, refusals, strict=True):
+            with self.subTest(frame=name):
+                self.assertEqual(set(refusal), {"refused"})
+        self.assertEqual(full, recovered)
+        report = recovered["ok"]
+        self.assertEqual((report["observed"], report["expires"], report["hour"]), (stamp, stamp + 4500, "정오"))
+        self.assertEqual(report["readings"][0], {"id": 251, "name": "고창군", "lat": None, "lon": None,
+                                                "celsius": -0.3, "humidity": 51, "sky": "구름 조금"})
+        self.assertEqual([code for code, _ in report["local"]], [108, 105, 133, 156, 159, 184, 251])
+
+    def test_bulletin_coverage_keeps_area_and_station_preference_order(self) -> None:
+        shipped = Path(__file__).resolve().parents[1] / "radio" / "weather-bulletin.toml"
+        source = weather_kma.URL
+        areas = [list(area) for area in weather_kma.AREAS]
+
+        def document(groups, *, url=source, seconds=4500):
+            return f'source = "{url}"\nvalid_seconds = {seconds}\nareas = {json.dumps(groups)}\n'
+
+        changed = [[189, 184], [119, 108, 112], [251]]
+        other = "https://example.org/observations"
+        valid = [(shipped.read_text(encoding="utf-8"), [source, 4500, areas]),
+                 (document(changed, url=other, seconds=900), [other, 900, changed])]
+        invalid = {
+            "duplicate within area": document([[108, 108]]),
+            "duplicate across areas": document([[108, 112], [119, 108]]),
+            "no areas": document([]),
+            "empty area": document([[108], []]),
+            "unknown station": document([[999]]),
+            "text station": document([["108"]]),
+            "cleartext source": document(areas, url="http://example.org/observations"),
+            "no observation page": document(areas, url="https://example.org/"),
+            "zero lifetime": document(areas, seconds=0),
+            "unknown key": document(areas) + "extra = true\n",
+        }
+        documents = [text for text, _ in valid] + list(invalid.values())
+        with tempfile.TemporaryDirectory() as folder:
+            replies = records.ask(Path(folder), [["weather coverage", text] for text in documents])
+        for (_, wanted), reply in zip(valid, replies[:len(valid)], strict=True):
+            self.assertEqual(reply, {"ok": wanted})
+        for name, reply in zip(invalid, replies[len(valid):], strict=True):
+            with self.subTest(document=name):
+                self.assertEqual(set(reply), {"refused"})
+                self.assertIsInstance(reply["refused"], str)
+                self.assertTrue(reply["refused"].strip())
 
 
 if __name__ == "__main__":

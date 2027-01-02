@@ -32,6 +32,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from radio_fixture import seed_request
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, PlaybackMode, ReplyDecision, RequestStatus, SegmentKind, TrackSource
 from radio_page import PLAYER_SCRIPTS
@@ -2042,7 +2043,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/voice/station-music.mp3")).status, 404)
         events = []
         self.air.add_change_listener(lambda channel, reason, *_: events.append((channel, reason)))
-        req = self.store.add_listener_request(channel="main", listener_name="Min", query_text="A song", now=self.now)
+        req = seed_request(self.store, channel="main", listener_name="Min", query_text="A song", now=self.now)
         for pending in (True, False):
             if not pending:
                 self.store.update_listener_request(req["id"], status=RequestStatus.DISMISSED, now=self.now)

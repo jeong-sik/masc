@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from itertools import takewhile
 import re
 
+import hwpx_look
 import page_color
 import workbook
 
@@ -219,6 +220,24 @@ def table_rows(table: dict[str, object]) -> list[list[list[dict[str, object]]]]:
     return table_grid(table).rows
 
 
+def table_columns(table: dict[str, object], width: int) -> tuple[tuple[hwpx_look.Side, ...], tuple[float, ...]]:
+    """The side that the words of each column keep to, and its share of the page, or no shares where the page gives none."""
+    sides: list[hwpx_look.Side] = []
+    shares: list[float] = []
+    for align, share in table["c"][2]:
+        match align:
+            case {"t": "AlignRight"}:
+                sides.append("RIGHT")
+            case {"t": "AlignCenter"}:
+                sides.append("CENTER")
+            case _:
+                sides.append("LEFT")
+        match share:
+            case {"t": "ColWidth", "c": float() | int() as part} if part > 0:
+                shares.append(part)
+    return tuple(sides), tuple(shares) if len(shares) == width else ()
+
+
 def plain(pieces: Iterator[Piece]) -> str:
     return "".join(piece.text for piece in pieces if isinstance(piece, Text)).strip()
 
@@ -229,6 +248,7 @@ class Hwpx:
     def __init__(self, can_follow: Callable[[str], bool]) -> None:
         self.can_follow = can_follow
         self.scaffold: list[dict[str, object]] = []
+        self.looks: list[hwpx_look.Look] = []  # of each block of the scaffold
         self.pictures: list[dict[str, object]] = []
 
     def encode(self, pieces: list[Text], links: list[str]) -> object:
@@ -254,8 +274,11 @@ class Hwpx:
             "block_index": len(self.scaffold), "path": picture.path, "width": picture.width,
         })
         self.scaffold.append({"type": "paragraph", "text": ""})
+        self.looks.append(hwpx_look.Shown())
 
-    def text(self, shape: dict[str, object], reader: Reader, pieces: Iterator[Piece], prefix: str = "") -> None:
+    def text(
+        self, shape: dict[str, object], look: hwpx_look.Look, reader: Reader, pieces: Iterator[Piece], prefix: str = ""
+    ) -> None:
         """One block of text. A picture inside it follows in its own paragraph."""
         words: list[Text] = []
         pictures: list[Picture] = []
@@ -271,23 +294,27 @@ class Hwpx:
         if words:
             lead = [Text(prefix, Face())] if prefix else []
             self.scaffold.append({**shape, "text": self.encode([*lead, *words], reader.links)})
+            self.looks.append(look)
         for picture in pictures:
             self.picture(picture)
 
-    def add(self, blocks: list[dict[str, object]], indent: str = "", marker: str = "") -> None:
+    def add(
+        self, blocks: list[dict[str, object]], indent: str = "", marker: str = "", caption_of: hwpx_look.Caption | None = None
+    ) -> None:
         for block in blocks:
             reader = Reader(self.can_follow)
             paragraph: dict[str, object] = {"type": "paragraph"}
             match block:
                 case {"t": "Plain" | "Para" | "LineBlock" | "CodeBlock"}:
-                    self.text(paragraph, reader, reader.blocks([block]), indent + marker)
+                    look = caption_of or hwpx_look.Body(len(indent + marker))
+                    self.text(paragraph, look, reader, reader.blocks([block]), indent + marker)
                 case {"t": "Header", "c": [int(level), _, list(inner)]}:
                     one_line = (
                         Text(piece.text.replace("\n", " "), replace(piece.face, bold=False))
                         if isinstance(piece, Text) else piece
                         for piece in reader.inlines(inner)
                     )
-                    self.text({"type": "heading", "level": level}, reader, one_line, marker)
+                    self.text({"type": "heading", "level": level}, hwpx_look.Heading(level), reader, one_line, marker)
                 case {"t": "BlockQuote", "c": list(inner)}:
                     self.add(inner, indent + marker + "> ")
                 case {"t": "Div", "c": [_, list(inner)]}:
@@ -299,12 +326,15 @@ class Hwpx:
                         self.add_item(inner, indent, item_marker)
                 case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
                     self.add(inner, indent)
-                    self.add(caption, indent)
+                    if caption and self.looks and isinstance(self.looks[-1], hwpx_look.Shown):
+                        self.looks[-1] = hwpx_look.Shown(captioned=True)
+                    self.add(caption, indent, caption_of=hwpx_look.Caption(above=False))
                 case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
-                    self.add(caption, indent)
+                    self.add(caption, indent, caption_of=hwpx_look.Caption(above=True))
                     self.table(block)
                 case {"t": "HorizontalRule"}:
                     self.scaffold.append({**paragraph, "text": "---"})
+                    self.looks.append(hwpx_look.Body())
                 case _:
                     raise ValueError(f"unknown block element {block.get('t')}")
             # Only the first block of a list item carries its marker.
@@ -321,7 +351,8 @@ class Hwpx:
     def table(self, block: dict[str, object]) -> None:
         pictures: list[Picture] = []
         rows: list[list[object]] = []
-        for row in table_rows(block):
+        grid = table_grid(block)
+        for row in grid.rows:
             cells: list[object] = []
             for content in row:
                 reader = Reader(self.can_follow)
@@ -332,6 +363,8 @@ class Hwpx:
             rows.append(cells)
         if rows:
             self.scaffold.append({"type": "table", "rows": rows})
+            sides, shares = table_columns(block, len(rows[0]))
+            self.looks.append(hwpx_look.Table(grid.head, grid.foot, sides, shares, grid.merged))
         for picture in pictures:
             self.picture(picture)
 
@@ -358,8 +391,7 @@ def hwpx_spec(document: dict[str, object], can_follow: Callable[[str], bool]) ->
     return {
         "scaffold": {"version": "1", "title": page_title(meta), "blocks": layout.scaffold},
         "pictures": layout.pictures,
-        # The page showed its headings without counting them.
-        "outline_numbers": False,
+        "looks": tuple(layout.looks),
     }
 
 

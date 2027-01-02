@@ -19,10 +19,11 @@ import zipfile
 
 PROGRAM = Path(__file__).resolve().parents[1] / "assets/document-renderer/worker.py"
 WORKER = runpy.run_path(str(PROGRAM))
-INLINE = runpy.run_path(str(PROGRAM.with_name("hwpx_inline.py")))
 # -I leaves the worker's own folder out of the path that its modules share.
 sys.path.append(str(PROGRAM.parent))
+INLINE = runpy.run_path(str(PROGRAM.with_name("hwpx_inline.py")))
 
+import hwpx_look  # noqa: E402
 import page_blocks  # noqa: E402
 import page_browser  # noqa: E402
 import page_color  # noqa: E402
@@ -1029,6 +1030,168 @@ class SlideTests(unittest.TestCase):
             slide_reference.dressed(packed(parts))
 
 
+class HangulLookTests(unittest.TestCase):
+    """What a file of the editor looks like once it is dressed."""
+
+    HH, HC = "{http://www.hancom.co.kr/hwpml/2011/head}", "{http://www.hancom.co.kr/hwpml/2011/core}"
+    NAMES = f'xmlns:hp="{HP[1:-1]}" xmlns:hh="{HH[1:-1]}" xmlns:hc="{HC[1:-1]}"'
+    WIDTH = 42000
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def paragraph(self, held: str, shape: int = 0, letters: int = 0) -> str:
+        return f'<hp:p paraPrIDRef="{shape}"><hp:run charPrIDRef="{letters}">{held}</hp:run></hp:p>'
+
+    def table(self, *rows: list[str]) -> str:
+        def cell(row: int, column: int, text: str) -> str:
+            return (
+                f'<hp:tc header="0" borderFillIDRef="2"><hp:subList>{self.paragraph(f"<hp:t>{text}</hp:t>")}</hp:subList>'
+                f'<hp:cellAddr colAddr="{column}" rowAddr="{row}"/><hp:cellSpan colSpan="1" rowSpan="1"/>'
+                '<hp:cellSz width="7" height="7"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc>'
+            )
+
+        made = "".join(
+            "<hp:tr>" + "".join(cell(row, column, text) for column, text in enumerate(cells)) + "</hp:tr>" for row, cells in enumerate(rows)
+        )
+        return f'<hp:tbl><hp:sz width="7" height="7"/><hp:inMargin top="141" bottom="141"/>{made}</hp:tbl>'
+
+    def file(self, *paragraphs: str) -> str:
+        """As the editor makes one: plain letters 0, a title 1 and a heading 2, and every line the same."""
+        letters = "".join(
+            f'<hh:charPr id="{number}" height="{height}" textColor="#000000">{"<hh:bold/>" if number else ""}<hh:underline type="NONE" color="#000000"/></hh:charPr>'
+            for number, height in enumerate((1000, 1800, 1200))
+        )
+        margin = '<hh:margin><hc:intent value="0"/><hc:left value="0"/><hc:right value="0"/><hc:prev value="0"/><hc:next value="0"/></hh:margin><hh:lineSpacing value="160"/>'
+        shapes = "".join(
+            f'<hh:paraPr id="{number}"><hh:align horizontal="JUSTIFY"/><hh:heading type="{kind}" level="{number}"/><hh:breakSetting keepWithNext="0"/>'
+            f"<hp:switch><hp:case>{margin}</hp:case><hp:default>{margin}</hp:default></hp:switch></hh:paraPr>"
+            for number, kind in enumerate(("NONE", "OUTLINE", "OUTLINE"))
+        )
+        path = self.root / "made.hwpx"
+        with zipfile.ZipFile(path, "w") as made:
+            made.writestr(INLINE["HEADER"], (
+                f'<hh:head {self.NAMES}><hh:refList><hh:fontfaces><hh:fontface><hh:font id="0" face="x"/></hh:fontface></hh:fontfaces>'
+                '<hh:borderFills itemCnt="2"><hh:borderFill id="1"/><hh:borderFill id="2"/></hh:borderFills>'
+                f'<hh:charProperties itemCnt="3">{letters}</hh:charProperties><hh:paraProperties itemCnt="3">{shapes}</hh:paraProperties></hh:refList></hh:head>'
+            ))
+            made.writestr(INLINE["SECTION"], f'<hs:sec xmlns:hs="urn:section" {self.NAMES}>{"".join(paragraphs)}</hs:sec>')
+        return str(path)
+
+    def dressed(
+        self, source: str, *looks: hwpx_look.Look, accent: str = "0b6b57", name: str = "결산", titled: bool = False,
+    ) -> tuple[ET.Element, ET.Element]:
+        made = str(self.root / "dressed.hwpx")
+        placed = [(number + titled, look) for number, look in enumerate(looks)]
+        hwpx_look.dress(source, made, placed, self.WIDTH, titled=titled, name=name, accent=page_color.read(accent))
+        with zipfile.ZipFile(made) as document:
+            header, section = (ET.fromstring(document.read(INLINE[part])) for part in ("HEADER", "SECTION"))
+        # Every shape that is asked for is there once, and each table tells how many it has.
+        for holder, kind, asked in (
+            ("charProperties", "charPr", "charPrIDRef"), ("paraProperties", "paraPr", "paraPrIDRef"), ("borderFills", "borderFill", "borderFillIDRef"),
+        ):
+            table, = header.iter(self.HH + holder)
+            held = [shape.get("id") for shape in table.findall(self.HH + kind)]
+            self.assertEqual((len(held), str(len(held))), (len(set(held)), table.get("itemCnt")))
+            self.assertLessEqual({node.get(asked) for node in section.iter() if node.get(asked)}, set(held))
+        return header, section
+
+    def shape(self, header: ET.Element, kind: str, number: str | None) -> ET.Element:
+        return next(shape for shape in header.iter(self.HH + kind) if shape.get("id") == number)
+
+    def letters(self, header: ET.Element, paragraph: ET.Element) -> tuple[str | None, int, bool]:
+        shape = self.shape(header, "charPr", next(paragraph.iter(HP + "run")).get("charPrIDRef"))
+        return shape.get("textColor"), int(shape.get("height")), shape.find(self.HH + "bold") is not None
+
+    def test_headings_take_the_color_where_it_can_be_read(self) -> None:
+        said = [self.paragraph(f"<hp:t>{text}</hp:t>", shape, letters) for text, shape, letters in (("제목", 0, 1), ("장", 1, 2), ("절", 2, 2), ("본문", 0, 0))]
+        looks = (hwpx_look.Heading(2), hwpx_look.Heading(3), hwpx_look.Body())
+        for accent, color in (("0b6b57", "#0B6B57"), ("ffd200", f"#{word_reference.INK}")):
+            with self.subTest(accent):
+                header, section = self.dressed(self.file(*said), *looks, accent=accent, titled=True)
+                title, chapter, part, body = (self.letters(header, paragraph) for paragraph in section)
+                self.assertEqual([title[0], chapter[0]], [color, color])
+                self.assertGreater(title[1], chapter[1])
+                self.assertGreater(chapter[1], part[1])
+                self.assertGreater(part[1], body[1])
+                self.assertEqual([title[2], chapter[2], part[2], body[2]], [True, True, True, False])
+                for paragraph, stays, outline in zip(section, ("1", "1", "1", "0"), ("NONE", "OUTLINE", "OUTLINE", "NONE"), strict=True):
+                    shape = self.shape(header, "paraPr", paragraph.get("paraPrIDRef"))
+                    self.assertEqual(shape.find(self.HH + "breakSetting").get("keepWithNext"), stays)
+                    self.assertEqual(shape.find(self.HH + "heading").get("type"), outline, "the heading left the outline")
+
+    def test_lines_of_a_list_item_begin_behind_its_mark(self) -> None:
+        said = [self.paragraph(f"<hp:t>{text}</hp:t>") for text in ("- 하나", "10. 열", "본문")]
+        header, section = self.dressed(self.file(*said), hwpx_look.Body(2), hwpx_look.Body(4), hwpx_look.Body())
+        indents = []
+        for paragraph in section:
+            shape = self.shape(header, "paraPr", paragraph.get("paraPrIDRef"))
+            new, old = (int(margin.find(self.HC + "intent").get("value")) for margin in shape.iter(self.HH + "margin"))
+            self.assertEqual(old, 2 * new)
+            indents.append(new)
+        self.assertEqual((indents[2], indents[0] < 0), (0, True))
+        self.assertEqual(indents[1], 2 * indents[0])
+
+    def test_a_table_has_its_widths_sides_and_joined_cells(self) -> None:
+        source = self.file(self.paragraph(self.table(["지점", "매출", ""], ["서울", "12", "13"], ["", "14", "15"], ["합계", "26", "28"])))
+        look = hwpx_look.Table(1, 1, ("LEFT", "RIGHT", "RIGHT"), (0.5, 0.25, 0.25), ((0, 1, 1, 2), (1, 0, 2, 1)))
+        header, section = self.dressed(source, look)
+        rows = [row.findall(HP + "tc") for row in section.iter(HP + "tr")]
+        told = [["".join(cell.itertext()) for cell in row] for row in rows]
+        self.assertEqual(told, [["지점", "매출"], ["서울", "12", "13"], ["14", "15"], ["합계", "26", "28"]])
+        spans = {text: (span.get("rowSpan"), span.get("colSpan")) for row in rows for cell in row
+                 for text, span in [("".join(cell.itertext()), cell.find(HP + "cellSpan"))]}
+        self.assertEqual((spans["매출"], spans["서울"], spans["15"]), (("1", "2"), ("2", "1"), ("1", "1")))
+        widths = [[int(cell.find(HP + "cellSz").get("width")) for cell in row] for row in rows]
+        self.assertEqual((widths[0], widths[1]), ([21000, 21000], [21000, 10500, 10500]))
+        self.assertEqual(next(section.iter(HP + "sz")).get("width"), str(self.WIDTH))
+        sides = [[self.shape(header, "paraPr", next(cell.iter(HP + "p")).get("paraPrIDRef")).find(self.HH + "align").get("horizontal") for cell in row] for row in rows]
+        self.assertEqual((sides[0], sides[1]), (["LEFT", "CENTER"], ["LEFT", "RIGHT", "RIGHT"]))
+        # The head goes on with the table on the next page, and only it has the color under it.
+        self.assertEqual([{cell.get("header") for cell in row} for row in rows], [{"1"}, {"0"}, {"0"}, {"0"}])
+        fills = [{brush.get("faceColor") for cell in row for brush in self.shape(header, "borderFill", cell.get("borderFillIDRef")).iter(self.HC + "winBrush")} for row in rows]
+        self.assertEqual(fills, [{f"#{page_color.read('0b6b57').tint(word_reference.HEAD_SHARE)}"}, set(), set(), set()])
+        self.assertEqual([self.letters(header, row[0])[2] for row in rows], [True, False, False, True])
+
+    def test_dressed_letters_and_joined_cells_still_take_what_the_page_says_of_a_word(self) -> None:
+        source = self.file(self.paragraph(self.table(["가", ""], ["나", "굵게 링크"])))
+        self.dressed(source, hwpx_look.Table(0, 0, ("LEFT", "LEFT"), (), ((0, 0, 1, 2),)))
+        text = {"runs": [
+            {"text": "굵게", "bold": True, "italic": False, "link": None}, {"text": " ", "bold": False, "italic": False, "link": None},
+            {"text": "링크", "bold": False, "italic": False, "link": 0},
+        ], "links": ["https://example.org"]}
+        _, _, targets = INLINE["prepare"]({"blocks": [{"type": "table", "rows": [["가", ""], ["나", text]]}]})
+        made = self.root / "said.hwpx"
+        INLINE["write"](str(self.root / "dressed.hwpx"), str(made), (0,), targets)
+        with zipfile.ZipFile(made) as document:
+            header, section = (ET.fromstring(document.read(INLINE[part])) for part in ("HEADER", "SECTION"))
+        runs = {"".join(text.text or "" for text in run.findall(HP + "t")).strip(): self.shape(header, "charPr", run.get("charPrIDRef")) for run in section.iter(HP + "run") if run.find(HP + "t") is not None}
+        size = str(round(hwpx_look.TABLE_SIZE * hwpx_look.UNIT))
+        self.assertEqual([runs[word].get("height") for word in ("나", "굵게", "링크")], [size] * 3)
+        self.assertEqual([runs[word].find(self.HH + "bold") is not None for word in ("나", "굵게", "링크")], [False, True, False])
+        self.assertEqual(runs["나"].get("textColor"), f"#{word_reference.INK}")
+        self.assertEqual(runs["링크"].get("textColor"), f"#{word_reference.LINK}")
+
+    def test_every_page_ends_with_the_name_and_its_number(self) -> None:
+        for name, told in (("A & <B>", "A & <B> · "), ("", ""), ("가" * 80, "가" * (word_reference.LONGEST_FOOTER_TITLE - 1) + "… · ")):
+            with self.subTest(name):
+                _, section = self.dressed(self.file(self.paragraph("<hp:t>본문</hp:t>")), hwpx_look.Body(), name=name)
+                footer, = section.iter(HP + "footer")
+                number, = footer.iter(HP + "autoNum")
+                self.assertEqual(("".join(footer.itertext()), number.get("numType")), (told, "PAGE"))
+
+    def test_a_draft_says_what_each_of_its_blocks_is(self) -> None:
+        blocks = [
+            {"type": "heading", "level": 2, "text": "장"}, {"type": "paragraph", "text": "- 하나"}, {"type": "paragraph", "text": "- 이것은 글이다"},
+            {"type": "paragraph", "text": "그림 설명"}, {"type": "table", "rows": [["가", "나"], ["1", "2"]]},
+        ]
+        self.assertEqual(hwpx_look.of_draft(blocks, {3}, {1: 2}), (
+            hwpx_look.Heading(2), hwpx_look.Body(2), hwpx_look.Body(), hwpx_look.Shown(), hwpx_look.Table(1, 0, ("LEFT", "LEFT"), (), ()),
+        ))
+
+
 class WorkbookLossTests(unittest.TestCase):
     MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -1112,6 +1275,23 @@ class PageTests(unittest.TestCase):
 
     def lines(self, *blocks: dict[str, object]) -> list[object]:
         return [block["text"] for block in self.layout(*blocks)["scaffold"]["blocks"]]
+
+    def test_each_block_of_a_hangul_file_has_a_look(self) -> None:
+        shown = {"t": "Image", "c": [["", [], []], [], ["media/a.png", ""]]}
+        wide = table([(1, 2, "매출")], [(1, 1, "1"), (1, 1, "2")], caption="표 이름")
+        wide["c"][2] = [[{"t": "AlignLeft"}, {"t": "ColWidth", "c": 0.7}], [{"t": "AlignRight"}, {"t": "ColWidth", "c": 0.3}]]
+        spec = self.layout(
+            {"t": "Header", "c": [3, ["", [], []], words("절")]},
+            {"t": "BulletList", "c": [[para("바깥"), {"t": "OrderedList", "c": [[10, {}, {}], [[para("안쪽")]]]}]]},
+            {"t": "Figure", "c": [["", [], []], [None, [para("그림 이름")]], [{"t": "Plain", "c": [shown]}]]},
+            {"t": "Para", "c": [shown]}, wide, {"t": "HorizontalRule"}, para("끝"),
+        )
+        self.assertEqual(list(zip([block.get("text", "표") for block in spec["scaffold"]["blocks"]], spec["looks"], strict=True)), [
+            ("절", hwpx_look.Heading(3)), ("- 바깥", hwpx_look.Body(2)), ("  10. 안쪽", hwpx_look.Body(6)),
+            ("", hwpx_look.Shown(captioned=True)), ("그림 이름", hwpx_look.Caption(above=False)), ("", hwpx_look.Shown()),
+            ("표 이름", hwpx_look.Caption(above=True)), ("표", hwpx_look.Table(0, 0, ("LEFT", "RIGHT"), (0.7, 0.3), ((0, 0, 1, 2),))),
+            ("---", hwpx_look.Body()), ("끝", hwpx_look.Body()),
+        ])
 
     def test_a_merged_cell_keeps_the_columns_beside_it(self) -> None:
         merged = table([(2, 1, "서울"), (1, 2, "합계")], [(1, 1, "1"), (1, 1, "2")])

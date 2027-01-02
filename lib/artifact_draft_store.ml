@@ -1374,6 +1374,17 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
     let inline ?prefix spans =
       Draft_hwpx_inline.encode ?prefix (Draft_block.inline_to_string spans)
     in
+    (* The worker hangs the lines of a list item behind its mark. *)
+    let list_items = ref [] in
+    let list_item ~index ~mark spans =
+      list_items :=
+        `Assoc [ "block_index", `Int index; "mark", `Int (String.length mark) ]
+        :: !list_items;
+      `Assoc
+        [ "type", `String "paragraph"
+        ; "text", inline ~prefix:mark spans
+        ]
+    in
     let push_block scaffold_rev count json =
       json :: scaffold_rev, count + 1
     in
@@ -1410,13 +1421,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            let scaffold_rev, count =
              List.fold_left
                (fun (acc, idx) spans ->
-                  let item =
-                    `Assoc
-                      [ "type", `String "paragraph"
-                      ; "text", inline ~prefix:"- " spans
-                      ]
-                  in
-                  push_block acc idx item)
+                  push_block acc idx (list_item ~index:idx ~mark:"- " spans))
                (scaffold_rev, count)
                items
            in
@@ -1425,12 +1430,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
            let _, scaffold_rev, count =
              List.fold_left
                (fun (n, acc, idx) spans ->
-                  let item =
-                    `Assoc
-                      [ "type", `String "paragraph"
-                      ; "text", inline ~prefix:(Printf.sprintf "%d. " n) spans
-                      ]
-                  in
+                  let item = list_item ~index:idx ~mark:(Printf.sprintf "%d. " n) spans in
                   let acc, idx = push_block acc idx item in
                   n + 1, acc, idx)
                (1, scaffold_rev, count)
@@ -1442,13 +1442,7 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
              List.fold_left
                (fun (acc, idx) (ci : Draft_block.check_item) ->
                   let mark = if ci.checked then "[x] " else "[ ] " in
-                  let item =
-                    `Assoc
-                      [ "type", `String "paragraph"
-                      ; "text", inline ~prefix:mark ci.text
-                      ]
-                  in
-                  push_block acc idx item)
+                  push_block acc idx (list_item ~index:idx ~mark ci.text))
                (scaffold_rev, count)
                items
            in
@@ -1569,7 +1563,11 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
         [ "version", `String "1"; "title", `String title; "blocks", `List scaffold_blocks ]
     in
     let spec_json =
-      `Assoc [ "scaffold", scaffold_json; "pictures", `List pictures ]
+      `Assoc
+        [ "scaffold", scaffold_json
+        ; "pictures", `List pictures
+        ; "list_items", `List (List.rev !list_items)
+        ]
     in
     let entries =
       ("hwpx.json", Yojson.Safe.to_string spec_json) :: List.rev !media_entries

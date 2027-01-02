@@ -12,6 +12,8 @@ import unicodedata
 from xml.dom import minidom as xml
 import zipfile
 
+from word_reference import LINK
+
 
 @dataclass(frozen=True, slots=True)
 class Link:
@@ -143,6 +145,8 @@ class Faces:
                 shape.insertBefore(self.header.createElement("hh:italic"), before[0])
             if link:
                 underline.setAttribute("type", "BOTTOM")
+                for colored, name in ((shape, "textColor"), (underline, "color")):
+                    colored.setAttribute(name, f"#{LINK}")
             self.table.appendChild(shape)
             self.variants[key] = style_id
             self.table.setAttribute("itemCnt", str(len(self.base) + len(self.variants)))
@@ -310,7 +314,7 @@ def write_unnumbered(source: str, destination: str) -> None:
             for name, value in (
                 ("start", "1"), ("level", str(level)), ("align", "LEFT"), ("useInstWidth", "1"),
                 ("autoIndent", "1"), ("widthAdjust", "0"), ("textOffsetType", "PERCENT"),
-                ("textOffset", "50"), ("numFormat", "DIGIT"), ("charPrIDRef", NO_CHARACTER_STYLE),
+                ("textOffset", "0"), ("numFormat", "DIGIT"), ("charPrIDRef", NO_CHARACTER_STYLE),
                 ("checkable", "0"),
             ):
                 head.setAttribute(name, value)

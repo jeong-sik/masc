@@ -7,7 +7,7 @@ from datetime import datetime
 from models import AskState, SegmentStatus
 from news_wire import sources_for_channel
 from traffic import TOPIS
-from weather_kma import URL as KMA_URL
+from weather_desk import URL as KMA_URL
 
 
 HOST_LINE_WINDOW = 3

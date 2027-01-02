@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
 from air import AirEngine
 from models import (LiveConfig, SignalKind, TrackSource)
 from patchbay_signal import event_id
@@ -46,6 +46,7 @@ class ScriptDeskCase(unittest.IsolatedAsyncioTestCase):
                              wired_outputs={"script_review", "script-host-a", "script-host-b", "panel-guest-c"})
         self.addAsyncCleanup(self.air.shutdown)
         self.worker = RadioWorker(self.store, self.cfg_live, TrackSearcher(self.store), self.air)
+        attach_station_host(self, self.worker)
 
     def event(self, ref):
         for signal in self.store.due_signals(self.now, limit=50):

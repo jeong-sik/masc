@@ -225,7 +225,7 @@ class ReadingSlotParseTest(unittest.TestCase):
             station.config.station.with_channel_slots(hosted_night)
 
 
-class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
+class ReadingStationCase(unittest.IsolatedAsyncioTestCase):
     def station(self, night_format, now):
         from radio_fixture import attach_station_host
 
@@ -233,6 +233,8 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         attach_station_host(self, station.worker)
         return station
 
+
+class ReadingSlotOnAirTest(ReadingStationCase):
     async def test_the_reading_hour_has_no_host_shift_or_relief(self):
         station = self.station("reading", kst(14, 0, 10))
         ch = station.main()
@@ -354,9 +356,9 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(day["credit"], STATION_NAME)
 
 
-class ReadingSlotStoreTest(unittest.IsolatedAsyncioTestCase):
+class ReadingSlotStoreTest(ReadingStationCase):
     async def test_a_runtime_schedule_keeps_the_reading_format(self):
-        station = Station(self, None, kst(14, 0, 10))
+        station = self.station(None, kst(14, 0, 10))
         saved = await station.operator("radio_configure", {
             "action": "set_schedule", "channel_id": "main",
             "slots": [
@@ -372,7 +374,7 @@ class ReadingSlotStoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((show.format, show.host), (SlotFormat.READING, None))
 
     async def test_clearing_the_runtime_schedule_restores_the_station_toml_slot(self):
-        station = Station(self, "reading", kst(14, 0, 10))
+        station = self.station("reading", kst(14, 0, 10))
         await station.operator("radio_configure", {
             "action": "set_schedule", "channel_id": "main",
             "slots": [{"index": 0, "start_hour": 0, "end_hour": 2, "title": "Night Talk"}],

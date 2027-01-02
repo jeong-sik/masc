@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import _kst_ts, attach_station_host
+from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
 from models import (PlaybackMode,
                     RequestStatus, SegmentKind, TrackSource)
@@ -678,7 +678,6 @@ class Requests(ScriptDeskCase):
         await self.call("host-a", "radio_speak", **reply, rejected=True)
         await self.call("host-a", "radio_play", track_id=self.track["id"], request_id=rid, rejected=True)
         await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
-        attach_station_host(self, self.worker)
         refused = await self.call("host-a", "radio_request_reply", request_id=rid, status="replied", rejected=True)
         self.assertEqual(refused["code"], "already_handled")
         listed = await self.call("host-a", "radio_requests", channel="main")
@@ -727,7 +726,6 @@ class Requests(ScriptDeskCase):
         ref = await self.draft(text="신청 사연 고맙습니다.", track_id=None, request_id=rid)
         item = await self.review(EDITOR, **ref, decision="approve")
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
-        attach_station_host(self, self.worker)
         refused = await self.call("host-a", "radio_request_reply", request_id=rid, status="played", rejected=True)
         self.assertEqual(refused["code"], "not_played")
         self.now += 6

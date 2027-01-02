@@ -2081,14 +2081,14 @@ class PanelTurns(ScriptDeskCase):
 
     async def test_panel_break_survives_an_operator_schedule_edit_and_restart(self):
         slot = {"start_hour": 0, "end_hour": 24, "title": "저녁 대담", "panelists": ["guest-c"], "host": "host-a"}
-        self.store.replace_channel_slots("main", [slot])
+        config = {"action": "set_schedule", "channel_id": "main"}
+        await self.call(None, "radio_configure", **config, slots=[slot])
         self.store.db.execute("ALTER TABLE channel_slots DROP COLUMN review_music_breaks")
         self.store.db.commit()
         await self.air.shutdown()
         self.store.close()
         self.open_worker()
         self.assertFalse(self.cfg_live.station.channel("main").shows[0].review_music_breaks)
-        config = {"action": "set_schedule", "channel_id": "main"}
         await self.call(None, "radio_configure", **config, slots=[dict(slot, review_music_breaks="false")], rejected=True)
         result = await self.call(None, "radio_configure", **config, slots=[dict(slot, review_music_breaks=True)])
         self.assertTrue(result["slots"][0]["review_music_breaks"])

@@ -222,20 +222,49 @@ let observe stage : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
              "queue", `List (List.map written view.queue) ]
   | _ -> Error "An archive accepts only station observations"
 
-let rec answer process = match In_channel.input_line stdin with
+let rec lines send = match In_channel.input_line stdin with
   | None -> ()
   | Some line ->
-    let reply = match Result.bind (Addon_records.Json.of_string line) process with
-      | Ok value -> `Assoc [ "ok", value ]
-      | Error reason -> `Assoc [ "refused", `String reason ] in
-    print_endline (Yojson.Safe.to_string reply);
-    answer process
+    print_endline (Yojson.Safe.to_string (send line));
+    lines send
+
+let answer process line =
+  match Result.bind (Addon_records.Json.of_string line) process with
+  | Ok value -> `Assoc [ "ok", value ]
+  | Error reason -> `Assoc [ "refused", `String reason ]
 
 let serve opened close process = match opened with
-  | Ok station -> Fun.protect ~finally:(fun () -> close station) (fun () -> answer (process station))
+  | Ok station -> Fun.protect ~finally:(fun () -> close station) (fun () -> lines (answer (process station)))
   | Error reason -> prerr_endline reason; exit 1
 
+(* The station supplies real time itself. Only this test driver can place
+   a private host exchange at a particular boundary of a programme. *)
+let station_host state =
+  let connect db () = Ok db in
+  let question _ _ = Lane_worker_reply.text ~is_error:true "Not a script test" in
+  let run db line =
+    let* input = Addon_records.Json.of_string line in
+    match input with
+    | `List [ `String "at"; clock; `String file; `Int max_reply_bytes; frame ] ->
+      let+ now = match clock with
+        | `Int at -> Ok (fun () -> float_of_int at)
+        | clock -> Radio_rota_requests.clock clock in
+      Radio_worker.exchange ~connect:(connect db) ~station:(Some file) ~now ~max_reply_bytes ~question
+        (Yojson.Safe.to_string frame)
+    | _ -> Error "Expected a station host exchange at a test instant" in
+  match Database.open_ ~state with
+  | Error reason -> prerr_endline reason; exit 1
+  | Ok db ->
+    Fun.protect ~finally:(fun () -> Database.close db) (fun () ->
+      print_endline (Yojson.Safe.to_string Radio_worker.host_protocol);
+      lines (fun line ->
+        match run db line with
+        | Error reason -> invalid_arg reason
+        | Ok reply -> reply))
+
 let () = match Sys.argv with
+  | [| _; "--station-host"; state |] -> station_host state
+  | [| _; "--station-host" |] -> prerr_endline "name the folder for the test station"; exit 2
   | [| _; "--archive"; state |] ->
     serve (Radio_store.Stage.archive ~state) Radio_store.Stage.close observe
   | [| _; "--archive" |] -> prerr_endline "name the folder of the archived station"; exit 2

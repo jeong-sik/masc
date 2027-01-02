@@ -1101,6 +1101,8 @@ let () =
       "assignments", [
         station "older listener request after dismissal" Radio_assignment_cases.listener;
         station "a replacement show at the same hour" Radio_assignment_cases.booking;
+        station "a committed shift wakes the sender once" Radio_assignment_cases.wired_booking;
+        station "a rejected or failed shift keeps no invite" Radio_assignment_cases.booking_rollback;
         station "a substitute is needed elsewhere" (Radio_assignment_cases.substitute ~expired:false);
         station "timeout takes precedence over withdrawal" (Radio_assignment_cases.substitute ~expired:true);
         station "a guest declines before the question airs" Radio_assignment_cases.early_decline;

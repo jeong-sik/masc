@@ -2,11 +2,13 @@ module Assignments = Radio_store.Assignments
 module Command = Radio_store.Command
 module Config = Radio_station.Config
 module Database = Radio_store.Database
+module Desk = Radio_desk_fixture
 module Panel = Radio_store.Panel
 module Presenters = Radio_store.Presenters
 module Recipients = Radio_store.Recipients
 module Requests = Radio_store.Requests
 module Rota = Radio_store.Rota
+module Shifts = Radio_store.Shifts
 module Signal = Radio_store.Signal
 module Signals = Radio_store.Signals
 module Standby = Radio_store.Standby
@@ -89,14 +91,22 @@ let listener db =
   decision "an answered request still arrived" Recipients.Deliver (received [ Signal.request_received ]);
   decision "no output is left to carry it" Recipients.Retire (received outputs)
 
+let book_request ~host ~index =
+  accepted (Rota.request (`Assoc [
+    "action", `String "book"; "channel", `String channel; "host", `String host; "slot_index", `Int index ]))
+
+let accept_request id =
+  accepted (Rota.request (`Assoc [ "action", `String "accept"; "shift_id", `String id ]))
+
+let shift_id page = Yojson.Safe.Util.(page |> member "shift" |> member "id" |> to_string)
+
 let booking db =
   let station = settings "Second" in
   let later = context db station 3600. in
   let index = match later.place.on_air.show with
     | Some show -> show.sh_about.index
     | None -> Alcotest.fail "the second programme is missing" in
-  let request = accepted (Rota.request (`Assoc [
-    "action", `String "book"; "channel", `String channel; "host", `String "sangsu"; "slot_index", `Int index ])) in
+  let request = book_request ~host:"sangsu" ~index in
   let microphone host = ok (Radio_station.Text.port "mic" host) in
   ignore (accepted (Rota.answer db station ~by:(Some "rin") ~mic:microphone
     ~returns:(fun _ -> None) ~now:(fun () -> now) request));
@@ -106,6 +116,98 @@ let booking db =
   decision "the original invitation" Recipients.Deliver (check station now);
   decision "a replacement in the same hours" Recipients.Retire (check (settings "Replacement") now);
   decision "the shift has already started" Recipients.Retire (check station 3600.)
+
+let wired_booking db =
+  let station = settings "Second" and host = "Mina.K" in
+  let mic = ok (Radio_station.Text.port "mic" host) in
+  let back = ok (Radio_station.Text.port "return" host) in
+  let outputs = [ Signal.cue; mic; back ] in
+  let file = ok (Result.bind (Database.rows db
+      "SELECT file FROM pragma_database_list WHERE name = 'main'" [] (fun row -> Addon_database.text_at row 0))
+      Addon_database.only) in
+  let load () =
+    let other = Sqlite3.db_open ~mode:`NO_CREATE ~cache:`PRIVATE file in
+    let rc = Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close other : bool))
+        (fun () -> Sqlite3.exec other "BEGIN IMMEDIATE") in
+    Alcotest.(check bool) "the writer is held before reading the roster" true (rc = Sqlite3.Rc.BUSY);
+    Ok station in
+  let effects = ref 0 and sent = ref [] in
+  let signal_ready () =
+    (* A fresh transaction on the same connection can start only after COMMIT. *)
+    let pending = ok (Database.snapshot db (fun reading ->
+      Signals.due reading ~busy:[] ~early:false ~most:2 ~now)) in
+    let notice = Radio_relief_cases.only "one committed invitation" pending in
+    sent := notice.id :: !sent in
+  let invoke by = Rota.invoke_wired db ~load ~by:(Some by) ~outputs ~now:(fun () -> now)
+      ~fits:(Fun.const true) ~mark_effect:(fun () -> incr effects) ~signal_ready in
+  let invite = book_request ~host ~index:1 in
+  Desk.refused "invalid_host" (invoke "rin" invite);
+  let show start title presenter =
+    Otoml.TomlTable [
+      "start_hour", Otoml.TomlInteger start; "end_hour", Otoml.TomlInteger (start + 1);
+      "title", Otoml.TomlString title; "host", Otoml.TomlString presenter ] in
+  let table = ok (Radio_station.Lineup.timetable channel
+      [ show 0 "New presenter" host; show 1 "Changed title" "rin" ]) in
+  write db (fun writer -> Radio_store.Channels.set_timetable writer channel table ~at:now);
+  let id = shift_id (accepted (invoke "rin" invite)) in
+  let notice = Desk.next db in
+  Alcotest.(check string) "dedicated invitation" mic notice.binding;
+  Alcotest.(check (option string)) "invitation belongs to this booking" (Some id)
+    (Signal.text_in notice.payload "shift_id");
+  Alcotest.(check (option string)) "the current timetable supplies the programme" (Some "Changed title")
+    (Signal.text_in notice.payload "show_title");
+  Alcotest.(check string) "a retry retains its shift" id (shift_id (accepted (invoke "rin" invite)));
+  Alcotest.(check int) "the unchanged booking did not write" 1 !effects;
+  Alcotest.(check (list string)) "only the new invitation wakes the sender" [ notice.id ] !sent;
+  let accept = accept_request id in
+  ignore (accepted (invoke host accept));
+  Alcotest.(check int) "the presenter from the new timetable can accept" 2 !effects;
+  ignore (write db (fun writer -> Radio_store.Channels.clear_timetable writer channel) : int);
+  Desk.refused "unauthorized_participant" (invoke host accept);
+  Alcotest.(check int) "a former presenter cannot write" 2 !effects;
+  Alcotest.(check (list string)) "acceptance never posts an invitation" [ notice.id ] !sent
+
+let booking_rollback db =
+  let station = settings "Second" in
+  let effects = ref 0 and wakes = ref 0 in
+  let invoke ?(fits = Fun.const true) by =
+    Rota.invoke_wired db ~load:(fun () -> Ok station) ~by:(Some by) ~outputs:[] ~now:(fun () -> now)
+      ~fits ~mark_effect:(fun () -> incr effects) ~signal_ready:(fun () -> incr wakes) in
+  let invite = book_request ~host:"sangsu" ~index:1 in
+  let no_booking () =
+    Alcotest.(check bool) "no shift was kept" true (Option.is_none (ok (Shifts.at_place db ~channel ~start:3600)));
+    Alcotest.(check bool) "no invitation was kept" true (List.is_empty (Desk.due db));
+    Alcotest.(check int) "the sender was not woken" 0 !wakes in
+  let too_large page =
+    let id = shift_id page in
+    Alcotest.(check bool) "measured the receipt of the actual transaction" true
+      (Option.is_some (ok (Shifts.find db id)));
+    false in
+  Desk.refused "response_too_large" (invoke ~fits:too_large "rin" invite);
+  no_booking ();
+  Alcotest.(check int) "an oversized booking never reached commit" 0 !effects;
+  (* The outbox accepts the row and the reply fits. Only COMMIT fails. *)
+  let sql command = ignore (write db (fun writer -> Database.change writer command []) : int) in
+  sql "CREATE TEMP TABLE delayed (id TEXT PRIMARY KEY, needed TEXT REFERENCES delayed(id) DEFERRABLE INITIALLY DEFERRED)";
+  sql {|CREATE TEMP TRIGGER delay_invite AFTER INSERT ON main.signals
+        BEGIN INSERT INTO delayed VALUES (NEW.id, 'missing'); END|};
+  (match invoke "rin" invite with
+   | Error (Command.Failed _) -> ()
+   | Error (Command.Refused { code; _ }) -> Alcotest.failf "commit failure became a refusal: %s" code
+   | Ok _ -> Alcotest.fail "a failed commit cannot confirm a booking");
+  Alcotest.(check int) "the transaction attempted to commit" 1 !effects;
+  no_booking ();
+  sql "DROP TRIGGER delay_invite";
+  let id = shift_id (accepted (invoke "rin" invite)) in
+  let notice = Desk.next db in
+  Alcotest.(check string) "unreported outputs retain the presenter line" "mic-sangsu" notice.binding;
+  let accept = accept_request id in
+  Desk.refused "response_too_large" (invoke ~fits:too_large "sangsu" accept);
+  let saved = Desk.require "the invitation disappeared" (ok (Shifts.find db id)) in
+  Alcotest.(check string) "a refused acceptance keeps the invitation open"
+    "invited" (Shifts.status_to_string saved.shift.sh_status);
+  Alcotest.(check int) "a refused acceptance does not attempt to commit" 2 !effects;
+  Alcotest.(check int) "only one invitation was committed" 1 !wakes
 
 let substitute ~expired db =
   let module Offers = Radio_relief_cases in

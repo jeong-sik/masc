@@ -10,25 +10,30 @@ module Wikipedia = Radio_search_wikipedia
 
 open Result.Syntax
 
+type picture_failure = Too_large of { status : int } | No_reply
+type fetch_picture = most:int -> string -> (Services.reply, picture_failure) result
+
 type t = {
   queue : Lookups.t;
   catalogue : Catalogue.t;
   language : unit -> string;
   send : Services.send;
+  fetch_picture : fetch_picture;
 }
 
-let create shelf ~mono ~language ~send =
-  { queue = Lookups.create shelf; catalogue = Catalogue.create ~mono ~send; language; send }
+let create shelf ~mono ~language ~send ~fetch_picture =
+  { queue = Lookups.create shelf; catalogue = Catalogue.create ~mono ~send; language; send; fetch_picture }
 
 let queue t = t.queue
 
 (* The only callers pass the fixed cover address of a video or a
    thumbnail already validated by the Wikipedia reader. *)
 let picture t url =
-  match t.send (Metadata.request url []) with
+  match t.fetch_picture ~most:Notes.max_picture_bytes url with
+  | Error (Too_large { status = (200 | 404) })
   | Ok { status = 404; _ } -> Ok None
   | Ok { status = 200; body } -> Metadata.decode (Notes.image ~url body)
-  | Ok _ | Error _ -> Error (Metadata.Unanswered "No complete picture reply")
+  | Ok _ | Error (Too_large _ | No_reply) -> Error (Metadata.Unanswered "No complete picture reply")
 
 let cover t video =
   let* url = Metadata.decode (Notes.cover_url video) in

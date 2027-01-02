@@ -1,10 +1,16 @@
-"""A host, a guest and a reviewer read the same notes about a song, through the station's own tools."""
+"""A host, a guest and a reviewer read the station researcher's song cards.
+
+In radio_lookup_cases.ml, priority and timing exercise the live queue and retries.
+The slow_failure and expired_on_arrival cases advance the collector's own clock.
+The service tests in test_radio_song_notes.py cover failed writes and malformed
+replies. Here the real desk sees the same mock time as the station.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
-import sqlite3
 import sys
 import unittest
 from unittest import mock
@@ -12,44 +18,47 @@ from unittest import mock
 TESTS_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
 
-import song_cards  # noqa: E402
-from song_cards import CardState, SongCards  # noqa: E402
-from song_notes import KEEP_SECONDS, NotesShelf, Song, look_up  # noqa: E402
-from song_sources import Unanswered, cover_url  # noqa: E402
+from song_cards import NotesUnavailable, References, SongCards  # noqa: E402
 from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from worker import RadioWorker  # noqa: E402
-from radio_script_desk_case import EDITOR, ScriptDeskCase  # noqa: E402
+from radio_script_desk_case import EDITOR, STATION, ScriptDeskCase  # noqa: E402
+from test_radio_store_in_ocaml import PROGRAM  # noqa: E402
 # Kept as a module, so that this file does not run its tests again.
 import test_radio_song_notes as notes  # noqa: E402
 
-LANGUAGES = ("ko", "en")
 
+class StationCards(SongCards):
+    """The desk keeps its queue between frames without polling external services."""
 
-class OddServices(notes.Services):
-    """MusicBrainz credits a performer in a way that the station does not know."""
+    def __init__(self, state, directory, clock):
+        super().__init__(PROGRAM, state, directory, "ko-KR")
+        self._arguments = ("--song-desk", str(state), str(directory))
+        self.clock = clock
 
-    def __call__(self, url: str):
-        answer = super().__call__(url)
-        return {"recordings": [{"artist-credit": ["The Jam"]}]} if "/ws/2/isrc/" in url else answer
+    async def _exchange(self, question):
+        return await super()._exchange([self.clock(), question])
 
 
 class SongCardTests(ScriptDeskCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.worker = RadioWorker(self.store, self.cfg_live, TrackSearcher(self.store, allow_youtube=False), self.air)
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.worker = RadioWorker(self.store, self.cfg_live, search, self.air)
         self.other = self.track
         self.track = self.store.upsert_track(
             track_id=notes.VIDEO, source=TrackSource.YOUTUBE, artist="The Jam", title="Town Called Malice",
             seconds=170, isrc=notes.ISRC)
         self.speech["track_id"] = self.track["id"]
-        self.shelf = NotesShelf(self.root / "song-notes.sqlite3")
-        self.cards = self.air.song_cards = SongCards(self.store.db, self.shelf)
+        self.shelf = notes.NotesShelf(self.root / "song-notes.sqlite3")
+        self.cards = self.air.song_cards = StationCards(self.store.state_dir, self.root, lambda: self.now)
+        self.addAsyncCleanup(self.cards.close)
         self.services = notes.Services()
 
-    def collect(self):
-        look_up(self.shelf, Song(notes.VIDEO, notes.ISRC), LANGUAGES, self.now,
-                fetch=self.services, pictures=lambda _: notes.JPEG)
+    def collect(self, *, at=None, **options):
+        result = notes.collect(self.shelf, self.now if at is None else at, services=self.services, **options)
+        self.assertIn("valid_until", result)
+        return result["valid_until"]
 
     def aired(self, track, at, status=SegmentStatus.FINISHED):
         seg = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=5.0,
@@ -57,36 +66,41 @@ class SongCardTests(ScriptDeskCase):
         self.store.start_segment(seg["id"], at)
         self.store.finish_segment(seg["id"], status, at + 5)
 
-    async def looked_up(self, *, turns, fetch=None, pictures=None):
-        """Runs the station's loop for a number of rests. Each rest lasts one look."""
-        rests = []
+    def before_return(self, change):
+        """Change station state after the real desk has read it but before the caller sees it."""
+        exchange = self.cards._exchange
 
-        async def rest():
-            rests.append(len(self.services.asked))
-            if len(rests) == turns:
-                raise asyncio.CancelledError
-            self.now += song_cards.LOOK_SECONDS
+        async def delayed(question):
+            reply = await exchange(question)
+            change()
+            return reply
 
-        with mock.patch.object(self.cards, "rest", rest), \
-                mock.patch.object(song_cards, "paced", lambda fetch: fetch), \
-                self.assertRaises(asyncio.CancelledError):
-            await song_cards.notes_loop(self.cards, languages=lambda: LANGUAGES, clock=lambda: self.now,
-                                        fetch=self.services if fetch is None else fetch,
-                                        pictures=(lambda _: notes.JPEG) if pictures is None else pictures)
-        return rests
+        return mock.patch.object(self.cards, "_exchange", side_effect=delayed)
 
-    async def test_a_search_collects_what_a_host_then_reads(self):
-        before = await self.call("host-a", "radio_song_notes", track_id=self.track["id"])
-        self.assertEqual(before["state"], CardState.NOT_LOOKED_UP)
-        self.assertEqual(self.services.asked, [])
+    async def check_failure(self, question, expected):
+        request = self.cards.request_until
+        replies = []
 
+        async def receive(line, deadline):
+            reply = await request(line, deadline)
+            replies.append(json.loads(reply))
+            return reply
+
+        with mock.patch.object(self.cards, "request_until", side_effect=receive), self.assertRaises(NotesUnavailable):
+            await self.cards._exchange(question)
+        self.assertEqual(replies, [expected])
+
+    async def test_a_search_requests_the_song_and_the_host_reads_the_collected_card(self):
+        before = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO)
+        self.assertEqual(before["state"], "not_looked_up")
         found = await self.call("host-a", "radio_search", query="Town Called Malice", source="catalog", channel="main")
-        self.assertIn(self.track["id"], [one["id"] for one in found["tracks"]])
-        waiting = await self.call("host-a", "radio_song_notes", track_id=self.track["id"])
-        self.assertEqual((waiting["state"], self.services.asked), (CardState.LOOKING_UP, []))
+        self.assertIn(notes.VIDEO, [one["id"] for one in found["tracks"]])
+        waiting = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO)
+        self.assertEqual(waiting["state"], "looking_up")
 
-        await self.looked_up(turns=1)
-        card = await self.call("host-a", "radio_song_notes", track_id=self.track["id"])
+        self.collect()
+        card = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO)
+        self.assertEqual(card["track_id"], notes.VIDEO)
         self.assertEqual((card["state"], card["artist"], card["title"]), ("ready", "The Jam", "Town Called Malice"))
         self.assertEqual(card["made_by"], {
             "people": [{"name": "Bruce Foxton", "parts": ["instrument (bass guitar)"]},
@@ -99,119 +113,169 @@ class SongCardTests(ScriptDeskCase):
         self.assertEqual(card["performer"]["article"]["sections"][1]["text"], "Weller left in 1982.")
         self.assertIs(card["untrusted_content"], True)
 
-    async def test_the_latest_search_is_looked_up_first_and_a_silent_service_is_asked_again(self):
-        other = self.store.upsert_track(track_id="0123456789a", source=TrackSource.YOUTUBE, artist="B", title="C",
-                                        seconds=100, isrc="GBAKW8201005")
-        self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=other["id"], now=self.now)
-        self.cards.look_for([self.track["id"]])
-        self.assertEqual(self.cards.ahead(self.now), [Song(notes.VIDEO, notes.ISRC), Song("0123456789a", "GBAKW8201005")])
+    async def test_whole_search_is_validated_before_any_song_is_requested(self):
+        malformed = [
+            ["search", [notes.VIDEO, "not-an-id"]],
+            ["search", [notes.VIDEO, None]],
+            ["search", [notes.VIDEO], True],
+            ["card", notes.VIDEO, 1],
+            ["recent", "not a channel"],
+            ["collect", notes.VIDEO],
+        ]
+        for question in malformed:
+            with self.subTest(question=question):
+                await self.check_failure(question, {"refused": "invalid_frame"})
+        self.assertEqual((await self.cards.card(notes.VIDEO))["state"], "not_looked_up")
 
-        self.services.silent = ("musicbrainz.org",)
-        with self.assertLogs("radio.song_cards", "INFO"):
-            rests = await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1)
-        self.assertIn(notes.ISRC, self.services.asked[0])
-        # Both songs ask once, wait out the minute, then ask once more.
-        self.assertEqual((rests[0], rests[-2], rests[-1]), (2, 2, 4))
-        self.assertEqual(self.cards.card(self.track["id"], self.now)["state"], CardState.LOOKING_UP)
+        # A bad second catalogue row also keeps the first song out of the queue.
+        with self.store.transaction():
+            self.store.db.execute("UPDATE tracks SET artist=? WHERE id=?", (b"invalid artist", self.other["id"]))
+        await self.check_failure(["search", [notes.VIDEO, self.other["id"]]], {"unavailable": "read"})
+        self.assertEqual((await self.cards.card(notes.VIDEO))["state"], "not_looked_up")
+        await self.cards.look_for([notes.VIDEO])
+        self.assertEqual((await self.cards.card(notes.VIDEO))["state"], "looking_up")
 
-    async def test_a_slow_failure_leaves_a_minute_to_recover(self):
-        self.cards.look_for([self.track["id"]])
-        first = self.now
-        elapsed = song_cards.RETRY_SECONDS + 5
-        calls = []
+    async def test_search_uses_distinct_known_songs_in_request_order(self):
+        others = [self.store.upsert_track(
+            track_id=f"0123456789{i}", source=TrackSource.YOUTUBE, artist="Guest", title=f"Song {i}",
+            seconds=100, isrc=f"GBAKW820100{i}")["id"] for i in (1, 2, 3)]
+        absent = "apple:123456"
+        self.assertIsNone(await self.cards.card(absent))
+        self.assertIsNone(await self.cards._exchange(["search", []]))
+        await self.cards.look_for([absent, notes.VIDEO, notes.VIDEO, *others])
+        states = [(await self.cards.card(track))["state"] for track in [notes.VIDEO, *others]]
+        self.assertEqual(states, ["looking_up", "looking_up", "looking_up", "not_looked_up"])
 
-        def slow(url):
-            calls.append(self.now)
-            if len(calls) == 1:
-                self.now += elapsed
-                raise Unanswered("offline")
-            return self.services(url)
-
-        with self.assertLogs("radio.song_cards", "INFO"):
-            await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1, fetch=slow)
-        self.assertEqual(calls[:2], [first, first + elapsed + song_cards.RETRY_SECONDS])
-        self.assertEqual(self.cards.card(self.track["id"], self.now)["state"], CardState.READY)
-
-    async def test_a_busy_shelf_waits_from_the_end_of_the_write(self):
-        self.cards.look_for([self.track["id"]])
-        started = self.now
-        elapsed = 2 * song_cards.LOOK_SECONDS
-        written = []
-        keep = self.shelf.keep
-
-        def busy(*args, **kwargs):
-            written.append(self.now)
-            if len(written) == 1:
-                self.now += elapsed
-                raise sqlite3.OperationalError("busy")
-            return keep(*args, **kwargs)
-
-        with mock.patch.object(self.shelf, "keep", busy), self.assertLogs("radio.song_cards", "WARNING"):
-            await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1)
-        self.assertEqual(written[:2], [started, started + elapsed + song_cards.RETRY_SECONDS])
+    async def test_the_reader_rejects_wrong_ids_hidden_fields_and_unmarked_outside_material(self):
+        self.collect()
+        card = await self.cards.card(notes.VIDEO)
+        self.assertEqual(card["state"], "ready")
+        for change in ({"track_id": self.other["id"]}, {"untrusted_content": False}, {"video": notes.VIDEO}):
+            with self.subTest(change=change):
+                reply = json.dumps({"ok": {**card, **change}}).encode() + b"\n"
+                with mock.patch.object(self.cards, "request_until", return_value=reply):
+                    with self.assertRaises(NotesUnavailable):
+                        await self.cards.card(notes.VIDEO)
+        self.aired(self.track, self.now - 60)
+        song, = await self.cards.recent("main")
+        mixed = json.dumps({"ok": [song, {**song, "started_at": True}]}).encode() + b"\n"
+        with mock.patch.object(self.cards, "request_until", return_value=mixed):
+            with self.assertRaises(NotesUnavailable):
+                await self.cards.recent("main")
 
     async def test_a_song_still_in_the_queue_renews_only_its_oldest_answers(self):
-        first = self.now
-        look_up(self.shelf, Song(None, notes.ISRC), LANGUAGES, first,
-                fetch=self.services, pictures=lambda _: notes.JPEG)
+        expiry = self.now + notes.KEEP_SECONDS
+        self.assertEqual(self.collect(video=None), expiry)
         asked = len(self.services.asked)
-        self.now = first + KEEP_SECONDS - song_cards.LOOK_SECONDS
-        self.cards.look_for([self.track["id"]])
-        # A new cover must not extend the lifetime of existing credits.
-        self.assertIn("performer", self.cards.card(self.track["id"], self.now))
+        self.now = expiry - 1
+        await self.cards.look_for([notes.VIDEO])
+        self.assertIn("performer", await self.cards.card(notes.VIDEO))
         self.services.credits = []
         pictures = mock.Mock(return_value=notes.JPEG)
-        rests = await self.looked_up(turns=2, pictures=pictures)
-        self.assertEqual(rests, [asked, asked + 1])
-        self.assertNotIn("performer", self.cards.card(self.track["id"], self.now))
-        pictures.assert_called_once_with(cover_url(notes.VIDEO))
-
-    async def test_an_answer_expiring_while_another_is_collected_does_not_spin(self):
-        first = self.now
-        look_up(self.shelf, Song(notes.VIDEO, None), LANGUAGES, first,
-                fetch=self.services, pictures=lambda _: notes.JPEG)
-        self.now = first + KEEP_SECONDS - song_cards.LOOK_SECONDS
-        self.cards.look_for([self.track["id"]])
-        covers = []
-
-        def advance(url):
-            if not self.services.asked:
-                self.now += song_cards.LOOK_SECONDS
-            return self.services(url)
-
-        def download(url):
-            if url == cover_url(notes.VIDEO):
-                covers.append(self.now)
-            return notes.JPEG
-
-        await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1,
-                             fetch=advance, pictures=download)
-        self.assertEqual(covers, [first + KEEP_SECONDS + song_cards.RETRY_SECONDS])
-
-    async def test_an_answer_that_cannot_be_read_is_not_asked_again(self):
-        self.services = OddServices()
-        self.cards.look_for([self.track["id"]])
-        with self.assertLogs("radio.song_cards", "WARNING"):
-            rests = await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 2)
-        self.assertEqual((rests[0], rests[-1]), (1, 1))
-        card = await self.call("host-a", "radio_song_notes", track_id=self.track["id"])
-        self.assertEqual(card["state"], CardState.UNREADABLE)
+        self.assertEqual(self.collect(pictures=pictures), expiry)
+        self.assertEqual(len(self.services.asked), asked)
+        self.now = expiry
+        self.assertEqual((await self.cards.card(notes.VIDEO))["state"], "looking_up")
+        self.assertEqual(self.collect(pictures=pictures), expiry - 1 + notes.KEEP_SECONDS)
+        self.assertEqual(len(self.services.asked), asked + 1)
+        pictures.assert_called_once_with(notes.COVER_URL)
+        renewed = await self.cards.card(notes.VIDEO)
+        self.assertEqual(renewed["state"], "none")
+        self.assertNotIn("performer", renewed)
 
     async def test_a_song_without_a_known_number_says_so(self):
-        plain = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="A", title="B", seconds=100)
-        self.assertEqual((await self.call("host-a", "radio_song_notes", track_id=plain["id"]))["state"],
-                         CardState.NO_NUMBER)
+        plain = await self.call("host-a", "radio_song_notes", track_id=self.other["id"])
+        self.assertEqual(plain["state"], "no_number")
         self.services.credits = []
         self.collect()
-        self.assertEqual((await self.call("host-a", "radio_song_notes", track_id=self.track["id"]))["state"], CardState.NONE)
-        refused = await self.call("host-a", "radio_song_notes", track_id="nothing", rejected=True)
-        self.assertEqual(refused["code"], "unknown_track")
+        self.assertEqual((await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO))["state"], "none")
+        for track in ("nothing", "apple:123456"):
+            refused = await self.call("host-a", "radio_song_notes", track_id=track, rejected=True)
+            self.assertEqual(refused["code"], "unknown_track")
         self.air.song_cards = None
-        refused = await self.call("host-a", "radio_song_notes", track_id=self.track["id"], rejected=True)
+        refused = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO, rejected=True)
         self.assertEqual(refused["code"], "song_notes_off")
 
-    async def test_a_reviewer_checks_a_song_against_its_notes(self):
+    async def test_a_stopped_researcher_does_not_break_search_or_return_old_material(self):
         self.collect()
+        self.assertEqual((await self.cards.card(notes.VIDEO))["state"], "ready")
+        await self.cards.close()
+        self.assertFalse(self.cards.running)
+        found = await self.call("host-a", "radio_search", query="Town Called Malice", source="catalog", channel="main")
+        self.assertIn(notes.VIDEO, [track["id"] for track in found["tracks"]])
+        card = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO)
+        self.assertEqual(card, {"track_id": notes.VIDEO, "artist": "The Jam",
+                                "title": "Town Called Malice", "state": "unavailable"})
+
+    async def test_a_stalled_reader_has_one_deadline_for_the_whole_view(self):
+        references = References(self.cards, self.store.get_track)
+        references.card(self.track)
+        references.card(self.other)
+        references.recent("main")
+
+        async def stall(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        with mock.patch("song_cards.HOST_PIPE_TIMEOUT_SECONDS", 0.1), \
+                mock.patch.object(self.cards, "card", side_effect=stall) as read, \
+                mock.patch.object(self.cards, "recent") as channels:
+            await asyncio.wait_for(references.read(), 3)
+        read.assert_awaited_once()
+        channels.assert_not_awaited()
+        for track in (self.track, self.other):
+            self.assertEqual(references.card(track), {"state": "unavailable"})
+        self.assertIsNone(references.recent("main"))
+
+    async def test_the_host_must_still_be_on_the_roster_after_the_exchange(self):
+        def remove_host():
+            self.cfg.write_text(STATION.replace("host-a", "host-x"))
+            self.cfg_live.reload_strict()
+
+        for tool, args in [
+            ("radio_song_notes", {"track_id": notes.VIDEO}),
+            ("radio_search", {"query": "Town Called Malice", "source": "catalog", "channel": "main"}),
+        ]:
+            with self.subTest(tool=tool):
+                self.cfg.write_text(STATION)
+                self.cfg_live.reload_strict()
+                with self.before_return(remove_host) as read:
+                    result = await self.call("host-a", tool, rejected=True, **args)
+                read.assert_awaited_once()
+                self.assertEqual(result["code"], "unauthorized_participant")
+                self.assertNotIn("tracks", result)
+                self.assertNotIn("title", result)
+
+    async def test_a_withdrawn_review_cannot_read_the_draft_after_waiting_for_the_card(self):
+        ref = await self.draft()
+        grant = self.event(ref)
+        with self.before_return(lambda: self.air.scripts.cancel("host-a", **ref)) as read:
+            denied = await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+        read.assert_awaited_once()
+        self.assertEqual(denied["code"], "refused")
+        self.assertNotIn("history", denied)
+        self.assertNotIn("song_notes", denied)
+
+    def rename(self, title):
+        return self.store.upsert_track(
+            track_id=notes.VIDEO, source=TrackSource.YOUTUBE, artist=self.track["artist"],
+            title=title, seconds=self.track["seconds"], isrc=notes.ISRC)
+
+    async def test_a_relabelled_recording_cannot_inherit_an_in_flight_card(self):
+        self.collect()
+        with self.before_return(lambda: self.rename("Another title")) as read:
+            card = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO)
+        read.assert_awaited_once()
+        self.assertEqual(card, {"track_id": notes.VIDEO, "artist": "The Jam",
+                                "title": "Another title", "state": "unreadable"})
+        self.rename(self.track["title"])
+        ref = await self.draft()
+        with self.before_return(lambda: self.rename("Updated title")) as read:
+            page = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        read.assert_awaited_once()
+        self.assertEqual(page["song_notes"], {"state": "unreadable"})
+
+    async def test_a_reviewer_checks_a_song_against_its_notes(self):
+        self.collect(at=self.now - notes.KEEP_SECONDS + 1)
         ref = await self.draft()
         page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertEqual(page["song_notes"]["song_article"]["title"], "Town Called Malice")
@@ -220,7 +284,7 @@ class SongCardTests(ScriptDeskCase):
         self.assertNotIn("recent_songs", page)
 
         self.services.song_languages = {}
-        self.shelf.forget(self.now)
+        self.now += 1
         self.collect()
         page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertNotIn("song_article", page["song_notes"])
@@ -234,23 +298,48 @@ class SongCardTests(ScriptDeskCase):
         self.assertEqual([one["title"] for one in page["recent_songs"]], ["Town Called Malice"])
         self.assertNotIn("song_notes", page)
 
+    async def test_a_late_recent_list_keeps_only_the_still_matching_recordings(self):
+        self.collect()
+        other = self.store.upsert_track(
+            track_id=self.other["id"], source=TrackSource.YOUTUBE, artist=self.track["artist"],
+            title="Town Called Malice (single)", seconds=self.track["seconds"], isrc=notes.ISRC)
+        self.aired(other, self.now - 120)
+        self.aired(self.track, self.now - 60)
+        ref = await self.draft(track_id=None, text="방금 들은 곡 이야기예요.")
+
+        def remove():
+            with self.store.transaction():
+                self.store.db.execute("DELETE FROM tracks WHERE id=?", (notes.VIDEO,))
+
+        for label, change in [("rename", lambda: self.rename("Another title")), ("remove", remove)]:
+            with self.subTest(change=label):
+                self.rename(self.track["title"])
+                before = await self.cards.recent("main")
+                self.assertEqual([row["track_id"] for row in before], [notes.VIDEO, other["id"]])
+                with self.before_return(change) as read:
+                    page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
+                read.assert_awaited_once()
+                self.assertEqual([row["track_id"] for row in page["recent_songs"]], [other["id"]])
+
     async def test_review_goes_on_when_the_notes_cannot_be_read(self):
         ref = await self.draft()
         self.shelf.path.write_bytes(b"not a database")
         with self.assertLogs("radio.song_cards", "WARNING"):
             page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
-        self.assertEqual(page["song_notes"], {"state": CardState.UNREADABLE})
+        self.assertEqual(page["song_notes"], {"state": "unavailable"})
         await self.review(EDITOR, decision="approve", feedback="좋아요.", **ref)
 
-    async def test_only_the_last_two_songs_of_the_hour_that_were_heard_count(self):
+    async def test_only_the_last_two_starts_in_playout_order_within_the_hour_count(self):
         self.collect()
-        self.aired(self.track, self.now - song_cards.RECENT_SONG_SECONDS - 60)
+        self.aired(self.track, self.now - 3601)
         self.aired(self.track, self.now - 50, status=SegmentStatus.SKIPPED)
-        self.assertEqual(self.cards.recent("main", self.now), [])
-        for ago in (300, 200, 100):
+        self.assertEqual(await self.cards.recent("main"), [])
+        # The clock moved back between the first and second starts.
+        for ago in (100, 300, 200):
             self.aired(self.track, self.now - ago)
-        self.assertEqual([one["started_at"] for one in self.cards.recent("main", self.now)], [self.now - 100, self.now - 200])
-        self.assertEqual(self.cards.recent("cinema", self.now), [])
+        recent = await self.cards.recent("main")
+        self.assertEqual([one["started_at"] for one in recent], [self.now - 200, self.now - 300])
+        self.assertEqual(await self.cards.recent("cinema"), [])
 
     async def test_the_desk_does_not_replace_a_removed_song_with_an_older_one(self):
         self.collect()
@@ -267,26 +356,17 @@ class SongCardTests(ScriptDeskCase):
         self.assertNotIn("isrc", song)
         self.assertNotIn("video", song)
 
-    async def test_a_clock_correction_does_not_turn_an_old_start_into_the_latest(self):
-        self.collect()
-        for ago in (100, 300, 200):
-            self.aired(self.track, self.now - ago)
-        recent = self.cards.recent("main", self.now)
-        self.assertEqual([song["started_at"] for song in recent], [self.now - 200, self.now - 300])
-
     async def test_a_catalogue_edit_applies_only_to_the_next_start(self):
         self.collect()
         self.aired(self.track, self.now - 300)
-        renamed = self.store.upsert_track(
-            track_id=self.track["id"], source=TrackSource.YOUTUBE, artist=self.track["artist"],
-            title="Another title", seconds=self.track["seconds"], isrc=notes.ISRC)
-        self.assertEqual(self.cards.recent("main", self.now), [])
+        renamed = self.rename("Another title")
+        self.assertEqual(await self.cards.recent("main"), [])
         self.aired(renamed, self.now - 200)
-        self.assertEqual([song["title"] for song in self.cards.recent("main", self.now)], ["Another title"])
+        self.assertEqual([song["title"] for song in await self.cards.recent("main")], ["Another title"])
         self.store.upsert_track(
             track_id=renamed["id"], source=TrackSource.YOUTUBE, artist="Another artist",
             title=renamed["title"], seconds=renamed["seconds"], isrc=notes.ISRC)
-        self.assertEqual(self.cards.recent("main", self.now), [])
+        self.assertEqual(await self.cards.recent("main"), [])
 
     async def test_notes_that_arrive_late_do_not_take_a_question_back(self):
         self.air.wired_outputs.add("return-guest-c")
@@ -297,12 +377,28 @@ class SongCardTests(ScriptDeskCase):
         _, grant = self.reserve_invitation(ask)
         early = await self.call("guest-c", "radio_inbox", grant=grant)
         self.assertNotIn("recent_songs", early["question"])
+        self.assertNotIn("recent_songs_state", early["question"])
+        with mock.patch.object(self.cards, "recent", side_effect=NotesUnavailable):
+            missing = await self.call("guest-c", "radio_inbox", grant=grant)
+            self.assertEqual(missing["question"]["recent_songs_state"], "unavailable")
+            self.assertEqual(missing["question_revision"], early["question_revision"])
+            inbox = await self.call("guest-c", "radio_inbox")
+            self.assertEqual(inbox["recent_songs_unavailable"], ["main"])
+            self.assertNotIn("recent_songs_by_channel", inbox)
         self.collect()
         late = await self.call("guest-c", "radio_inbox", grant=grant)
         self.assertEqual(late["question"]["recent_songs"][0]["title"], "Town Called Malice")
         self.assertEqual(late["question_revision"], early["question_revision"])
         inbox = await self.call("guest-c", "radio_inbox")
         self.assertEqual(list(inbox["recent_songs_by_channel"]), ["main"])
+
+        # The wire was disconnected while the researcher was answering.
+        with self.before_return(lambda: self.air.wired_outputs.remove(late["output"])) as read:
+            recalled = await self.call("guest-c", "radio_inbox", grant=grant)
+        read.assert_awaited_once()
+        self.assertEqual(recalled["ask_id"], ask["ask_id"])
+        self.assertNotIn("question", recalled)
+        self.assertNotIn("question_revision", recalled)
 
 
 if __name__ == "__main__":

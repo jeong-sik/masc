@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 import sys
 import unittest
@@ -14,8 +15,10 @@ from models import SegmentKind, TrackSource  # noqa: E402
 import radio_script_desk_case as desk  # noqa: E402
 from script_desk import Verdict  # noqa: E402
 from search import TrackSearcher  # noqa: E402
-from song_cards import SongCards  # noqa: E402
-from song_notes import NotesShelf, Song  # noqa: E402
+from song_cards import NotesUnavailable, SongCards  # noqa: E402
+from stdio_decider import exchange_line  # noqa: E402
+from store import RadioStore  # noqa: E402
+from test_radio_song_cards import StationCards  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from worker import RadioWorker  # noqa: E402
 # Kept as a module, so that this file does not run its tests again.
@@ -542,12 +545,113 @@ id = "cinema"''')
         brief = await self.call("editor", "radio_newsroom", action="brief", **slot)
         self.assertEqual([song["track_id"] for song in brief["song_list"]], [self.sea["id"]])
 
+    async def test_reading_the_private_catalogue_never_enqueues_a_lookup(self):
+        # No queue, playout, show lists or search requests at this station.
+        # Exercise the published process with its real clock and an empty shelf.
+        records = RadioStore(self.home / "empty-state")
+        self.addCleanup(records.close)
+        track = records.upsert_track(track_id="DEFGHIJKLMN", source=TrackSource.YOUTUBE,
+                                     artist="새벽", title="처음 듣는 노래", seconds=221, isrc=ISRC)
+        directory = self.home / "empty-notes"
+        for mode in (0o755, 0o750):
+            directory.mkdir(exist_ok=True)
+            directory.chmod(mode)
+            cards = SongCards("masc-addon-worker", records.state_dir, directory, "ko-KR")
+            try:
+                cards.start()
+                self.assertEqual(await cards.card(track["id"], whole=True), {
+                    "track_id": track["id"], "artist": track["artist"], "title": track["title"],
+                    "state": "not_looked_up",
+                })
+                self.assertEqual(await cards.recent("main"), [])
+                self.assertIsNone(await cards.card("ZZZZZZZZZZZ"))
+                self.assertEqual((directory / "song-notes.sqlite3").stat().st_mode & 0o777, 0o600)
+                self.assertEqual(directory.stat().st_mode & 0o777, mode)
+            finally:
+                await cards.close()
+
+    async def test_the_researcher_restarts_without_a_search_and_never_replays_a_lost_request(self):
+        # This station has no tracks to fetch, even after the researcher reopens the queue.
+        records = RadioStore(self.home / "silent-station")
+        self.addCleanup(records.close)
+        directory = self.home / "silent-notes"
+        directory.mkdir(mode=0o700)
+        cards = SongCards("masc-addon-worker", records.state_dir, directory, "ko-KR")
+        self.addAsyncCleanup(cards.close)
+        greeted = asyncio.Queue()
+        accepts = cards._same_names
+
+        def observe(line):
+            if not accepts(line):
+                return False
+            greeted.put_nowait(cards._launching)
+            return True
+
+        async def lose_reply(process, line):
+            await exchange_line(process, line)
+            process.kill()
+            await process.wait()
+            return b""
+
+        async with asyncio.timeout(20):
+            with patch.object(cards, "_same_names", observe):
+                cards.start(restart_after=0.05)
+                first = await greeted.get()
+                first.kill()
+                await first.wait()
+                second = await greeted.get()
+                self.assertIsNot(second, first)
+                self.assertIs(cards._process, second)
+                # Now the exchange and the supervisor both observe the same exit.
+                with patch("stdio_decider.exchange_line", side_effect=lose_reply) as send:
+                    with self.assertRaises(NotesUnavailable):
+                        await cards.recent("main")
+                    third = await greeted.get()
+                    send.assert_awaited_once()
+                self.assertIsNot(third, second)
+                self.assertEqual(await cards.recent("main"), [])
+                self.assertIs(cards._process, third)
+                await cards.close()
+                self.assertIsNotNone(third.returncode)
+                self.assertFalse(cards.running)
+                self.assertTrue(cards._supervisor.done())
+                self.assertTrue(greeted.empty())
+
+    async def test_shutdown_interrupts_a_pending_restart_after_incomplete_startup(self):
+        # A missing catalogue makes the real researcher exit before its greeting.
+        cards = SongCards("masc-addon-worker", self.home / "no-catalogue", self.home, "ko-KR")
+        self.addAsyncCleanup(cards.close)
+        waiting = asyncio.Event()
+        stopped = cards._shutdown.wait
+
+        async def observe_wait():
+            waiting.set()
+            await stopped()
+
+        async with asyncio.timeout(10):
+            with (patch.object(cards._shutdown, "wait", observe_wait),
+                  patch("asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as launch):
+                cards.start(restart_after=60.0)  # Longer than the test, unless shutdown wakes it.
+                await waiting.wait()
+                for channel in ("main", "cinema"):
+                    with self.assertRaises(NotesUnavailable):
+                        await cards.recent(channel)
+                await cards.look_for([])
+                await cards.close()
+                launch.assert_awaited_once()
+
     async def test_notes_are_collected_for_the_list_until_its_show_ends(self):
-        shelf = NotesShelf(self.home / "song-notes.sqlite3")
-        cards = SongCards(self.store.db, shelf)
+        clock = self.now
+        cards = StationCards(self.store.state_dir, self.home, lambda: clock)
+        self.addAsyncCleanup(cards.close)
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "not_looked_up")
         await self.choose(self.new)
-        self.assertEqual(cards.ahead(self.now), [Song(self.new["id"], ISRC)])
-        self.assertEqual(cards.ahead(self.now + 86400), [])
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "looking_up")
+        _, _, end = self.config.station.channel("main").current_show(self.now, self.config.station.tz())
+        clock = end - 1
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "looking_up")
+        clock = end
+        self.assertEqual((await cards.card(self.new["id"]))["state"], "not_looked_up")
 
 
 class ClosingIntroduction(desk.ScriptDeskCase):

@@ -5,6 +5,10 @@ val station : state:string -> durable:bool -> (Addon_database.db, string) result
 val archive : state:string -> (Addon_database.db, string) result
 val broadcast : state:string -> (Addon_database.db, string) result
 val notes : directory:string -> (Addon_database.db, string) result
+val notes_archive : directory:string -> (Addon_database.db option, string) result
+(** Open the existing song notes read-only, including committed WAL
+    changes. [None] means the file was absent in an owner-controlled
+    directory. Ownership, schema and open failures remain errors. *)
 
 (** Two offline, standalone backups, distinct from a reader of a live station.
     The caller keeps other writers out for the lifetime of both connections. *)

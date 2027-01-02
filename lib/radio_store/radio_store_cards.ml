@@ -15,6 +15,12 @@ type song = {
   code : Radio_recording.isrc option;
 }
 
+let song ~video ~code =
+  let+ video = match video with
+    | None -> Ok None
+    | Some id -> Result.map Option.some (Text.video_id id) in
+  { video; code }
+
 type track = {
   id : Track.t;
   artist : string;
@@ -39,10 +45,8 @@ let track row =
   let* number = Db.text_or_null_at row 3 in
   let* video = Db.text_or_null_at row 4 in
   let code = Option.bind number Radio_recording.isrc_of_string in
-  let+ video = match video with
-    | None -> Ok None
-    | Some id -> Result.map Option.some (Text.video_id id) in
-  { id; artist; title; song = { code; video } }
+  let+ song = song ~video ~code in
+  { id; artist; title; song }
 
 let tracks db ids =
   let* ids = Column.texts (List.map Track.to_string ids) in

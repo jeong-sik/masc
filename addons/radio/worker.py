@@ -60,8 +60,7 @@ from script_desk import Verdict
 from search import AutomaticFiles, TrackSearcher
 from signal_delivery import signal_loop
 from song_choices import song_choices
-from song_cards import SongCards, notes_loop, reading_languages
-from song_notes import NotesShelf
+from song_cards import References, SongCards
 from song_search import asset_reply, search_songs
 from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
@@ -75,6 +74,8 @@ from voice_desk import VoiceDesk
 from weather_desk import weather_loop
 
 LOG = logging.getLogger("radio.worker")
+# Limit process churn if the independent song researcher repeatedly exits.
+RESEARCH_RESTART_SECONDS = 5.0
 
 
 class HostLogFormatter(logging.Formatter):
@@ -454,16 +455,23 @@ class RadioWorker:
 
     async def dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *, grant: str | None = None) -> dict:
         files = AutomaticFiles(self.search.music_dir, lambda: self.hub.vault)
-        result = await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files)
-        if tool in ("radio_status", "radio_scripts", "radio_requests") and files.pending:
+        references = None
+        if tool in ("radio_scripts", "radio_inbox", "radio_song_notes") and self.air.song_cards:
+            references = References(self.air.song_cards, self.store.get_track)
+        result = await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files, references=references)
+        check_files = tool in ("radio_status", "radio_scripts", "radio_requests") and files.pending
+        if check_files or (references is not None and references.pending):
             # These views are pure reads. Rebuild under current roster, queue and
             # review authority after I/O, without replaying a search or a command.
-            await files.verify()
-            return await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files)
+            if references is not None:
+                await references.read()
+            if check_files:
+                await files.verify()
+            return await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files, references=references)
         return result
 
     async def _dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *,
-                        grant: str | None, files: AutomaticFiles) -> dict:
+                        grant: str | None, files: AutomaticFiles, references: References | None) -> dict:
         if tool not in TOOL_SPECS:
             raise Refusal("unknown_tool", "Unknown radio tool")
         if tool in OPERATOR_ONLY_TOOLS and actor is not None:
@@ -502,7 +510,7 @@ class RadioWorker:
 
         if tool == "radio_scripts":
             return self.air.scripts.list(
-                actor, grant=grant, file_ready=files.ready,
+                actor, grant=grant, file_ready=files.ready, references=references,
                 script_id=token(args["script_id"]) if "script_id" in args else None,
                 channel=slug(args["channel"], "channel") if "channel" in args else None,
                 include_closed=require_bool(args.get("include_closed", False), "include_closed"),
@@ -611,12 +619,12 @@ class RadioWorker:
 
             case "radio_song_notes":
                 track_id = require_str(args["track_id"], "track_id", max_len=128)
-                if (cards := self.air.song_cards) is None:
+                if references is None:
                     raise Refusal("song_notes_off", "This station keeps no song notes")
                 track = self.store.get_track(track_id)
-                card = cards.card(track_id, float(self.air.clock()), whole=True)
-                if track is None or card is None:
+                if track is None:
                     raise Refusal("unknown_track", "No such song in the catalog. Find it with radio_search first.")
+                card = references.card(track, whole=True)
                 return {"track_id": track_id, "artist": track["artist"], "title": track["title"], **card}
 
             case "radio_speak":
@@ -662,11 +670,11 @@ class RadioWorker:
             case "radio_inbox":
                 if grant is not None:
                     fields(args, ("webhook_event_id",))
-                    return panel_delivery(self.air, actor, grant)
+                    return panel_delivery(self.air, actor, grant, references=references)
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
                 inc_hist = require_bool(args.get("include_history", True), "include_history")
                 offset = require_int(args.get("question_offset", 0), "question_offset", minimum=0)
-                return inbox_payload(self.air, actor, ch_id, inc_hist, question_offset=offset)
+                return inbox_payload(self.air, actor, ch_id, inc_hist, question_offset=offset, references=references)
 
             case "radio_panel_reply":
                 ask_id = token(require_str(args["ask_id"], "ask_id", max_len=64))
@@ -1211,8 +1219,9 @@ async def run_station(args, sock):
             air.decider = Decider(decide)
         # A public receiver reports its page and code with each schedule poll.
         receiver = ReceiverWatch(HERE) if args.web_port else None
-        notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
-        air.song_cards = SongCards(store.db, notes) if notes else None
+        if args.data_dir:
+            air.song_cards = SongCards(program, args.state_dir, args.data_dir, config.station.language)
+            connections.push_async_callback(air.song_cards.close)
         # The first host call opens the process. A web-only station has no caller.
         station_host = StationHost(program, args.state_dir, args.data_dir, args.max_reply_bytes)
         connections.push_async_callback(station_host.close)
@@ -1247,7 +1256,7 @@ async def run_station(args, sock):
                 apple_token_file=args.apple_music_token_file,
                 spotify=spotify,
                 receiver=receiver,
-                notes=notes,
+                notes=args.data_dir,
             )
 
         tasks = [
@@ -1264,8 +1273,7 @@ async def run_station(args, sock):
             asyncio.create_task(listener_loop(air)),
         ]
         if air.song_cards:
-            tasks.append(asyncio.create_task(notes_loop(
-                air.song_cards, languages=lambda: reading_languages(config.station.language), clock=air.clock)))
+            air.song_cards.start(restart_after=RESEARCH_RESTART_SECONDS)
         if getattr(args, "dialogue_chime", False):
             tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))
         for task in tasks:

@@ -615,11 +615,17 @@ class PublishTests(PublicationFixture):
 
         previous = list(installed())
         releases = set(package.parent.iterdir())
+
         def probes():
-            for command, field in (("radio-daily", "radio_daily"), ("radio-archive", "radio_archive")):
+            for command, field, version in (("radio-daily", "radio_daily", 1),
+                                            ("radio-archive", "radio_archive", 2),
+                                            ("radio-research", "radio_research", 1)):
                 yield command, "exit 2"
-                for body in (f'{{"{field}": true}}', f'{{"{field}": 1, "{field}": 1}}', f'{{"{field}": 2}}'):
+                pair = f'"{field}": {version}'
+                for body in (json.dumps({field: True}), "{" + pair + ", " + pair + "}",
+                             json.dumps({field: version + 1})):
                     yield command, f"echo {shlex.quote(body)}\nexit 0"
+            yield "radio-archive", "echo '{\"radio_archive\":1}'\nexit 0"
 
         for command, response in probes():
             # Every other command including radio-patchbay is the real companion.

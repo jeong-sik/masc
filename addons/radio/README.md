@@ -2758,7 +2758,13 @@ in broadcast order even if the station clock went back. A spoken introduction
 must have aired in full on the same channel before the song. A changed
 catalogue entry cannot supply another recording's picture or artist page.
 
-The station looks the song up while it waits in the queue. It sends MusicBrainz
+The station runs one `masc-addon-worker radio-research` process. It reads the
+station catalogue, owns the song notes database and looks songs up while
+they wait in the queue. A private pipe lets presenters request research and
+retrieve saved cards during a lookup. Before returning a card, the worker
+checks the current roster, invitation and recording credit again.
+
+The researcher sends MusicBrainz
 the recording's ISRC and the ids of its artist and its song, Wikidata and
 Wikipedia the pages of both, and YouTube the id of the video. A listener's page reads only what the
 station has kept, so nothing about a listener reaches those services. The
@@ -2785,13 +2791,26 @@ article. Every part names the page it came from. A reviewer finds the same notes
 and a guest finds those of the last two songs in `radio_inbox`.
 
 The station collects the notes for the first three songs of each search and for
-every song in a queue. Station tools answer one at a time, so reading never
-waits: `looking_up` means that more is on its way. MusicBrainz answers about one
+every song in a queue. The desk reads saved answers while the collector runs.
+`looking_up` means more is on its way. MusicBrainz answers about one
 request a second, and a new song takes four or five of them. After
 `not_looked_up` a search starts the work. A search changes nothing after `none`
 (MusicBrainz does not know the recording), `no_number` (the station has no number
-to ask with) or `unreadable` (an answer had a shape the station does not know, or
-`song-notes.sqlite3` is damaged; the log says which).
+to ask with) or `unreadable` (the answer could not be used for this recording).
+
+Try reading later if a card says `unavailable`. The desk sets one deadline for
+all the cards and recent songs in a request. It keeps completed answers.
+An unavailable history has `recent_songs_state` set to `unavailable` on that
+question or draft. The full inbox lists affected channels in
+`recent_songs_unavailable`. Neither field changes the invitation revision.
+The host restarts a stopped collector after five seconds. It never repeats a
+search on a broken connection.
+
+The station must own the song data directory. Other users may read it but
+cannot have write access. The cache file must have a single link and only
+the station may write it. The collector creates a new cache with mode `0600`.
+A picture over 400 KiB is omitted. A server error or interrupted transfer
+leaves the lookup open for a retry.
 
 A song is found by its recording number and never by its title, because many
 songs share one. A recording without a number, a number that MusicBrainz does

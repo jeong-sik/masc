@@ -6,6 +6,10 @@ type song = private {
   code : Radio_recording.isrc option;
 }
 
+val song : video:string option -> code:Radio_recording.isrc option -> (song, string) result
+(** [None] means that the track has no corresponding video or recording
+    number. A supplied video must be a valid YouTube identifier. *)
+
 type track = private {
   id : Radio_station.Track.t;
   artist : string;

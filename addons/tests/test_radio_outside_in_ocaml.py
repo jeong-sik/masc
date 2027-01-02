@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import random
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -471,6 +472,58 @@ class OutsideInOcaml(unittest.TestCase):
         self.assertEqual(len(done), 2 * len(MOST), done)
         self.assertGreater(min(done.values()), 5, done)
         self.assertEqual({one.headers["User-Agent"] for one in server.asked if one.by == "ocaml"}, {STATION})
+
+    def test_oversized_covers_are_remembered_but_unanswered_requests_are_retried(self) -> None:
+        jpeg = b"\xff\xd8\xff picture"
+        exact = jpeg.ljust(400 * KIB, b"x")
+        large = jpeg.ljust(MOST["search"] + 1, b"x")
+        # First HTTP response, whether a later lookup must ask again, final picture size.
+        cases = [
+            (Page(exact), False, len(exact)),
+            (Page(exact + b"x"), False, None),
+            (Page(large), False, None),
+            (Page(large, manner="in pieces"), False, None),
+            (Page(large, status=404), False, None),
+            (Page(large, status=503, manner="in pieces"), True, len(jpeg)),
+            (Page(jpeg, manner="half"), True, len(jpeg)),
+        ]
+        folder = self.folder()
+        made: list[Step] = []
+        videos = [f"cover{n:06d}" for n in range(len(cases))]
+        for video, (page, _, _) in zip(videos, cases, strict=True):
+            made.append(Step(["cover", str(folder), 1000.0, video], page))
+            made.append(Step(["cover", str(folder), 1061.0, video], Page(jpeg)))
+        # Metadata still has its own, larger limit. Its overflow is a failed request.
+        metadata = b"{}".ljust(MOST["search"])
+        made.extend(Step(["metadata", SEARCHES[0]], Page(data)) for data in (metadata, metadata + b"x"))
+        server = self.everybody([step.page for step in made])
+        *replies, complete, overflow = replies_by_ocaml(folder, server, made)
+        self.assertEqual(complete, {"ok": [200, len(metadata)]})
+        self.assertEqual(set(overflow), {"refused"})
+
+        shelf = (folder / "song-notes.sqlite3").as_uri() + "?mode=ro"
+        with contextlib.closing(sqlite3.connect(shelf, uri=True)) as db:
+            covers = {key: json.loads(body) for key, body in db.execute("SELECT key,body FROM answers")}
+            sizes = dict(db.execute("SELECT key,length(body) FROM pictures"))
+        self.assertEqual(set(sizes), {key for key in covers.values() if key is not None})
+        for request in server.asked:
+            self.assertEqual((request.method, request.headers.get("User-Agent"), request.body), ("GET", STATION, b""))
+            self.assertNotIn("authorization", {name.lower() for name in request.headers})
+        requests = Counter(request.step for request in server.asked)
+        for n, (video, (page, retry, size)) in enumerate(zip(videos, cases, strict=True)):
+            with self.subTest(status=page.status, manner=page.manner, size=len(page.body)):
+                index = 2 * n
+                first, later = (reply["ok"] for reply in replies[index:index + 2])
+                self.assertEqual(set(first), {"unanswered"} if retry else {"valid_until"})
+                self.assertEqual(set(later), {"valid_until"})
+                self.assertEqual((requests[index], requests[index + 1]), (1, int(retry)))
+                if not retry:
+                    self.assertEqual(first, later)
+                key = covers[f"cover:{video}"]
+                if size is None:
+                    self.assertIsNone(key)
+                else:
+                    self.assertEqual(sizes[key], size)
 
     def test_a_login_is_sent_as_a_form(self) -> None:
         server = self.everybody([Page(b'{"access_token": "abc"}')])

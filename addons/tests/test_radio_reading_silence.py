@@ -20,6 +20,7 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from radio_fixture import seed_request  # noqa: E402
 from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from reading_clock import ReadingEnd  # noqa: E402
 from readings import Readings, load_readings_document  # noqa: E402
@@ -178,7 +179,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.next())["track_id"], "songaaaaaa1")
 
     async def test_a_waiting_listener_request_holds_the_reading(self):
-        self.station.store.add_listener_request(
+        seed_request(self.station.store,
             channel="main", listener_name="Min", query_text="Ryuichi Sakamoto", now=OPEN + 60,
         )
         self.assertTrue(self.station.air.listener_has_priority(self.station.main(), OPEN + QUIET))

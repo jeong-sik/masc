@@ -3,7 +3,7 @@ import json
 from unittest.mock import patch
 
 from test_radio_reserve import ReserveStation
-from radio_fixture import _kst_ts
+from radio_fixture import seed_request, _kst_ts
 from air import AirEngine
 from models import PlaybackMode, SignalKind, TrackSource
 from patchbay_signal import event_id
@@ -167,7 +167,7 @@ class Curation(DeskStation):
         await self.call("curator", "radio_newsroom", **args)
         intro = {"channel": "main", "consent": True, "text": "함께 들어요. {song}", "track_id": args["track_id"]}
         if with_message:
-            message = self.store.add_listener_request(listener_name="L", query_text="안녕하세요", now=self.now)
+            message = seed_request(self.store, listener_name="L", query_text="안녕하세요", now=self.now)
             intro["request_id"] = message["id"]
             await self.call("host-a", "radio_speak", delivery="ad_lib", rejected=True, **intro)
         draft = await self.call("host-a", "radio_speak", delivery="scripted", **intro)
@@ -368,7 +368,7 @@ class Curation(DeskStation):
         args = await self.ask()
         await self.call("curator", "radio_newsroom", **args)
         offer = self.signals()[-1]
-        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", offer)
             send.assert_not_awaited()
@@ -495,7 +495,7 @@ class Curation(DeskStation):
         self.assertIn("curation", await self.reserve_status())
         with patch.object(self.air, "story_due", return_value=True):
             self.assertNotIn("curation", await self.reserve_status())
-        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         self.assertNotIn("curation", await self.reserve_status())
         self.assertEqual(len(self.signals()), 1)
 
@@ -601,7 +601,7 @@ class Curation(DeskStation):
         self.assertIsNone(channel["panel_recap"])
         self.assertEqual(len(self.signals()), 1)
         self.assertIsNone(self.store.next_queued())
-        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         self.assertNotIn("curation", await self.reserve_status())
 
     async def test_a_continuous_question_and_answer_can_straddle_the_hour(self):

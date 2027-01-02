@@ -51,8 +51,8 @@ from models import (
     read_private_file,
 )
 from voice_health import Engine, Reason, VoiceHealth, refusal, runtime_refusal
-from spot_mix import (DEFAULT_KIND, WARM_MOODS, elevenlabs_spot_voice_settings, handover_expression,
-                      mix_spot_sync, spot_settings, station_chime_expression)
+from spot_mix import (DEFAULT_KIND, FALLBACK_GENRES, WARM_MOODS, elevenlabs_spot_voice_settings,
+                      fallback_voice, handover_expression, mix_spot_sync, spot_settings, station_chime_expression)
 
 LOG = logging.getLogger("radio.voice")
 
@@ -577,7 +577,7 @@ class VoiceSynthesizer:
                             genre = str(row.get("genre") or "").strip().lower()
                             if genre == mood:
                                 matching.append(cand)
-                            elif genre in ("funk", "jazz", "soul", "folk"):
+                            elif genre in FALLBACK_GENRES:
                                 fallback.append(cand)
                         pool = matching or fallback
                         if pool:
@@ -714,8 +714,8 @@ class VoiceSynthesizer:
             return voices[speaker]
         if self.exclusive and not spot_kind:
             return None
-        if spot_kind == "ad" and "cm" in voices:
-            return voices["cm"]
+        if spot_kind:
+            return fallback_voice(spot_kind, voices)
         return voices.get("default") or voices.get("station")
 
     def _synth_local_sync(
@@ -770,7 +770,7 @@ class VoiceSynthesizer:
             return False
         engine = Engine.RECORDED if spot_kind else self.engine
         api_key = self._elevenlabs_key()
-        vid = selected_id if self.exclusive and not spot_kind else self._voice_id_for(speaker, spot_kind=spot_kind)
+        vid = selected_id if self.exclusive or spot_kind else self._voice_id_for(speaker)
         if not api_key or not vid:
             self.health.failed(engine, Reason.NO_VOICE if api_key else Reason.UNAVAILABLE)
             return False
@@ -1136,11 +1136,14 @@ class VoiceSynthesizer:
     ) -> Iterator[tuple[str | None, float] | None]:
         """Yield control between providers so the owner can revalidate a spoken turn."""
         selected_id = None
-        if spot_kind:
+        if spot_kind is not None:
             resolved_kind, resolved_mood = spot_settings(spot_kind, spot_mood)
+            # The voice lookup and the request must refer to the same mapping.
+            selected_id = self._voice_id_for(speaker, spot_kind=resolved_kind)
+            yield None
             tuning = elevenlabs_spot_voice_settings(resolved_kind)
             digest = identity("radio-spot-v3", speaker, key, language, words, resolved_kind, resolved_mood,
-                              resolved_mood in WARM_MOODS, tuning)
+                              resolved_mood in WARM_MOODS, tuning, self.elevenlabs_model, selected_id)
             filename = f"{digest}.mp3"
         elif self.dialogue_model is not None:
             resolved_kind = None

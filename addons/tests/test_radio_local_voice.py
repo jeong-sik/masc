@@ -1,16 +1,19 @@
 """Real private transport and speaker plan boundaries, without any model or network."""
 
 import asyncio
+import io
 import json
 from pathlib import Path
 import shutil
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
@@ -127,6 +130,43 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(client._voice_id_for("guest"))
         path.write_text(json.dumps({"guest": "privateVoice1", "studio": "anotherVoice2"}))
         self.assertEqual(client._voice_id_for("guest"), "anotherVoice2")
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires audio encoding and probing")
+    async def test_spot_cache_follows_the_selected_voice_model_and_mix(self):
+        bed = self.root / "bed"
+        bed.mkdir()
+        tone = bed / "test.mp3"
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=330:duration=2",
+                        "-c:a", "libmp3lame", str(tone)], check=True, timeout=10)
+        audio = tone.read_bytes()
+        voices = self.root / "voices.json"
+        voices.write_text(json.dumps({"cm": "CommercialVoice1", "station": "StationVoice1"}))
+        client = VoiceSynthesizer(self.root, voices_path=voices, bgm_dirs=(bed,), elevenlabs_model="first-model")
+        renders = []
+
+        def answer(request, timeout):
+            renders.append((Path(urlsplit(request.full_url).path).name, json.loads(request.data)["model_id"]))
+            return io.BytesIO(audio)
+
+        async def spot(kind):
+            name, duration = await client.synthesize_spot("guest", "다음 프로그램", kind=kind)
+            self.assertIsNotNone(name)
+            self.assertGreater(duration, 3.0)  # The two-second source now has an intro and outro.
+            return name
+
+        with patch.object(client, "_elevenlabs_key", return_value="fixture"), \
+             patch("voice.urllib.request.urlopen", side_effect=answer):
+            first = await spot("ad")
+            self.assertEqual(first, await spot("commercial"))
+            promo = await spot("promo")
+            voices.write_text(json.dumps({"guest": "NewVoice1234", "cm": "CommercialVoice1"}))
+            changed = await spot("ad")
+            client.elevenlabs_model = "second-model"
+            last = await spot("cm")
+            self.assertEqual(last, await spot("ad"))
+        self.assertEqual(len({first, promo, changed, last}), 4)
+        self.assertEqual(renders, [("CommercialVoice1", "first-model"), ("StationVoice1", "first-model"),
+                                   ("NewVoice1234", "first-model"), ("NewVoice1234", "second-model")])
 
     async def test_paid_voice_and_cache_use_the_same_mapping_snapshot(self):
         route = self.config.station.speech["guest"].models[1]

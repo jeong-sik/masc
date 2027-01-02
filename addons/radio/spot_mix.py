@@ -26,6 +26,7 @@ def _profiles():
         rows = tomllib.load(file)
     default = rows.pop("default_kind", None)
     warm, bright = rows.pop("warm_moods", None), rows.pop("bright_moods", None)
+    fallback = rows.pop("fallback_genres", None)
     if not isinstance(default, str) or set(rows) != {"ad", "promo", "bumper"} or default not in rows:
         raise ValueError("Invalid spot mix profiles")
     if not isinstance(warm, list) or not isinstance(bright, list) or not all(
@@ -34,11 +35,18 @@ def _profiles():
     moods = frozenset(warm + bright)
     if len(moods) != len(warm) + len(bright):
         raise ValueError("A spot mood must belong to one mix")
+    if (not isinstance(fallback, list) or not all(isinstance(genre, str) and genre in moods for genre in fallback)
+            or len(fallback) != len(set(fallback))):
+        raise ValueError("Invalid spot background genres")
     kinds = {name: name for name in rows}
     for name, row in rows.items():
-        if (not isinstance(row, dict) or row.keys() != {"aliases", "mood", "voice"}
+        if (not isinstance(row, dict) or row.keys() != {"aliases", "mood", "voice", "fallback_voices"}
                 or not isinstance(row["mood"], str) or row["mood"] not in moods or not isinstance(row["aliases"], list)):
             raise ValueError(f"Invalid {name} spot profile")
+        choices = row["fallback_voices"]
+        if (not isinstance(choices, list) or not all(isinstance(key, str) and key and key == key.strip() for key in choices)
+                or len(choices) != len(set(choices))):
+            raise ValueError(f"Invalid {name} fallback voices")
         for alias in row["aliases"]:
             if not isinstance(alias, str) or not alias or alias != alias.strip().lower() or alias in kinds:
                 raise ValueError(f"Invalid or repeated alias in {name} spot profile")
@@ -49,10 +57,10 @@ def _profiles():
                 or type(voice["use_speaker_boost"]) is not bool
                 or any(type(voice[key]) not in (int, float) or not 0 <= voice[key] <= 1 for key in scales)):
             raise ValueError(f"Invalid {name} spot voice")
-    return default, rows, kinds, moods, frozenset(warm)
+    return default, rows, kinds, moods, frozenset(warm), frozenset(fallback)
 
 
-DEFAULT_KIND, _PROFILES, _KINDS, _MOODS, WARM_MOODS = _profiles()
+DEFAULT_KIND, _PROFILES, _KINDS, _MOODS, WARM_MOODS, FALLBACK_GENRES = _profiles()
 
 
 def spot_settings(kind: str, mood: str | None = None) -> tuple[str, str]:
@@ -67,6 +75,10 @@ def spot_settings(kind: str, mood: str | None = None) -> tuple[str, str]:
 
 def elevenlabs_spot_voice_settings(kind: str) -> dict[str, float | bool]:
     return dict(_PROFILES[kind]["voice"])
+
+
+def fallback_voice(kind: str, voices: dict[str, str]) -> str | None:
+    return next((voices[key] for key in _PROFILES[kind]["fallback_voices"] if key in voices), None)
 
 
 def _resolve_ffprobe(ffmpeg: str | Path, ffprobe: str | Path | None = None) -> str | None:
@@ -325,8 +337,8 @@ def mix_spot_sync(
     raw_voice_bytes: bytes,
     *,
     input_suffix: str = ".mp3",
-    kind: str = "ad",
-    mood: str = "funk",
+    kind: str,
+    mood: str,
     bgm_path: Path | None = None,
     cbr_live: bool = False,
     work_dir: Path | None = None,

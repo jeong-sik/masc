@@ -369,6 +369,29 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((bad.status, json.loads(bad.body)), (400, {"error": "Invalid limit"}))
             self.assertEqual(self.discovery_requests, [])
 
+    async def test_short_artist_names_match_across_punctuation_and_scripts(self) -> None:
+        artists = ("IU(아이유)", "방탄소년단(BTS)", "EXO-K", "SG워너비", "S.E.S.", "Genius", "IU9", "XSG")
+
+        def prepare(store: RadioStore) -> None:
+            for number, artist in enumerate(artists):
+                store.upsert_track(track_id=f"record{number:05d}", source=TrackSource.YOUTUBE, artist=artist,
+                                   title="Concert", seconds=199, added_by="staff", now=pages.NOW + number)
+
+        async with self.stations(prepare=prepare) as both:
+            for number, term in enumerate(("iu", "BTS", "EXO", "sg", "SES")):
+                with self.subTest(term=term):
+                    expected = [artists[number]]
+                    for query in (term, f"{term} missing"):
+                        rows = both.store.list_tracks(query=query)
+                        self.assertEqual([row["artist"] for row in rows], expected)
+                        result = await self.look(both, 80 + number, "/songs", q=query)
+                        self.assertEqual(result.status, 200)
+                        self.assertEqual([row["artist"] for row in json.loads(result.body)["tracks"]], expected)
+                    found = await self.look(both, 80 + number, q=term, limit=1)
+                    self.assertEqual(found.status, 200)
+                    self.assertEqual([row["artist"] for row in json.loads(found.body)["items"]], expected)
+            self.assertEqual(self.discovery_requests, [])
+
     async def test_discovery_strips_before_clipping_and_reads_decimal_limits(self) -> None:
         async with self.stations() as both:
             blank = await self.look(both, 42, q="  ", limit="wrong")

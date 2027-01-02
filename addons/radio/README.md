@@ -522,8 +522,9 @@ participating Keepers through Patchbay cables.
   `ignore_with_other_terms` and `minimum_ascii_length` remove common or very
   short words only when other terms remain. Use folded letters and digits in
   the list. ASCII terms up to `whole_ascii_through` match whole words,
-  even when searching for a single term. For example, `IU` finds the artist
-  and does not match the middle of `Genius`.
+  even when searching for a single term. A whole word includes both a folded
+  name like `S.E.S.` and an uninterrupted run of ASCII letters and digits.
+  For example, `IU` finds `IU(아이유)` and skips `Genius` and `IU9`.
   Only catalogue text uses these rules. Recording IDs and grants stay exact.
 
   `public-search.toml` sets the page sizes, request rate, concurrency, transport

@@ -6,4 +6,5 @@ ignore_with_other_terms = [
   "ost", "mv", "official", "audio", "video", "lyrics", "live", "version",
 ]
 minimum_ascii_length = 2
+# Match a folded word or a whole run of ASCII letters and digits.
 whole_ascii_through = 3

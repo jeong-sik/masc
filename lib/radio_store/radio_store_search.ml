@@ -67,11 +67,23 @@ let says word =
   not (Terms.mem word matching.ignore_with_other_terms) &&
   (not (is_ascii word) || String.length word >= matching.minimum_ascii_length)
 
+(* Keep normalized initials like S.E.S. as well as complete ASCII runs
+   alongside punctuation or other scripts, as in IU(아이유) and SG워너비. *)
+let short_words text =
+  let runs =
+    Text.folded text
+    |> String.map (function ('a' .. 'z' | '0' .. '9') as c -> c | _ -> ' ')
+    |> String.split_on_char ' '
+  in
+  List.fold_left (fun found -> function
+      | "" -> found
+      | word -> Terms.add word found) (Terms.of_list (words text)) runs
+
 let rank ~needle ~single ~asked text =
   let all = normal text in
-  let apart = lazy (words text) in
+  let apart = lazy (short_words text) in
   let has word =
-    if is_ascii word && String.length word <= matching.whole_ascii_through then List.mem word (Lazy.force apart)
+    if is_ascii word && String.length word <= matching.whole_ascii_through then Terms.mem word (Lazy.force apart)
     else Json.contains all ~sub:word in
   let whole = if single then has needle else Json.contains all ~sub:needle in
   Laws.rank_of whole (List.map has asked)

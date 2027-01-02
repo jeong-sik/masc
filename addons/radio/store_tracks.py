@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 import tomllib
@@ -516,7 +517,11 @@ class TracksStoreMixin(StoreSession):
             if not single_exact and needle in hay:
                 scored.append(((2, 0), tr))
                 continue
-            hay_words = {normalize_text(w) for w in raw_hay.split()} if exact else set()
+            hay_words = set()
+            if exact:
+                # Keep initials such as S.E.S. and the ASCII part of IU(아이유).
+                hay_words.update(normalize_text(w) for w in raw_hay.split())
+                hay_words.update(re.findall(r"[a-z0-9]+", raw_hay.casefold()))
             hits = sum(tok in hay_words for tok in exact) + sum(tok in hay for tok in partial)
             if single_exact and hits:
                 scored.append(((2, 0), tr))

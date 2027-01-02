@@ -30,6 +30,8 @@ import page_export  # noqa: E402
 import page_letters  # noqa: E402
 import page_look  # noqa: E402
 import sheet_formula  # noqa: E402
+import slide_plan  # noqa: E402
+import slide_reference  # noqa: E402
 import word_reference  # noqa: E402
 import workbook  # noqa: E402
 
@@ -651,7 +653,7 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(expected):
                 self.assertEqual(page_blocks.document_name({"meta": meta, "blocks": blocks}), expected)
         tagged = header("제목")
-        tagged["c"][2] = [{"t": "RawInline", "c": ["html", "<b>"]}, *tagged["c"][2], {"t": "RawInline", "c": ["html", "</b>"]}]
+        tagged["c"][2] = [{"t": "RawInline", "c": ["html", "<b>"]}, *tagged["c"][2], {"t": "RawInline", "c": ["html", "</b>"]}, {"t": "Note", "c": [para("각주")]}]
         self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [{"t": "RawBlock", "c": ["html", "<div>"]}, tagged]}), "제목")
         # The page keeps its title to itself where a heading says it, so the browser is asked.
         self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [header("1. 배경")]}, " 1분기\n예산안\x01 "), "1분기 예산안")
@@ -763,6 +765,164 @@ class WorkerTests(unittest.TestCase):
         self.assertIn(next(shapes.iter(hh + "heading")).get("level"), levels)
         with self.assertRaises(ValueError):
             INLINE["write_unnumbered"](str(unnumbered), str(twice))
+
+
+def header(level: int, text: str) -> dict[str, object]:
+    return {"t": "Header", "c": [level, ["", [], []], words(text)]}
+
+
+def picture(name: str) -> dict[str, object]:
+    return {"t": "Para", "c": [{"t": "Image", "c": [["", [], []], words(name), ["a.png", ""]]}]}
+
+
+def with_head(made: dict[str, object], columns: int) -> dict[str, object]:
+    """The table with its first row as its head."""
+    shape, said, _, _, [[body_shape, labels, over, rows]], foot = made["c"]
+    sized = [[{"t": "AlignDefault"}, {"t": "ColWidthDefault"}]] * columns
+    return {"t": "Table", "c": [shape, said, sized, [["", [], []], rows[:1]], [[body_shape, labels, over, rows[1:]]], foot]}
+
+
+class SlideTests(unittest.TestCase):
+    """Each slide is a heading and what stands under it until the next one."""
+
+    def slides(self, *blocks: dict[str, object]) -> tuple[dict[str, object], list[tuple[str, list[dict[str, object]]]]]:
+        made = slide_plan.deck({"meta": {}, "blocks": list(blocks)})
+        found: list[tuple[str, list[dict[str, object]]]] = []
+        for block in made["blocks"]:
+            if block["t"] == "Header":
+                found.append((page_blocks.one_line([block]), []))
+            else:
+                found[-1][1].append(block)
+        return made["meta"], found
+
+    def test_one_first_heading_is_the_cover_and_its_words_stand_under_it(self) -> None:
+        meta, found = self.slides(header(1, "결산"), para("지점장께"), header(2, "매출"), para("늘었다"))
+        self.assertEqual((page_blocks.page_title(meta), meta["subtitle"]["c"]), ("결산", words("지점장께")))
+        self.assertEqual([(title, slide_plan.words_of(blocks)) for title, blocks in found], [("매출", "늘었다")])
+
+    def test_several_first_headings_are_slides_and_no_cover(self) -> None:
+        meta, found = self.slides(header(1, "하나"), para("첫째"), header(1, "둘"), para("둘째"))
+        self.assertNotIn("title", meta)
+        self.assertEqual([(title, slide_plan.words_of(blocks)) for title, blocks in found], [("하나", "첫째"), ("둘", "둘째")])
+
+    def test_words_that_fill_a_slide_go_on_with_the_next(self) -> None:
+        said = [f"{number}번째 문단은 " + "길게 이어진다 " * 20 for number in range(12)]
+        _, found = self.slides(header(2, "긴 글"), *map(para, said))
+        self.assertGreater(len(found), 1)
+        self.assertEqual([title for title, _ in found], [f"긴 글 ({number}/{len(found)})" for number in range(1, len(found) + 1)])
+        self.assertEqual([slide_plan.words_of([block]) for _, blocks in found for block in blocks], [one.strip() for one in said])
+        for _, blocks in found:
+            self.assertTrue(slide_plan.fits([atom for block in blocks for atom in slide_plan.atoms(block, 0)], slide_reference.BODY))
+
+    def test_a_note_to_a_heading_is_told_once(self) -> None:
+        noted = header(2, "긴 글")
+        noted["c"][2].append({"t": "Note", "c": [para("각주")]})
+        _, found = self.slides(noted, *[para("길게 이어진다 " * 30)] * 8)
+        self.assertGreater(len(found), 1)
+        self.assertEqual([place for place, (title, _) in enumerate(found) if "각주" in title], [0])
+
+    def test_one_paragraph_code_or_item_longer_than_a_slide_is_shared_out(self) -> None:
+        def spoken(count: int) -> list[dict[str, object]]:
+            return [part for number in range(count) for part in ({"t": "Space"}, *words(f"낱말{number}"))][1:]
+
+        told = [f"낱말{number}" for number in range(900)]
+        nested = {"t": "BulletList", "c": [[{"t": "Plain", "c": spoken(20)}]] * 20}
+        for block, expected in (
+            ({"t": "Para", "c": spoken(900)}, told),
+            ({"t": "CodeBlock", "c": [["", [], []], "\n".join(told)]}, told),
+            ({"t": "OrderedList", "c": [[4, {"t": "Decimal"}, {"t": "Period"}], [[{"t": "Plain", "c": spoken(900)}]]]}, told),
+            ({"t": "BulletList", "c": [[para("위"), nested]]}, ["위", *told[:20] * 20]),
+        ):
+            with self.subTest(block["t"]):
+                _, found = self.slides(header(2, "긴 것"), block)
+                self.assertGreater(len(found), 1)
+                # The reader writes the mark of an item too.
+                said = " ".join(slide_plan.words_of(blocks) for _, blocks in found).split()
+                self.assertEqual([word for word in said if word not in ("-", "4.")], expected)
+                for _, blocks in found:
+                    self.assertTrue(slide_plan.fits([atom for part in blocks for atom in slide_plan.whole_atoms(part, 0)], slide_reference.BODY))
+
+    def test_a_numbered_list_keeps_its_numbers_on_the_next_slide(self) -> None:
+        items = [[para(f"{number} " + "할 일을 길게 적는다 " * 12)] for number in range(1, 15)]
+        _, found = self.slides(header(2, "순서"), {"t": "OrderedList", "c": [[1, {"t": "Decimal"}, {"t": "Period"}], items]})
+        self.assertGreater(len(found), 1)
+        for _, [numbered] in found:
+            [start, *_], held = numbered["c"]
+            self.assertEqual(slide_plan.words_of(held[0]).split()[0], str(start))
+
+    def test_a_long_table_goes_on_under_its_head_and_keeps_joined_rows_together(self) -> None:
+        rows = [[(1, 1, "지점"), (1, 1, "달"), (1, 1, "매출")]]
+        for number in range(0, 60, 3):
+            rows += [[(3, 1, f"지점{number}"), (1, 1, "1월"), (1, 1, str(number))], *([(1, 1, "2월"), (1, 1, str(number + more))] for more in (1, 2))]
+        _, found = self.slides(header(2, "지점별"), with_head(table(*rows, caption="단위: 억"), 3), para("끝"))
+        parts = [block for _, blocks in found for block in blocks if block["t"] == "Table"]
+        self.assertGreater(len(parts), 1)
+        numbers: list[str] = []
+        for part in parts:
+            grid = page_blocks.table_grid(part)
+            self.assertEqual([slide_plan.words_of(cell) for cell in grid.rows[0]], ["지점", "달", "매출"])
+            self.assertEqual(len(grid.rows[1:]) % 3, 0, "a cell over three rows was cut")
+            numbers += [slide_plan.words_of(row[2]) for row in grid.rows[1:]]
+            plan = slide_plan.laid(part, slide_reference.BODY)
+            self.assertLessEqual(plan.head + sum(row.height for row in plan.body), slide_reference.BODY.height)
+        self.assertEqual(numbers, [str(number) for number in range(60)])
+        # The name of the table is on the first slide only, and what follows the table is not lost.
+        named = [slide_plan.words_of(blocks) for _, blocks in found]
+        self.assertEqual([place for place, text in enumerate(named) if "단위: 억" in text], [0])
+        self.assertIn("끝", named[-1])
+
+    def test_a_row_higher_than_a_slide_is_still_told(self) -> None:
+        tall = with_head(table([(1, 1, "이름")], [(1, 1, "앞")], [(1, 1, "길다 " * 900)], [(1, 1, "뒤")]), 1)
+        _, found = self.slides(header(2, "표"), tall)
+        told = " ".join(slide_plan.words_of(cell) for _, blocks in found for part in blocks for row in page_blocks.table_grid(part).rows[1:] for cell in row)
+        self.assertEqual(told.split(), ["앞", *["길다"] * 900, "뒤"])
+
+    def test_a_picture_and_a_small_table_stand_beside_their_words(self) -> None:
+        small = with_head(table([(1, 1, "달"), (1, 1, "수")], [(1, 1, "1월"), (1, 1, "5")]), 2)
+        for shown in (picture("막대 그래프"), small):
+            with self.subTest(shown["t"]):
+                _, [(_, [beside])] = self.slides(header(2, "매출"), para("앞의 글"), shown, para("뒤의 글"))
+                [_, kinds, _], [left, right] = beside["c"]
+                self.assertEqual(kinds, ["columns"])
+                self.assertEqual(slide_plan.words_of(left["c"][1]).split("\n"), ["앞의 글", "뒤의 글"])
+                self.assertEqual(right["c"][1][0]["t"], shown["t"])
+        # The description is kept for who cannot see the picture, and is not a line under it.
+        _, [(_, [alone])] = self.slides(header(2, "매출"), picture("막대 그래프"))
+        [_, alt, [_, described]] = alone["c"][0]["c"]
+        self.assertEqual((alt, described), ([], "막대 그래프"))
+
+    def test_the_slides_of_a_light_page_keep_dark_letters(self) -> None:
+        empty = f'<a:tblStyleLst xmlns:a="{slide_reference.A}"/>'
+        drawing = f'xmlns:a="{slide_reference.A}" xmlns:p="{slide_reference.P}" xmlns:r="{slide_reference.R}"'
+        parts = {
+            "ppt/slideMasters/slideMaster1.xml": f"<p:sldMaster {drawing}><p:cSld><p:spTree/></p:cSld><p:txStyles><p:titleStyle/></p:txStyles></p:sldMaster>",
+            "ppt/theme/theme1.xml": f'<a:theme {drawing}><a:clrScheme name="x"></a:clrScheme><a:fontScheme name="x"></a:fontScheme></a:theme>',
+            "ppt/presentation.xml": f"<p:presentation {drawing}><p:defaultTextStyle></p:defaultTextStyle></p:presentation>",
+            "ppt/tableStyles.xml": empty,
+            **{f"ppt/slideLayouts/slideLayout{number}.xml": f"<p:sldLayout {drawing}/>" for number in (1, 2, 3, 4, 8)},
+            "ppt/slideLayouts/slideLayout5.xml": "<kept/>",
+        }
+
+        def packed(held: dict[str, str]) -> bytes:
+            made = io.BytesIO()
+            with zipfile.ZipFile(made, "w") as archive:
+                for name, text in held.items():
+                    archive.writestr(name, text)
+            return made.getvalue()
+
+        once = slide_reference.dressed(packed(parts))
+        for code, filled in (("006b57", True), ("ffd200", False)):
+            with self.subTest(code), zipfile.ZipFile(io.BytesIO(slide_reference.dressed(once, "A & <B>", page_color.read(code)))) as made:
+                self.assertEqual(sorted(made.namelist()), sorted(parts))
+                read = {name: ET.fromstring(made.read(name)) for name in made.namelist()}
+                cover, main = read["ppt/slideLayouts/slideLayout1.xml"], read["ppt/slideMasters/slideMaster1.xml"]
+                self.assertEqual(cover.find(f".//{{{slide_reference.P}}}bg") is not None, filled)
+                letters = cover.find(f".//{{{slide_reference.A}}}defRPr/{{{slide_reference.A}}}solidFill/{{{slide_reference.A}}}schemeClr")
+                self.assertEqual(letters.get("val"), "bg1" if filled else "tx1")
+                self.assertIn("A & <B>", "".join(main.itertext()))
+        del parts["ppt/tableStyles.xml"]
+        with self.assertRaises(ValueError):
+            slide_reference.dressed(packed(parts))
 
 
 class WorkbookLossTests(unittest.TestCase):

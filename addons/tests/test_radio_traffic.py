@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 ADDONS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
+sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS / "tests"), str(ADDONS)]
 
 from air import AirEngine
 from clock_state import world

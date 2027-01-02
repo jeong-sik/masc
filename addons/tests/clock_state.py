@@ -1,4 +1,4 @@
-"""The channel state the broadcast clock decides on, read from the station without writing.
+"""Independent reference for archive decisions and isolated broadcast tests.
 
 Stage 1 of the radio core RFC (#60381 §3.5). Scheduled occurrences are
 independent of Python's before_panel setting (§6.1). The queue head reflects
@@ -55,7 +55,7 @@ class Classification:
 def _station_material() -> Classification:
     # Shipped with the worker. Load only if the shadow actually observes a
     # station segment. A malformed category is a recorded observation fault.
-    with Path(__file__).with_name("clock-material.toml").open("rb") as source:
+    with (Path(__file__).resolve().parents[1] / "radio" / "clock-material.toml").open("rb") as source:
         entries = tomllib.load(source)
     if entries.keys() != {"station", "unlabelled"}:
         raise ValueError("invalid clock material tables")

@@ -113,7 +113,7 @@ class SourceIdDuneClosureTests(unittest.TestCase):
                 self._rule_external_file_deps(dune_deps, base_dir, forms, covered_dirs=covered_dirs)
             )
         self.assertIn("bin/dune", expected_files)
-        self.assertIn("scripts/embed-setup.py", expected_rule_deps)
+        self.assertIn("lib/radio_data", expected_libs)
         expected = {
             "addons/radio",
             "addons/protocol.py",

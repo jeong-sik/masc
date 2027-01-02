@@ -50,7 +50,7 @@ let file routes path =
 let quiet = 15.
 
 let create ~clock ~mono station policy live =
-  let* routes = Otoml.Parser.from_string_result Radio_web_routes.text in
+  let* routes = Otoml.Parser.from_string_result Radio_data.Site_routes.text in
   let* paths = Otoml.list_table_keys_result routes in
   let* () = if List.mem "/" paths then Ok () else Error "Missing radio front page" in
   let+ files = Masc_result_list.map (file routes) paths in

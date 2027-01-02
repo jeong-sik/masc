@@ -42,11 +42,11 @@ radio_record() (
     lib/radio_clock_laws \
     lib/radio_clock_report \
     lib/radio_clock_wire \
+    lib/radio_data \
     lib/radio_recording \
     lib/radio_recording_laws \
     lib/radio_recording_wire \
-    lib/radio_source \
-    scripts/embed-setup.py
+    lib/radio_source
   if [ "$mode" = paths ]; then
     printf '%s\n' "$@"
     exit 0

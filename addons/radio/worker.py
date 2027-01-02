@@ -29,7 +29,6 @@ if not (HERE / "protocol.py").is_file():
 
 from air import AirEngine, LocalPlayback
 import airplay
-import build_version
 from clock_decider import Decider
 from clock_shadow import ClockShadow
 from daily_studio import daily_loop
@@ -69,7 +68,7 @@ from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
 from station_files import reading_loop, reload_readings, reload_station_breaks, station_break_loop
 from station_settings import READS as SETTINGS_READS, StationSettings
-from stdio_decider import ExchangeFailure, StdioLineProcess
+from stdio_decider import ExchangeFailure, StdioLineProcess, end_process
 from station_status import listeners_payload, status_payload
 from store import MAX_SEED_BYTES, RadioStore
 from traffic import traffic_loop
@@ -997,6 +996,30 @@ async def serve(args):
                 loop.remove_signal_handler(signal.SIGTERM)
 
 
+async def publication(program: str, folder: Path) -> dict[str, str]:
+    """Ask the publisher once. A missing card cannot veto a broadcast."""
+    try:
+        child = await asyncio.create_subprocess_exec(
+            program, "radio-install", "--publication", str(folder),
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        )
+        try:
+            async with asyncio.timeout(STATION_HANDSHAKE_TIMEOUT):
+                line = await child.stdout.readline()
+                if await child.wait() == 0 and not await child.stdout.read(1):
+                    card = json.loads(line)
+                    if (isinstance(card, dict) and "radio_version" in card
+                            and card.keys() <= {"radio_version", "radio_commit", "radio_published"}
+                            and all(isinstance(field, str) for field in card.values())):
+                        return card
+        finally:
+            if child.returncode is None:
+                await end_process(child)
+    except (OSError, ValueError, RecursionError):
+        LOG.warning("The radio publisher could not supply the station card")
+    return {"radio_version": "unknown"}
+
+
 async def run_station(args, sock):
     version, wired_outputs = _load_wired_outputs(HERE / "lane.toml")
     workspace = workspace_root(args.base_path) if args.base_path else None
@@ -1149,7 +1172,7 @@ async def run_station(args, sock):
         connections.push_async_callback(questions.close)
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
-                             questions=questions, receiver=receiver, build=build_version.readings(HERE, os.environ))
+                             questions=questions, receiver=receiver, build=await publication(program, HERE))
         air.reconcile_on_boot()
         for ch in config.station.channels:
             if not ch.enabled:

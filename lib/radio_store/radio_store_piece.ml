@@ -107,13 +107,29 @@ let playing db ~channel =
   match there with [] -> Ok None | _ :: _ -> Result.map Option.some (Db.only there)
 
 let playout =
-  String.concat "\n" [ Radio_store_ddl.queue_songs; "SELECT " ^ columns "s"; Radio_store_ddl.queue_order ]
+  String.concat "\n" [ Radio_store_ddl.queue_songs; ","; Radio_store_ddl.playout_tail;
+                       "SELECT " ^ columns "s"; Radio_store_ddl.queue_order ]
 
-let waiting db ~channel =
+let ordered db ~channel query =
   let all_ids = Db.text_or_null None in
-  Database.rows db playout [ Db.text channel; all_ids ] (fun row ->
+  Database.rows db query [ Db.text channel; all_ids ] (fun row ->
     let* id = Db.text_at row 0 in
     there row 0 id)
+
+let waiting db ~channel = ordered db ~channel playout
+
+let first db ~channel =
+  let+ rows = ordered db ~channel (playout ^ "\nLIMIT 1") in
+  List.nth_opt rows 0
+
+let last_id =
+  "WITH " ^ Radio_store_ddl.playout_tail ^
+  "\nSELECT id FROM segments WHERE channel = ?1 AND id = (SELECT id FROM playout_tail) \
+   AND status = 'finished' AND started_at <= ?2"
+
+let last_finished db ~channel ~at =
+  let+ rows = Database.rows db last_id [ Db.text channel; Db.real at ] (fun row -> Db.text_at row 0) in
+  List.nth_opt rows 0
 
 let heard_in db ~channel ~thread ~words_only ~most =
   let* latest_first =

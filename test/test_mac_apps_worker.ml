@@ -2908,6 +2908,7 @@ module Page () = struct
   let is_blank = ref false  (* there is nothing to see where the page has scrolled to *)
 
   let is_rich = ref false
+  let has_a_part = ref false  (* as a plain one can in Safari *)
   let text = ref "" and chosen = ref (0, 0) and has_the_caret = ref false
   let heard = ref ""  (* what the script of the page takes for the text *)
   let is_ready = ref false and has_arrived = ref false
@@ -2940,7 +2941,7 @@ module Page () = struct
     let range = match !reported_range from length with
       | Some (at, amount) -> Span (at, amount)
       | None -> Nothing in
-    let parts = if !is_rich && !text <> "" then [ label !text place ] else [] in
+    let parts = if (!is_rich || !has_a_part) && !text <> "" then [ label !text place ] else [] in
     let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
     let has_the_caret = !has_the_caret and is_ready = !is_ready and scrolled = !scrolled in
     fun () ->
@@ -3201,6 +3202,17 @@ let a_plain_field_of_a_page_ends_with_the_text () =
       went_well ran;
       no_doubt ran;
       check string "it holds the text" "Rye" !P.heard) [ "Slow bread"; "" ]
+
+let a_plain_field_of_safari_is_not_taken_for_a_rich_one () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has ~rich:false "Slow bread";
+  let is_told = !P.Mac.on_write in
+  P.Mac.on_write := (fun it name -> if name = "AXValue" then P.has_a_part := true; is_told it name);
+  let ran = P.fill "Rye" in
+  went_well ran;
+  no_doubt ran;
+  check string "the page has heard of the text" "Rye" !P.heard
 
 let safari_gets_every_line_in_its_turn () =
   List.iter (fun (before, text) ->
@@ -5680,6 +5692,7 @@ let () =
       case "a rich text in a frame is filled under something else"
         a_rich_text_in_a_frame_is_filled_under_something_else;
       case "what holds no text is not pressed to fill it" what_holds_no_text_is_not_pressed_to_fill_it;
+      case "a plain field of Safari is not taken for a rich one" a_plain_field_of_safari_is_not_taken_for_a_rich_one;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "lines go to the field that was pressed when nobody says where the caret is"

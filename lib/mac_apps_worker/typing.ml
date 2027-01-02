@@ -561,7 +561,8 @@ module Make (Mac : S) = struct
                               || is_rich element -> took
        | Took _ | Shows_nothing | Did_not_take ->
          (match set_it () with
-          | Took _ when is_rich element -> Took (Some Doubt.Unheard_by_its_page)
+          (* Safari tells its page, and a plain field has a part there, too. *)
+          | Took _ when is_rich element && not (Pages_of.is_of_webkit element) -> Took (Some Doubt.Unheard_by_its_page)
           | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took))
 
   let fill run number text =

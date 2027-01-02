@@ -43,6 +43,15 @@ class RecoveryFailure(RuntimeError):
         super().__init__(f"Station queue recovery failed at {stage}")
 
 
+class RecoveryExit(RuntimeError):
+    """The child stopped without a confirmed result. Preserve the signed process status only."""
+
+    def __init__(self, returncode: int):
+        self.returncode = returncode
+        detail = f"signal {-returncode}" if returncode < 0 else f"exit status {returncode}"
+        super().__init__(f"Station queue recovery returned no valid receipt ({detail})")
+
+
 class AirSignalsMixin:
     @staticmethod
     def _shift_cue(phase: str, row: dict) -> str:
@@ -595,16 +604,25 @@ class AirSignalsMixin:
                 [self.companion, "radio-patchbay", "--recover", "--state", str(self.store.state_dir)],
                 json.dumps(frame, allow_nan=False).encode(), timeout=HOST_PIPE_TIMEOUT_SECONDS,
             )
-            reply = decode_reply(result.stdout)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("Station queue recovery timed out") from None
         except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
             raise RuntimeError("Station queue recovery was not confirmed") from exc
+        # Only statuses 0 and 1 belong to the receipt protocol. A child
+        # killed after writing its reply did not confirm the operation.
+        if result.returncode not in (0, 1):
+            raise RecoveryExit(result.returncode)
+        try:
+            reply = decode_reply(result.stdout)
+        except (ValueError, RecursionError):
+            raise RecoveryExit(result.returncode) from None
         if (result.returncode == 0 and isinstance(reply, dict)
                 and reply.keys() == {"recovered"} and reply["recovered"] is True):
             return
-        if (result.returncode != 0 and isinstance(reply, dict) and reply.keys() == {"failed_at"}
+        if (result.returncode == 1 and isinstance(reply, dict) and reply.keys() == {"failed_at"}
                 and reply["failed_at"] in ("request", "open_station", "transaction")):
             raise RecoveryFailure(reply["failed_at"])
-        raise RuntimeError("Invalid station queue recovery receipt")
+        raise RecoveryExit(result.returncode)
 
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now

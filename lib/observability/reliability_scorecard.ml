@@ -221,6 +221,8 @@ let scorecard_cache : t option File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
+let cache_hit_hook : (unit -> unit) option Atomic.t = Atomic.make None
+
 let newer ((left_at, left_path) as left) ((right_at, right_path) as right) =
   let by_time = Float.compare left_at right_at in
   let cmp = if by_time <> 0 then by_time else String.compare left_path right_path in
@@ -251,14 +253,24 @@ let read ~base_path =
   let* names = Result.to_option (Fs_compat.read_owned_directory ~ownership_root:base_path dir) in
   let* _, path = latest None names in
   let cached =
-    File_version_cache.Strict.load_lstat_regular scorecard_cache path ~decode:(fun () ->
-      match load ~max_bytes:(8 * 1024 * 1024) path with
-      | Ok (Some file) when not file.truncated && String.is_valid_utf_8 file.content ->
-        Ok (Result.to_option (decode file.content))
-      | Ok (Some _) -> Ok None
-      | Ok None | Error _ -> Error ())
+    File_version_cache.Strict.load_lstat_regular
+      ~on_hit:(fun () -> Option.iter (fun hook -> hook ()) (Atomic.get cache_hit_hook))
+      scorecard_cache path
+      ~decode:(fun () ->
+        match load ~max_bytes:(8 * 1024 * 1024) path with
+        | Ok (Some file) when not file.truncated && String.is_valid_utf_8 file.content ->
+          Ok (Result.to_option (decode file.content))
+        | Ok (Some _) -> Ok None
+        | Ok None | Error _ -> Error ())
   in
   match cached with
   | Ok report -> report
   | Error () -> None
 ;;
+
+module For_testing = struct
+  let with_cache_hit_hook hook f =
+    let previous = Atomic.exchange cache_hit_hook (Some hook) in
+    Eio_guard.protect ~finally:(fun () -> Atomic.set cache_hit_hook previous) f
+  ;;
+end

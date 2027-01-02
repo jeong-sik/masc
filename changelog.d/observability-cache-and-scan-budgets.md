@@ -1,8 +1,8 @@
 ### Performance
 
-- Decouple `Causal_waterfall` replay key caching (`max_replay_keys = 8192`) from `max_nodes` and share a caller-independent `Verification.listing` cache across requests while enforcing per-request Keeper authorization on read.
+- Decouple `Causal_waterfall` replay key caching (`max_replay_keys = 8192`) from `max_nodes` and keep a bounded, workspace-scoped `Verification.listing` cache (pruning deleted verification requests on directory walks) while enforcing per-request Keeper authorization on read.
 - Cache parsed newest `Reliability_scorecard` reports per strict file metadata version (`File_version_cache.Strict`) while still walking `artifacts/benchmarks` with explicit `(Float.compare, String.compare)` selection.
-- Bound `GET /api/v1/keepers/fleet-edges` reverse scans with explicit scanned-row work budgets (`8192` turns per Keeper, `65536` turns total, `32768` passages) so day files filled with excluded rows stop cleanly and report `truncated: true`.
+- Bound `GET /api/v1/keepers/fleet-edges` reverse scans over caller-visible rows with fair-share per-Keeper turn budgets (`<= 8192` per Keeper, `<= 65536` total) and a `32768` visible-passage scan budget so excluded visible rows stop cleanly with `truncated: true` without letting private activity or early noisy Keepers perturb visible results.
 
 ### Fixed
 

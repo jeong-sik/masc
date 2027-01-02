@@ -661,7 +661,7 @@ let test_scorecard () =
 
 let test_replay_budget_and_shared_verification_cache () =
   workspace_env @@ fun env config ->
-  Rbac.with_fixture ~base_path:config.base_path ~operator_keepers:["alpha"; "beta"] @@ fun fx ->
+  Rbac.with_fixture ~base_path:config.base_path ~operator_keepers:["alpha"; "beta"; "gamma"] @@ fun fx ->
   let private_name = "private-cached" in
   Rbac.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:private_name
     ~engine_name:private_name;
@@ -672,64 +672,126 @@ let test_replay_budget_and_shared_verification_cache () =
   in
   let owner = Masc_test_deps.gate_caller (Authz_types.User_id.to_string fx.worker_user_id) in
   let at = Unix.time () -. 20. in
-  let root = turn_ref "replay-root" and child = turn_ref "replay-child" in
+  let root = turn_ref "replay-root"
+  and child = turn_ref "replay-child"
+  and grandchild = turn_ref "replay-grandchild" in
   let causal_origin = passage "replay-delivered" in
   turn config "alpha" ~at ~request_latency_ms:120 root;
-  (* Populate more causal openings and deliveries than [max_nodes] (and default 64)
-     so multi-depth traversal relies on the decoupled replay key budget. *)
-  for i = 1 to 80 do
-    let noise_root = turn_ref ("noise-a-" ^ string_of_int i) in
-    let noise_child = turn_ref ("noise-b-" ^ string_of_int i) in
-    turn config "alpha" ~at:(at -. float_of_int i) noise_root;
-    turn config "beta" ~at:(at -. float_of_int i +. 0.2)
-      ~causal_origin:(delegated "alpha" noise_root) noise_child;
-    deliver config ~at:(at -. float_of_int i +. 0.1) ~sender:"alpha" ~receiver:"beta"
-      ~event_id:("noise-ev-" ^ string_of_int i) noise_root
-  done;
   deliver config ~at:(at +. 1.) ~sender:"alpha" ~receiver:"beta"
     ~event_id:"replay-delivered" root;
   turn config "beta" ~at:(at +. 2.) ~causal_origin child;
+  turn config "gamma" ~at:(at +. 3.) ~causal_origin:(delegated "beta" child) grandchild;
   submit config ~worker:"beta" ~id:"vrf-replay-public" ~causal_origin child;
   let private_turn = turn_ref "private-turn" in
-  turn config private_name ~at:(at +. 3.) private_turn;
+  turn config private_name ~at:(at +. 4.) private_turn;
   submit config ~worker:private_name ~id:"vrf-replay-private"
     ~causal_origin:(delegated "alpha" root) private_turn;
+  (* Populate exactly [max_replay_keys] total readable openings (2 in beta/gamma +
+     max_replay_keys - 2 noise openings in alpha) so multi-hop BFS exercises
+     the exact cached vs streaming replay boundary (8192 vs 8193). *)
+  let noise_record : Turn_record.t =
+    let noise_ref = turn_ref "noise-item" in
+    { execution_ids = []; keeper = "alpha"; agent_name = "alpha"; turn_kind = Direct
+    ; trace_id = Ref.trace_id noise_ref; absolute_turn = Ref.absolute_turn noise_ref
+    ; turn_ref = noise_ref; prompt_link = Prompt_capture_link.Legacy_prompt_link
+    ; blocks = []; input_components = None; runtime_profile = "fixture"
+    ; selected_model = None; finish_reason = None; tool_surface_ref = None
+    ; context_window = None; provider_context_window = None
+    ; price_input_per_million = None; price_output_per_million = None
+    ; request_latency_ms = None; ttfrc_ms = None; request_wire_observation = None
+    ; model_input_window = None; response_observed_model_input = None
+    ; refused_model_input = None; raw_trace_run_ref = None; request_observations = []
+    ; sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+    ; usage = Turn_record.usage_unavailable; turn_output_tokens = None
+    ; causal_origin = Some (delegated "alpha" (turn_ref "noise-parent"))
+    ; ts = at -. 10.
+    }
+  in
+  let noise_line = Yojson.Safe.to_string (Turn_record.to_json noise_record) in
+  let alpha_loc =
+    Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
+      ~keeper:"alpha" Dated_jsonl.Store.Keeper.Turn_records
+  in
+  let alpha_path = (Dated_jsonl.Store.dated_path alpha_loc ~ts:at).path in
+  let append_noise count =
+    Fs_compat.mkdir_p (Filename.dirname alpha_path);
+    let buf = Buffer.create (count * (String.length noise_line + 1)) in
+    for _ = 1 to count do
+      Buffer.add_string buf noise_line;
+      Buffer.add_char buf '\n'
+    done;
+    Out_channel.with_open_gen [Open_wronly; Open_append; Open_creat; Open_binary] 0o644 alpha_path
+      (fun ch -> Out_channel.output_string ch (Buffer.contents buf))
+  in
+  let replay_cap = Causal_waterfall.For_testing.max_replay_keys in
+  append_noise (replay_cap - 2);
   (* Let verification files settle past File_version_cache.Strict's settle window. *)
   Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
   let admin_reads keeper =
     Keeper_access.check ~state:authz_state ~caller:(Keeper_access.Caller admin)
       ~scope:Keeper_access_scope.Private_read ~keeper
   in
-  let check_admin label =
+  let read_admin_counted () =
+    let scans = ref 0 in
     let graph =
-      history ~authz_state ~caller:admin ~reads_keeper:admin_reads ~depth:6 ~nodes:4
-        config "alpha" root
+      Causal_waterfall.For_testing.with_store_scan_hook
+        (fun () -> incr scans)
+        (fun () ->
+           history ~authz_state ~caller:admin ~reads_keeper:admin_reads ~depth:6 ~nodes:5
+             config "alpha" root)
     in
-    let events = rows "nodes" graph in
-    Alcotest.(check (list string)) (label ^ ": full 4-node chain recovered")
-      ["TURN"; "PATCHBAY_PASSAGE"; "TURN"; "VERIFICATION"]
-      (List.map (string "kind") events);
-    Alcotest.(check bool) (label ^ ": exact page not truncated") false
-      (Json.member "truncated" graph |> Json.to_bool);
-    check_path graph events;
-    let keepers = List.map (string "keeper") events in
-    Alcotest.(check bool) (label ^ ": private verification never leaks to admin") false
-      (List.mem private_name keepers)
+    graph, !scans
   in
-  check_admin "first admin read populates shared listing cache";
-  check_admin "second admin read reuses warm shared listing cache";
-  let from_child =
-    history ~authz_state ~caller:admin ~reads_keeper:admin_reads ~depth:6 ~nodes:4
-      config "beta" child
-  in
-  Alcotest.(check int) "reverse traversal recovers all 4 nodes under small max_nodes"
-    4 (List.length (rows "nodes" from_child));
+  let at_cap, scans_at_cap = read_admin_counted () in
+  let events = rows "nodes" at_cap in
+  Alcotest.(check (list string)) "at 8192 openings: full 5-node chain recovered"
+    ["TURN"; "PATCHBAY_PASSAGE"; "TURN"; "TURN"; "VERIFICATION"]
+    (List.map (string "kind") events);
+  Alcotest.(check bool) "at 8192 openings: exact page not truncated" false
+    (Json.member "truncated" at_cap |> Json.to_bool);
+  Alcotest.(check bool) "private verification never leaks to admin" false
+    (List.mem private_name (List.map (string "keeper") events));
+  (* 3 readable keeper turn stores + 1 passage store scanned once at depth 0,
+     then replayed from memory for depths 1..3. *)
+  Alcotest.(check int) "at 8192 openings: each store scanned once across all BFS depths"
+    4 scans_at_cap;
+  (* Cross the 8192 -> 8193 boundary: openings drop replay buffer and stream
+     across depths while returning the exact same graph. *)
+  append_noise 1;
+  let over_cap, scans_over_cap = read_admin_counted () in
+  Alcotest.(check bool) "at 8193 openings: streaming fallback yields identical graph" true
+    (Yojson.Safe.equal at_cap over_cap);
+  Alcotest.(check bool) "at 8193 openings: streaming fallback re-scans stores across depths" true
+    (scans_over_cap > scans_at_cap);
+  (* Shared workspace-scoped verification cache: warm cross-caller isolation,
+     deleted-file pruning, finite cap, and workspace isolation. *)
   let owned =
     history ~authz_state ~caller:owner ~reads_keeper:(String.equal private_name)
       config private_name private_turn
   in
   Alcotest.(check (list string)) "owner sees private submission from shared warm cache"
-    ["TURN"; "VERIFICATION"] (List.map (string "kind") (rows "nodes" owned))
+    ["TURN"; "VERIFICATION"] (List.map (string "kind") (rows "nodes" owned));
+  Alcotest.(check int) "workspace listing cached both settled verification files"
+    2 (Causal_waterfall.For_testing.workspace_request_cache_size ~base_path:config.base_path);
+  ok (Verification.delete_request config.base_path "vrf-replay-private");
+  ignore (read_admin_counted ());
+  Alcotest.(check int) "deleted verification request pruned from workspace cache"
+    1 (Causal_waterfall.For_testing.workspace_request_cache_size ~base_path:config.base_path);
+  ok (Verification.delete_request config.base_path "vrf-replay-public");
+  ignore (read_admin_counted ());
+  Alcotest.(check int) "all deleted verification requests pruned from workspace cache"
+    0 (Causal_waterfall.For_testing.workspace_request_cache_size ~base_path:config.base_path);
+  let bounded = Verification.listing ~max_entries:2 ~project:(fun req -> Ok req.Verification.id) () in
+  List.iter (fun id -> submit config ~worker:"alpha" ~id ~causal_origin child)
+    [ "vrf-cap-1"; "vrf-cap-2"; "vrf-cap-3" ];
+  Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+  ignore (ok (Verification.list_projected bounded config.base_path));
+  let bounded_count = Verification.For_testing.cached_entry_count bounded in
+  Alcotest.(check bool) "bounded verification listing caches entries within max_entries cap" true
+    (bounded_count > 0 && bounded_count <= 2);
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) (fun other_config ->
+    Alcotest.(check int) "separate workspace starts with isolated empty verification cache"
+      0 (Causal_waterfall.For_testing.workspace_request_cache_size ~base_path:other_config.base_path))
 ;;
 
 let test_scorecard_cache_and_tiebreak () =
@@ -747,35 +809,70 @@ let test_scorecard_cache_and_tiebreak () =
   in
   let a = path "campaign-a" and b = path "campaign-b" and c = path "campaign-c" in
   let d = path "campaign-d" in
-  save a (scorecard ~campaign_id:"campaign-a" ~official_tag:"official_external" ());
-  save b (scorecard ~campaign_id:"campaign-b" ~official_tag:"official_external" ());
+  save a (scorecard ~campaign_id:"campaign-a1" ~official_tag:"official_external" ());
+  let b1 = scorecard ~campaign_id:"campaign-b1" ~official_tag:"official_external" () in
+  let b2 = scorecard ~campaign_id:"campaign-b2" ~official_tag:"official_external" () in
+  let b3 = scorecard ~campaign_id:"campaign-b3" ~official_tag:"official_external" () in
+  Alcotest.(check int) "replacement fixtures have identical byte length"
+    (String.length b1) (String.length b2);
+  Alcotest.(check int) "in-place overwrite fixtures have identical byte length"
+    (String.length b2) (String.length b3);
+  save b b1;
   let equal_mtime = Unix.time () -. 10. in
   Unix.utimes a equal_mtime equal_mtime;
   Unix.utimes b equal_mtime equal_mtime;
   Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
-  let first = read () in
-  Alcotest.(check string) "equal mtime picks deterministic path tiebreak"
-    "campaign-b" (string "campaignId" first);
-  let second = read () in
-  Alcotest.(check string) "settled repeated read stays available"
-    "campaign-b" (string "campaignId" second);
-  save b "{";
-  Alcotest.(check string) "corrupt overwrite invalidates settled cache"
-    "UNAVAILABLE" (string "status" (read ()));
-  save b (scorecard ~campaign_id:"campaign-b-v2" ~official_tag:"official_external" ());
-  Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
-  Alcotest.(check string) "repaired scorecard becomes available again"
-    "campaign-b-v2" (string "campaignId" (read ()));
-  Alcotest.(check string) "second settled read hits warm cache"
-    "campaign-b-v2" (string "campaignId" (read ()));
-  save c (scorecard ~campaign_id:"campaign-c" ~official_tag:"official_external" ());
-  Unix.utimes c (equal_mtime +. 5.) (equal_mtime +. 5.);
-  Alcotest.(check string) "newer campaign wins over cached older campaign"
-    "campaign-c" (string "campaignId" (read ()));
-  save d "{";
-  Unix.utimes d (equal_mtime +. 10.) (equal_mtime +. 10.);
-  Alcotest.(check string) "newer corrupt campaign returns UNAVAILABLE without resurrecting cache"
-    "UNAVAILABLE" (string "status" (read ()))
+  let hits = ref 0 in
+  Reliability_scorecard.For_testing.with_cache_hit_hook (fun () -> incr hits) (fun () ->
+    let first = read () in
+    Alcotest.(check string) "equal mtime picks deterministic path tiebreak"
+      "campaign-b1" (string "campaignId" first);
+    Alcotest.(check int) "first settled read populates cache (cold miss)" 0 !hits;
+    let second = read () in
+    Alcotest.(check string) "second settled read returns cached report"
+      "campaign-b1" (string "campaignId" second);
+    Alcotest.(check int) "second settled read hits strict file-version cache" 1 !hits;
+    (* Same-size, same-mtime atomic replacement (new inode + ctime). *)
+    let tmp = b ^ ".tmp" in
+    save tmp b2;
+    Unix.rename tmp b;
+    Unix.utimes b equal_mtime equal_mtime;
+    Alcotest.(check string) "same-size same-mtime replacement invalidates cache"
+      "campaign-b2" (string "campaignId" (read ()));
+    Alcotest.(check int) "replacement missed cache" 1 !hits;
+    (* Settle b2 into the cache so the same-inode overwrite tests ctime invalidation. *)
+    Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+    Alcotest.(check string) "settled b2 cold read"
+      "campaign-b2" (string "campaignId" (read ()));
+    Alcotest.(check int) "settled b2 populates cache" 1 !hits;
+    Alcotest.(check string) "settled b2 second read hits cache"
+      "campaign-b2" (string "campaignId" (read ()));
+    Alcotest.(check int) "settled b2 recorded cache hit" 2 !hits;
+    (* Same-inode, same-size, same-mtime in-place overwrite (ctime changes). *)
+    Out_channel.with_open_gen [Open_wronly; Open_trunc; Open_binary] 0o644 b
+      (fun ch -> output_string ch b3);
+    Unix.utimes b equal_mtime equal_mtime;
+    Alcotest.(check string) "same-inode same-size same-mtime overwrite invalidates cache"
+      "campaign-b3" (string "campaignId" (read ()));
+    Alcotest.(check int) "in-place overwrite missed cache" 2 !hits;
+    Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+    Alcotest.(check string) "re-settled scorecard populates cache"
+      "campaign-b3" (string "campaignId" (read ()));
+    Alcotest.(check int) "re-settled cold read" 2 !hits;
+    Alcotest.(check string) "re-settled second read hits cache"
+      "campaign-b3" (string "campaignId" (read ()));
+    Alcotest.(check int) "re-settled second read recorded cache hit" 3 !hits;
+    save b "{";
+    Alcotest.(check string) "corrupt overwrite invalidates settled cache"
+      "UNAVAILABLE" (string "status" (read ()));
+    save c (scorecard ~campaign_id:"campaign-c" ~official_tag:"official_external" ());
+    Unix.utimes c (equal_mtime +. 5.) (equal_mtime +. 5.);
+    Alcotest.(check string) "newer campaign wins over cached older campaign"
+      "campaign-c" (string "campaignId" (read ()));
+    save d "{";
+    Unix.utimes d (equal_mtime +. 10.) (equal_mtime +. 10.);
+    Alcotest.(check string) "newer corrupt campaign returns UNAVAILABLE without resurrecting cache"
+      "UNAVAILABLE" (string "status" (read ())))
 ;;
 
 let test_real_otel_span_emitters () =
@@ -942,9 +1039,7 @@ let test_real_otel_span_emitters () =
   let task_id = "task-otel-span" in
   let producer = "alpha" in
   let installation_id = "masc.verifier" and package_id = "masc.verifier.review" in
-  let addon_store =
-    Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons")
-  in
+  let addon_store = Lane_addon_store.of_config config in
   let question : AR.verdict_question =
     { completion_contract = None
     ; required_evidence = []

@@ -36,3 +36,15 @@ val read :
     Depth counts edges from the root in either direction. A failed ledger
     walk returns [Discovery_unavailable]. Only an exact, authorized address
     can produce a [Gap]. *)
+
+module For_testing : sig
+  val max_replay_keys : int
+  (** Compact-key replay cache budget per request before streaming fallback. *)
+
+  val with_store_scan_hook : (unit -> unit) -> (unit -> 'a) -> 'a
+  (** Observe each underlying ledger scan in {!read}; restores the previous
+      hook on return or exception. *)
+
+  val workspace_request_cache_size : base_path:string -> int
+  (** Number of cached verification projections retained for [base_path]. *)
+end

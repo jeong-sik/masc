@@ -217,15 +217,37 @@ type 'a listing =
   { projections : 'a projected_entry File_version_cache.Strict.t
   ; project : verification_request -> ('a, string) result
   ; flights : (string, ('a scan, string) result) Single_flight.t
+  ; known_paths : (string, Set_util.StringSet.t) Hashtbl.t
+  ; known_paths_mutex : Stdlib.Mutex.t
   }
 
 let scan_hook : (base_path:string -> unit) option Atomic.t = Atomic.make None
 
-let listing ~project () =
-  { projections = File_version_cache.Strict.create ~max_entries:max_int ()
+let listing ?(max_entries = max_int) ~project () =
+  { projections = File_version_cache.Strict.create ~max_entries ()
   ; project
   ; flights = Single_flight.create ()
+  ; known_paths = Hashtbl.create 4
+  ; known_paths_mutex = Stdlib.Mutex.create ()
   }
+
+let prune_deleted_paths listing ~dir ~present =
+  let stale =
+    Stdlib.Mutex.protect listing.known_paths_mutex (fun () ->
+      let previous =
+        match Hashtbl.find_opt listing.known_paths dir with
+        | Some paths -> paths
+        | None -> Set_util.StringSet.empty
+      in
+      if Set_util.StringSet.is_empty present then
+        Hashtbl.remove listing.known_paths dir
+      else
+        Hashtbl.replace listing.known_paths dir present;
+      Set_util.StringSet.diff previous present)
+  in
+  Set_util.StringSet.iter
+    (fun path -> File_version_cache.Strict.forget listing.projections path)
+    stale
 
 (* Whether a write may have changed the file. Only a writer that knows it left
    the file as it was answers [Untouched]; a write that raises counts as
@@ -371,7 +393,7 @@ let check_eio_cancelled () =
 (* [load] reads the request a file id names; the directory walk, the drop
    report and the split into readable and unreadable are the same for every
    reader. *)
-let scan_directory base_path ~load =
+let scan_directory listing base_path ~load =
   Option.iter (fun hook -> hook ~base_path) (Atomic.get scan_hook);
   let dir = verifications_dir base_path in
   match Safe_ops.list_dir_safe dir with
@@ -380,6 +402,13 @@ let scan_directory base_path ~load =
     Error (Printf.sprintf "verification request directory unreadable: %s" detail)
   | Ok files ->
     let files = List.filter (fun f -> Filename.check_suffix f ".json") files in
+    let present =
+      List.fold_left
+        (fun acc file -> Set_util.StringSet.add (Filename.concat dir file) acc)
+        Set_util.StringSet.empty
+        files
+    in
+    prune_deleted_paths listing ~dir ~present;
     let rec scan index readable unreadable = function
       | [] ->
         Ok { readable = List.rev readable; unreadable = List.rev unreadable }
@@ -410,12 +439,14 @@ let scan_directory base_path ~load =
     in
     scan 0 [] [] files
 
-let scan_present_directory base_path ~load =
+let scan_present_directory listing base_path ~load =
   let dir = verifications_dir base_path in
   match verification_directory dir with
   | Error detail -> Error detail
-  | Ok Missing_directory -> Ok { readable = []; unreadable = [] }
-  | Ok Present_directory -> scan_directory base_path ~load
+  | Ok Missing_directory ->
+    prune_deleted_paths listing ~dir ~present:Set_util.StringSet.empty;
+    Ok { readable = []; unreadable = [] }
+  | Ok Present_directory -> scan_directory listing base_path ~load
 
 (* A listing reads the request a file id names through the per-version cache.
    The file must hold the request its name says: every reader joins on that
@@ -456,7 +487,7 @@ let load_listed listing base_path id =
 let list_projected listing base_path =
   Single_flight.run listing.flights ~key:(verifications_dir base_path)
     ~submit:(Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__)
-    (fun () -> scan_present_directory base_path ~load:(load_listed listing base_path))
+    (fun () -> scan_present_directory listing base_path ~load:(load_listed listing base_path))
 
 type 'a named = {
   named : 'a scan;
@@ -492,7 +523,9 @@ let look_up listing base_path id =
   | Some file ->
     let path = Filename.concat (verifications_dir base_path) file in
     (match Unix.stat path with
-     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+       File_version_cache.Strict.forget listing.projections path;
+       Absent
      | exception exn ->
        Llm_provider.Reserved_exn.reraise_if_reserved exn;
        unreadable path (Printexc.to_string exn)
@@ -558,4 +591,7 @@ module For_testing = struct
   let with_scan_hook hook f =
     let previous = Atomic.exchange scan_hook (Some hook) in
     Fun.protect ~finally:(fun () -> Atomic.set scan_hook previous) f
+
+  let cached_entry_count listing =
+    File_version_cache.Strict.entry_count listing.projections
 end

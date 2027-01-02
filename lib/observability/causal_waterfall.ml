@@ -102,24 +102,51 @@ let delivery ~readable (line : Passage.t) =
 
 (* Project away the submitted output before joining. In particular an
    unreadable file of unknown ownership is never a gap or a counter.
-   Share one caller-independent listing across requests so
-   [Verification.list_projected] reuses [File_version_cache.Strict] and
-   [Single_flight]; per-request Keeper authorization is enforced strictly on
+   Keep one bounded, workspace-scoped caller-independent listing per
+   workspace so [Verification.list_projected] reuses
+   [File_version_cache.Strict] (with deleted-path pruning and a finite cap)
+   and [Single_flight], without sharing state across workspaces or leaking
+   removed requests. Per-request Keeper authorization is enforced strictly on
    read against [scan.readable], and [scan.unreadable] is never exposed. *)
-let request_listing =
-  Verification.listing ~project:(fun (req : Verification.verification_request) ->
-    if not (Float.is_finite req.created_at) then Ok None
-    else
-      let* () = Verification.check_shown req in
-      let entry =
-        { worker = req.worker; verification_id = req.id; task_id = req.task_id;
-          producer = req.origin_turn_ref; submitted_at = req.created_at }
+let max_cached_workspaces = 16
+let max_cached_requests_per_workspace = 4096
+
+let workspace_listings_mutex = Stdlib.Mutex.create ()
+
+let workspace_listings
+  : (string, (request * Origin.t option) option Verification.listing) Hashtbl.t
+  =
+  Hashtbl.create max_cached_workspaces
+;;
+
+let listing_for_workspace base_path =
+  let key = Workspace_verification_store.verifications_dir base_path in
+  Stdlib.Mutex.protect workspace_listings_mutex (fun () ->
+    match Hashtbl.find_opt workspace_listings key with
+    | Some listing -> listing
+    | None ->
+      if Hashtbl.length workspace_listings >= max_cached_workspaces then
+        Hashtbl.clear workspace_listings;
+      let listing =
+        Verification.listing
+          ~max_entries:max_cached_requests_per_workspace
+          ~project:(fun (req : Verification.verification_request) ->
+            if not (Float.is_finite req.created_at) then Ok None
+            else
+              let* () = Verification.check_shown req in
+              let entry =
+                { worker = req.worker; verification_id = req.id; task_id = req.task_id;
+                  producer = req.origin_turn_ref; submitted_at = req.created_at }
+              in
+              Ok (Some (entry, req.causal_origin))) ()
       in
-      Ok (Some (entry, req.causal_origin))) ()
+      Hashtbl.replace workspace_listings key listing;
+      listing)
 ;;
 
 let requests ~base_path ~readable =
-  let* scan = discovery (Verification.list_projected request_listing base_path) in
+  let listing = listing_for_workspace base_path in
+  let* scan = discovery (Verification.list_projected listing base_path) in
   Ok
     (List.filter_map
        (function
@@ -164,7 +191,10 @@ let replay ~limit scan =
       Ok ()
 ;;
 
+let store_scan_hook : (unit -> unit) option Atomic.t = Atomic.make None
+
 let scan store decode visit =
+  Option.iter (fun hook -> hook ()) (Atomic.get store_scan_hook);
   let meter = Eio_guard.create_yield_meter () in
   let take entry =
     Eio_guard.yield_step meter;
@@ -398,3 +428,23 @@ let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
   walk ~max_depth ~max_nodes ~describe ~expand
     (Invocation { name = keeper; reference = turn_ref })
 ;;
+
+module For_testing = struct
+  let max_replay_keys = max_replay_keys
+
+  let with_store_scan_hook hook f =
+    let previous = Atomic.exchange store_scan_hook (Some hook) in
+    Eio_guard.protect ~finally:(fun () -> Atomic.set store_scan_hook previous) f
+  ;;
+
+  let workspace_request_cache_size ~base_path =
+    let key = Workspace_verification_store.verifications_dir base_path in
+    let listing =
+      Stdlib.Mutex.protect workspace_listings_mutex (fun () ->
+        Hashtbl.find_opt workspace_listings key)
+    in
+    match listing with
+    | None -> 0
+    | Some listing -> Verification.For_testing.cached_entry_count listing
+  ;;
+end

@@ -484,6 +484,43 @@ let excluded_passage_line ~at =
   in
   Yojson.Safe.to_string (Passage.to_yojson line)
 
+let passage_line ~at ?actor ?origin_turn_ref ?(outcome = Passage.Delivered { row_id = None })
+    ?(fact = Patchbay_signal.Turn_closed) source target event_id =
+  let line : Passage.t =
+    { at; patch_id = "rack"; patch_revision = None; cable_id = "wire"
+    ; ends = { from_end = { FC.owner = source; port = FC.Out_all }
+             ; to_end = { FC.target = FC.Mod_keeper target; port = FC.In_keeper_inbox } }
+    ; envelope = { event_id; source; subject_key = "private"; fact; refs = []; actor }
+    ; receiver = Passage.Keeper { name = target; wake = FC.Wake_now }
+    ; outcome; origin_turn_ref
+    }
+  in
+  Yojson.Safe.to_string (Passage.to_yojson line)
+
+let delegated_turn_line ~at ~parent keeper =
+  let trace_id = "hidden-del" in
+  let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
+  let causal_origin =
+    Some (Causal_origin.Delegated_turn
+      { parent_keeper = parent; origin_turn_ref = None; operation_id = None })
+  in
+  let record : Turn_record.t =
+    { execution_ids = []; keeper; agent_name = keeper; turn_kind = Turn_record.Direct
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
+    ; trace_id; absolute_turn = 1; turn_ref; blocks = []; input_components = None
+    ; runtime_profile = "test"; selected_model = None; finish_reason = None
+    ; tool_surface_ref = None; context_window = None; provider_context_window = None
+    ; price_input_per_million = None; price_output_per_million = None
+    ; request_latency_ms = None; ttfrc_ms = None; request_wire_observation = None
+    ; model_input_window = None; response_observed_model_input = None
+    ; refused_model_input = None; raw_trace_run_ref = None; request_observations = []
+    ; sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+    ; usage = Turn_record.usage_unavailable; turn_output_tokens = None
+    ; causal_origin; ts = at
+    }
+  in
+  Yojson.Safe.to_string (Turn_record.to_json record)
+
 let scan_budget_turns () =
   with_routes @@ fun ~fx ~config ~get ->
   let at = Time_compat.now () -. 10. in
@@ -538,6 +575,76 @@ let scan_budget_passages () =
   check (list string) "passage scan budget stop is not degradation" []
     (strings "degraded_sources" over)
 
+let invisible_activity_past_scan_budget () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let person = "kp-other" and mine = "kp-mine" in
+  Fixture.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"other" ~engine_name:person;
+  Fixture.create_person_keeper fx ~owner:fx.admin_user_id ~keeper_id:"mine" ~engine_name:mine;
+  let admin = Fixture.admin_headers fx in
+  let at = Time_compat.now () -. 20. in
+  passage config ~at:(at -. 5.) (FC.Mod_keeper "alpha") "beta" "visible-passage";
+  delegate config ~at:(at -. 5.) "alpha" mine 1;
+  let before = get admin "" in
+  let tag = header "etag" before in
+  check bool "baseline is not truncated" false
+    (Json.member "truncated" (body before) |> Json.to_bool);
+  let passage_loc =
+    Dated_jsonl.Store.at (Workspace.dated_store_root config)
+      Dated_jsonl.Store.Root.Patchbay_passages
+  in
+  let passage_path = (Dated_jsonl.Store.dated_path passage_loc ~ts:at).path in
+  (* Exceed [max_scanned_passages] (32768) with invisible private passages on the same date. *)
+  append_repeated_lines passage_path
+    (passage_line ~at (FC.Mod_keeper person) "alpha" "hidden-src") 11000;
+  append_repeated_lines passage_path
+    (passage_line ~at (FC.Mod_keeper "alpha") person "hidden-dst") 11000;
+  append_repeated_lines passage_path
+    (passage_line ~at ~fact:(Patchbay_signal.Tool_called { tool_name = "read" })
+       (FC.Mod_tool "read") "alpha" "hidden-tool") 11000;
+  (* Exceed [max_scanned_turns_per_keeper] (8192) with hidden cross-account delegations in [mine]. *)
+  let mine_loc =
+    Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
+      ~keeper:mine Dated_jsonl.Store.Keeper.Turn_records
+  in
+  let mine_path = (Dated_jsonl.Store.dated_path mine_loc ~ts:at).path in
+  append_repeated_lines mine_path (delegated_turn_line ~at ~parent:person mine) 8200;
+  let after = get admin "" in
+  check bool "invisible passages and turns past cap change no body, weight, or truncation"
+    true (Yojson.Safe.equal (body before) (body after));
+  check string "invisible activity past cap changes no ETag" tag (header "etag" after);
+  check int "conditional GET still returns 304" 304
+    (status (get (("if-none-match", tag) :: admin) ""))
+
+let fair_share_no_alphabetical_starvation () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let noisy = List.init 8 (fun i -> Printf.sprintf "aa-%02d" (i + 1)) in
+  List.iter (Fixture.register_operator_keeper fx) (noisy @ [ "zz-sender"; "zz-target" ]);
+  let at = Time_compat.now () -. 15. in
+  (* 13 visible Keepers => fair share is 65536 / 13 = 5041 per Keeper. *)
+  List.iter (fun keeper ->
+    let loc =
+      Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
+        ~keeper Dated_jsonl.Store.Keeper.Turn_records
+    in
+    let path = (Dated_jsonl.Store.dated_path loc ~ts:at).path in
+    append_repeated_lines path (plain_turn_line ~at keeper) 5100)
+    noisy;
+  delegate config ~at "zz-sender" "zz-target" 1;
+  let origin = turn config ~at:(at -. 1.) "zz-sender" 2 in
+  passage config ~at ~actor:"zz-sender" ~origin_turn_ref:origin
+    ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" })
+    (FC.Mod_tool "read") "zz-target" "zz-tool-ev";
+  let json = get (Fixture.admin_headers fx) "" |> body in
+  check_wire_keys "fair share" json;
+  check bool "noisy early Keepers trigger truncated" true
+    (Json.member "truncated" json |> Json.to_bool);
+  let found = edges json in
+  check bool "late Keeper delegation is not starved" true
+    (List.mem (("zz-sender", "zz-target"), ("delegation", 1)) found);
+  check bool "late Keeper cited Tool_turn confirmation is not starved" true
+    (List.mem (("zz-sender", "zz-target"), ("patchbay", 1)) found);
+  check (list string) "no degradation under fair-share cap" [] (strings "degraded_sources" json)
+
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run "Fleet collaboration" [
@@ -554,4 +661,8 @@ let () =
     ; test_case "Read_auth and caller-scoped validators on the wire" `Quick cache
     ; test_case "partial sources" `Quick degraded
     ; test_case "per-keeper turn scan work budget" `Quick scan_budget_turns
-    ; test_case "shared passage scan work budget" `Quick scan_budget_passages ]]
+    ; test_case "shared passage scan work budget" `Quick scan_budget_passages
+    ; test_case "invisible passages and turns past scan caps preserve body and ETag" `Quick
+        invisible_activity_past_scan_budget
+    ; test_case "fair-share turn scan budget prevents alphabetical starvation" `Quick
+        fair_share_no_alphabetical_starvation ]]

@@ -42,3 +42,9 @@ val read : base_path:string -> t option
 (** Read the most recently written campaign scorecard under
     [artifacts/benchmarks/]. Missing or unusable evidence returns [None].
     No benchmark is run and no directories are created. *)
+
+module For_testing : sig
+  val with_cache_hit_hook : (unit -> unit) -> (unit -> 'a) -> 'a
+  (** Observe each strict file-version cache hit in {!read}; restores the
+      previous hook on return or exception. *)
+end

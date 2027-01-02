@@ -84,7 +84,7 @@
   min-width: 0;
   background: var(--bg-0);
   border: 1px solid var(--line-quiet);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
@@ -138,7 +138,8 @@
 }
 
 .kp-collab-node[data-current="true"] rect {
-  stroke: var(--theme-accent);
+  stroke: var(--brass-1);
+  stroke-width: 2;
 }
 
 .kp-collab-node[data-active="true"] rect,
@@ -160,6 +161,18 @@
 }
 
 .kp-collab-detail strong { color: var(--fg-1); }
+
+:where(:root[data-mobile="true"]) {
+  .kp-collab-head button {
+    min-width: var(--mobile-touch-target-min);
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+
+  .kp-collab-scroll svg {
+    width: clamp(18rem, 100%, 29rem);
+  }
+}
 
 @media (forced-colors: active) {
   .kp-collab-scroll svg { forced-color-adjust: none; }

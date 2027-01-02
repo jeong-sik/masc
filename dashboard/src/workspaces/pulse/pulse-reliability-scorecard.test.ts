@@ -408,6 +408,7 @@ describe('PulseReliabilityScorecard component', () => {
       })
       await waitFor(() => expect(calls).toBe(2))
       expect(view.getByTestId('reliability-scorecard-loading')).toBeTruthy()
+      expect(view.getByTestId('reliability-scorecard-refresh').getAttribute('aria-busy')).toBe('true')
       expect(view.queryByTestId('reliability-scorecard-unavailable')).toBeNull()
       expect(sawFalseUnavailable).toBe(false)
 
@@ -428,6 +429,7 @@ describe('PulseReliabilityScorecard component', () => {
       expect(view.queryByTestId('reliability-scorecard-unavailable')).toBeNull()
       expect(sawFalseUnavailable).toBe(false)
       expect((view.getByTestId('reliability-scorecard-refresh') as HTMLButtonElement).disabled).toBe(false)
+      expect(view.getByTestId('reliability-scorecard-refresh').getAttribute('aria-busy')).toBe('false')
 
       // 4. Retry succeeds cleanly
       fireEvent.click(view.getByTestId('reliability-scorecard-refresh'))

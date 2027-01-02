@@ -496,6 +496,7 @@ function summarizeSelectedLineLabels(labels: readonly string[]): string {
 export function HighlightedCodeBlock({
   source,
   rawLang,
+  scopeKey,
   firstLine = 1,
   highlightLine = null,
   fold = true,
@@ -508,6 +509,9 @@ export function HighlightedCodeBlock({
 }: {
   readonly source: string
   readonly rawLang: string
+  /** Optional caller-defined identity (e.g. file path) so switching between
+   *  byte-identical files clears transient line selection, `✓`, and memo jumps. */
+  readonly scopeKey?: string
   readonly firstLine?: number | null
   /** A file line to show and mark, numbered as the gutter numbers rows. A
    *  block whose rows carry no number has no line to find. */
@@ -528,6 +532,7 @@ export function HighlightedCodeBlock({
   readonly steerReadOnlyNotice?: string | null
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
+  const effectiveScopeKey = scopeKey ?? normalized
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
   const bytes = useMemo(() => codeEncoder.encode(source).length, [source])
   const foldLineLimit = document ? DOC_CODE_FOLD_LINES : CODE_FOLD_LINES
@@ -536,7 +541,9 @@ export function HighlightedCodeBlock({
   const [expanded, setExpanded] = useState(false)
   const canLineSteer = firstLine !== null && (onLineSteer !== undefined || onBatchLinesSteer !== undefined)
   const [recentAddedLine, setRecentAddedLine] = useState<{
+    readonly scopeKey: string
     readonly source: string
+    readonly firstLine: number | null
     readonly line: number
   } | null>(null)
   const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -551,9 +558,15 @@ export function HighlightedCodeBlock({
       }
     }
   }, [])
-  const activeAddedLine = recentAddedLine !== null && recentAddedLine.source === normalized ? recentAddedLine.line : null
+  const activeAddedLine =
+    recentAddedLine !== null
+    && recentAddedLine.scopeKey === effectiveScopeKey
+    && recentAddedLine.source === normalized
+    && recentAddedLine.firstLine === firstLine
+      ? recentAddedLine.line
+      : null
   const markLineAdded = (lineNumber: number) => {
-    setRecentAddedLine({ source: normalized, line: lineNumber })
+    setRecentAddedLine({ scopeKey: effectiveScopeKey, source: normalized, firstLine, line: lineNumber })
     if (addedTimerRef.current !== null) clearTimeout(addedTimerRef.current)
     addedTimerRef.current = setTimeout(() => {
       addedTimerRef.current = null
@@ -561,19 +574,27 @@ export function HighlightedCodeBlock({
     }, 1400)
   }
   const [lineSelection, setLineSelection] = useState<{
+    readonly scopeKey: string
     readonly source: string
     readonly firstLine: number | null
     readonly lines: ReadonlySet<number>
     readonly anchorLine: number | null
   } | null>(null)
   const selectedLines: ReadonlySet<number> =
-    lineSelection !== null && lineSelection.source === normalized && lineSelection.firstLine === firstLine
+    lineSelection !== null
+    && lineSelection.scopeKey === effectiveScopeKey
+    && lineSelection.source === normalized
+    && lineSelection.firstLine === firstLine
       ? lineSelection.lines
       : EMPTY_LINE_SET
   const toggleLineSelection = (lineNumber: number, shiftKey: boolean) => {
     if (firstLine === null) return
     setLineSelection((cur) => {
-      const sameScope = cur !== null && cur.source === normalized && cur.firstLine === firstLine
+      const sameScope =
+        cur !== null
+        && cur.scopeKey === effectiveScopeKey
+        && cur.source === normalized
+        && cur.firstLine === firstLine
       const next = new Set<number>(sameScope ? cur.lines : [])
       const anchor = sameScope ? cur.anchorLine : null
       if (shiftKey && anchor !== null) {
@@ -585,7 +606,7 @@ export function HighlightedCodeBlock({
       } else {
         next.add(lineNumber)
       }
-      return { source: normalized, firstLine, lines: next, anchorLine: lineNumber }
+      return { scopeKey: effectiveScopeKey, source: normalized, firstLine, lines: next, anchorLine: lineNumber }
     })
   }
   const orderedSelectedLines = useMemo<readonly CodeLineSelection[]>(() => {
@@ -613,11 +634,34 @@ export function HighlightedCodeBlock({
     if (targetRow !== null) setExpanded(true)
   }
   const [memoJump, setMemoJump] = useState<{
+    readonly scopeKey: string
     readonly source: string
+    readonly firstLine: number | null
     readonly row: number
     readonly seq: number
   } | null>(null)
-  const activeMemoJump = memoJump !== null && memoJump.source === normalized ? memoJump : null
+  const activeMemoJump =
+    memoJump !== null
+    && memoJump.scopeKey === effectiveScopeKey
+    && memoJump.source === normalized
+    && memoJump.firstLine === firstLine
+      ? memoJump
+      : null
+  const prevScopeRef = useRef({ scopeKey: effectiveScopeKey, source: normalized, firstLine })
+  useEffect(() => {
+    const prev = prevScopeRef.current
+    if (prev.scopeKey === effectiveScopeKey && prev.source === normalized && prev.firstLine === firstLine) {
+      return
+    }
+    prevScopeRef.current = { scopeKey: effectiveScopeKey, source: normalized, firstLine }
+    if (addedTimerRef.current !== null) {
+      clearTimeout(addedTimerRef.current)
+      addedTimerRef.current = null
+    }
+    setRecentAddedLine(null)
+    setLineSelection(null)
+    setMemoJump(null)
+  }, [effectiveScopeKey, normalized, firstLine])
   const preRef = useRef<HTMLPreElement>(null)
   // The marked row is brought into view: a DOM position, not app state.
   useEffect(() => {
@@ -651,7 +695,7 @@ export function HighlightedCodeBlock({
     const row = line - firstLine
     if (row < 0 || row >= plainLines.length) return
     if (foldable && !expanded) setExpanded(true)
-    setMemoJump((cur) => ({ source: normalized, row, seq: (cur?.seq ?? 0) + 1 }))
+    setMemoJump((cur) => ({ scopeKey: effectiveScopeKey, source: normalized, firstLine, row, seq: (cur?.seq ?? 0) + 1 }))
   }
   const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)

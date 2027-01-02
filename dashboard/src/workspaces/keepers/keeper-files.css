@@ -55,7 +55,7 @@
   padding: var(--sp-2);
   border: 1px solid var(--ok-border);
   border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--ok-soft) 92%, var(--bg-1));
+  background: color-mix(in oklch, var(--ok) 14%, var(--bg-1));
   box-shadow: var(--shadow-1);
   color: var(--fg-1);
   font-size: var(--fs-12);
@@ -243,6 +243,13 @@
 }
 
 :root[data-mobile="true"] .kp-files-line-jump :is(.kp-files-line-input, button) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+:where(:root[data-mobile="true"]) :is(.kp-files-name, button.kp-files-location) {
+  display: inline-flex;
+  align-items: center;
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }

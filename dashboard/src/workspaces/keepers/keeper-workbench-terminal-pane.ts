@@ -46,6 +46,7 @@ import {
 } from '../../core/auth'
 import { accessLost, apiGetV2 } from '../../core/transport'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 import { isRecord } from '../../lib/type-guards'
 import type { Connection, Target, TerminalStatus } from '../infra/workspace-pty'
@@ -465,6 +466,7 @@ function pausedStreamCopy(streamMode: SlotStreamMode): string | null {
 
 interface DockedPtyShellProps {
   readonly target: Target
+  readonly guestId: string | null
   readonly ownership: KeeperOwnership | undefined
   readonly loadWorkspacePty: () => Promise<WorkspacePtyModule>
   readonly onLeave: () => void
@@ -473,6 +475,7 @@ interface DockedPtyShellProps {
 
 function DockedPtyShell({
   target,
+  guestId,
   ownership,
   loadWorkspacePty,
   onLeave,
@@ -594,7 +597,7 @@ function DockedPtyShell({
 
   return html`
     <div ref=${shellRef} className="kp-wb-term-shell" data-testid="workbench-pty-shell">
-      <div className="kp-wb-term-bar">
+      <div className="kp-wb-term-bar" data-testid="workbench-pty-target-bar">
         <div className="kp-wb-term-bar-left">
           <span
             className="kp-wb-term-mode"
@@ -609,6 +612,12 @@ function DockedPtyShell({
                 ? '선택한 VM에 연결 중…'
                 : '입력 연결 종료'}
           </span>
+          <div className="kp-wb-term-path">
+            <span>${target.worker}</span>
+            <span aria-hidden="true">→</span>
+            <span>${guestId ?? target.keeper}</span>
+            <code title=${target.generation}>${target.generation.slice(0, 12)}</code>
+          </div>
         </div>
         <div className="kp-wb-term-bar-actions">
           <button
@@ -627,47 +636,49 @@ function DockedPtyShell({
         </div>
       </div>
 
-      ${status.kind === 'closed'
-        ? html`
-            <p className="kp-wb-term-note" role="status" data-testid="workbench-pty-closed-reason">
-              ${status.reason} 입력이 자동으로 다시 전송되지는 않습니다.
-            </p>
-          `
-        : html`
-            <div
-              className="fc-pty kp-wb-pty-host"
-              data-shortcut-terminal="true"
-              data-testid="workbench-pty-host"
-              ref=${hostRef}
-              role="group"
-              aria-label=${`${target.keeper} VM 셸`}
-              onKeyDown=${(event: ReactKeyboardEvent) => event.stopPropagation()}
-              onKeyDownCapture=${(event: ReactKeyboardEvent) => {
-                if (event.shiftKey && event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  finishRef.current?.focus()
-                }
-              }}
-            ></div>
-            <div className="kp-wb-term-shell-foot">
-              <div className="kp-wb-term-shell-keys" role="group" aria-label="터미널 특수 키">
-                ${SPECIAL_KEYS.map(([label, data]) => html`
-                  <button
-                    key=${label}
-                    type="button"
-                    disabled=${!ready}
-                    onClick=${() => channelRef.current?.key(data)}
-                  >
-                    ${label}
-                  </button>
-                `)}
+      <div className="kp-wb-term-shell-body">
+        ${status.kind === 'closed'
+          ? html`
+              <p className="kp-wb-term-note" role="status" data-testid="workbench-pty-closed-reason">
+                ${status.reason} 입력이 자동으로 다시 전송되지는 않습니다.
+              </p>
+            `
+          : html`
+              <div
+                className="fc-pty kp-wb-pty-host"
+                data-shortcut-terminal="true"
+                data-testid="workbench-pty-host"
+                ref=${hostRef}
+                role="group"
+                aria-label=${`${target.keeper} VM 셸`}
+                onKeyDown=${(event: ReactKeyboardEvent) => event.stopPropagation()}
+                onKeyDownCapture=${(event: ReactKeyboardEvent) => {
+                  if (event.shiftKey && event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    finishRef.current?.focus()
+                  }
+                }}
+              ></div>
+              <div className="kp-wb-term-shell-foot">
+                <div className="kp-wb-term-shell-keys" role="group" aria-label="터미널 특수 키">
+                  ${SPECIAL_KEYS.map(([label, data]) => html`
+                    <button
+                      key=${label}
+                      type="button"
+                      disabled=${!ready}
+                      onClick=${() => channelRef.current?.key(data)}
+                    >
+                      ${label}
+                    </button>
+                  `)}
+                </div>
+                <span className="kp-wb-term-shell-hint">
+                  연결 중에는 VM이 유지됩니다. Shift+Esc로 종료 버튼에 이동합니다.
+                </span>
               </div>
-              <span className="kp-wb-term-shell-hint">
-                연결 중에는 VM이 유지됩니다. Shift+Esc로 종료 버튼에 이동합니다.
-              </span>
-            </div>
-          `}
+            `}
+      </div>
     </div>
   `
 }
@@ -1113,20 +1124,19 @@ export function KeeperWorkbenchTerminalPane(props: KeeperWorkbenchTerminalPanePr
       data-stream-mode=${streamMode}
       data-sse-active=${sseActive ? 'true' : 'false'}
       aria-label=${`${keeperName} 샌드박스 터미널`}
+      onKeyDown=${(event: ReactKeyboardEvent<HTMLElement>) => {
+        if (screen !== 'review' || !isDismissEscape(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        handleLeaveToWatch()
+      }}
     >
       ${screen === 'shell' && activeTarget !== null && canAdminOperator
         ? html`
-            <div className="kp-wb-term-bar" data-testid="workbench-pty-target-bar">
-              <div className="kp-wb-term-path">
-                <span>${activeTarget.worker}</span>
-                <span aria-hidden="true">→</span>
-                <span>${displayGuestId ?? keeperName}</span>
-                <code title=${activeTarget.generation}>${activeTarget.generation.slice(0, 12)}</code>
-              </div>
-            </div>
             <${DockedPtyShell}
               key=${`${scopeKey}:${activeTarget.worker}:${activeTarget.generation}:${activeTarget.revision}`}
               target=${activeTarget}
+              guestId=${displayGuestId}
               ownership=${ownership}
               loadWorkspacePty=${loadWorkspacePty}
               onLeave=${handleLeaveToWatch}

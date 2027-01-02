@@ -170,7 +170,7 @@
   gap: var(--sp-1);
   min-height: 28px;
   padding: var(--sp-0) var(--sp-2);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--fg-2);
   font-family: var(--font-sans);
@@ -178,7 +178,7 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .kp-wall-layout-btn:hover {
@@ -282,13 +282,23 @@
   min-height: 0;
   border: 1px solid var(--card-border, var(--line-quiet));
   border-radius: var(--card-radius, var(--radius-lg));
-  background: var(--card-bg, var(--bg-1));
+  background: var(--bg-1);
   overflow: hidden;
   transition: border-color var(--t-fast) var(--ease);
 }
 
 .kp-wall-tile[data-focused="true"] {
-  border-color: var(--line-strong, var(--focus));
+  border-color: var(--line-2);
+}
+
+:where(:root[data-contrast="high"]) .kp-wall-tile[data-focused="true"] {
+  border-color: var(--line-3);
+}
+
+@media (prefers-contrast: more) {
+  :where(:root:not([data-contrast="normal"])) .kp-wall-tile[data-focused="true"] {
+    border-color: var(--line-3);
+  }
 }
 
 .kp-wall-tile[data-in-turn="true"] {
@@ -487,7 +497,7 @@
   gap: var(--sp-1);
   min-height: 26px;
   padding: var(--sp-0) var(--sp-2);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--fg-2);
   font-family: var(--font-sans);
@@ -495,7 +505,7 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .kp-wall-pane-btn:hover {
@@ -989,6 +999,7 @@
     grid-column: auto;
   }
 
+  button.kp-wall-stream-badge,
   .kp-wall-pane-btn,
   .kp-wb-pb-filter-btn,
   .kp-wb-pb-actions > button,
@@ -997,6 +1008,18 @@
   .kp-wall-toolbar button {
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;
+  }
+}
+
+:where(:root[data-contrast="high"]) .kp-wall-layout-btn[aria-pressed="true"],
+:where(:root[data-contrast="high"]) .kp-wall-pane-btn[aria-pressed="true"] {
+  border-color: var(--line-2);
+}
+
+@media (prefers-contrast: more) {
+  :where(:root:not([data-contrast="normal"])) .kp-wall-layout-btn[aria-pressed="true"],
+  :where(:root:not([data-contrast="normal"])) .kp-wall-pane-btn[aria-pressed="true"] {
+    border-color: var(--line-2);
   }
 }
 

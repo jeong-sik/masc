@@ -68,6 +68,7 @@ export function CausalWaterfallLink(props: {
     <a
       className="rp-link rp-textbtn"
       href=${`#${path}`}
+      aria-label=${`${props.keeper} ${props.turnRef} 인과 흐름 열기`}
       data-testid="repo-write-causal-link"
       onClick=${onClick}
     >인과 흐름 ↗</a>

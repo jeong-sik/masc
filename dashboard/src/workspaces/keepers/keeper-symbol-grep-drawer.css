@@ -306,7 +306,7 @@
   outline-offset: 1px;
 }
 
-:where(:root[data-mobile="true"]) :is(.kp-symgrep-tab, .kp-symgrep-input, .kp-symgrep-scope-input, .kp-symgrep-scope-chip, .kp-symgrep-loc-btn, .kp-symgrep-line-chip) {
+:where(:root[data-mobile="true"]) :is(.kp-symgrep-tab, .kp-symgrep-input, .kp-symgrep-scope-input, .kp-symgrep-checkbox, .kp-symgrep-scope-chip, .kp-symgrep-loc-btn, .kp-symgrep-line-chip) {
   min-height: var(--mobile-touch-target-min, 44px);
   touch-action: manipulation;
 }

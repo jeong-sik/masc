@@ -891,6 +891,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                         <${HighlightedCodeBlock}
                           source=${sharedFile.data.content}
                           rawLang=${languageTagOfPath(sharedFile.data.name) ?? ''}
+                          scopeKey=${`shared:${openSharedId ?? sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}`}
                           firstLine=${1}
                           highlightLine=${null}
                           fold=${false}
@@ -962,6 +963,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                   <${HighlightedCodeBlock}
                     source=${file.data.content}
                     rawLang=${languageTagOfPath(openPath!) ?? ''}
+                    scopeKey=${openPath!}
                     firstLine=${1}
                     highlightLine=${cursorLine}
                     fold=${false}

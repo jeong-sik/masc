@@ -1765,11 +1765,35 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(Number(wall.getAttribute('data-stream-cap'))).toBe(1)
     expect(Number(wall.getAttribute('data-live-streams'))).toBe(1)
 
-    // Switching mobile tab shows only the newly selected slot
-    fireEvent.click(view.getByTestId('workbench-mobile-slot-tab-delta'))
+    // Switching mobile tab shows only the newly selected slot, renders non-interactive span stream badge,
+    // and supports roving tabIndex + ArrowLeft/ArrowRight/Home/End keyboard tablist navigation
+    const gammaTab = view.getByTestId('workbench-mobile-slot-tab-gamma') as HTMLButtonElement
+    const deltaTab = view.getByTestId('workbench-mobile-slot-tab-delta') as HTMLButtonElement
+    const alphaTab = view.getByTestId('workbench-mobile-slot-tab-alpha') as HTMLButtonElement
+    expect(gammaTab.tabIndex).toBe(0)
+    expect(deltaTab.tabIndex).toBe(-1)
+    expect(alphaTab.tabIndex).toBe(-1)
+    expect(within(view.getByTestId('split-wall-tile-gamma')).getByTestId('workbench-slot-stream-mode').tagName).toBe('SPAN')
+
+    gammaTab.focus()
+    fireEvent.keyDown(gammaTab, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(deltaTab)
+    expect(deltaTab.tabIndex).toBe(0)
+    expect(gammaTab.tabIndex).toBe(-1)
     expect(view.container.querySelectorAll('.kp-wall-tile')).toHaveLength(1)
     expect(view.getByTestId('split-wall-tile-delta')).toBeTruthy()
     expect(view.queryByTestId('split-wall-tile-gamma')).toBeNull()
+
+    fireEvent.keyDown(deltaTab, { key: 'Home' })
+    expect(document.activeElement).toBe(alphaTab)
+    expect(view.getByTestId('split-wall-tile-alpha')).toBeTruthy()
+
+    fireEvent.keyDown(alphaTab, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(deltaTab)
+    expect(view.getByTestId('split-wall-tile-delta')).toBeTruthy()
+
+    fireEvent.keyDown(deltaTab, { key: 'End' })
+    expect(document.activeElement).toBe(deltaTab)
   })
 
   it('coalesces an Observer patchbay refresh across two live patchbay_monitor slots into a single GraphQL read even with a deferred response', async () => {

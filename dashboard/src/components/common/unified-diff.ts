@@ -152,6 +152,9 @@ function summarizeDiffRowLabels(labels: readonly string[]): string {
 
 export function UnifiedDiffView(props: {
   readonly diffText: string
+  /** Optional caller-defined identity (e.g. path + comparison) so switching between
+   *  identical diffs clears transient row selection, `✓`, and memo jumps. */
+  readonly scopeKey?: string
   readonly maxLines?: number
   readonly testId?: string
   readonly padding?: string
@@ -168,24 +171,34 @@ export function UnifiedDiffView(props: {
 }) {
   const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const [copied, setCopied] = useState(false)
+  const effectiveScopeKey = props.scopeKey ?? props.diffText
   const [memoJump, setMemoJump] = useState<{
+    readonly scopeKey: string
     readonly diffText: string
     readonly rowIndex: number
     readonly seq: number
   } | null>(null)
   const [rowSelection, setRowSelection] = useState<{
+    readonly scopeKey: string
     readonly diffText: string
     readonly rows: ReadonlySet<number>
     readonly anchorRow: number | null
   } | null>(null)
   const [recentAddedRow, setRecentAddedRow] = useState<{
+    readonly scopeKey: string
     readonly diffText: string
     readonly rowIndex: number
   } | null>(null)
-  const activeMemoJump = memoJump !== null && memoJump.diffText === props.diffText ? memoJump : null
-  const activeAddedRow = recentAddedRow !== null && recentAddedRow.diffText === props.diffText ? recentAddedRow.rowIndex : null
+  const activeMemoJump =
+    memoJump !== null && memoJump.scopeKey === effectiveScopeKey && memoJump.diffText === props.diffText
+      ? memoJump
+      : null
+  const activeAddedRow =
+    recentAddedRow !== null && recentAddedRow.scopeKey === effectiveScopeKey && recentAddedRow.diffText === props.diffText
+      ? recentAddedRow.rowIndex
+      : null
   const selectedRows: ReadonlySet<number> =
-    rowSelection !== null && rowSelection.diffText === props.diffText
+    rowSelection !== null && rowSelection.scopeKey === effectiveScopeKey && rowSelection.diffText === props.diffText
       ? rowSelection.rows
       : EMPTY_DIFF_ROW_SET
   const canLineSteer = !props.inline && (props.onLineSteer !== undefined || props.onBatchLinesSteer !== undefined)
@@ -193,6 +206,22 @@ export function UnifiedDiffView(props: {
   const preRef = useRef<HTMLPreElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const prevScopeRef = useRef({ scopeKey: effectiveScopeKey, diffText: props.diffText })
+
+  useEffect(() => {
+    const prev = prevScopeRef.current
+    if (prev.scopeKey === effectiveScopeKey && prev.diffText === props.diffText) {
+      return
+    }
+    prevScopeRef.current = { scopeKey: effectiveScopeKey, diffText: props.diffText }
+    if (addedTimerRef.current !== null) {
+      clearTimeout(addedTimerRef.current)
+      addedTimerRef.current = null
+    }
+    setRowSelection(null)
+    setRecentAddedRow(null)
+    setMemoJump(null)
+  }, [effectiveScopeKey, props.diffText])
 
   useEffect(() => {
     mountedRef.current = true
@@ -210,7 +239,7 @@ export function UnifiedDiffView(props: {
   }, [])
 
   const markRowAdded = (rowIndex: number) => {
-    setRecentAddedRow({ diffText: props.diffText, rowIndex })
+    setRecentAddedRow({ scopeKey: effectiveScopeKey, diffText: props.diffText, rowIndex })
     if (addedTimerRef.current !== null) clearTimeout(addedTimerRef.current)
     addedTimerRef.current = setTimeout(() => {
       addedTimerRef.current = null
@@ -263,7 +292,7 @@ export function UnifiedDiffView(props: {
 
   const toggleRowSelection = (rowIndex: number, shiftKey: boolean) => {
     setRowSelection((cur) => {
-      const sameScope = cur !== null && cur.diffText === props.diffText
+      const sameScope = cur !== null && cur.scopeKey === effectiveScopeKey && cur.diffText === props.diffText
       const next = new Set<number>(sameScope ? cur.rows : [])
       const anchor = sameScope ? cur.anchorRow : null
       if (shiftKey && anchor !== null) {
@@ -278,7 +307,7 @@ export function UnifiedDiffView(props: {
       } else {
         next.add(rowIndex)
       }
-      return { diffText: props.diffText, rows: next, anchorRow: rowIndex }
+      return { scopeKey: effectiveScopeKey, diffText: props.diffText, rows: next, anchorRow: rowIndex }
     })
   }
 
@@ -485,7 +514,7 @@ export function UnifiedDiffView(props: {
                 data-ide-memo-kind=${entry.memo.kind}
                 data-memo-row=${entry.rowIndex}
                 title=${`${lineLabel} · ${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}: ${entry.memo.text}`}
-                onClick=${() => setMemoJump((cur) => ({ diffText: props.diffText, rowIndex: entry.rowIndex, seq: (cur?.seq ?? 0) + 1 }))}
+                onClick=${() => setMemoJump((cur) => ({ scopeKey: effectiveScopeKey, diffText: props.diffText, rowIndex: entry.rowIndex, seq: (cur?.seq ?? 0) + 1 }))}
               >${lineLabel} · ${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}</button>
             `
           })}

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import shutil
 import time
 import unittest
@@ -12,8 +11,8 @@ from dataclasses import replace
 from radio_fixture import _kst_ts
 from radio_broadcast_case import BroadcastCase
 from clock_decider import Child, Decider
-from clock_shadow import ClockShadow
-from models import SONG_LEAST_SECONDS, SegmentKind, TrackSource
+from clock_model import Refusal, SongEnding, SongQuestion, Unanswered
+from models import SONG_LEAST_SECONDS, RequestStatus, SegmentKind, TrackSource
 from station_breaks import Rotation, StationBreaks, StationClip
 
 MINUTE = int(_kst_ts(16, 30))
@@ -25,22 +24,24 @@ PATIENCE_SECONDS = 30
 
 
 class PatientDecider(Decider):
-    def ask(self, request, timeout):
-        return super().ask(request, PATIENCE_SECONDS)
+    def __init__(self, program):
+        super().__init__(program, greeting_timeout=PATIENCE_SECONDS)
+        self.exchanges: list[tuple[SongQuestion, SongEnding | Refusal | Unanswered]] = []
 
     def ask_song(self, question, timeout):
-        return super().ask_song(question, PATIENCE_SECONDS)
+        answer = super().ask_song(question, PATIENCE_SECONDS)
+        self.exchanges.append((question, answer))
+        return answer
 
 
 @unittest.skipUnless(shutil.which("masc-radio-decide"), "masc-radio-decide is not on PATH, and nothing else answers")
 class SongEndings(BroadcastCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        decider = PatientDecider(shutil.which("masc-radio-decide"), greeting_timeout=PATIENCE_SECONDS)
-        self.air.decider = decider
-        self.air.shadow = ClockShadow(decider, self.root)
+        self.decider = PatientDecider(shutil.which("masc-radio-decide"))
+        self.air.decider = self.decider
         until = time.monotonic() + PATIENCE_SECONDS
-        while not isinstance(state := decider.ready(), Child):
+        while not isinstance(state := self.decider.ready(), Child):
             self.assertLess(time.monotonic(), until, state)
             await asyncio.sleep(0.05)
 
@@ -90,19 +91,28 @@ class SongEndings(BroadcastCase):
             current = self.store.current_segment("main")
             if current is None:
                 break
-            what = {SegmentKind.VOICE: "line", SegmentKind.TRACK: "song", SegmentKind.SPOT: "ad"}[current["kind"]]
-            seen.append((what, round(current["started_at"] - MINUTE), round(current["ends_at"] - current["started_at"])))
+            if current["kind"] == SegmentKind.SPOT:
+                what, slot, _ = self.store.station_play(current["id"])
+                self.assertEqual(slot, MINUTE)
+            else:
+                what = {SegmentKind.VOICE: "line", SegmentKind.TRACK: "song"}[current["kind"]]
+            seen.append((what, current["started_at"] - MINUTE, current["ends_at"] - current["started_at"]))
             self.now = current["ends_at"]
             await self.air.tick(self.now)
         return seen
 
-    def _choices(self):
-        return [(row["python"], row["model"]) for row in map(json.loads, (self.root / "clock-shadow.jsonl").open())
-                if row["channel"] == "main" and "started" in row]
+    def _check_introduction(self, seconds_before, expected):
+        # The all-day main show closes at the next KST midnight.
+        midnight = (int(_kst_ts(0, 0)) + 86400) * 1000
+        question = SongQuestion(now=(MINUTE - seconds_before) * 1000, served=0, intro=LINE_SECONDS * 1000,
+                                length=SONG_SECONDS * 1000, least=SONG_LEAST_SECONDS * 1000,
+                                day=midnight, closing=midnight, booked=(MINUTE * 1000,))
+        self.assertEqual(self.decider.exchanges, [(question, expected)])
 
     async def test_a_song_ends_on_the_minute_and_its_ad_airs_then(self):
         self._book_ads("first", "second")
         await self._introduce(120)
+        self._check_introduction(120, SongEnding(ends_at=MINUTE * 1000, clip=None))
         self.assertEqual(await self._aired(3), [
             ("line", -120, LINE_SECONDS), ("song", -114, 114), ("ad", 0, AD_SECONDS)])
 
@@ -110,6 +120,8 @@ class SongEndings(BroadcastCase):
         self._book_ads("first", "second")
         start = -(LINE_SECONDS + SONG_LEAST_SECONDS - 1)
         await self._introduce(-start)
+        self._check_introduction(-start, SongEnding(
+            ends_at=(MINUTE + start + LINE_SECONDS + SONG_SECONDS) * 1000, clip=MINUTE * 1000))
         after = start + AD_SECONDS
         self.assertEqual(await self._aired(3), [
             ("ad", start, AD_SECONDS), ("line", after, LINE_SECONDS),
@@ -117,7 +129,6 @@ class SongEndings(BroadcastCase):
         # The ad has served the minute the song played over, so neither ad follows it.
         slots = [slot for slot, in self.store.db.execute("SELECT slot FROM station_plays")]
         self.assertEqual(slots, [MINUTE])
-        self.assertEqual(self._choices()[0], ("timed", "timed"))
 
     async def test_a_song_airs_whole_when_the_ad_can_no_longer_go_first(self):
         self._book_ads()
@@ -135,7 +146,11 @@ class SongEndings(BroadcastCase):
         # Only the operator can queue one on a station with its own clips.
         song = self.store.upsert_track(track_id="LKJIHGFEDCB", source=TrackSource.YOUTUBE, artist="해변", title="물결",
                                        seconds=SONG_SECONDS)
-        await self.air.play_track(actor=None, channel="main", track_id=song["id"])
+        with self.assertRaises(ValueError):
+            await self.air.play_track(actor="host-a", channel="main", track_id=song["id"])
+        self.assertIsNone(self.store.next_queued("main"))
+        queued = await self.air.play_track(actor=None, channel="main", track_id=song["id"])
+        self.assertEqual(self.store.next_queued("main")["id"], queued["track_segment"]["id"])
         self.assertEqual(await self._aired(3), [
             ("song", -114, 114), ("ad", 0, AD_SECONDS), ("song", AD_SECONDS, SONG_SECONDS)])
 
@@ -174,6 +189,11 @@ class SongEndings(BroadcastCase):
         await self._introduce(120, request_id=asked["id"])
         self.assertEqual(await self._aired(3), [
             ("line", -120, LINE_SECONDS), ("song", -114, SONG_SECONDS), ("ad", -114 + SONG_SECONDS, AD_SECONDS)])
+        self.assertEqual(self.decider.exchanges, [])
+        request = self.store.get_listener_request(asked["id"])
+        self.assertEqual(request["status"], RequestStatus.PLAYED)
+        played = self.store.get_segment(request["reply_segment_id"])
+        self.assertEqual((played["track_id"], played["started_at"]), (self.track["id"], MINUTE - 114))
 
     async def test_a_song_that_ends_before_the_minute_is_left_alone(self):
         self._book_ads("first")
@@ -182,11 +202,10 @@ class SongEndings(BroadcastCase):
 
     async def test_a_station_without_an_answer_plays_the_song_whole(self):
         self._book_ads("first")
-        await self.air.decider.close()
-        with self.assertLogs("radio.air", "WARNING"):
-            await self._introduce(120)
-            aired = await self._aired(3)
-        self.assertEqual(aired, [
+        await self.decider.close()
+        await self._introduce(120)
+        self._check_introduction(120, Unanswered.EXITED)
+        self.assertEqual(await self._aired(3), [
             ("line", -120, LINE_SECONDS), ("song", -114, SONG_SECONDS), ("ad", -114 + SONG_SECONDS, AD_SECONDS)])
 
 

@@ -4525,6 +4525,14 @@ reader can reuse the last answer for identical bytes and the same executable,
 including an explicit refusal, so a broken edit does not start a new process
 on every tick. File ownership and permissions are checked before reuse.
 
+During a broadcast the receiver and clock keep the accepted settings
+while the worker reads a changed file outside the event loop. Keeper
+requests wait for the current roster check. The worker checks the file
+version again and applies dynamic channels on the owning loop. A late
+result cannot replace a newer edit. The package's `station-reader.toml`
+allows five seconds per read and one second between failed attempts on
+the same file. A new edit or an explicit reload can be read immediately.
+
 When running the station from source, put the matching `masc-addon-worker`
 on `PATH` or supply its full path with `--patchbay-worker`. The standalone
 voice server accepts `--station-reader`. Preparation commands for readings

@@ -571,6 +571,7 @@ class HandOverTests(StationCase):
         with (self.package("2") / "queue-order.sql").open("ab") as query:
             query.write(b"\n-- Revised ordering query\n")
         (self.package("3") / "queue-songs.sql").unlink()
+        (self.package("4") / "station-reader.toml").unlink()
         asked = []
 
         def command(script: Path) -> list[str]:
@@ -578,7 +579,7 @@ class HandOverTests(StationCase):
             return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
                     "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
 
-        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments"])
+        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments", "models"])
         for name, takes, tried, warns in (
             ("a", False, [], False),  # The same code.
             ("b", False, ["b"], True),  # Does not load.
@@ -589,6 +590,7 @@ class HandOverTests(StationCase):
             ("1", False, ["1"], True),    # Nor can a package without its table.
             ("2", True, ["2"], False),    # A query-only publish still runs --check.
             ("3", False, ["3"], True),    # Its other required query must also load.
+            ("4", False, ["4"], True),    # Loading models requires the reader settings.
         ):
             with self.subTest(package=name):
                 asked.clear()

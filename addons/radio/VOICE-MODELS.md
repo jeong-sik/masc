@@ -44,17 +44,24 @@ speaker = "sohee"
 style = "심야 라디오 진행자처럼 편안하게, 나지막하게 말을 건네세요."
 ```
 
-Run the following from the installed package directory or `addons/radio`,
-with the virtual environment for that model activated. Set `RADIO_DATA`
-to the station data directory. The script uses Python 3.11 or later.
+Activate the model's virtual environment and set `RADIO_DATA` to the
+station data directory. The script uses Python 3.11 or later.
 Provision weights and dependencies first. It sets Hugging Face offline
 mode and requires local files. Use a dedicated offline environment for
 third-party model code.
 
+Run this command from the installed package directory. The voice server
+uses the packaged `masc-addon-worker` to read `station.toml`.
+
 ```sh
 python3 -B voice_server.py --model qwen --data-dir "$RADIO_DATA" \
+  --station-reader ./masc-addon-worker \
   --settings "$RADIO_DATA/engines.toml"
 ```
+
+When running from `addons/radio`, pass the path to the matching
+`masc-addon-worker` with `--station-reader`. You can omit this option
+when that executable is first on `PATH`.
 
 Wait for the local model's ready message. Restart this process after
 editing its preset list, drivers or weights. Bump the matching `version`

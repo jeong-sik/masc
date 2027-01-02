@@ -523,8 +523,11 @@ participating Keepers through Patchbay cables.
   short words only when other terms remain. Use folded letters and digits in
   the list. ASCII terms up to `whole_ascii_through` match whole words,
   even when searching for a single term. A whole word includes both a folded
-  name like `S.E.S.` and an uninterrupted run of ASCII letters and digits.
-  For example, `IU` finds `IU(아이유)` and skips `Genius` and `IU9`.
+  name like `S.E.S.` and an uninterrupted run of Latin letters, combining
+  marks and decimal digits. For example, `IU` finds `IU(아이유)` and skips
+  `Genius` and `IU9`. Accents do not split a name. The presenter sends
+  the names and tags of one catalogue snapshot to `radio-discover --rank`.
+  It returns their positions in search order, without contacting a provider.
   Only catalogue text uses these rules. Recording IDs and grants stay exact.
 
   `public-search.toml` sets the page sizes, request rate, concurrency, transport

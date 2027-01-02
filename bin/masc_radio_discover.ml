@@ -30,6 +30,37 @@ let serve env db =
   write Discovery.protocol;
   read ()
 
+(* A presenter may be looking at a different snapshot from the public
+   reader. Receive only the searchable labels in that snapshot's order.
+   No database, file path, playback grant or online service is available. *)
+let rank () =
+  let open Result.Syntax in
+  let read_line input =
+    match Eio.Buf_read.line input with
+    | exception End_of_file -> Ok None
+    | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "request_too_large"
+    | line ->
+      (match Addon_records.Json.of_string line with
+       | Ok (`String text) when String.is_valid_utf_8 text -> Ok (Some text)
+       | Ok _ | Error _ -> Error "invalid_request") in
+  let run env =
+    let input = Eio.Buf_read.of_flow ~max_size:Radio_store.Search.rank_line_bytes (Eio.Stdenv.stdin env) in
+    let rec labels rev =
+      match read_line input with
+      | Error _ as why -> why
+      | Ok None -> Ok (List.rev rev)
+      | Ok (Some text) -> labels (text :: rev) in
+    let* first = read_line input in
+    let* query = Option.to_result ~none:"missing_query" first in
+    let+ labels = labels [] in
+    let ordered = Radio_store.Search.positions ~query labels in
+    let reply = `Assoc [ "count", `Int (List.length labels);
+                         "positions", `List (List.map (fun i -> `Int i) ordered) ] in
+    Eio.Flow.copy_string (Yojson.Safe.to_string reply ^ "\n") (Eio.Stdenv.stdout env) in
+  match Eio_main.run run with
+  | Ok () -> 0
+  | Error stage -> diagnostic stage; 1
+
 let main ~state =
   Eio_main.run (fun env ->
       match Database.archive ~state with

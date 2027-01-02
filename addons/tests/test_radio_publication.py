@@ -597,7 +597,15 @@ class PublishTests(PublicationFixture):
     def test_a_patchbay_worker_without_the_daily_protocol_cannot_replace_an_installed_station(self):
         active = self.install()
         package = Path(active["manifest_path"]).parent
-        previous = self.declaration.read_bytes(), self.patch.read_bytes()
+        self.git("fetch", "-q", "origin")
+        files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker"]
+
+        def installed():
+            for path in files:
+                with path.open("rb") as stream:
+                    yield hashlib.file_digest(stream, "sha256").digest()
+
+        previous = list(installed())
         releases = set(package.parent.iterdir())
         for response in ("exit 2", """echo '{"radio_daily": true}'\nexit 0""",
                          """echo '{"radio_daily": 1, "radio_daily": 1}'\nexit 0""",
@@ -605,9 +613,13 @@ class PublishTests(PublicationFixture):
             # Every other command including radio-patchbay is the real companion.
             with self.subTest(response=response), self.companion_probe(
                     f'if [ "$1" = radio-daily ] && [ "$2" = --protocol ]; then\n{response}\nfi'):
-                self.assertIn("radio-daily", self.refusal("--dry-run"))
-                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), previous)
-                self.assertEqual(set(package.parent.iterdir()), releases)
+                for mode, attempt in (("preview", lambda: self.refusal("--dry-run")),
+                                      ("publish", self.refusal), ("upgrade", lambda: self.upgrade(refused=True))):
+                    with self.subTest(mode=mode):
+                        self.assertIn("radio-daily", attempt())
+                        self.assertEqual(list(installed()), previous)
+                        self.assertEqual(set(package.parent.iterdir()), releases)
+        self.assertIn("already", self.upgrade())
 
     def test_a_valid_greeting_cannot_authorize_a_different_worker_command(self):
         source = (self.repo / "addons/radio/lane.toml").read_text()

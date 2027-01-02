@@ -81,8 +81,8 @@ class EditionTests(unittest.TestCase):
         with ZipFile(BytesIO(result.archive)) as book:
             self.assertIsNone(book.testzip())
             self.assertCountEqual(book.namelist(), ["index.html", "lines.csv"])
-            # The snapshot is 12:00:01 UTC. ZIP stores even seconds.
-            self.assertEqual({entry.date_time for entry in book.infolist()}, {(2028, 2, 29, 12, 0, 0)})
+            # 12:00:01 UTC is 21:00:01 on the station clock. ZIP stores even seconds.
+            self.assertEqual({entry.date_time for entry in book.infolist()}, {(2028, 2, 29, 21, 0, 0)})
             data = book.read("lines.csv")
             self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
             rows = list(csv.reader(StringIO(data.decode("utf-8-sig"), newline="")))
@@ -100,6 +100,33 @@ class EditionTests(unittest.TestCase):
                 self.assertEqual(published.findtext("summary/span/time"), "21:00")
                 self.assertEqual(published.findtext("summary/span/small"), "생방송")
                 self.assertEqual(published.findtext("div/p"), body)
+
+    def test_each_member_uses_the_station_clock_at_publication(self):
+        for zone, instant, wall in (
+            ("UTC", "2028-02-29T12:00:01+00:00", (2028, 2, 29, 12, 0, 0)),
+            ("Asia/Seoul", "2028-02-29T15:00:01+00:00", (2028, 3, 1, 0, 0, 0)),
+            ("America/New_York", "2028-03-12T06:59:59+00:00", (2028, 3, 12, 1, 59, 58)),
+            ("America/New_York", "2028-03-12T07:00:00+00:00", (2028, 3, 12, 3, 0, 0)),
+            ("Asia/Seoul", "1979-12-31T15:00:00+00:00", (1980, 1, 1, 0, 0, 0)),
+            ("America/New_York", "2108-01-01T04:59:59+00:00", (2107, 12, 31, 23, 59, 58)),
+        ):
+            with self.subTest(zone=zone, instant=instant):
+                request = self.edition()
+                request["page"]["timezone"] = zone
+                request["edition_at"] = int(datetime.fromisoformat(instant).timestamp())
+                result = _render("masc-addon-worker", request)
+                with ZipFile(BytesIO(result.archive)) as book:
+                    self.assertEqual({entry.date_time for entry in book.infolist()}, {wall})
+
+    def test_no_archive_for_unknown_or_unrepresentable_local_time(self):
+        for zone, instant in (("No/Such_Station", "2028-03-12T07:00:00+00:00"),
+                              ("America/New_York", "1980-01-01T04:59:59+00:00"),
+                              ("Asia/Seoul", "2107-12-31T15:00:00+00:00")):
+            with self.subTest(zone=zone, instant=instant):
+                request = self.edition()
+                request["page"]["timezone"] = zone
+                request["edition_at"] = int(datetime.fromisoformat(instant).timestamp())
+                self.assert_refused(request)
 
     def assert_refused(self, request):
         # The streaming encoder visits items() even when a fixture repeats a name.

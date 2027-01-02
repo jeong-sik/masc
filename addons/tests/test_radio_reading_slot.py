@@ -226,8 +226,15 @@ class ReadingSlotParseTest(unittest.TestCase):
 
 
 class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
+    def station(self, night_format, now):
+        from radio_fixture import attach_station_host
+
+        station = Station(self, night_format, now)
+        attach_station_host(self, station.worker)
+        return station
+
     async def test_the_reading_hour_has_no_host_shift_or_relief(self):
-        station = Station(self, "reading", kst(14, 0, 10))
+        station = self.station("reading", kst(14, 0, 10))
         ch = station.main()
         tz = station.config.station.tz()
         show, start, _ = ch.current_show(station.clock(), tz)
@@ -246,7 +253,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(spoke.get("isError"), spoke)
 
     async def test_booking_a_reading_slot_is_refused(self):
-        station = Station(self, "reading", kst(13, 22))
+        station = self.station("reading", kst(13, 22))
         args = {"action": "book", "channel": "main", "slot_index": 0, "host": "host-b", "date": NIGHT}
         by_keeper = await station.keeper("host-a", "radio_shifts", args)
         self.assertTrue(by_keeper.get("isError"), by_keeper)
@@ -257,7 +264,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(station.store.get_shift("main", int(kst(14, 0))))
 
     async def test_a_booking_made_before_the_hour_became_a_reading_loses_effect(self):
-        station = Station(self, None, kst(13, 22))
+        station = self.station(None, kst(13, 22))
         invited = await station.keeper("host-a", "radio_shifts", {
             "action": "book", "channel": "main", "slot_index": 0, "host": "host-b", "date": NIGHT,
         })
@@ -284,7 +291,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(station.signals(kind), kind)
 
     async def test_a_runtime_switch_to_a_reading_also_drops_the_booking(self):
-        station = Station(self, None, kst(13, 22))
+        station = self.station(None, kst(13, 22))
         invited = await station.keeper("host-a", "radio_shifts", {
             "action": "book", "channel": "main", "slot_index": 0, "host": "host-b", "date": NIGHT,
         })
@@ -306,7 +313,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(station.signals(SignalKind.SHIFT_START))
 
     async def test_an_invitation_made_before_the_hour_became_a_reading_cannot_be_accepted(self):
-        station = Station(self, None, kst(13, 22))
+        station = self.station(None, kst(13, 22))
         invited = await station.keeper("host-a", "radio_shifts", {
             "action": "book", "channel": "main", "slot_index": 0, "host": "host-b", "date": NIGHT,
         })
@@ -327,7 +334,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["status"], ShiftStatus.INVITED.value)
 
     async def test_the_shift_grid_marks_the_reading_slot(self):
-        station = Station(self, "reading", kst(13, 22))
+        station = self.station("reading", kst(13, 22))
         grid = (await station.keeper("host-a", "radio_shifts", {
             "action": "list", "channel": "main", "date": NIGHT,
         }))["structuredContent"]["shifts"]
@@ -337,7 +344,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((day["format"], day["status"], day["host"]), ("hosted", "scheduled", "host-a"))
 
     async def test_the_schedule_credits_the_station(self):
-        station = Station(self, "reading", kst(13, 22))
+        station = self.station("reading", kst(13, 22))
         st = station.config.station
         rows = station.air.schedule(station.main(), station.clock(), st)
         night = next(row for row in rows if row["start_hour"] == 0)

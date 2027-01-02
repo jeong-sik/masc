@@ -30,6 +30,22 @@ RECORDINGS = (
 )
 
 
+def attach_station_host(test, worker):
+    """Give the real host exchange the clock of this test's playout engine."""
+    from worker import StationHost
+
+    class ScheduledHost(StationHost):
+        async def _exchange(self, frame):
+            return await super()._exchange([
+                "at", worker.air.clock(), str(worker.config.station_path), worker.max_reply_bytes, frame,
+            ])
+
+    host = ScheduledHost("radio-store-driver", worker.store.state_dir, worker.config.data_dir, worker.max_reply_bytes)
+    host._arguments = ("--station-host", str(worker.store.state_dir))
+    worker.station_host = host
+    test.addAsyncCleanup(host.close)
+
+
 def publication_companion(folder: Path) -> str:
     """Exercise the planner of this build. Mutating a test copy must never touch PATH."""
     program = shutil.which("masc-addon-worker")

@@ -710,7 +710,7 @@ class NewsroomSignalsStoreMixin(StoreSession):
             if cur.rowcount and panel not in outputs and self._share_unsent_invitation(sig_id, now, outputs):
                 return True
         if cur.rowcount:
-            self._notify_signal_listeners()
+            self.notify_signal_listeners()
         # A delivered or permanently rejected cue also owns the invitation.
         # Do not issue a second event through the shared channel.
         return True
@@ -842,7 +842,7 @@ class NewsroomSignalsStoreMixin(StoreSession):
             ):
                 self.db.execute("UPDATE signals SET return_binding=? WHERE id=?", (target, sig_id))
         if inserted:
-            self._notify_signal_listeners()
+            self.notify_signal_listeners()
         return sig_id
 
     def urgent_return_calls(self, destination: str, now: float) -> list[dict]:
@@ -911,7 +911,7 @@ class NewsroomSignalsStoreMixin(StoreSession):
     def controller_attached(self) -> None:
         # Let the normal outbox run the query off the handshake path.
         self.controller_generation += 1
-        self._notify_signal_listeners()
+        self.notify_signal_listeners()
 
     def recheck_live_calls(self, now: float) -> None:
         """After reconnect, re-evaluate failed time-sensitive calls on their original wire."""
@@ -1075,7 +1075,7 @@ class NewsroomSignalsStoreMixin(StoreSession):
                        WHERE id=? AND delivered_at IS NULL AND terminal_error='primary_returned'""",
                     (signal_id,),
                 )
-                self._notify_signal_listeners()
+                self.notify_signal_listeners()
             elif notice["terminal_error"] == "superseded":
                 return SignalKind.BREAK_DUE, notice["binding"]
             return None

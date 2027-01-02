@@ -1,5 +1,6 @@
 """Only started playout supports a programme report."""
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stdout
 import io
@@ -11,11 +12,11 @@ import unittest
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
 from test_radio_web import _load_script
 from air import AirEngine
-from models import (AskState, ControlCommand, LiveConfig, NewsroomKind, NewsroomStatus, ReplyDecision,
-                    SegmentKind, SegmentStatus, ShiftStatus, TrackSource, programme_identity)
+from models import (HOST_PIPE_TIMEOUT_SECONDS, AskState, ControlCommand, LiveConfig, NewsroomKind, NewsroomStatus,
+                    ReplyDecision, SegmentKind, SegmentStatus, ShiftStatus, TrackSource, programme_identity)
 from search import TrackSearcher
 from store import RadioStore
 from worker import RadioWorker
@@ -55,6 +56,7 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(air.shutdown)
         self.air = air
         self.worker = RadioWorker(self.store, cfg, TrackSearcher(self.store, allow_youtube=False), air)
+        attach_station_host(self, self.worker)
         self.shift = self.store.upsert_shift(
             channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Old title",
             host="host-b", status=ShiftStatus.COMPLETED, now=self.start, note="private booking note",
@@ -113,6 +115,10 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             "change": change,
         }, **kw)
 
+    def station_version(self):
+        # Count changes here and detect commits by the separate desk process.
+        return self.store.db.total_changes, self.store.db.execute("PRAGMA data_version").fetchone()[0]
+
     async def test_completed_host_can_reflect_after_the_last_mic_without_a_new_draft(self):
         with self.observed_host():
             line = self.piece(7100, text="어디서 발걸음이 멎었나요?")
@@ -127,17 +133,32 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(view["untrusted_content"])
         self.assertEqual(view["reflection_revision"], 0)
         self.assertNotIn("reflection", view)
-        before = self.store.db.total_changes
+
+        # The desk owns a separate connection. Record every committed row
+        # change in this test's station, including an identical rewrite.
+        db = self.store.db
+        db.execute("CREATE TABLE reflection_writes(revision INTEGER, segment TEXT)")
+        for operation in ("INSERT", "UPDATE"):
+            db.execute(f"""CREATE TRIGGER log_reflection_{operation} AFTER {operation} ON shift_reflections
+                           BEGIN INSERT INTO reflection_writes VALUES (NEW.revision, NEW.voice_segment_id); END""")
+
+        def writes():
+            return [tuple(row) for row in db.execute("SELECT revision, segment FROM reflection_writes ORDER BY rowid")]
+
         saved = await self.reflect(line)
         self.assertEqual(saved["reflection_revision"], 1)
         self.assertEqual(saved["reflection"]["voice_segment_id"], line)
+        self.assertEqual(writes(), [(1, line)])
+        before_retry = self.station_version()
         self.assertEqual(await self.reflect(line), saved)
-        self.assertEqual(self.store.db.total_changes, before + 1)
         stale = await self.reflect(line, change="다시 생각한 점")
         self.assertEqual(stale["code"], "stale_reflection")
+        self.assertEqual(self.station_version(), before_retry)
+        self.assertEqual(writes(), [(1, line)])
         fixed = await self.reflect(line, revision=1, change="질문에 손님이 한 말을 하나 남긴다.")
         self.assertEqual(fixed["reflection_revision"], 2)
         self.assertEqual(fixed["reflection"]["change"], "질문에 손님이 한 말을 하나 남긴다.")
+        self.assertEqual(writes(), [(1, line), (2, line)])
         self.assertEqual((await self.report("host-b"))["my_aircheck"], fixed)
         for actor in (None, "editor"):
             public = await self.report(actor)
@@ -292,17 +313,23 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_reflection_rechecks_the_completed_assignment_under_the_write_lock(self):
         with self.observed_host():
             line = self.piece(600)
-        transaction = self.store.transaction
+        view = (await self.report("host-b"))["my_aircheck"]
+        self.assertEqual(view["lines"][0]["voice_segment_id"], line)
+        writer = self.worker.station_host._process.stdin
+        drain, sent = writer.drain, asyncio.Event()
 
-        @contextmanager
-        def change_before_lock():
-            self.store.db.execute("UPDATE shifts SET status='superseded' WHERE id=?", (self.shift["id"],))
-            with transaction():
-                yield
+        async def flushed():
+            await drain()
+            sent.set()
 
-        with patch.object(self.store, "transaction", change_before_lock):
-            result = await self.reflect(line)
-        self.assertEqual(result["code"], "forbidden")
+        async with asyncio.TaskGroup() as group:
+            with self.store.transaction(), patch.object(writer, "drain", new=flushed):
+                self.store.db.execute("UPDATE shifts SET status='superseded' WHERE id=?", (self.shift["id"],))
+                pending = group.create_task(self.reflect(line))
+                await asyncio.wait_for(sent.wait(), HOST_PIPE_TIMEOUT_SECONDS)
+                self.assertFalse(pending.done())
+            # Commit the reassignment before waiting for the writer's reply.
+        self.assertEqual(pending.result()["code"], "forbidden")
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM shift_reflections").fetchone()[0], 0)
 
     async def test_time_comes_from_started_intervals_and_actual_host_voices(self):
@@ -325,11 +352,11 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.piece(0, channel="main", duration=7200)
         self.piece(55, duration=7145, speaker="host-a")
         self.piece(7200)
-        version = self.store.db.total_changes
+        before = self.station_version()
         report = await self.report()
         self.assertEqual(report, await self.report(None))
         self.assertEqual(report, await self.report("host-b"))
-        self.assertEqual(self.store.db.total_changes, version)
+        self.assertEqual(self.station_version(), before)
         self.assertNotIn("private", json.dumps(report))
         self.assertEqual(report["slot"]["show_title"], "Old title")
         self.assertEqual(report["clock"]["unlogged_seconds"], 3)

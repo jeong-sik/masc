@@ -343,7 +343,8 @@ class RadioStore(
         except ValueError:
             pass
 
-    def _notify_signal_listeners(self) -> None:
+    def notify_signal_listeners(self) -> None:
+        """A producer has committed a signal. Wake the existing sender."""
         for cb in list(self._signal_listeners):
             try:
                 cb()

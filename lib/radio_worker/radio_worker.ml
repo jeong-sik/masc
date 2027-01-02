@@ -247,7 +247,7 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 4 ]
+let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 5 ]
 
 (* The caller supplies only [arguments]. The station adds the controller's
    previous-operation flag and the equipment or output ports after that
@@ -263,7 +263,7 @@ let ports value =
   | Some _ -> Error "The station reports a port twice"
   | None -> Ok outputs
 
-let exchange ~connect ~station ~now ~max_reply_bytes ~question line =
+let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~question line =
   let changed = ref false and ready = ref false in
   let settings_changed () = changed := true in
   let signal_ready () = ready := true in
@@ -278,7 +278,10 @@ let exchange ~connect ~station ~now ~max_reply_bytes ~question line =
       | (Keeper | Operator), Shifts, Outputs names ->
         let* outputs = invalid (ports names) in
         let* request = Rota.request fields in
-        let* file, db = records ~connect ~station in
+        (* A configured file stays authoritative when a reload fails.
+           The editor never receives a path to the standalone template. *)
+        let roster = match station with Some _ -> station | None -> standalone_roster in
+        let* file, db = records ~connect ~station:roster in
         let load () = Config.load file in
         send No_edit (fun _ ~fits ->
           changing (fun ~mark_effect ->

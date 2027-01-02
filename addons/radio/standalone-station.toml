@@ -1,0 +1,9 @@
+# Used only by an installation that was started without --data-dir.
+# A missing or unreadable configured station.toml must fail closed.
+[station]
+allow_open_hosting = true
+
+[[channels]]
+id = "main"
+name = "Main"
+frequency = "CH 1"

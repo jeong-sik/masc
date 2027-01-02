@@ -19,7 +19,7 @@ let prepare env db ~reader ~load ~now ~max_reply_bytes () =
     { Radio_store.Script_question.title = page.title; text = page.text } in
   Intake.prepare ~reader db ~load ~now ~max_reply_bytes ~fetch
 
-let serve env ~sw ~state ~settings ~max_reply_bytes =
+let serve env ~sw ~state ~settings ~standalone_roster ~max_reply_bytes =
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
   let reader = Intake.reader ~sw ~report:prerr_endline in
@@ -43,7 +43,8 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
       let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
       let may_send = Intake.may_send db ~load ~now in
       Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes tool arguments in
-  let exchange = Radio_worker.exchange ~connect ~station ~now ~max_reply_bytes ~question in
+  let exchange =
+    Radio_worker.exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~question in
   let input = Eio.Buf_read.of_flow ~max_size:(max (1024 * 1024) (2 * max_reply_bytes)) (Eio.Stdenv.stdin env) in
   let send text = Eio.Flow.copy_string (text ^ "\n") (Eio.Stdenv.stdout env) in
   let rec read () =
@@ -58,24 +59,28 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
   send protocol;
   read ()
 
-let run state settings max_reply_bytes =
-  if max_reply_bytes <= 0 || max_reply_bytes > Sys.max_string_length / 2 then (
+let run state settings standalone_roster max_reply_bytes =
+  if Option.is_some settings && Option.is_some standalone_roster then (
+    prerr_endline "Choose either station settings or a standalone roster"; 2)
+  else if max_reply_bytes <= 0 || max_reply_bytes > Sys.max_string_length / 2 then (
     prerr_endline "Invalid radio reply limit"; 2)
   else
     Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-          Eio.Switch.run (fun sw -> serve env ~sw ~state ~settings ~max_reply_bytes))))
+          Eio.Switch.run (fun sw -> serve env ~sw ~state ~settings ~standalone_roster ~max_reply_bytes))))
 
 let command =
   let folder name doc = Arg.(required & opt (some dir) None & info [ name ] ~docv:"DIR" ~doc) in
   let state = folder "state" "The running station's private state folder." in
   let settings = Arg.(value & opt (some dir) None & info [ "settings" ] ~docv:"DIR"
       ~doc:"Directory holding station.toml for the operator and the station's presenters.") in
+  let standalone = Arg.(value & opt (some file) None & info [ "standalone-roster" ] ~docv:"FILE"
+      ~doc:"Read-only packaged roster for stations started without a data directory.") in
   let limit = Arg.(required & opt (some int) None & info [ "max-reply-bytes" ] ~docv:"BYTES"
       ~doc:"The reply limit negotiated with the host.") in
   Cmd.v (Cmd.info "radio-patchbay" ~doc:"Serve the station's host questions, settings and shifts.")
-    Term.(const run $ state $ settings $ limit)
+    Term.(const run $ state $ settings $ standalone $ limit)
 
 let main = function
   | [ "--protocol" ] -> print_endline protocol; 0

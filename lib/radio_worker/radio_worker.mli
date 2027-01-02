@@ -38,7 +38,7 @@ val host_protocol : Yojson.Safe.t
 
 val exchange :
   connect:(unit -> (Radio_store.Database.t, string) result) ->
-  station:string option -> now:(unit -> float) -> max_reply_bytes:int ->
+  station:string option -> ?standalone_roster:string -> now:(unit -> float) -> max_reply_bytes:int ->
   question:(Questions.tool -> Yojson.Safe.t -> Mcp_protocol.Mcp_types.tool_result) ->
   string -> Yojson.Safe.t
 (** Read one frame from the station. The two host question tools use
@@ -46,7 +46,9 @@ val exchange :
     voice profiles. Both authenticated ports can ask about shifts.
     Only the station can supply voice equipment or the installed output
     names. Parse the request and verify authority before opening records.
-    Recheck the roster and clock inside the shift transaction.
+    Recheck the roster and clock inside the shift transaction. Only a
+    station started without settings uses [standalone_roster] for shifts.
+    It cannot be edited through this connection.
 
     The reply reports two independent facts. [settings_changed] means
     the editor reached replacement. [signals_ready] means this request

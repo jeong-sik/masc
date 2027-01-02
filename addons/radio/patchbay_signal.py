@@ -37,7 +37,7 @@ def compatible(line: str) -> bool:
     if not isinstance(value, dict) or len(value) != 1:
         return False
     version = value.get("radio_patchbay")
-    return type(version) is int and version == 4
+    return type(version) is int and version == 5
 
 
 async def deliver(

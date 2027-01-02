@@ -1,9 +1,9 @@
 """Run the private radio_shifts host beside the Python playout clock.
 
 The host shares the Python station's on-disk records, as it does on air.
-A direct rota desk with a native clock and a separate Python handler see
-the same schedule changes, requests and ticks. Compare the replies, the
-shifts that actually aired and the invitations committed to the outbox.
+The direct rota desk and native clock see the same schedule changes, requests
+and ticks in a second station. Check who can book, what the Python clock
+actually puts on air and which invitations reach the outbox.
 """
 
 from __future__ import annotations
@@ -29,13 +29,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
-from inputs import Refusal  # noqa: E402
-from models import binding_id  # noqa: E402
+from models import SignalKind, binding_id  # noqa: E402
 from patchbay_signal import compatible  # noqa: E402
-from shift_booking import handle_shifts  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 import test_radio_presenters_in_ocaml as presenters  # noqa: E402
-import test_radio_shifts_in_ocaml as shifts  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 
 type Fields = dict[str, object]
@@ -43,8 +40,6 @@ type Fields = dict[str, object]
 FOLDERS = 10
 STEPS = 60
 NOTES = ("늦지 않게 갈게요", "please cover", None, None, None)
-# What Python tells of a request that nobody could mean has no code of its own.
-MALFORMED = {"refused", "invalid_input"}
 TOMORROW = "2027-01-16"
 NINE = int(presenters.MORNING_AT) - 600 + 24 * 3600
 OUTPUTS = {who: binding_id("mic", who) for who in presenters.EVERYBODY}
@@ -98,10 +93,11 @@ SCENES: tuple[tuple[tuple[Turn, ...], str], ...] = (
 MISTAKES: tuple[Fields, ...] = (
     {"action": "book", "channel": "main"}, {"action": "accept"}, {"action": "list", "channel": "nowhere"},
     {"action": "list", "date": "2027-02-30"}, {"action": "book", "slot_index": 0, "host": "a..b"},
-    {"action": "list", "host": 7}, {"action": "release", "shift_id": 7}, booking("main", note=" "), {"action": "sing"})
-# The private host and the direct desk require strict inputs.
-OWN_MISTAKES: tuple[Fields, ...] = (
-    {"action": "list", "date": "2027-1-5"}, {"action": "list", "chanel": "main"},
+    {"action": "list", "host": 7}, {"action": "release", "shift_id": 7}, booking("main", note=" "), {"action": "sing"},
+    {"action": "list", "date": "2027-1-5"}, {"action": "list", "host": None})
+
+BAD_FIELDS: tuple[Fields, ...] = (
+    {}, {"action": "list", "chanel": "main"}, {**booking("main"), "station_outputs": []},
     {"action": "list", "limit": 10}, {**booking("main"), "offset": 1})
 
 
@@ -115,32 +111,14 @@ class Days(presenters.Days):
             stack.callback(super().close)
             self.host = stack.enter_context(closing(StationHost(folder / "python")))
             test.assertTrue(compatible(self.host.greeting()), "incompatible private station host")
-            self.reference = stack.enter_context(closing(
-                presenters.Python(folder / "reference", self.python.config.station, now)))
             self.resources = stack.pop_all()
 
     def close(self) -> None:
         self.resources.close()
 
-    def put(self, after: Fields) -> None:
-        super().put(after)
-        self.reference.config.station = self.python.config.station
-
-    def ask(self, request: records.Request) -> object:
-        answer = super().ask(request)
-        expected = self.reference.answer(request)
-        self.test.assertEqual(self.comparable(request, answer), self.comparable(request, expected), request)
-        return answer
-
-    def shift_request(self, request: records.Request) -> None:
-        """Apply the same out-of-band bookings and completed pieces everywhere."""
-        direct = shifts.comparable(self.ocaml.ask(request))
-        for station in (self.python, self.reference):
-            self.test.assertEqual(shifts.comparable(shifts.answer(station.store, request)), direct, request)
-
     def invitation_ids(self) -> set[str]:
         return {row[0] for row in self.python.store.db.execute(
-            "SELECT id FROM signals WHERE kind='radio_shift_invite'")}
+            "SELECT id FROM signals WHERE kind=?", (SignalKind.SHIFT_INVITE,))}
 
     def on_wire(self, by: str | None, arguments: Fields, clock: float | records.Request) -> list[object]:
         payload: Fields = {"tool": "radio_shifts", "arguments": arguments}
@@ -153,7 +131,8 @@ class Days(presenters.Days):
         self.test.assertIs(envelope["settings_changed"], False)
         # Invitations do not restore a stopped signal. A new invitation must
         # already be visible to the playout connection when the host wakes it.
-        self.test.assertIs(envelope["signals_ready"], bool(self.invitation_ids() - before), frame)
+        after = self.invitation_ids()
+        self.test.assertIs(envelope["signals_ready"], bool(after - before), frame)
         match by, envelope["reply"]:
             case None, {"isError": False, "structuredContent": {"status": status, "result": dict() as result}}:
                 self.test.assertIn(status, ("confirmed", "failed_before_effect"), frame)
@@ -163,6 +142,7 @@ class Days(presenters.Days):
             case _:
                 raise AssertionError((frame, envelope))
         if refused:
+            self.test.assertEqual(after, before, frame)
             return ["refused", result["code"], result["message"]]
         if "shift" in result:
             shift = result["shift"]
@@ -171,7 +151,7 @@ class Days(presenters.Days):
         return ["ok", result]
 
     def tool(self, by: str | None, asked: Fields, shift: tuple[str, int] | None = None, *,
-             before_lock: float | None = None, compare_handler: bool = True) -> object:
+             before_lock: float | None = None) -> object:
         """Each station generated its own id for the shift in this place."""
         def arguments(side: str) -> Fields:
             return {**asked, "shift_id": self.id_at(side, shift)} if shift else asked
@@ -183,18 +163,13 @@ class Days(presenters.Days):
 
         self.python.now = self.now
         reply = self.on_wire(by, arguments("python"), clock("python"))
-        # Rota.answer and handle_shifts both expect an already admitted caller.
-        # Neither may see a command that the host must reject at its door.
+        # The direct rota desk expects an already admitted caller.
         if by is not None and not self.python.config.station.is_participant(by):
             self.test.assertEqual(reply[:2], ["refused", "unauthorized_participant"], (by, asked, shift))
             return "unauthorized_participant"
         direct = self.ocaml.ask(["shift desk", str(self.file), by, OUTPUTS, clock("ocaml"), arguments("ocaml")])["ok"]
-        if reply[0] == "refused":
-            self.test.assertEqual(reply[:2], direct[:2], (by, asked, shift))
         answer = self.plain(reply)
         self.test.assertEqual(answer, self.plain(direct), (by, asked, shift))
-        if compare_handler:
-            self.test.assertEqual(answer, self.plain(self.python_says(by, arguments("reference"))), (by, asked, shift))
         return answer
 
     def id_at(self, side: str, place: tuple[str, int]) -> str:
@@ -205,20 +180,10 @@ class Days(presenters.Days):
         finally:
             db.close()
 
-    def python_says(self, by: str | None, asked: Fields) -> list[object]:
-        python = self.reference
-        python.now = self.now
-        try:
-            return ["ok", handle_shifts(python.air, by, asked, lambda: None)]
-        except Refusal as refusal:
-            return ["refused", refusal.code, str(refusal)]
-        except ValueError as refusal:
-            return ["refused", "refused", str(refusal)]
-
     def plain(self, said: object) -> object:
         match said:
             case ["refused", str() as code, _]:
-                return "malformed" if code in MALFORMED else code
+                return code
             case ["ok", {"shift": dict() as shift}]:
                 return self.without_ids(shift)
             case ["ok", {"my_active_shift": mine, "shifts": list() as shifts, **rest}]:
@@ -306,11 +271,8 @@ class Days(presenters.Days):
             db.close()
 
     def compare_records(self) -> None:
-        shifts_kept = self.rows("ocaml")
-        invited = self.invitations("ocaml")
-        for side in ("python", "reference"):
-            self.test.assertEqual(self.rows(side), shifts_kept, side)
-            self.test.assertEqual(self.invitations(side), invited, side)
+        self.test.assertEqual(self.rows("python"), self.rows("ocaml"))
+        self.test.assertEqual(self.invitations("python"), self.invitations("ocaml"))
 
 
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
@@ -345,8 +307,11 @@ class RotaInOcaml(unittest.TestCase):
                             days.put(document)
                             continue
                         by, asked, channel = turn
+                        before = days.python.store.get_shift(channel, NINE)
                         said = (days.tool(by, {"action": asked}, (channel, NINE)) if isinstance(asked, str)
                                 else days.tool(by, asked))
+                        if isinstance(said, str):
+                            self.assertEqual(days.python.store.get_shift(channel, NINE), before, turn)
                 finally:
                     days.close()
                 self.assertEqual(said["status"] if isinstance(said, dict) else said, wanted)
@@ -358,9 +323,11 @@ class RotaInOcaml(unittest.TestCase):
             try:
                 invitation = days.tool("ann", booking("main", host="sub-a"))
                 self.assertEqual(invitation["status"], "invited")
+                before = days.python.store.get_shift("main", NINE)
                 days.now = float(invitation["slot_end"])
                 self.assertEqual(days.tool("sub-a", {"action": "accept"}, ("main", NINE),
                                            before_lock=days.now - 1), "past_slot")
+                self.assertEqual(days.python.store.get_shift("main", NINE), before)
                 days.compare_records()
             finally:
                 days.close()
@@ -372,11 +339,18 @@ class RotaInOcaml(unittest.TestCase):
                 asked = booking("main", host="sub-a")
                 first = days.tool("ann", asked)
                 self.assertEqual(first["status"], "invited")
-                sent = days.invitation_ids()
-                self.assertEqual(len(sent), 1)
+                store = days.python.store
+                booked = store.get_shift("main", NINE)
+                self.assertEqual(booked["host"], "sub-a")
+                [invitation] = [r for r in store.due_signals(days.now) if r["kind"] == SignalKind.SHIFT_INVITE]
+                self.assertEqual(invitation["binding"], binding_id("mic", "sub-a"))
+                payload = json.loads(invitation["payload_json"])
+                self.assertEqual((payload["shift_id"], payload["invited_by"], payload["host"]),
+                                 (booked["id"], "ann", "sub-a"))
                 days.now += 1.
                 self.assertEqual(days.tool("ann", asked), first)
-                self.assertEqual(days.invitation_ids(), sent)
+                self.assertEqual(days.invitation_ids(), {invitation["id"]})
+                self.assertEqual(store.get_shift("main", NINE), booked)
                 days.compare_records()
             finally:
                 days.close()
@@ -389,7 +363,9 @@ class RotaInOcaml(unittest.TestCase):
                 days.now = float(booked["slot_start"])
                 self.assertEqual(days.tool("ann", {"action": "release"}, ("main", NINE),
                                            before_lock=days.now - 1), "commitment_active")
+                self.assertEqual(days.presenters(days.now)["main"], "ann")
                 self.assertEqual(days.tool(None, {"action": "release"}, ("main", NINE))["status"], "released")
+                self.assertIsNone(days.presenters(days.now)["main"])
                 days.compare_records()
             finally:
                 days.close()
@@ -400,8 +376,10 @@ class RotaInOcaml(unittest.TestCase):
             try:
                 invitation = days.tool("ann", booking("main", host="sub-a"))
                 days.now = float(invitation["slot_start"])
+                self.assertEqual(days.presenters(days.now)["main"], "ann")
                 answer = days.tool("sub-a", {"action": "accept"}, ("main", NINE), before_lock=days.now - 1)
                 self.assertEqual((answer["status"], answer["updated_at"]), ("on_air", days.now))
+                self.assertEqual(days.tick()["main"], "sub-a")
                 self.assertEqual(days.tool("sub-a", {"action": "release"}, ("main", NINE)), "commitment_active")
                 days.compare_records()
             finally:
@@ -432,10 +410,11 @@ class RotaInOcaml(unittest.TestCase):
             days = self.a_morning(folder)
             try:
                 for asked in MISTAKES:
-                    self.assertEqual(days.tool("ann", asked), "malformed", asked)
+                    self.assertEqual(days.tool("ann", asked), "invalid_input", asked)
+                for asked in BAD_FIELDS:
+                    self.assertEqual(days.tool("ann", asked), "invalid_fields", asked)
                 self.assertEqual(days.tool("ann", {"action": "release", "shift_id": "f" * 64}), "not_found")
-                for asked in OWN_MISTAKES:
-                    self.assertEqual(days.tool("ann", asked, compare_handler=False), "malformed", asked)
+                self.assertEqual(days.rows("python")["now"], [])
                 days.compare_records()
             finally:
                 days.close()

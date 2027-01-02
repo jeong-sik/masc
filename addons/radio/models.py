@@ -42,6 +42,7 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+STANDALONE_ROSTER = Path(__file__).resolve().with_name("standalone-station.toml")
 MAX_LOCAL_VOICE_TIMEOUT = 900
 # Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
@@ -1524,7 +1525,9 @@ class StationConfig:
     @classmethod
     def load(cls, path: Path | None) -> "StationConfig":
         if path is None:
-            base = cls(allow_open_hosting=True)
+            # Keep the standalone revision stable across the move to a
+            # shared roster. File-backed revisions omit some default keys.
+            base = replace(cls.load(STANDALONE_ROSTER), revision="")
             return replace(base, revision=identity("station-config-v2", base._revision_fields()))
         try:
             raw_bytes = read_private_file(path, max_bytes=MAX_CONFIG_BYTES, secret=False)

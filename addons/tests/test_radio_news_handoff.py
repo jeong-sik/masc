@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_realtime_ops import FakeClock, FakeVoice, STATION_TOML
 from air import AirEngine
 from models import LiveConfig, NewsroomKind
+from radio_fixture import publisher_page
 from radio_mcp import frame_bytes
 from search import TrackSearcher
 from store import RadioStore
@@ -97,7 +98,7 @@ class DeadlineTests(NewsDeskCase):
         article = self.store.get_newsroom_item(self.item)
         url = article["source"]["url"]
         lookup = {"action": "lookup", "channel": "main", "source_url": url}
-        with patch("news_wire._publisher_bytes") as fetch:
+        with publisher_page() as fetch:
             for role in ("guest-c", "host-b"):
                 self.assertTrue((await self.call(role, args=lookup))["isError"])
             for bad in ({"source_url": url + "?another"}, {"channel": "lounge"}, {"item_id": self.item},
@@ -115,6 +116,7 @@ class DeadlineTests(NewsDeskCase):
             self.assertEqual(remaining["source"]["expires_at"], self.clock() + 600)
             self.feeds.unlink()
             self.assertTrue((await self.call(args=lookup))["isError"])
+            self.assertFalse(self.air.publisher_previews.jobs)
             fetch.assert_not_called()
         self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
         self.assertFalse(self.voice.calls)

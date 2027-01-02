@@ -11,7 +11,7 @@ the same when its turn comes. Python asks deliver_signal of signal_delivery.py.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 import copy
 from dataclasses import dataclass
@@ -38,6 +38,7 @@ from models import SignalKind, binding_id, identity  # noqa: E402
 import news_wire  # noqa: E402
 from test_radio_feeds_in_ocaml import expected_articles  # noqa: E402
 from news_wire import DC_DATE, FEEDS, PublisherPreviews  # noqa: E402
+from radio_fixture import publisher_page  # noqa: E402
 import test_radio_presenters_in_ocaml as presenters  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
@@ -497,22 +498,16 @@ class Pages:
 
     def __init__(self) -> None:
         self.open: list[tuple[str, asyncio.Future[str | None], asyncio.Task]] = []
-        self.opened = asyncio.Event()
+        self.opened: asyncio.Future[tuple[str, asyncio.Future[str | None]]]
         self.editions: dict[str, tuple[str, datetime]] = {}
 
     async def read(self, url: str) -> bytes:
-        task = asyncio.current_task()
-        assert task is not None
         # Capture the requested edition before waiting. A correction can
         # open another reader at this address while the page is in flight.
         headline, published = self.editions[url]
-        page = (url, asyncio.get_running_loop().create_future(), task)
-        self.open.append(page)
-        self.opened.set()
-        try:
-            text = await page[1]
-        finally:
-            self.open = [other for other in self.open if other is not page]
+        reply: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        self.opened.set_result((url, reply))
+        text = await reply
         if text is None:
             raise ValueError("the page is gone")
         return (f'<head><meta property="og:url" content="{html.escape(url)}">'
@@ -521,11 +516,11 @@ class Pages:
                 f'<meta property="og:description" content="{html.escape(text)}"></head>').encode()
 
     async def answers(self, steps: list[list[object]]) -> list[object]:
-        previews = PublisherPreviews()
+        previews = PublisherPreviews("masc-addon-worker")
         answers: list[object] = []
         for step in steps:
             before = {task for _, task in previews.jobs.values()}
-            self.opened = asyncio.Event()
+            self.opened = asyncio.get_running_loop().create_future()
             said: object = None
             match step:
                 case ["look", [feed, url, published, until, title, replaces], float() as now]:
@@ -547,18 +542,16 @@ class Pages:
             after = {task for _, task in previews.jobs.values()}
             # Retired readers have left. A lookup creates at most one new reader.
             await asyncio.gather(*(before - after), return_exceptions=True)
+            self.open = [page for page in self.open if not page[1].done()]
             for task in after - before:
-                # Invalid sources finish before they can open a page.
-                task.add_done_callback(lambda _, opened=self.opened: opened.set())
-                await self.opened.wait()
+                # Invalid sources finish before opening a page. For a real request,
+                # await the whole preview job after answering, including the reader.
+                done, _ = await asyncio.wait((task, self.opened), return_when=asyncio.FIRST_COMPLETED)
+                if self.opened in done:
+                    self.open.append((*self.opened.result(), task))
             answers.append([said, sorted(url for url, _, _ in self.open)])
         await previews.close()
         return answers
-
-
-async def at_once[**P, T](work: Callable[P, T], *given: P.args, **named: P.kwargs) -> T:
-    """Without a thread, so that nobody has to wait for one."""
-    return work(*given, **named)
 
 
 def page_steps(rng: random.Random) -> list[list[object]]:
@@ -798,8 +791,7 @@ class NewsroomInOcaml(unittest.TestCase):
                 for number in range(PAGE_ROUNDS):
                     steps = page_steps(random.Random(68_000 + number))
                     pages = Pages()
-                    with (mock.patch.object(news_wire, "_publisher_bytes", pages.read),
-                          mock.patch.object(news_wire.asyncio, "to_thread", at_once)):
+                    with publisher_page(side_effect=pages.read):
                         wanted = asyncio.run(pages.answers(steps))
                     said = driver.ask(["pages", steps])["ok"]
                     for step, ours, theirs in zip(steps, said, wanted, strict=True):

@@ -12,7 +12,7 @@ import './keeper-prompt-tab.css'
 
 import type { WorkspaceInspectPayload } from '../types'
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
@@ -23,7 +23,10 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { keeperPath, MEMORY_JOB_PATH } from '../../routes/paths'
+import type { KeeperCausalWaterfallProps } from './keeper-causal-waterfall'
 import { say } from '../models/words'
 import { KeeperConfigComparison } from './keeper-config-comparison'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
@@ -156,8 +159,12 @@ const CACHE_HIT_SERIES: readonly UPlotSeriesSpec[] = [
   { label: 'Cache Hit %', colorToken: '--ok-fg', width: 2, fillAlpha: 0.14, unit: '%' },
 ]
 
+const keeperCausalWaterfall = createPreloadableLazy<KeeperCausalWaterfallProps>(
+  async () => (await import('./keeper-causal-waterfall')).KeeperCausalWaterfall,
+)
+
 export interface DebugCompanionFocusTurn {
-  readonly turnRef: string
+  readonly turnRef: string | null
   readonly tab?: DebugCompanionTab
   readonly seq: number
 }
@@ -165,9 +172,11 @@ export interface DebugCompanionFocusTurn {
 export interface KeeperDebugCompanionProps {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
+  readonly visibleKeepers?: ReadonlySet<string>
   readonly onClose: () => void
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onMutated?: () => void
+  readonly onOpenKeeperTurn?: (keeper: string, turnRef: string) => void
   readonly focusTurn?: DebugCompanionFocusTurn | null
 }
 
@@ -216,6 +225,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
   // Trace state
   const [turns, setTurns] = useState<TurnRecordsResponse | null>(null)
+  const [turnsLoadedForKeeper, setTurnsLoadedForKeeper] = useState<string | null>(null)
+  const [causalTurnsLoading, setCausalTurnsLoading] = useState(false)
+  const [causalTurnsError, setCausalTurnsError] = useState<ApiError | null>(null)
   const [toolCalls, setToolCalls] = useState<KeeperToolCallsData | null>(null)
   const [rawTraces, setRawTraces] = useState<readonly RawTraceTurnItem[] | null>(null)
   const [rawTracePage, setRawTracePage] = useState<Record<string, unknown> | null>(null)
@@ -225,7 +237,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   // Context state — `selectedTurnRef` holds explicit user selection only (`null` follows latest).
   const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[] | null>(null)
   const [cacheChecks, setCacheChecks] = useState<CacheChecks>(() => new Map())
-  const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(() => props.focusTurn?.turnRef ?? null)
+  const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(() => props.focusTurn?.turnRef?.trim() || null)
   const [exactTurn, setExactTurn] = useState<{
     readonly keeperName: string
     readonly turnRef: string
@@ -253,6 +265,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   }, [tab, keeperName])
 
   const traceSeqRef = useRef(0)
+  const causalTurnsSeqRef = useRef(0)
+  const loadedTurnsKeeperRef = useRef<string | null>(null)
   const rawTraceSeqRef = useRef(0)
   const rawTraceAbortRef = useRef<AbortController | null>(null)
   const contextSeqRef = useRef(0)
@@ -287,12 +301,17 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     prevKeeperRef.current = keeperName
     contextAction.current += 1
     traceSeqRef.current += 1
+    causalTurnsSeqRef.current += 1
+    loadedTurnsKeeperRef.current = null
     cancelRawTrace()
     contextSeqRef.current += 1
     turnArtifactSeqRef.current += 1
     memorySeqRef.current += 1
     selectedTurnRefRef.current = null
     setTurns(null)
+    setTurnsLoadedForKeeper(null)
+    setCausalTurnsLoading(false)
+    setCausalTurnsError(null)
     setToolCalls(null)
     setRawTraces(null)
     setRawTracePage(null)
@@ -335,6 +354,12 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setTraceUnread('failed')
     const errs: string[] = []
     if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
+      if (tr.ok) {
+        loadedTurnsKeeperRef.current = keeperName
+        setTurnsLoadedForKeeper(keeperName)
+        setCausalTurnsLoading(false)
+        setCausalTurnsError(null)
+      }
       setTurns(tr.ok ? tr.value : null)
       if (!tr.ok) errs.push(`턴 기록: ${tr.error.message}`)
     }
@@ -420,6 +445,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     let latestRecordRef: string | null = null
     if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
       if (tr.ok) {
+        loadedTurnsKeeperRef.current = keeperName
+        setTurnsLoadedForKeeper(keeperName)
+        setCausalTurnsLoading(false)
+        setCausalTurnsError(null)
         setTurns(tr.value)
         latestRecordRef = tr.value.entries[0]?.record.turn_ref ?? null
       } else {
@@ -485,22 +514,58 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
   }, [loadExactTurn, loadTurnArtifacts, promptIndex, tab, turns])
 
+  const handleSelectCausalTurn = useCallback((turnRef: string) => {
+    const trimmed = turnRef.trim()
+    if (!trimmed) return
+    selectedTurnRefRef.current = trimmed
+    setSelectedTurnRef(trimmed)
+  }, [])
+
+  const loadCausalTurnList = useCallback(async () => {
+    const cur = authSession.peek()
+    if (!canAccessKeeperChat(ownership, cur)) return
+    const seq = ++causalTurnsSeqRef.current
+    const startEpoch = currentSessionEpoch()
+    setCausalTurnsError(null)
+    setCausalTurnsLoading(true)
+    const tr = await fetchKeeperTurnRecordsApi(keeperName, 60)
+    if (
+      !mountedRef.current
+      || seq !== causalTurnsSeqRef.current
+      || activeKeeperRef.current !== keeperName
+      || !isEpochCurrent(startEpoch)
+      || !canAccessKeeperChat(ownership, authSession.peek())
+    ) return
+    setCausalTurnsLoading(false)
+    if (tr.ok) {
+      loadedTurnsKeeperRef.current = keeperName
+      setTurnsLoadedForKeeper(keeperName)
+      setCausalTurnsError(null)
+      setTurns(tr.value)
+    } else {
+      setCausalTurnsError(tr.error)
+    }
+  }, [keeperName, ownershipKey])
+
   const appliedFocusSeqRef = useRef(props.focusTurn?.seq ?? 0)
   useEffect(() => {
     const req = props.focusTurn
     if (!req || req.seq === appliedFocusSeqRef.current) return
     appliedFocusSeqRef.current = req.seq
     const targetTab = req.tab ?? 'context'
-    selectedTurnRefRef.current = req.turnRef
-    setSelectedTurnRef(req.turnRef)
+    const nextRef = req.turnRef?.trim() || null
+    if (nextRef !== null) {
+      selectedTurnRefRef.current = nextRef
+      setSelectedTurnRef(nextRef)
+    }
     if (tab === targetTab) {
-      if (targetTab === 'context') {
-        const hasTurnRecord = turns?.entries.some((e) => e.record.turn_ref === req.turnRef) ?? false
+      if (targetTab === 'context' && nextRef !== null) {
+        const hasTurnRecord = turns?.entries.some((e) => e.record.turn_ref === nextRef) ?? false
         const needsContextReload = !hasTurnRecord || (canAdminDebug && !promptIndex?.length)
         if (needsContextReload) {
           if (canTokenReadDebug || canAdminDebug) void loadContext()
         } else if (canAdminDebug) {
-          handleSelectTurn(req.turnRef)
+          handleSelectTurn(nextRef)
         }
       }
     } else {
@@ -536,8 +601,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     if (!canTokenReadDebug) {
       traceSeqRef.current += 1
+      causalTurnsSeqRef.current += 1
+      loadedTurnsKeeperRef.current = null
       contextSeqRef.current += 1
       setTurns(null)
+      setTurnsLoadedForKeeper(null)
+      setCausalTurnsLoading(false)
+      setCausalTurnsError(null)
       setExactTurn(null)
       setCompaction(null)
     }
@@ -564,11 +634,16 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       cancelRawTrace()
     }
     if (tab !== 'context') contextSeqRef.current += 1
+    if (tab !== 'causal') {
+      causalTurnsSeqRef.current += 1
+      setCausalTurnsLoading(false)
+    }
     if (!canTokenReadDebug && !canAdminDebug) return
     if (tab === 'trace' && (canTokenReadDebug || canAdminDebug)) void loadTrace()
     else if (tab === 'context' && (canTokenReadDebug || canAdminDebug)) void loadContext()
+    else if (tab === 'causal' && canTokenReadDebug && loadedTurnsKeeperRef.current !== keeperName) void loadCausalTurnList()
     else if (tab === 'memory' && canAdminDebug) void loadMemory()
-  }, [tab, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadMemory, cancelRawTrace])
+  }, [tab, keeperName, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadCausalTurnList, loadMemory, cancelRawTrace])
 
   const turnRecords = useMemo(
     () => (turns ? turns.entries.map((e) => e.record) : []),
@@ -737,6 +812,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         ${([
           ['trace', '실행 추적'],
           ['context', '컨텍스트'],
+          ['causal', '인과 흐름'],
           ['memory', '기억'],
           ['config-diff', '설정 비교'],
         ] as const).map(([id, label]) => html`
@@ -745,6 +821,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
             type="button"
             ...${debugTabs.tab(id)}
             className="kp-companion-tab"
+            onPointerEnter=${id === 'causal' ? () => { void keeperCausalWaterfall.preload().catch(() => {}) } : undefined}
             onClick=${() => {
               tabRef.current = id
               if (id !== 'trace') cancelRawTrace()
@@ -1050,6 +1127,32 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                 />
               `}
         </div>
+
+        ${tab === 'causal' && html`
+          <${ErrorBoundary}
+            label="인과 흐름"
+            resetKey=${JSON.stringify([epoch, keeperName, effectiveTurnRef])}
+            fallback=${() => html`
+              <div className="ap-error" role="alert">인과 흐름 화면을 불러오지 못했습니다.</div>
+            `}
+          >
+            <${Suspense} fallback=${html`<div className="kp-empty" role="status">인과 흐름 불러오는 중…</div>`}>
+              <${keeperCausalWaterfall.Component}
+                key=${JSON.stringify([epoch, keeperName])}
+                keeperName=${keeperName}
+                turnRef=${effectiveTurnRef}
+                selectableTurns=${selectableTurns}
+                visibleKeepers=${props.visibleKeepers}
+                canRead=${canReadTurns}
+                turnListLoading=${causalTurnsLoading || (canReadTurns && effectiveTurnRef === null && turnsLoadedForKeeper !== keeperName && causalTurnsError === null)}
+                turnListError=${causalTurnsError}
+                onRetryTurnList=${() => { void loadCausalTurnList() }}
+                onSelectTurn=${handleSelectCausalTurn}
+                onOpenKeeperTurn=${props.onOpenKeeperTurn}
+              />
+            <//>
+          <//>
+        `}
 
         ${tab === 'memory' && (!canAdminDebug
           ? html`

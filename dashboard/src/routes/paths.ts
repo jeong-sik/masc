@@ -319,6 +319,14 @@ export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`
 }
 
+/** Deep-link into a Keeper's chat view with the Debug Companion opened to Causal Waterfall for a turn. */
+export function keeperCausalWaterfallPath(keeper: string, turnRef: string): string {
+  const params = new URLSearchParams({ panel: 'debug', debugTab: 'causal' })
+  const trimmed = turnRef.trim()
+  if (trimmed.length > 0) params.set('turnRef', trimmed)
+  return `${keeperPath(keeper, 'chat')}?${params}`
+}
+
 export const CONNECTOR_VIEW = 'connectors'
 
 /**

@@ -23,7 +23,7 @@ import type {
 
 export type RosterMode = 'companies' | 'attention' | 'wall24h'
 
-export type DebugCompanionTab = 'trace' | 'context' | 'memory' | 'config-diff'
+export type DebugCompanionTab = 'trace' | 'context' | 'causal' | 'memory' | 'config-diff'
 
 export interface ChatRuntimeAttempt {
   readonly runtimeId: string | null

@@ -93,7 +93,7 @@ import type { KeeperOwnership, KeeperRosterItem } from './types'
 import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import './keepers.css'
 import './keeper-ux.css'
-import { ROUTE, keeperPath } from '../../routes/paths'
+import { ROUTE, keeperCausalWaterfallPath, keeperPath } from '../../routes/paths'
 
 const ROSTER_COLLAPSED_STORAGE_KEY = 'masc:keeper-roster-collapsed:v1'
 
@@ -549,6 +549,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }, [epoch, fleetTurnPreviews])
 
   const rosterItems: readonly KeeperRosterItem[] = roster.kind === 'value' ? roster.data : []
+  const visibleKeeperNames = useMemo<ReadonlySet<string>>(
+    () => new Set(rosterItems.map((item) => item.name)),
+    [rosterItems],
+  )
 
   const splitWallKey = splitWallStorageKey(session, scope)
   const authoritativeNames = useMemo<ReadonlySet<string> | null>(() => {
@@ -729,6 +733,17 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       props.onNavigate(keeperPath(name, 'chat'))
     },
     [setSplitWallActiveState, props],
+  )
+
+  const handleOpenKeeperTurn = useCallback(
+    (name: string, turnRef: string) => {
+      if (!visibleKeeperNames.has(name)) return
+      setLocalWallOpen(false)
+      setSplitWallActiveState(false)
+      setLocalSelectedName(name)
+      props.onNavigate(keeperCausalWaterfallPath(name, turnRef))
+    },
+    [visibleKeeperNames, setSplitWallActiveState, props],
   )
 
   const handleSelectTab = useCallback(
@@ -1049,10 +1064,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                     <${keeperChatTab.Component}
                       key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
                       keeper=${activeKeeper}
+                      visibleKeepers=${visibleKeeperNames}
                       turnSnapshot=${turns}
                       picture=${chatPictureChoice(activeKeeper.name, route.query, props.onNavigate)}
                       onInspect=${props.onInspect}
                       onSelectKeeper=${handleSelectKeeper}
+                      onOpenKeeperTurn=${handleOpenKeeperTurn}
                       onMutated=${() => void refreshRoster('manual')}
                     />
                   `}

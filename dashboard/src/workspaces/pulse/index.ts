@@ -15,7 +15,9 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 
 import { html } from '../../lib/html'
 import { GOAL_PHASE_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
 import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, isKeeperPathResting, keeperOperatorAction } from '../../api/keeper-diagnostics'
@@ -122,6 +124,55 @@ const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
   active_keepers: 'keepers',
   tasks_24h: 'work',
   turns_24h: 'pulse',
+}
+
+const pulseReliabilityScorecard = createPreloadableLazy<Record<string, never>>(
+  async () => (await import('./pulse-reliability-scorecard')).PulseReliabilityScorecard,
+)
+
+function PulseReliabilityScorecardStrip({ initialOpen }: { readonly initialOpen: boolean }) {
+  const panelId = useId()
+  const [isOpen, setIsOpen] = useState(initialOpen)
+  useEffect(() => {
+    if (initialOpen) setIsOpen(true)
+  }, [initialOpen])
+  const preload = () => { void pulseReliabilityScorecard.preload().catch(() => {}) }
+  return html`
+    <section
+      className="ap-disclosure"
+      data-testid="pulse-reliability-scorecard-strip"
+      aria-label="신뢰성 점수표"
+    >
+      <button
+        type="button"
+        className="ap-disclosure-trigger"
+        data-testid="pulse-reliability-scorecard-toggle"
+        aria-expanded=${isOpen ? 'true' : 'false'}
+        aria-controls=${panelId}
+        onPointerEnter=${preload}
+        onFocus=${preload}
+        onClick=${() => setIsOpen((open) => !open)}
+      >
+        신뢰성 점수표
+      </button>
+      <div id=${panelId} hidden=${!isOpen}>
+        ${isOpen && html`
+          <div className="ap-disclosure-body">
+            <${ErrorBoundary}
+              label="신뢰성 점수표"
+              fallback=${() => html`
+                <div className="ap-error" role="alert">신뢰성 점수표 화면을 불러오지 못했습니다.</div>
+              `}
+            >
+              <${Suspense} fallback=${html`<div className="pulse-empty" role="status">신뢰성 점수표 불러오는 중…</div>`}>
+                <${pulseReliabilityScorecard.Component} />
+              <//>
+            <//>
+          </div>
+        `}
+      </div>
+    </section>
+  `
 }
 
 function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
@@ -1344,6 +1395,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           })()}
         </div>
       </div>
+
+      <${PulseReliabilityScorecardStrip} initialOpen=${props.route?.query?.section === 'reliability'} />
 
       <${KeeperForksFleetStrip} />
     </div>

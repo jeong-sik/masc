@@ -7,6 +7,7 @@ import type { RuntimeMetricsReadQuery$data } from '../__generated__/RuntimeMetri
 import type { PulseDataShellQuery$data } from '../__generated__/PulseDataShellQuery.graphql'
 import type { PulseDataWorldMemoryQuery$data } from '../__generated__/PulseDataWorldMemoryQuery.graphql'
 import type { PulseGoalsQuery$data } from '../__generated__/PulseGoalsQuery.graphql'
+import type { PulseReliabilityScorecardQuery$data } from '../__generated__/PulseReliabilityScorecardQuery.graphql'
 import type { pulseTaskLoopDetails_snapshot$data } from '../__generated__/pulseTaskLoopDetails_snapshot.graphql'
 import type { pulseTaskLoopPrimary_snapshot$data } from '../__generated__/pulseTaskLoopPrimary_snapshot.graphql'
 import type { pulseTaskLoopResult_result$data } from '../__generated__/pulseTaskLoopResult_result.graphql'
@@ -104,6 +105,16 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
       return data<PulseGoalsQuery$data>({ goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] } })
     case 'pulseTaskLoopQuery':
       return data({ taskLoop: QUIET_LOOP })
+    case 'PulseReliabilityScorecardQuery':
+      return data<PulseReliabilityScorecardQuery$data>({
+        reliabilityScorecard: {
+          status: 'UNAVAILABLE',
+          campaignId: null,
+          generatedAt: null,
+          officialExternal: null,
+          internalSmoke: null,
+        },
+      })
     case 'DashboardGateQueueQuery':
       return data<DashboardGateQueueQuery$data>({
         dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } },

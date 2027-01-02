@@ -182,6 +182,18 @@ describe('notes on a line', () => {
     }
   })
 
+  it.each(['preview', 'narrow'] as const)('keeps the values of two rows apart at the top of the %s drawing', (width) => {
+    const months = Array.from({ length: 12 }, (_, i): Noted => [`${i + 1}월`, [1500, 300]])
+    months[5] = ['6월', [2000, 300], '']
+    months[6] = ['7월', [2000, 300], '행사']
+    const values = boxes(noted(months, width, ['요청', '실패']), 'noted-value')
+    expect(values).toHaveLength(4)
+    values.forEach((one, i) => values.slice(i + 1).forEach((other) => {
+      const apart = one.right <= other.left || other.right <= one.left || one.bottom <= other.top || other.bottom <= one.top
+      expect(apart, `${one.text} and ${other.text} stand on each other`).toBe(true)
+    }))
+  })
+
   it.each(['preview', 'narrow'] as const)('keeps two values near the floor of the %s drawing in the order of their lines', (width) => {
     for (const rows of [
       [['1주', [40, 60]], ['2주', [0, 3], '고침'], ['3주', [30, 50]]],

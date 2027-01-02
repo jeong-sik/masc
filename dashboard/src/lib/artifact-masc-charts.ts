@@ -1205,9 +1205,14 @@ function appendNotedValues(
       const own = [lower.below, lower.above, moved(lower.below, 1)].filter(
         (at) => fits(at) && at.y - NOTED_VALUE_SIZE > upper.y,
       )
+      // Between two points that stand apart there is room for the value of the upper one too.
+      const under = lower.y - upper.below.y > NOTED_VALUE_RISE ? [upper.below] : []
+      const high = [...over.slice(0, 1), ...under, ...over.slice(1)]
       ways =
         own.length > 0
-          ? over.flatMap((high) => own.map((low) => [high, low]))
+          ? high.flatMap((one) =>
+              own.filter((other) => other.y - one.y >= NOTED_VALUE_SIZE).map((other) => [one, other]),
+            )
           : // Two points closer than a letter, on the floor: both values stand over them.
             [0, 1, 2].map((lines) => {
               const low = { ...lower.above, x: upper.above.x, y: upper.above.y - lines * NOTED_VALUE_LINE }

@@ -31,6 +31,7 @@ import threading
 import tomllib
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -62,6 +63,8 @@ from patchbay_signal import has_protocol
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from test_radio_publication import PublicationFixture, publisher
+from test_radio_searches_in_ocaml import where
+from radio_fixture import discovery_replies
 from radio_page import PLAYER_SCRIPTS
 from voice import VoiceSynthesizer
 from radio_tools import TOOL_SPECS
@@ -2702,16 +2705,7 @@ main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); 
         self.assertEqual(station.install(*preview)["installation"], "radio")
         self.assertFalse(station.declaration.exists())
 
-        # 5. P3: discover_public respects allow_live_network=False (makes zero outbound calls)
-        with patch.object(self.search, "_verify_apple_lookup_sync", side_effect=AssertionError("must not call network")), \
-             patch.object(self.search, "_discover_itunes_sync", side_effect=AssertionError("must not call network")):
-            self.assertEqual(
-                await self.search.discover_public("https://music.apple.com/us/song/1440857781"),
-                [],
-            )
-            self.assertEqual(await self.search.discover_public("no-such-local-track-xyz"), [])
-
-        # 6. P2: player.js pre-Tune In mute/volume does not leave directAudio muted/attenuated after Tune In + unmute
+        # 5. P2: player.js pre-Tune In mute/volume does not leave directAudio muted/attenuated after Tune In + unmute
         node = shutil.which("node")
         if node is not None:
             direct_harness = r"""
@@ -4405,37 +4399,78 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         os.chmod(vfile, 0o600)
         self.assertEqual(synth._load_voices(), {"host-a": "VoiceId12345678"})
 
+    async def test_discover_omits_private_fields_on_local_tracks(self):
+        local_id = "local:" + ("a" * 64)
+        self.store.upsert_track(
+            track_id=local_id, source=TrackSource.LOCAL,
+            artist="Local Quartet", title="Midnight Tape", seconds=190,
+            local_path="/private/host/music/tape.mp3", added_by="local-scan",
+        )
+        with discovery_replies([]) as asked:
+            found = await self.pub_client.get(
+                "/discover", params={"q": "Midnight Tape"}, headers={"Host": "radio.example.org"})
+            self.assertEqual(found.status, 200)
+            song, = (await found.json())["items"]
+            self.assertEqual(asked, [])
+        self.assertEqual((song["id"], song["title"]), (local_id, "Midnight Tape"))
+        self.assertNotIn("local_path", song)
+        self.assertNotIn("added_by", song)
+
+    async def test_discover_bare_word_falls_through_on_a_cached_miss_but_a_link_stops(self):
+        self.store.upsert_track(
+            track_id="tchTrack999", source=TrackSource.YOUTUBE,
+            artist="Tchaikovsky", title="Swan Lake Theme", seconds=210,
+            channel="Classical - Topic", added_by="host-a",
+        )
+
+        def oembed(link):
+            return where("https://www.youtube.com/oembed?" + urlencode({"format": "json", "url": link}))
+
+        hdrs = {"Host": "radio.example.org"}
+        address = "https://www.youtube.com/watch?v=deadbeef123"
+        word = oembed("https://www.youtube.com/watch?v=Tchaikovsky")
+        link = oembed(address)
+        replies = [[word, [404, ""]], [link, [404, ""]]]
+        with patch.object(self.search, "allow_live_network", True), discovery_replies(replies) as asked:
+            # A cached miss retains the local match. One result fills this page.
+            for _ in range(2):
+                result = await self.pub_client.get(
+                    "/discover", params={"q": "Tchaikovsky", "limit": 1}, headers=hdrs)
+                self.assertEqual(result.status, 200)
+                song, = (await result.json())["items"]
+                self.assertEqual((song["id"], song["artist"]), ("tchTrack999", "Tchaikovsky"))
+            self.assertEqual(asked, [word])
+            # An explicit link is never sent to the name search on a miss.
+            missing = await self.pub_client.get("/discover", params={"q": address}, headers=hdrs)
+            self.assertEqual((missing.status, await missing.json()), (200, {"items": []}))
+            self.assertEqual(asked, [word, link])
+
     async def test_discover_long_apple_url_and_dynamic_apple_csp_recovery(self):
         hdrs = {"Host": "radio.example.org"}
         # 1. P2: /discover preserves >160-char Apple Music URLs ending in ?i=<song_id>
         long_slug = "kpop-" * 36
         long_apple = f"https://music.apple.com/kr/album/{long_slug}/1559667891?i=1559667895"
         self.assertGreater(len(long_apple), 190)
-        seen_ids: list[str] = []
-
-        def _fake_apple_lookup(sid: str, _cc: str) -> dict:
-            seen_ids.append(sid)
-            return {
-                "id": f"apple:{sid}",
-                "artist": "Long URL Artist",
-                "title": "Long URL Song",
-                "seconds": 210,
-                "url": f"https://music.apple.com/us/song/{sid}",
-            }
-
-        orig_net = self.search.allow_live_network
-        try:
-            self.search.allow_live_network = True
-            with patch.object(self.search, "_verify_apple_lookup_sync", side_effect=_fake_apple_lookup):
-                from urllib.parse import quote
-                r_disc = await self.pub_client.get(f"/discover?q={quote(long_apple, safe='')}", headers=hdrs)
+        lookup = where("https://itunes.apple.com/lookup?id=1559667895&entity=song&country=US")
+        # A similarly named result for the album ID cannot replace the selected song.
+        songs = [
+            {"trackId": 1559667891, "artistName": "Long URL Artist", "trackName": "Long URL Song (Live)",
+             "trackTimeMillis": 212000},
+            {"trackId": 1559667895, "artistName": "Long URL Artist", "trackName": "Long URL Song",
+             "trackTimeMillis": 210000},
+        ]
+        with discovery_replies([[lookup, [200, json.dumps({"results": songs})]]]) as asked:
+            for query in ("https://music.apple.com/us/song/1440857781", "no-such-local-track-xyz"):
+                offline = await self.pub_client.get("/discover", params={"q": query}, headers=hdrs)
+                self.assertEqual((offline.status, await offline.json()), (200, {"items": []}))
+            self.assertEqual(asked, [])
+            with patch.object(self.search, "allow_live_network", True):
+                r_disc = await self.pub_client.get("/discover", params={"q": long_apple}, headers=hdrs)
             self.assertEqual(r_disc.status, 200)
-            body = await r_disc.json()
-            self.assertEqual(seen_ids, ["1559667895"])
-            self.assertEqual(len(body["items"]), 1)
-            self.assertEqual(body["items"][0]["ref"], "https://music.apple.com/us/song/1559667895")
-        finally:
-            self.search.allow_live_network = orig_net
+            song, = (await r_disc.json())["items"]
+            self.assertEqual(asked, [lookup])
+            self.assertEqual((song["title"], song["ref"]),
+                             ("Long URL Song", "https://music.apple.com/us/song/1559667895"))
 
         # 2. P3: CSP updates dynamically when apple-music.jwt permissions loosen and recover after boot
         r_csp_ok = await self.pub_client.get("/station", headers=hdrs)

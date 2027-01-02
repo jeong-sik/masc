@@ -15,22 +15,16 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
-from types import SimpleNamespace
 import unittest
-from unittest import mock
-from urllib.error import URLError
 from urllib.parse import urlencode
-from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from models import REQUEST_RECEIVED, RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
-from radio_fixture import seed_request  # noqa: E402
-import search  # noqa: E402
+from radio_fixture import discovery_replies, seed_request  # noqa: E402
 from store import RadioStore  # noqa: E402
-import test_radio_asks_in_ocaml as asks  # noqa: E402
 import test_radio_searches_in_ocaml as searches  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 import test_radio_web_in_ocaml as pages  # noqa: E402
@@ -88,9 +82,6 @@ SPOTIFY, NEW_SPOTIFY = f"spotify:track:{'5' * 22}", f"spotify:track:{'6' * 22}"
 APPLE, NEW_APPLE = "1220001001", "1220001002"
 SOUNDCLOUD, NEW_SOUNDCLOUD = "https://soundcloud.com/user-a/kept", "https://soundcloud.com/user-a/new"
 
-# What the OCaml station says of a song and the Python station does not.
-MORE = {"album", "release_year", "isrc"}
-
 
 def catalog(store: RadioStore) -> None:
     def add(id: str, source: TrackSource, artist: str, title: str, **more: object) -> None:
@@ -115,9 +106,9 @@ def asked_of(place: str, **fields: str) -> str:
 
 
 def by_name(name: str, *songs: dict[str, object]) -> list[tuple[str, object]]:
-    """The Python station asks for as many as the catalog lacks, and the OCaml station for a whole list."""
-    return [(asked_of("itunes.apple.com/search", term=name, media="music", entity="song", country=country,
-                      limit=str(most)), {"results": songs}) for country in ("KR", "US") for most in range(1, 13)]
+    """A station in Korea uses the US iTunes store for each page size."""
+    return [(asked_of("itunes.apple.com/search", term=name, media="music", entity="song", country="US",
+                      limit=str(most)), {"results": songs}) for most in range(1, 13)]
 
 
 def page_on(service: str, **said: str) -> tuple[str, object]:
@@ -127,13 +118,13 @@ def page_on(service: str, **said: str) -> tuple[str, object]:
 
 
 LONG = "long" * 50
+APPLE_LOOKUP = asked_of("itunes.apple.com/lookup", id=NEW_APPLE, entity="song", country="US")
 REPLIES = dict([
     *by_name("night", itunes(1, "IU", "Through the Night"),
              itunes(2, "Elliott", "Night Walk", collectionName="Walks", releaseDate="2003-05-01T07:00:00Z")),
     *by_name("nothing at all"), *by_name("iu", itunes(3, "IU", "Blueming")),
     *by_name(LONG[:160], itunes(4, "A", "Long")), *by_name("한글 노래", itunes(5, "가수", "한글 노래")),
-    (asked_of("itunes.apple.com/lookup", id=NEW_APPLE, entity="song", country="KR"),
-     {"results": [itunes(int(NEW_APPLE), "IU", "Dear Name", collectionName="Palette")]}),
+    (APPLE_LOOKUP, {"results": [itunes(int(NEW_APPLE), "IU", "Dear Name", collectionName="Palette")]}),
     page_on("open.spotify.com", link=f"https://open.spotify.com/track/{'6' * 22}", title="Jam Jam"),
     page_on("soundcloud.com", link=NEW_SOUNDCLOUD, title="New Tape by User A", author_name="User A",
             html="api.soundcloud.com/tracks/1"),
@@ -142,28 +133,6 @@ REPLIES = dict([
 ])
 # In the way that the stand-in for the services finds them.
 TOLD = [[searches.where(url), [200, json.dumps(said)]] for url, said in REPLIES.items()]
-
-
-def services(request: Request, timeout: float) -> asks.Said:
-    for where, (status, body) in TOLD:
-        if where == searches.where(request.full_url):
-            return asks.Said(status, body)
-    raise URLError("no reply")
-
-
-def offered(item: dict[str, object]) -> dict[str, object]:
-    """An offer of the Python station as the OCaml station writes it: a song of Apple Music has the same id, source,
-    shop and address however it was found, and a song of the catalog is one even when its link was asked for."""
-    item = {**item, "channel": item["channel"] or ""}
-    address = f"https://music.apple.com/us/song/{item.get('apple_song')}"
-    match item["provider"]:
-        case "catalog":
-            return {**item, "store": "Catalog"}
-        case "itunes" | "apple_music":
-            return {**item, "id": f"apple:{item['apple_song']}", "source": "apple_music", "provider": "itunes",
-                    "store": "Apple Music", "ref": address, "url": address}
-        case _:
-            return item
 
 
 REQUESTS = ("SELECT id, channel, listener_name, query_text, note, track_id, status, handled_by, reply_segment_id, "
@@ -194,9 +163,7 @@ def rows(db: sqlite3.Connection) -> list[list[object]]:
 @unittest.skipIf(pages.web is None, "aiohttp is not installed")
 class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        opener = mock.patch.object(search, "_NO_REDIRECT_OPENER", SimpleNamespace(open=services))
-        opener.start()
-        self.addCleanup(opener.stop)
+        self.discovery_requests = self.enterContext(discovery_replies(TOLD))
 
     def stations(self, **scene: object):
         return pages.stations(self, **{"template": SETTINGS, "prepare": catalog, "replies": TOLD,
@@ -215,13 +182,8 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                             [("Host", both.host), ("CF-Connecting-IP", f"10.4.0.{client}")])
         theirs, ours = [await pages.ask(port, raw) for port in (both.python, both.ocaml)]
         self.assertEqual(ours.status, theirs.status, (query, ours.body, theirs.body))
-        if ours.status == 200:
-            items = json.loads(ours.body)["items"]
-            for item, other in zip(items, json.loads(theirs.body)["items"], strict=True):
-                expected = offered(other)
-                self.assertEqual({name: item.get(name) for name in expected}, expected, query)
-                self.assertLessEqual(item.keys() - expected.keys(), MORE, query)
-        return ours
+        self.assertEqual(json.loads(ours.body), json.loads(theirs.body), query)
+        return theirs
 
     async def sends(self, both: pages.Stations, page: str, body: object, client: int = 1) -> tuple[int, object]:
         text = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=client % 2 == 0).encode()
@@ -296,6 +258,9 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_listener_looks_for_a_song(self) -> None:
         async with self.stations() as both:
+            tracks = "SELECT * FROM tracks ORDER BY id"
+            before = list(both.store.db.execute(tracks))
+            apple_link = f"https://music.apple.com/kr/song/{NEW_APPLE}"
             asked: list[dict[str, object]] = [
                 {"q": "night", "limit": 8}, {"q": "  night  "}, {"q": "nothing at all"}, {"q": ""}, {"q": " \t"}, {},
                 {"q": "iu", "limit": 12}, {"q": "iu", "limit": 99}, {"q": "iu"}, {"q": "iu", "limit": 1},
@@ -306,14 +271,17 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 {"q": f"https://music.apple.com/kr/song/{APPLE}"}, {"q": SOUNDCLOUD},
                 {"q": f"https://www.youtube.com/watch?v={NEW_VIDEO}"},
                 {"q": f"  https://www.youtube.com/watch?{'a=1&' * 60}v={NEW_VIDEO}\n"},
-                {"q": NEW_SPOTIFY}, {"q": f"https://music.apple.com/kr/song/{NEW_APPLE}"}, {"q": NEW_SOUNDCLOUD},
+                {"q": NEW_SPOTIFY}, {"q": apple_link}, {"q": NEW_SOUNDCLOUD},
                 {"q": f"https://soundcloud.com/user-a/{'x' * 1100}"}, {"q": "https://soundcloud.com/user-a/unknown"},
             ]
             kinds = set()
             statuses = set()
+            answers: dict[str, pages.Page] = {}
             for number, query in enumerate(asked):
                 reply = await self.look(both, number // 15, **query)
                 statuses.add(reply.status)
+                if "limit" not in query and isinstance(text := query.get("q"), str):
+                    answers[text] = reply
                 if reply.status == 200:
                     kinds.update((item["provider"], item["source"]) for item in json.loads(reply.body)["items"])
             self.assertEqual(kinds, {
@@ -321,6 +289,49 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 ("catalog", "local"), ("itunes", "apple_music"), ("youtube", "youtube"), ("spotify", "spotify"),
                 ("soundcloud", "soundcloud")})
             self.assertEqual(statuses, {200, 400, 503})
+            self.assertEqual(list(both.store.db.execute(tracks)), before)
+
+            def items(text: str) -> list[dict]:
+                self.assertEqual(answers[text].status, 200, text)
+                return json.loads(answers[text].body)["items"]
+
+            self.assertEqual(items("nothing at all"), [])
+            self.assertEqual(answers["nobody knows"].status, 503)
+            self.assertEqual(answers["https://soundcloud.com/user-a/unknown"].status, 503)
+            # A silent music service does not hide local matches or expose their file names.
+            self.assertEqual(items("첫차"), [{
+                "id": pages.LOCAL, "video": None, "source": "local", "artist": "한 사람", "title": "첫차",
+                "seconds": 190, "channel": "", "url": "", "audio_url": f"/track/{pages.LOCAL}",
+                "provider": "catalog", "store": "Catalog", "ref": pages.LOCAL,
+            }])
+            self.assertEqual(items(VIDEO), [{
+                "id": VIDEO, "video": VIDEO, "source": "youtube", "artist": "IU", "title": "Palette",
+                "seconds": 217, "channel": "IU - Topic", "url": f"https://www.youtube.com/watch?v={VIDEO}",
+                "isrc": "KRA381700241", "album": "Palette", "release_year": 2017,
+                "provider": "catalog", "store": "Catalog", "ref": VIDEO,
+            }])
+            self.assertEqual(items(f"https://youtu.be/{VIDEO}"), items(VIDEO))
+            for link, track, title, store, ref in (
+                (NEW_SPOTIFY, NEW_SPOTIFY, "Jam Jam", "Spotify", NEW_SPOTIFY),
+                (NEW_SOUNDCLOUD, searches.name_of(NEW_SOUNDCLOUD), "New Tape", "SoundCloud", NEW_SOUNDCLOUD),
+            ):
+                song, = items(link)
+                self.assertEqual((song["id"], song["title"], song["seconds"], song["store"], song["ref"]),
+                                 (track, title, None, store, ref))
+            self.assertIn(searches.where(APPLE_LOOKUP), self.discovery_requests)
+            address = f"https://music.apple.com/us/song/{NEW_APPLE}"
+            self.assertEqual(items(apple_link), [{
+                "id": f"apple:{NEW_APPLE}", "video": None, "source": "apple_music", "apple_song": NEW_APPLE,
+                "artist": "IU", "title": "Dear Name", "seconds": 200, "channel": "", "url": address,
+                "album": "Palette", "provider": "itunes", "store": "Apple Music", "ref": address,
+            }])
+            # The catalog keeps its own copy of Through the Night when iTunes also offers it.
+            night = items("  night  ")
+            self.assertIn(searches.on_itunes("night", 8), self.discovery_requests)
+            self.assertCountEqual([item["id"] for item in night],
+                                  [searches.name_of(SOUNDCLOUD), f"apple:{APPLE}", "apple:2"])
+            walk = next(item for item in night if item["id"] == "apple:2")
+            self.assertEqual((walk["title"], walk["album"], walk["release_year"]), ("Night Walk", "Walks", 2003))
             # Python reads bytes that are no text as question marks and searches for them.
             raw = pages.written("GET", "/discover?q=%ff%fe", [("Host", both.host), ("CF-Connecting-IP", "10.4.9.9")])
             self.assertEqual((await pages.ask(both.ocaml, raw)).status, 400)
@@ -640,6 +651,7 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
         async with self.stations() as both:
             looked = [(await self.look(both, 1, q=VIDEO)).status for _ in range(22)]
             self.assertEqual(looked, [200] * 20 + [429] * 2)
+            self.assertEqual(self.discovery_requests, [])
             for page, most in (("/request", 10), ("/react", 30), ("/listening", 6)):
                 statuses = [(await self.sends(both, page, {}, 1))[0] for _ in range(most + 2)]
                 self.assertEqual(statuses, [400] * most + [429] * 2, page)

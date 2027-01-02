@@ -15,6 +15,7 @@ import time
 import unittest
 from unittest.mock import AsyncMock, patch
 import urllib.error
+from urllib.parse import urlencode
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -24,8 +25,9 @@ except ModuleNotFoundError as missing:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
-from radio_fixture import FakeVoice, _kst_ts
+from radio_fixture import FakeVoice, _kst_ts, discovery_replies
 from radio_script_desk_case import STATION
+from test_radio_searches_in_ocaml import where
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource, normalize_isrc
 from recording_decider import Pair, names_line
@@ -1643,11 +1645,22 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             row, = (await search._look_up_youtube(YT_ID, measure=True)).rows
             self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"]),
                              (YT_ID, "Artist", "Everyone - Together", 300))
-            address = f"https://www.youtube.com/watch?v={YT_ID}"
-            with patch.object(search._recording_decider, "split", AsyncMock(return_value=None)):
-                self.assertEqual(await search.discover_public(address), [])
-            shown, = await search.discover_public(address)
-        self.assertEqual((shown["artist"], shown["title"]), ("Artist", "Everyone - Together"))
+        address = f"https://www.youtube.com/watch?v={YT_ID}"
+        detail = where("https://www.youtube.com/oembed?" + urlencode({"url": address, "format": "json"}))
+        replies = [[detail, [503, ""]]]
+        app = build_app(self.store, self.live, search, self.air,
+                        allowed_origin="http://127.0.0.1:8080", local_only=True)
+        with discovery_replies(replies) as asked:
+            async with TestClient(TestServer(app), headers={"Host": "127.0.0.1:8080"}) as client:
+                failed = await client.get("/discover", params={"q": address})
+                self.assertEqual(failed.status, 503)
+                replies[0][1] = [200, json.dumps({"title": "Everyone - Together", "author_name": "Label"})]
+                retried = await client.get("/discover", params={"q": address})
+                self.assertEqual(retried.status, 200)
+                shown, = (await retried.json())["items"]
+            self.assertEqual(asked, [detail, detail])
+        self.assertEqual((shown["id"], shown["artist"], shown["title"]), (YT_ID, "Everyone", "Together"))
+        self.assertIsNone(self.store.get_track(YT_ID))
         # YouTube names the song of this video, so nobody has to read a title.
         search = self.video_search(ScriptedProgram({}), [{"title": "Any title", "track": "Palette", "artist": "IU", "duration": 217}])
         with (
@@ -1709,11 +1722,15 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                     "tool": "radio_search", "arguments": {"query": video, "channel": "main"},
                     "caller": {"kind": "keeper", "name": "host-a"},
                 })
+            youtube = where("https://www.youtube.com/oembed?" + urlencode({"url": video, "format": "json"}))
+            spotify = where("https://open.spotify.com/oembed?" + urlencode({"url": song}))
+            with discovery_replies([[youtube, [403, ""]], [spotify, [403, ""]]]) as calls:
                 private, refused = [
                     await client.get("/discover", params={"q": link}, headers={"Host": "127.0.0.1:8080"})
                     for link in (video, song)
                 ]
                 shown = await private.json()
+                self.assertEqual(calls, [youtube, spotify])
         reply = asked["structuredContent"]
         self.assertEqual((reply["tracks"], reply.get("unanswered")), ([], None))
         self.assertEqual((private.status, shown, refused.status), (200, {"items": []}, 503))
@@ -1748,11 +1765,17 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                     "tool": "radio_search", "arguments": {"query": "Everyone - Together", "channel": "main"},
                     "caller": {"kind": "keeper", "name": "host-a"},
                 })
+            itunes = where("https://itunes.apple.com/search?term=Together&media=music&entity=song&limit=8&country=US")
+            replies = [[itunes, [429, ""]]]
+            with discovery_replies(replies) as calls:
                 self.assertEqual((await look_up()).status, 503)
-            with patch("search._NO_REDIRECT_OPENER.open", return_value=_FakeHTTPResp({"results": [
-                {"trackId": 777, "artistName": "Everyone", "trackName": "Together", "trackTimeMillis": 200000},
-            ]})):
-                again = await (await look_up()).json()
+                replies[0][1] = [200, json.dumps({"results": [
+                    {"trackId": 777, "artistName": "Everyone", "trackName": "Together", "trackTimeMillis": 200000},
+                ]})]
+                retry = await look_up()
+                self.assertEqual(retry.status, 200)
+                again = await retry.json()
+                self.assertEqual(calls, [itunes, itunes])
         # The song that Spotify has is used at once. YouTube is asked again for the first track, Spotify for the second.
         self.assertEqual({t["id"] for t in found}, {APPLE_TRACK, SPOTIFY_TRACK})
         self.assertEqual([self.store.get_resolution(tid)["status"] for tid in (APPLE_TRACK, YT_ID)], ["error", "error"])

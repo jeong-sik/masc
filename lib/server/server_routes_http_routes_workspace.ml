@@ -585,11 +585,13 @@ let valid_git_ref s =
 
 let valid_commit_hash = Server_git_log.valid_commit_hash
 
-(* What [/api/v1/git/diff] compares. [Worktree_against] is the working tree
-   against a revision. [Commit_changes] is what one commit itself changed,
-   against its first parent (against nothing for a root commit). *)
+(* What [/api/v1/git/diff] compares. [Uncommitted] is the working tree against
+   HEAD. [Since_fork] is the working tree against an explicit [base_ref].
+   [Commit_changes] is what one commit itself changed, against its first parent
+   (against nothing for a root commit). *)
 type git_diff_target =
-  | Worktree_against of string
+  | Uncommitted
+  | Since_fork of string
   | Commit_changes of string
 
 let git_diff_target_of_params ~base_ref ~commit =
@@ -599,9 +601,9 @@ let git_diff_target_of_params ~base_ref ~commit =
       if valid_commit_hash commit then Ok (Commit_changes commit)
       else Error "Invalid commit"
   | Some base_ref, None ->
-      if valid_git_ref base_ref then Ok (Worktree_against base_ref)
+      if valid_git_ref base_ref then Ok (Since_fork base_ref)
       else Error "Invalid base_ref"
-  | None, None -> Ok (Worktree_against "HEAD")
+  | None, None -> Ok Uncommitted
 
 (* The commit a revision leads to. A bare name can also be that of a file's
    contents or of a folder, and git sets those against the asked file whatever
@@ -614,7 +616,10 @@ let commit_named revision = revision ^ "^{commit}"
    program to run, and from printing a submodule's own files in its patch.
    The path goes last. *)
 let git_diff_args = function
-  | Worktree_against base_ref ->
+  | Uncommitted ->
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; commit_named "HEAD" ]
+  | Since_fork base_ref ->
       [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
       ; commit_named base_ref ]
   | Commit_changes commit ->
@@ -641,18 +646,50 @@ let git_diff_args = function
 let sandbox_blame_history_args = [ "rev-list"; "--objects"; "--missing=print"; "HEAD" ]
 
 let sandbox_diff_history_args = function
-  | Worktree_against base_ref ->
+  | Uncommitted ->
+      [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"
+      ; commit_named "HEAD" ]
+  | Since_fork base_ref ->
       [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"
       ; commit_named base_ref ]
   | Commit_changes commit ->
       [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "--ignore-missing"
       ; commit_named commit; commit ^ "^1" ]
 
-(* The diff route's answer from Git's lines about [path], wherever Git ran. *)
-let git_diff_payload ~path diff_lines =
+type git_diff_anchor =
+  | Anchor_uncommitted of { file_revision : string option }
+  | Anchor_since_fork of { base_ref : string; file_revision : string option }
+  | Anchor_commit of { commit : string; file_revision : string option }
+
+let diff_anchor_of_target ~file_revision = function
+  | Uncommitted -> Anchor_uncommitted { file_revision }
+  | Since_fork base_ref -> Anchor_since_fork { base_ref; file_revision }
+  | Commit_changes commit -> Anchor_commit { commit; file_revision }
+
+let diff_anchor_to_json anchor =
+  let rev_field = function
+    | Some rev -> [ ("file_revision", `String rev) ]
+    | None -> []
+  in
+  match anchor with
+  | Anchor_uncommitted { file_revision } ->
+      `Assoc (("kind", `String "uncommitted") :: rev_field file_revision)
+  | Anchor_since_fork { base_ref; file_revision } ->
+      `Assoc
+        (("kind", `String "since_fork")
+         :: ("base_ref", `String base_ref)
+         :: rev_field file_revision)
+  | Anchor_commit { commit; file_revision } ->
+      `Assoc
+        (("kind", `String "commit")
+         :: ("commit", `String commit)
+         :: rev_field file_revision)
+
+(* The diff route's core fields from Git's lines about [path], wherever Git ran. *)
+let git_diff_payload_fields ~path diff_lines =
   match Git_unified_diff.patch_of_file ~path diff_lines with
   | Error _ as refused -> refused
-  | Ok None -> Ok (`Assoc [("unified", `List []); ("has_changes", `Bool false)])
+  | Ok None -> Ok [ ("unified", `List []); ("has_changes", `Bool false) ]
   | Ok (Some patch) ->
     (match Git_unified_diff.parse patch with
      | Error detail -> Error (Git_unified_diff.Malformed detail)
@@ -668,9 +705,13 @@ let git_diff_payload ~path diff_lines =
          | _ :: _ -> []
        in
        Ok
-         (`Assoc
-            ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
-             ; ("has_changes", `Bool true) ] @ metadata)))
+         ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
+          ; ("has_changes", `Bool true) ] @ metadata))
+
+let git_diff_payload ~anchor ~path diff_lines =
+  Result.map
+    (fun fields -> `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ]))
+    (git_diff_payload_fields ~path diff_lines)
 
 (* --- File tree --- *)
 
@@ -2087,6 +2128,16 @@ module For_testing_diff = struct
 
   let git_args_of_params ~base_ref ~commit =
     Result.map git_diff_args (git_diff_target_of_params ~base_ref ~commit)
+
+  let diff_payload_of_params ~base_ref ~commit ~file_revision ~path diff_lines =
+    match git_diff_target_of_params ~base_ref ~commit with
+    | Error message -> Error message
+    | Ok target ->
+      let anchor = diff_anchor_of_target ~file_revision target in
+      (match git_diff_payload ~anchor ~path diff_lines with
+       | Ok payload -> Ok payload
+       | Error Git_unified_diff.Not_one_file -> Error "Invalid path"
+       | Error (Git_unified_diff.Malformed detail) -> Error detail)
 end
 
 (* --- Routes --- *)
@@ -2794,6 +2845,33 @@ let handle_git_log_get
                  host_log_answer ~cwd:repo_root
                    (Server_git_log.args ~limit @ [ "--"; rel ])))))
 
+let host_diff_file_revision ~base safe =
+  match load_workspace_file_content safe with
+  | Ok content -> Some (Agent_core_sha256.to_hex (workspace_file_revision ~base safe content))
+  | Error
+      ( File_not_found | File_not_regular | File_changed_during_open
+      | File_too_large _ | File_read_failed _ ) ->
+    None
+
+let sandbox_diff_file_revision ~state ~name ~base ~file_path =
+  match resolve_workspace_file base file_path, sandbox_keeper ~state name with
+  | Error (Path_traversal | Confidential_component _ | Symlink_escape), (Some _ | None)
+  | Ok _, None ->
+    None
+  | Ok file, Some (config, meta) ->
+    let module R = Keeper_sandbox_tree_read in
+    let max_bytes = workspace_file_read_max_bytes () in
+    let timeout_sec = sandbox_read_timeout_sec () in
+    match
+      R.read_prefix ~config ~meta ~host_path:file.lexical_path
+        ~max_bytes:(if max_bytes = Int.max_int then max_bytes else max_bytes + 1)
+        ~timeout_sec ()
+    with
+    | Ok opened
+      when sandbox_place_shown opened.opened && String.length opened.content <= max_bytes ->
+      Some (Agent_core_sha256.to_hex (workspace_file_revision ~base file opened.content))
+    | Ok _ | Error (R.Refused _ | R.Not_running _ | R.Unreadable _) -> None
+
 let handle_git_diff_get
     (state : Server_route.state)
     (request : Httpun.Request.t)
@@ -2835,8 +2913,12 @@ let handle_git_diff_get
            (git_diff_args target)
        with
        | Ok (lines, rel) ->
-         (match git_diff_payload ~path:rel lines with
-          | Ok payload -> json_response_with_source ~status:`OK ~source request reqd payload
+         (match git_diff_payload_fields ~path:rel lines with
+          | Ok fields ->
+            let file_revision = sandbox_diff_file_revision ~state ~name ~base ~file_path in
+            let anchor = diff_anchor_of_target ~file_revision target in
+            let payload = `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ]) in
+            json_response_with_source ~status:`OK ~source request reqd payload
           | Error Git_unified_diff.Not_one_file ->
             json_response ~status:`Bad_request request reqd (json_error "Invalid path")
           | Error (Git_unified_diff.Malformed detail) -> refuse (Sandbox_git_failed detail))
@@ -2866,8 +2948,11 @@ let handle_git_diff_get
             | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:rel detail
             | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
             | Ok diff_lines ->
-              (match git_diff_payload ~path:rel diff_lines with
-               | Ok payload -> `OK, payload
+              (match git_diff_payload_fields ~path:rel diff_lines with
+               | Ok fields ->
+                 let file_revision = host_diff_file_revision ~base safe in
+                 let anchor = diff_anchor_of_target ~file_revision target in
+                 `OK, `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ])
                | Error Git_unified_diff.Not_one_file -> `Bad_request, json_error "Invalid path"
                | Error (Git_unified_diff.Malformed detail) ->
                  refuse ~site:"git_diff_parse" detail)))))
@@ -2889,6 +2974,8 @@ let add_routes router =
        (fun state _actor request reqd -> handle_workspace_file_post state request reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lsp/question"
        Server_lsp_question.handle
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lsp/symbol-lookup"
+       Server_lsp_symbol_lookup.handle
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/blame" handle_git_blame_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/log" handle_git_log_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/diff" handle_git_diff_get

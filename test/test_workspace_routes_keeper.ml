@@ -1675,6 +1675,218 @@ let test_endpoint_attribution_on_a_checkout () =
     Alcotest.(check string) "a directory no checkout holds" "checkout_unavailable"
       (reason_of (resolve (Filename.concat root "plain/x.md"))))
 
+(* Diff anchor metadata for [/api/v1/git/diff]: uncommitted, since_fork,
+   commit, and optional file_revision (present when readable, omitted when
+   absent/deleted), preserving existing [unified] and [has_changes] fields. *)
+let test_git_diff_payload_anchor_metadata () =
+  let module D = W.For_testing_diff in
+  let sample_patch =
+    [ ":100644 100644 1111111 2222222 M\ta.ml"
+    ; "diff --git a/a.ml b/a.ml"
+    ; "index 1111111..2222222 100644"
+    ; "--- a/a.ml"
+    ; "+++ b/a.ml"
+    ; "@@ -1 +1 @@"
+    ; "-let x = 1"
+    ; "+let x = 2"
+    ]
+  in
+  let rev = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" in
+  let payload ~base_ref ~commit ~file_revision lines =
+    match D.diff_payload_of_params ~base_ref ~commit ~file_revision ~path:"a.ml" lines with
+    | Ok json -> json
+    | Error msg -> Alcotest.fail msg
+  in
+  let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+  let uncommitted = payload ~base_ref:None ~commit:None ~file_revision:(Some rev) sample_patch in
+  Alcotest.(check bool) "uncommitted has_changes" true
+    Yojson.Safe.Util.(member "has_changes" uncommitted |> to_bool);
+  Alcotest.(check int) "uncommitted unified rows preserved" 3
+    Yojson.Safe.Util.(member "unified" uncommitted |> to_list |> List.length);
+  Alcotest.(check json_t) "uncommitted anchor with file_revision"
+    (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String rev ])
+    Yojson.Safe.Util.(member "anchor" uncommitted);
+  let since_fork =
+    payload ~base_ref:(Some "origin/main") ~commit:None ~file_revision:(Some rev) sample_patch
+  in
+  Alcotest.(check json_t) "since_fork anchor with base_ref and file_revision"
+    (`Assoc
+       [ "kind", `String "since_fork"
+       ; "base_ref", `String "origin/main"
+       ; "file_revision", `String rev
+       ])
+    Yojson.Safe.Util.(member "anchor" since_fork);
+  let commit_diff =
+    payload ~base_ref:None ~commit:(Some "deadbeef") ~file_revision:None sample_patch
+  in
+  Alcotest.(check json_t) "commit anchor omits file_revision when unreadable"
+    (`Assoc [ "kind", `String "commit"; "commit", `String "deadbeef" ])
+    Yojson.Safe.Util.(member "anchor" commit_diff);
+  let unchanged = payload ~base_ref:None ~commit:None ~file_revision:(Some rev) [] in
+  Alcotest.(check bool) "empty diff has_changes=false" false
+    Yojson.Safe.Util.(member "has_changes" unchanged |> to_bool);
+  Alcotest.(check json_t) "empty diff still includes anchor"
+    (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String rev ])
+    Yojson.Safe.Util.(member "anchor" unchanged)
+;;
+
+let test_git_diff_route_emits_anchor_and_file_revision () =
+  let old_state = Server_auth.For_testing.snapshot_server_state () in
+  let old_startup = Masc.Server_startup_state.snapshot () in
+  let old_fs = Fs_compat.get_fs_opt () in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state old_state;
+      Masc.Server_startup_state.For_testing.restore old_startup;
+      match old_fs with
+      | Some fs -> Fs_compat.set_fs fs
+      | None -> Fs_compat.clear_fs ())
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Eio.Switch.run @@ fun sw ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Eio_context.with_test_env
+         ~net:(Eio.Stdenv.net env)
+         ~clock:(Eio.Stdenv.clock env)
+         ~mono_clock:(Eio.Stdenv.mono_clock env)
+         ~sw
+         (fun () ->
+            let base_path = Filename.temp_dir "masc-diff-anchor-" "" in
+            Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+            Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+              Masc.Board.reset_global_for_test ();
+              Masc.Board_dispatch.reset_for_test ();
+              let state =
+                Masc.Mcp_server.create_state_eio ~sw
+                  ~proc_mgr:(Eio.Stdenv.process_mgr env) ~fs:(Eio.Stdenv.fs env)
+                  ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
+                  ~net:(Eio.Stdenv.net env) ~base_path
+              in
+              let config = Masc.Mcp_server.workspace_config state in
+              ignore (Masc.Workspace.init config ~agent_name:None);
+              Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
+              Server_auth.For_testing.restore_server_state (Some state);
+              Masc.Server_startup_state.mark_state_ready ();
+              git_in base_path [ "init"; "-q"; "-b"; "main" ];
+              git_in base_path [ "config"; "user.name"; "tester" ];
+              git_in base_path [ "config"; "user.email"; "tester@example.com" ];
+              let notes = Filename.concat base_path "notes.txt" in
+              Out_channel.with_open_bin notes (fun oc -> output_string oc "one\n");
+              git_in base_path [ "add"; "notes.txt" ];
+              git_in base_path [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+              Out_channel.with_open_bin notes (fun oc -> output_string oc "two\n");
+              git_in base_path [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
+              let commit_hash =
+                match Repo_git.run_git ~cwd:base_path [ "rev-parse"; "HEAD" ] with
+                | Ok [ hash ] -> String.trim hash
+                | Ok _ -> Alcotest.fail "expected single HEAD commit hash"
+                | Error detail -> Alcotest.fail detail
+              in
+              Out_channel.with_open_bin notes (fun oc -> output_string oc "three\n");
+              let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
+              let encode = Uri.pct_encode ~component:`Query_value in
+              let binding =
+                "expected_base_path=" ^ encode (Unix.realpath base_path)
+                ^ "&expected_masc_root=" ^ encode (Unix.realpath (Masc.Workspace.masc_dir config))
+              in
+              let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+              let authority =
+                match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+                | Ok auth -> auth
+                | Error `Malformed -> Alcotest.fail "localhost authority"
+              in
+              let get route params =
+                let target =
+                  route ^ "?" ^ binding
+                  ^ String.concat "" (List.map (fun (k, v) -> "&" ^ k ^ "=" ^ encode v) params)
+                in
+                Server_request_authority.with_current authority (fun () ->
+                  let output = Buffer.create 1024 in
+                  let connection =
+                    Httpun.Server_connection.create (fun reqd ->
+                      Masc.Http_server_eio.Router.dispatch
+                        router
+                        (Httpun.Reqd.request reqd)
+                        (Masc.Http_reqd.of_httpun reqd))
+                  in
+                  let extra =
+                    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+                    |> String.concat ""
+                  in
+                  let raw =
+                    Printf.sprintf "GET %s HTTP/1.0\r\nHost: localhost:8935\r\n%s\r\n" target extra
+                  in
+                  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+                  ignore
+                    (Httpun.Server_connection.read_eof connection input ~off:0
+                       ~len:(Bigstringaf.length input));
+                  let rec drain () =
+                    match Httpun.Server_connection.next_write_operation connection with
+                    | `Write iovecs ->
+                      let written =
+                        List.fold_left
+                          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                             Buffer.add_string output
+                               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+                             total + iov.len)
+                          0 iovecs
+                      in
+                      Httpun.Server_connection.report_write_result connection (`Ok written);
+                      drain ()
+                    | `Yield when Buffer.length output = 0 ->
+                      let ready, resolve = Eio.Promise.create () in
+                      Httpun.Server_connection.yield_writer connection (fun () ->
+                        Eio.Promise.resolve resolve ());
+                      Eio.Promise.await ready;
+                      drain ()
+                    | `Yield | `Close _ -> ()
+                  in
+                  drain ();
+                  let raw_resp = Buffer.contents output in
+                  let boundary = Str.search_forward (Str.regexp_string "\r\n\r\n") raw_resp 0 in
+                  let status = int_of_string (List.nth (String.split_on_char ' ' raw_resp) 1) in
+                  status, Yojson.Safe.from_string
+                    (String.sub raw_resp (boundary + 4) (String.length raw_resp - boundary - 4)))
+              in
+              let st_file, file_body = get "/api/v1/workspace/file" [ "path", "notes.txt" ] in
+              Alcotest.(check int) "workspace/file 200" 200 st_file;
+              let expected_rev = Yojson.Safe.Util.(member "revision" file_body |> to_string) in
+              let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+              let st_u, body_u = get "/api/v1/git/diff" [ "path", "notes.txt" ] in
+              Alcotest.(check int) "uncommitted diff 200" 200 st_u;
+              Alcotest.(check json_t) "uncommitted anchor matches workspace/file revision"
+                (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String expected_rev ])
+                Yojson.Safe.Util.(member "anchor" body_u);
+              let st_sf, body_sf =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "base_ref", "HEAD~1" ]
+              in
+              Alcotest.(check int) "since_fork diff 200" 200 st_sf;
+              Alcotest.(check json_t) "since_fork anchor"
+                (`Assoc
+                   [ "kind", `String "since_fork"
+                   ; "base_ref", `String "HEAD~1"
+                   ; "file_revision", `String expected_rev
+                   ])
+                Yojson.Safe.Util.(member "anchor" body_sf);
+              let st_c, body_c =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", commit_hash ]
+              in
+              Alcotest.(check int) "commit diff 200" 200 st_c;
+              Alcotest.(check json_t) "commit anchor"
+                (`Assoc
+                   [ "kind", `String "commit"
+                   ; "commit", `String commit_hash
+                   ; "file_revision", `String expected_rev
+                   ])
+                Yojson.Safe.Util.(member "anchor" body_c);
+              Unix.unlink notes;
+              let st_del, body_del = get "/api/v1/git/diff" [ "path", "notes.txt" ] in
+              Alcotest.(check int) "deleted file diff 200" 200 st_del;
+              Alcotest.(check json_t) "deleted file omits file_revision"
+                (`Assoc [ "kind", `String "uncommitted" ])
+                Yojson.Safe.Util.(member "anchor" body_del))))
+;;
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -1815,5 +2027,11 @@ let () =
             test_work_folders_are_the_latest_worked_in_first
         ; Alcotest.test_case "a file view outlives its folder" `Quick
             test_a_file_view_outlives_its_folder
+        ] )
+    ; ( "git_diff_anchor"
+      , [ Alcotest.test_case "diff payload anchor metadata" `Quick
+            test_git_diff_payload_anchor_metadata
+        ; Alcotest.test_case "diff route emits anchor and file_revision" `Quick
+            test_git_diff_route_emits_anchor_and_file_revision
         ] )
     ]

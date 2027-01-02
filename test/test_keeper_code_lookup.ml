@@ -599,12 +599,102 @@ let test_an_outline_needs_ctags () =
   | Ok _ | Error _ -> Alcotest.fail "a file Ctags did not finish has no outline"
 ;;
 
+let by_name_structured run =
+  match Answer.by_name_structured ~run ~budget_sec ~root ~path:repo ~symbol:"alpha" with
+  | Ok result -> result
+  | Error _ -> Alcotest.fail "a name that was found was not answered"
+;;
+
+let test_by_name_structured_returns_typed_definitions_and_other_places () =
+  let run, _ =
+    sandbox
+      [ finished
+          (found
+             [ "test/test_a.ml", 3; "lib/a.ml", 2; "lib/a.ml", 5; "lib/a.mli", 1; "lib/b.ml", 7 ])
+      ; finished
+          (folder
+           ^ read_file [ "A", 1; "alpha", 1 ]
+           ^ read_file [ "A", 1; "alpha", 2; "beta", 5 ]
+           ^ read_file [ "other", 1 ]
+           ^ read_file [])
+      ; finished
+          (folder
+           ^ window
+               [ "val alpha : int ->"; "  string"; "(** Turns a number"; "    into text. *)"; ""; "val beta : int" ]
+           ^ window [ "(* top *)"; "let alpha n ="; "  string_of_int n" ])
+      ]
+  in
+  let result = by_name_structured run in
+  Alcotest.(check string) "symbol" "alpha" result.symbol;
+  Alcotest.(check string) "place" "repo" result.place;
+  Alcotest.(check bool) "not truncated" false result.truncated;
+  Alcotest.(check (list string)) "no notes" [] result.notes;
+  let def_tuple (d : Answer.definition_entry) = d.path, d.line, d.declaration, d.comment in
+  Alcotest.(check (list (pair string (pair int (pair (option string) (option string))))))
+    "typed definitions with declaration and comment"
+    [ "repo/lib/a.mli", (1, (Some "val alpha : int -> string", Some "Turns a number into text."))
+    ; "repo/lib/a.ml", (2, (Some "let alpha n =", None))
+    ]
+    (List.map
+       (fun d ->
+          let p, l, decl, comm = def_tuple d in
+          p, (l, (decl, comm)))
+       result.definitions);
+  Alcotest.(check (list (pair string (list int))))
+    "other places exclude definition lines and put tests last"
+    [ "repo/lib/a.ml", [ 5 ]
+    ; "repo/lib/b.ml", [ 7 ]
+    ; "repo/test/test_a.ml", [ 3 ]
+    ]
+    (List.map (fun (o : Answer.other_file_hits) -> o.path, o.lines) result.other_places);
+  let formatted = Answer.format_by_name result in
+  in_order
+    formatted
+    [ "repo/lib/a.mli:1 val alpha : int -> string"
+    ; "Turns a number into text."
+    ; "repo/lib/a.ml:2 let alpha n ="
+    ; "repo/lib/a.ml: 5"
+    ; "repo/lib/b.ml: 7"
+    ; "repo/test/test_a.ml: 3"
+    ]
+;;
+
+let test_by_name_structured_zero_hits_and_truncated_and_no_ctags () =
+  let empty_run, _ = sandbox [ finished folder ] in
+  let empty = by_name_structured empty_run in
+  Alcotest.(check int) "zero hits: no definitions" 0 (List.length empty.definitions);
+  Alcotest.(check int) "zero hits: no other places" 0 (List.length empty.other_places);
+  Alcotest.(check bool) "zero hits: not truncated" false empty.truncated;
+  Alcotest.(check (list string)) "zero hits: no notes" [] empty.notes;
+  let stopped_run, _ = sandbox [ stopped folder ] in
+  let partial = by_name_structured stopped_run in
+  Alcotest.(check bool) "stopped zero hits: truncated" true partial.truncated;
+  Alcotest.(check bool) "stopped zero hits: carries timeout note" true (partial.notes <> []);
+  let no_ctags_run, _ =
+    sandbox [ finished (found [ "a.ml", 4; "a.ml", 9 ]); refused Lookup.Ctags_missing ]
+  in
+  let no_ctags = by_name_structured no_ctags_run in
+  Alcotest.(check int) "no ctags: no definitions" 0 (List.length no_ctags.definitions);
+  Alcotest.(check (list (pair string (list int))))
+    "no ctags: all hits in other_places"
+    [ "repo/a.ml", [ 4; 9 ] ]
+    (List.map (fun (o : Answer.other_file_hits) -> o.path, o.lines) no_ctags.other_places);
+  Alcotest.(check bool)
+    "no ctags: note mentions Universal Ctags"
+    true
+    (List.exists (fun note -> String_util.contains_substring note "Universal Ctags") no_ctags.notes)
+;;
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run
     "keeper_code_lookup"
     [ ( "name"
       , [ case "definitions come before uses" test_definitions_come_before_uses
+        ; case "by_name_structured returns typed definitions and other places"
+            test_by_name_structured_returns_typed_definitions_and_other_places
+        ; case "by_name_structured handles zero hits, truncation and missing ctags"
+            test_by_name_structured_zero_hits_and_truncated_and_no_ctags
         ; case "a comment above is read" test_a_comment_above_is_read
         ; case "another definition's comment is not borrowed" test_another_definitions_comment_is_not_borrowed
         ; case "its own comment is told" test_its_own_comment_is_told

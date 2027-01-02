@@ -335,6 +335,18 @@ module For_testing_diff : sig
     :  base_ref:string option
     -> commit:string option
     -> (string list, string) result
+
+  (** [diff_payload_of_params ~base_ref ~commit ~file_revision ~path diff_lines]
+      renders the [/api/v1/git/diff] JSON payload for [diff_lines] including
+      the additive [anchor] metadata object ([kind], optional [base_ref],
+      optional [commit], and optional [file_revision]). *)
+  val diff_payload_of_params
+    :  base_ref:string option
+    -> commit:string option
+    -> file_revision:string option
+    -> path:string
+    -> string list
+    -> (Yojson.Safe.t, string) result
 end
 
 module For_testing_sandbox : sig

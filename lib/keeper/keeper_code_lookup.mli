@@ -18,9 +18,55 @@ type failure =
   | Unknown_language of string  (** Ctags does not read this kind of file. *)
   | Outline_unfinished of Keeper_sandbox_code_lookup.ending
 
+(** A recognised definition of the queried symbol, with optional excerpt and
+    attached documentation comment. *)
+type definition_entry =
+  { path : string  (** File path relative to the Keeper's root. *)
+  ; line : int  (** 1-based line number of the definition. *)
+  ; declaration : string option
+      (** Single-line declaration excerpt around [line]; [None] when the
+          source window was not read or was blank. *)
+  ; comment : string option
+      (** Documentation comment attached to the declaration, if any. *)
+  }
+
+(** Non-definition occurrences of the queried symbol in one file. *)
+type other_file_hits =
+  { path : string  (** File path relative to the Keeper's root. *)
+  ; lines : int list  (** Sorted unique 1-based line numbers. *)
+  }
+
+(** Typed result of looking up a symbol by name under a Keeper's tree. *)
+type by_name_result =
+  { symbol : string
+  ; place : string  (** Display name of the searched root or path. *)
+  ; definitions : definition_entry list
+  ; other_places : other_file_hits list
+  ; truncated : bool
+      (** [true] when the underlying search hit its byte or time limit, or
+          ended with an error after finding partial hits. *)
+  ; notes : string list
+      (** Caveats explaining anything not inspected (missing Ctags, file cap,
+          size/time limits, unchecked TypeScript aliases). *)
+  }
+
 val files_told_apart : int
 (** How many files Ctags reads for one name. At most this many source
     windows are read for that search, including multiple hits in one file. *)
+
+val by_name_structured :
+  run:Keeper_sandbox_code_lookup.run ->
+  budget_sec:float ->
+  root:string ->
+  path:string ->
+  symbol:string ->
+  (by_name_result, failure) result
+(** Structured definitions and other occurrences of [symbol] below [path].
+    All text fields in the returned {!by_name_result} are sanitized UTF-8. *)
+
+val format_by_name : by_name_result -> string
+(** Render a {!by_name_result} into the concise line-oriented text format
+    returned to Keepers by {!by_name}. *)
 
 val by_name :
   run:Keeper_sandbox_code_lookup.run ->

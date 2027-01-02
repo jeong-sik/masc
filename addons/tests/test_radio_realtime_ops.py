@@ -2865,7 +2865,8 @@ id = "lounge"''',
                 "<description>Do not read me on air</description></item></channel></rss>").encode()
 
     async def _add_lead(self, ttl=600):
-        from news_wire import FEEDS, refresh_news
+        from news_wire import FEEDS
+        from radio_fixture import refresh_news
         cfg = self.data_dir / "news-feeds.json"
         cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
         published = self.clock() - FEEDS["seoul"].lifetime + ttl
@@ -2897,7 +2898,7 @@ id = "lounge"''',
         return first
 
     async def test_preview_shares_a_cross_post_but_keeps_channel_specific_credit(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(
             version=1, channels={"main": ["seoul"], "lounge": ["seoul-culture"]})))
 
@@ -3071,7 +3072,7 @@ id = "lounge"''',
             self.assertFalse(self.air.publisher_previews.jobs)
 
     def test_news_uses_original_date_and_strict_publisher_links(self):
-        from news_wire import parse_feed
+        from radio_fixture import parse_feed
         now = self.clock()
         good = self._rss(now)
         self.assertEqual(len(parse_feed("seoul", good, now)), 1)
@@ -3085,7 +3086,8 @@ id = "lounge"''',
             parse_feed("seoul", b"<!DOCTYPE rss>" + good, now)
 
     async def test_each_publisher_takes_only_its_own_articles_and_page_title(self):
-        from news_wire import article_summary, parse_feed, read_summary
+        from news_wire import article_summary, read_summary
+        from radio_fixture import parse_feed
         now = self.clock()
         seoul = self._rss(now)
         url = "https://www.yna.co.kr/view/AKR20261215178051001"
@@ -3114,7 +3116,7 @@ id = "lounge"''',
         fetch.assert_not_awaited()
 
     async def test_combined_feed_uses_the_longer_window_without_duplicate_alerts(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         cfg = self.data_dir / "news-feeds.json"
         published = self.clock() - 60
 
@@ -3134,7 +3136,7 @@ id = "lounge"''',
         self.assertEqual(await self._pump_news(), [])
 
     async def test_dropping_the_longer_feed_retains_the_original_short_deadline_offline(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         cfg = self.data_dir / "news-feeds.json"
         published = self.clock() - 60
 
@@ -3231,7 +3233,7 @@ id = "lounge"''',
         self.assertTrue((await self._keeper("host-a", "radio_newsroom", args))["isError"])
 
     async def test_wire_network_outage_does_not_reissue_or_extend_headlines(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         item = await self._add_lead(10)
 
         async def offline(_):
@@ -3983,7 +3985,7 @@ panelists = ["guest-d"]
         self.assertFalse(self.voice.calls)
 
     async def test_each_new_edition_reaches_the_editor_and_host_once(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         self._assign_editors()
         await self._add_lead()
         self.assertCountEqual(await self._pump_news(), ["desk-news-ed", "mic-host-a"])
@@ -3999,7 +4001,7 @@ panelists = ["guest-d"]
         self.assertFalse(self.voice.calls)
 
     async def test_editor_outage_is_daily_and_cancelled_on_recovery(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         self._assign_editors()
         (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
 
@@ -4196,7 +4198,8 @@ panelists = ["guest-d"]
         self.assertFalse(self.store.pending_signals_count())
 
     async def test_news_editor_returns_to_all_pending_leads_even_after_preview_expires(self):
-        from news_wire import refresh_news, FEEDS
+        from news_wire import FEEDS
+        from radio_fixture import refresh_news
         self._assign_editors()
         (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(
             version=1, channels={"main": ["seoul", "seoul-culture"]})))
@@ -4223,7 +4226,7 @@ panelists = ["guest-d"]
         self.assertFalse(await self._pump_news())
 
     async def test_news_editor_reassigned_after_an_off_air_revocation(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         self._assign_editors()
         self.clock.now = datetime(2026, 12, 13, 19, 59, 59, tzinfo=self.config.station.tz()).timestamp()
         await self._add_lead(23 * 3600)
@@ -4242,7 +4245,8 @@ panelists = ["guest-d"]
         self.assertNotIn("desk-news-ed", await self._pump_news())
 
     async def test_restart_holds_outage_until_the_first_fresh_check(self):
-        from news_wire import refresh_news, sync_feeds
+        from news_wire import sync_feeds
+        from radio_fixture import refresh_news
         self._assign_editors()
         (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
 
@@ -4281,12 +4285,12 @@ panelists = ["guest-d"]
         self.assertEqual(await self._pump_news(), [])
 
     async def test_bad_config_preserves_pending_lead_and_recovers_without_refreshing_expiry(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         item = await self._add_lead()
         cfg = self.data_dir / "news-feeds.json"
         valid = cfg.read_bytes()
         cfg.write_text("{")
-        with patch("news_wire.fetch_feed") as fetch:
+        with patch("news_wire._fetch_editions") as fetch:
             await refresh_news(self.air, self.data_dir, fetch)
             fetch.assert_not_called()
         self.assertTrue(self.air.news_config_error)
@@ -4337,7 +4341,7 @@ panelists = ["guest-d"]
         self.assertEqual(completed, {**previous, "closing_words": "The city desk reports."})
 
     async def test_withdrawn_edition_cannot_trigger_an_alert_about_older_news(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         await self._add_lead()
         self.assertEqual(await self._pump_news(), ["mic-host-a"])
         async def fetch(_):
@@ -4349,7 +4353,7 @@ panelists = ["guest-d"]
         self.assertEqual(self.store.pending_newsroom_count("main"), 1)
 
     async def test_disabling_feed_withdraws_queued_news_and_stale_updates(self):
-        from news_wire import refresh_news
+        from radio_fixture import refresh_news
         item = await self._add_lead()
         await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
         result = await self._keeper("host-a", "radio_newsroom", {
@@ -4358,7 +4362,7 @@ panelists = ["guest-d"]
         })
         self.assertEqual(result["structuredContent"]["item"]["status"], "queued")
         (self.data_dir / "news-feeds.json").write_text(json.dumps({"version": 1, "channels": {"gone": ["seoul"]}}))
-        with patch("news_wire.fetch_feed") as unexpected:
+        with patch("news_wire._fetch_editions") as unexpected:
             await refresh_news(self.air, self.data_dir, unexpected)
             unexpected.assert_not_called()
         self.assertNotIn("main", self.air.news_updates)

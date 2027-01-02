@@ -21,7 +21,7 @@ from test_radio_news_handoff import NewsDeskCase
 import daily_studio
 from daily_page import DailyCommandFailed, DailyEditionRefused, DailyRenderTimeout, _render, source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
-from news_wire import refresh_news
+from radio_fixture import refresh_news
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 

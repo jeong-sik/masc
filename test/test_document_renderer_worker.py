@@ -630,6 +630,9 @@ class WorkerTests(unittest.TestCase):
         ):
             with self.subTest(expected):
                 self.assertEqual(page_blocks.document_name({"meta": meta, "blocks": blocks}), expected)
+        tagged = header("제목")
+        tagged["c"][2] = [{"t": "RawInline", "c": ["html", "<b>"]}, *tagged["c"][2], {"t": "RawInline", "c": ["html", "</b>"]}]
+        self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [{"t": "RawBlock", "c": ["html", "<div>"]}, tagged]}), "제목")
         # The page keeps its title to itself where a heading says it, so the browser is asked.
         self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [header("1. 배경")]}, " 1분기\n예산안\x01 "), "1분기 예산안")
         named = ET.fromstring(word_reference.footer("긴" * 200))

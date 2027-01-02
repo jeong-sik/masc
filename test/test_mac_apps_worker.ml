@@ -4380,6 +4380,32 @@ let an_app_in_the_back_that_hides_what_is_typed_keeps_nobody_waiting () =
   let _, _, in_front = scene ~goes_on:false ~at_a_password:true in
   check int "whoever is to type a password stays there" 10 in_front
 
+(* macOS lets the run come up as soon as they have left theirs. The terminal stops to hide when it has the password. *)
+let whoever_goes_from_one_password_to_a_terminal_stays_there () =
+  for tenths = 14 to 34 do
+    let module S = Scene () in
+    let number = on (number_of (S.look 1) "button \"New\"") in
+    let theirs = for_a_password (S.field "" (at 10. 50. 60. 20.)) and next = S.field "" (at 10. 20. 60. 20.) in
+    List.iter (add (snd (S.Mac.with_number 70))) [ theirs; next ];
+    S.Mac.put_caret theirs;
+    S.Mac.hides_all := Some S.notes.pid;
+    S.Mac.after 1. (fun () -> S.Mac.writes (); S.Mac.put_caret next);
+    let stops_after = Float.of_int tenths /. 10. in
+    let has_come = ref false and goes_elsewhere = ref None in
+    S.Mac.on_front := (fun pid ->
+        if pid = S.notes.pid && not !has_come then begin
+          has_come := true;
+          S.Mac.after 1.2 S.Mac.writes;
+          S.Mac.after stops_after (fun () -> S.Mac.hides_all := None)
+        end
+        else if !has_come then goes_elsewhere := Some pid);
+    went_well (S.run ~front:true [ click [ number ] ]);
+    S.Mac.sleep 3.;
+    check bool "the run has come to the front" true !has_come;
+    check (option int) (Printf.sprintf "no other app comes up when it stops to hide after %.1f seconds" stops_after) None
+      !goes_elsewhere
+  done
+
 (* The app has taken the password and goes on by itself. *)
 let whoever_has_left_a_password_to_a_run_has_their_app_again () =
   let module S = Scene () in
@@ -5653,6 +5679,8 @@ let () =
         whoever_leaves_a_field_for_a_password_stays_in_its_app_when_the_worker_ends;
       case "an app in the back that hides what is typed keeps nobody waiting"
         an_app_in_the_back_that_hides_what_is_typed_keeps_nobody_waiting;
+      case "whoever goes from one password to a terminal stays there"
+        whoever_goes_from_one_password_to_a_terminal_stays_there;
       case "whoever has left a password to a run has their app again"
         whoever_has_left_a_password_to_a_run_has_their_app_again;
       case "whoever types a password on another computer stays there"

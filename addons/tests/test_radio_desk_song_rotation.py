@@ -407,9 +407,24 @@ class SongRotation(ScriptDeskCase):
         self.assertEqual((await self.next_daily_item())["title"], "Notice")
 
     def test_song_cooldown_rejects_ambiguous_values(self):
-        for value in ("true", "-1", "1.5", '"48"', "9" * 350):
+        for value in ("true", "-1", "1.5", '"48"'):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "song_cooldown_hours"):
                 self.song_limit(value)
+
+    def test_an_unrepresentable_integer_cannot_replace_the_live_rotation(self):
+        self.song_limit(48)
+        active = self.cfg_live.station
+        # The document reader rejects this integer before it can validate
+        # an individual station field. Check what the desk can play.
+        with self.assertRaises(ValueError):
+            self.song_limit("9" * 350)
+        retained = self.cfg_live.station
+        self.assertIsNotNone(self.cfg_live.last_error)
+        self.assertEqual(retained.revision, active.revision)
+        self.assertEqual(retained.song_history_window(self.now), active.song_history_window(self.now))
+        self.song_limit(24)
+        self.assertIsNone(self.cfg_live.last_error)
+        self.assertNotEqual(self.cfg_live.station.song_history_window(self.now), active.song_history_window(self.now))
 
     async def test_daily_rotation_blocks_other_releases_until_local_midnight(self):
         self.daily_rotation()

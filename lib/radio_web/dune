@@ -7,7 +7,7 @@
 (library
  (name radio_web)
  (public_name masc.radio_web)
- (libraries cohttp-eio cstruct eio http masc.addon_records masc.fs_compat
+ (libraries base64 cohttp-eio cstruct eio http masc.addon_records masc.fs_compat
   masc.radio_aircheck_laws masc.radio_catalog_laws masc.radio_data masc.radio_recording
   masc.radio_schedule_laws masc.radio_search masc.radio_signals_laws masc.radio_sounds masc.radio_station masc.radio_store
   masc.radio_web_laws masc.result_list masc.string_util mtime otoml unix uri uucp yojson))

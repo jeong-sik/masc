@@ -3,6 +3,8 @@
     database paths nor voice filenames are fields of a listener response. *)
 
 val protocol : Yojson.Safe.t
-val answer : state:string -> string -> Yojson.Safe.t
+val answer : ?notes:string -> state:string -> string -> Yojson.Safe.t
 (** Parse before opening a file. Each query owns a fresh read-only handle,
-    including after a failed open or a station file replacement. *)
+    including after a failed open or a station file replacement. The host
+    may supply the station's notes directory. Artwork and picture queries
+    return empty results without a configured or initialized shelf. *)

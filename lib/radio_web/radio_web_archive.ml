@@ -1,12 +1,15 @@
 module Database = Radio_store.Database
 module Archive = Radio_store.Replay
 module History = Radio_web_history
+module Notes = Radio_store.Notes
+module Pictures = Radio_web_pictures
 module Receipts = Radio_web_receipts
 module Replay = Radio_web_replay
+module Song_page = Radio_store.Song_page
 module Text = Radio_station.Text
 open Result.Syntax
 
-let protocol = `Assoc [ "radio_archive", `Int 1 ]
+let protocol = `Assoc [ "radio_archive", `Int 2 ]
 
 type query =
   | Follow of float * string * Radio_store.Requests.submission list
@@ -15,6 +18,8 @@ type query =
   | Recording of float * string
   | Song of float * string * string list
   | Identifiers of string list
+  | Artwork of float * string list * Radio_recording.isrc option
+  | Picture of float * string
 
 let clock = function
   | `Float at -> Ok at
@@ -24,6 +29,19 @@ let clock = function
 let check read = function
   | `String value -> read value
   | _ -> Error "Expected a name"
+
+let notes_clock time =
+  let* now = clock time in
+  let+ _ = Radio_store.Instant.exact "song notes" now in
+  now
+
+let recording = function
+  | `Null -> Ok None
+  | `String value ->
+    (match Radio_recording.isrc_of_string value with
+     | Some code when String.equal (Radio_recording.isrc_to_string code) value -> Ok (Some code)
+     | Some _ | None -> Error "Invalid recording number")
+  | _ -> Error "Expected a recording number or null"
 
 let query line =
   let* request = Addon_records.Json.of_string line in
@@ -53,22 +71,51 @@ let query line =
   | `List [ `String "identifiers"; `List segments ] ->
     let+ ids = Masc_result_list.map (check Text.sha256) segments in
     Identifiers ids
+  | `List [ `String "artwork"; time; `List videos; code ] ->
+    let* now = notes_clock time in
+    let* videos = Masc_result_list.map (check Text.video_id) videos in
+    let+ code = recording code in
+    Artwork (now, videos, code)
+  | `List [ `String "picture"; time; key ] ->
+    let* now = notes_clock time in
+    let+ key = check Text.sha256 key in
+    Picture (now, key)
   | _ -> Error "Unknown archive question"
 
 let unavailable stage = `Assoc [ "unavailable", `String stage ]
+let ok data = `Assoc [ "ok", data ]
+
+let with_handle db close stage read =
+  Fun.protect ~finally:(fun () -> close db) (fun () ->
+    match read db with
+    | Error _ -> unavailable stage
+    | Ok data -> ok data)
 
 let using ~state open_ close stage read =
   match open_ ~state with
   | Error _ -> unavailable "archive_open"
-  | Ok db ->
-    Fun.protect ~finally:(fun () -> close db) (fun () ->
-      match read db with
-      | Error _ -> unavailable stage
-      | Ok data -> `Assoc [ "ok", data ])
+  | Ok db -> with_handle db close stage read
+
+let with_notes notes stage ~empty read =
+  let opened = match notes with
+    | None -> Ok None
+    | Some directory -> Notes.archive ~directory in
+  match opened with
+  | Error _ -> unavailable "notes_open"
+  | Ok None -> ok empty
+  | Ok (Some shelf) -> with_handle shelf Notes.close stage read
 
 let present value = Option.value value ~default:`Null
 
-let answer ~state line =
+let artwork (covers, artist) =
+  let entry (video, url) = video, `String url in
+  `Assoc [ "covers", `Assoc (List.map entry covers); "artist", present artist ]
+
+let picture ((image : Notes.picture), expires) =
+  `Assoc [ "mime", `String image.mime; "body", `String (Base64.encode_string image.data);
+           "expires_at", `Float expires ]
+
+let answer ?notes ~state line =
   let archive stage read = using ~state Archive.open_ Archive.close stage read in
   let database stage read = using ~state Database.archive Database.close stage read in
   match query line with
@@ -91,3 +138,10 @@ let answer ~state line =
     database "song_read" (fun db -> Result.map present (History.song_page db ~now ~enabled segment))
   | Ok (Identifiers segments) ->
     database "identifiers_read" (fun db -> History.identifiers db segments)
+  | Ok (Artwork (now, videos, code)) ->
+    with_notes notes "artwork_read" ~empty:(artwork ([], None)) (fun shelf ->
+      Result.map artwork (Song_page.artwork shelf ~now ~path:Pictures.path ~videos ~code))
+  | Ok (Picture (now, key)) ->
+    with_notes notes "picture_read" ~empty:`Null (fun shelf ->
+      let+ found = Notes.picture shelf ~now key in
+      Option.fold ~none:`Null ~some:picture found)

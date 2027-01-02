@@ -22,6 +22,12 @@ val read :
 
 type path = string -> (string, string) result
 
+val artwork :
+  Radio_store_notes.t -> now:float -> path:path -> videos:string list -> code:Radio_recording.isrc option ->
+  ((string * string) list * Yojson.Safe.t option, string) result
+(** Read the requested video covers and public performer profile in one
+    snapshot. Each video has at most one entry, with a local picture path. *)
+
 val additions :
   Radio_store_notes.t -> now:float -> path:path -> Radio_store_cards.airing ->
   (string option * Yojson.Safe.t option, string) result

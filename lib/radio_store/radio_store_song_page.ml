@@ -69,28 +69,37 @@ let address present path key =
   let* here = present key in
   if here then Result.map Option.some (path key) else Ok None
 
-let cover ask url (item : Cards.airing) =
-  match Option.bind item.current (fun song -> song.video) with
-  | None -> Ok None
-  | Some video ->
-    let* reply = Notes.cover ask video in
-    match reply with
-    | None -> Ok None
-    | Some key -> url key
-
-let additions shelf ~now ~path (item : Cards.airing) =
+(* The receiver indexes covers by video, the station's pages by segment.
+   Both use the same snapshot for the references and the retained pictures. *)
+let assets shelf ~now ~path ~code videos =
   Notes.read_assets shelf ~now (fun ask ~present ->
     let path = address present path in
-    let* image = cover ask path item in
-    let+ artist = match Option.bind item.current (fun song -> song.code) with
+    let cover (id, video) =
+      let* reply = Notes.cover ask video in
+      match reply with
+      | None -> Ok None
+      | Some key ->
+        let+ url = path key in
+        Option.map (fun url -> id, url) url in
+    let* images = Masc_result_list.map cover videos in
+    let+ artist = match code with
       | None -> Ok None
       | Some code -> Credits.biography ask ~path code in
-    image, artist)
+    List.filter_map Fun.id images, artist)
+
+let artwork shelf ~now ~path ~videos ~code =
+  let distinct = List.sort_uniq String.compare videos in
+  assets shelf ~now ~path ~code (List.map (fun video -> video, video) distinct)
+
+let aired_video (item : Cards.airing) =
+  let video = Option.bind item.current (fun song -> song.video) in
+  Option.map (fun id -> item.segment, id) video
+
+let additions shelf ~now ~path (item : Cards.airing) =
+  let code = Option.bind item.current (fun song -> song.code) in
+  let+ images, artist = assets shelf ~now ~path ~code (Option.to_list (aired_video item)) in
+  List.assoc_opt item.segment images, artist
 
 let covers shelf ~now ~path items =
-  Notes.read_assets shelf ~now (fun ask ~present ->
-    let per_song item =
-      let+ image = cover ask (address present path) item in
-      Option.map (fun url -> item.Cards.segment, url) image in
-    let+ pairs = Masc_result_list.map per_song items in
-    List.filter_map Fun.id pairs)
+  let+ images, _ = assets shelf ~now ~path ~code:None (List.filter_map aired_video items) in
+  images

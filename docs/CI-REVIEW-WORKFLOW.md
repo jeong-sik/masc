@@ -82,7 +82,7 @@ A PR from or into a `release/` branch proves every suite, whatever it changes.
 Additions, deletions, moves, links and release branches keep the check.
 The top PR also checks the target branch of the whole stack. A missing
 stack target name keeps the proof check for documentation edits.
-When a file under `dashboard/`, `schema.graphql` or another file its tests read
+When a file under `dashboard/`, `schema.graphql`, another file its tests read or a patch its install applies
 (`DASHBOARD_DIRS` and `DASHBOARD_FILES` in `scripts/ci/pr_source_changes.py`) changed, the
 non-required `dashboard` job validates Relay compiler artifacts (`relay:check`),
 type-checks the dashboard, checks module reachability (`check:unreached`),

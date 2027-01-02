@@ -150,6 +150,8 @@ NOT_BUILD_INPUT_FILES = ("CHANGELOG.md", "README.ko.md", "README.md", "pyrightco
 # rest are the files dashboard tests read outside dashboard/. #65694 changed a
 # patch template and broke two of those tests on main. The action finds the
 # tests, and fails when they read a file that is not here.
+# The dashboard's lock file holds the hash of alphatab-studio.patch, and
+# `pnpm install` stops when the two differ.
 DASHBOARD_DIRS = (
     "dashboard/", ".github/actions/check-dashboard/", "addons/theme-studio/",
     "config/identity/", "config/patch-templates/", "docs/examples/patches/",
@@ -160,7 +162,8 @@ DASHBOARD_FILES = (
     "test/fixtures/attachment-mime-names.json", "test/fixtures/connector-input-formats.json",
     "test/fixtures/dashboard-links.json", "test/fixtures/operator_quiz/grading/observation.json",
     "test/fixtures/patchbay-walks-written.toml", "test/fixtures/secret-display.json",
-    "tools/design/src/carry/tar.ts", "tools/design/src/frames.ts", "tools/music-rules/music-rules.mjs",
+    "tools/alphatex/alphatab-studio.patch", "tools/design/src/carry/tar.ts", "tools/design/src/frames.ts",
+    "tools/music-rules/music-rules.mjs",
 )
 DESIGN_ENGINE_DIRS = (
     "tools/design/",

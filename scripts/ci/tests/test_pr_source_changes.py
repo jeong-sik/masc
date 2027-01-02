@@ -16,6 +16,7 @@ import ast
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,16 @@ class DashboardOutsideFiles(unittest.TestCase):
         self.assertEqual(OUTSIDE.unlisted({"dashboard/src/a.test.ts": frozenset({
             "config/new.toml", "config/identity", "schema.graphql", "lib", "tools/alphatex/score.mjs",
         })}), ["config/new.toml"])
+
+    def test_the_job_starts_for_the_patches_the_dashboard_installs(self) -> None:
+        # pnpm-lock.yaml holds the hash of each patch, so a patch changed
+        # without it stops `pnpm install --frozen-lockfile`.
+        workspace = (ROOT / "dashboard/pnpm-workspace.yaml").read_text(encoding="utf-8")
+        patches = [os.path.normpath(f"dashboard/{path}") for path in re.findall(r": (\S+\.patch)$", workspace, re.M)]
+        self.assertIn("tools/alphatex/alphatab-studio.patch", patches)
+        for path in patches:
+            with self.subTest(path=path):
+                self.assertTrue(SOURCES.needs_dashboard_check([path]), "Add this to DASHBOARD_FILES")
 
 
 class BuildInputs(unittest.TestCase):

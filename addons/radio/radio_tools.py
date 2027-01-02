@@ -30,8 +30,8 @@ QUEUE_REVISION = {
     "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
 }
 OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_voices", "radio_settings"}
-CONFIGURE_ACTIONS = ("status", "reload", "open_channel", "close_channel", "set_schedule", "clear_schedule",
-                     "redispatch_reserve")
+SCHEDULE_EDITS = ("open_channel", "set_schedule", "clear_schedule")
+CONFIGURE_ACTIONS = ("status", "reload", *SCHEDULE_EDITS, "close_channel", "redispatch_reserve")
 
 VOICE_ROUTE = closed({"model": STR, "voice": STR}, ("model",))
 VOICE_PLAN = {"type": "array", "items": VOICE_ROUTE, "minItems": 1}

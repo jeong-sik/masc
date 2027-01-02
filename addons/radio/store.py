@@ -34,8 +34,6 @@ from models import (
     SlotFormat,
     StationConfig,
     binding_id,
-    handle,
-    plain,
     slug,
 )
 from song_rotation import rotation_title
@@ -467,72 +465,6 @@ class RadioStore(
             out.append(item)
         return out
 
-    def upsert_dynamic_channel(
-        self,
-        *,
-        channel_id: str,
-        name: str,
-        frequency: str = "",
-        description: str = "",
-        host: str | None = None,
-        title: str = "",
-        start_hour: int = 0,
-        end_hour: int = 24,
-        concept: str = "",
-        topic: str = "",
-        sound: str = "",
-        panelists: list[str] | None = None,
-        enabled: bool = True,
-        now: float | None = None,
-    ) -> dict:
-        cid = slug(channel_id, "channel")
-        clean_name = plain(name, 80)
-        clean_freq = plain(frequency, 24) if frequency else cid.upper()
-        clean_desc = plain(description, 180) if description else ""
-        clean_host = handle(host) if host else None
-        clean_title = plain(title, 120) if title else ""
-        if type(start_hour) is not int or type(end_hour) is not int or not (0 <= start_hour < end_hour <= 24):
-            raise ValueError("start_hour and end_hour must satisfy 0 <= start_hour < end_hour <= 24")
-        clean_concept = plain(concept, 160) if concept else ""
-        clean_topic = plain(topic, 240) if topic else ""
-        clean_sound = plain(sound, 120) if sound else ""
-        clean_panels = [handle(p) for p in (panelists or [])]
-        ts = time.time() if now is None else now
-        with self.transaction():
-            self.db.execute(
-                """
-                INSERT INTO dynamic_channels(
-                    id, name, frequency, description, host, title, start_hour, end_hour,
-                    concept, topic, sound, panelists_json, enabled, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    frequency = excluded.frequency,
-                    description = excluded.description,
-                    host = excluded.host,
-                    title = excluded.title,
-                    start_hour = excluded.start_hour,
-                    end_hour = excluded.end_hour,
-                    concept = excluded.concept,
-                    topic = excluded.topic,
-                    sound = excluded.sound,
-                    panelists_json = excluded.panelists_json,
-                    enabled = excluded.enabled,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    cid, clean_name, clean_freq, clean_desc, clean_host, clean_title,
-                    start_hour, end_hour, clean_concept, clean_topic, clean_sound,
-                    json.dumps(clean_panels, ensure_ascii=False), 1 if enabled else 0, ts,
-                ),
-            )
-        return {
-            "id": cid, "name": clean_name, "frequency": clean_freq, "description": clean_desc,
-            "host": clean_host, "title": clean_title, "start_hour": start_hour, "end_hour": end_hour,
-            "concept": clean_concept, "topic": clean_topic, "sound": clean_sound,
-            "panelists": clean_panels, "enabled": enabled, "updated_at": ts,
-        }
-
     def delete_dynamic_channel(self, channel_id: str) -> bool:
         cid = slug(channel_id, "channel")
         with self.transaction():
@@ -586,31 +518,3 @@ class RadioStore(
                 entry["format"] = row["format"]
             grouped.setdefault(row["channel_id"], []).append(entry)
         return grouped
-
-    def replace_channel_slots(self, channel_id: str, slots: list[dict], now: float | None = None) -> list[dict]:
-        cid = slug(channel_id, "channel")
-        ts = time.time() if now is None else now
-        parsed = StationConfig.parse_show_slots(slots, default_host=None)
-        with self.transaction():
-            self.db.execute("DELETE FROM channel_slots WHERE channel_id = ?", (cid,))
-            for s in parsed:
-                self.db.execute(
-                    """
-                    INSERT INTO channel_slots(
-                        channel_id, slot_index, start_hour, end_hour, title, host, credit,
-                        concept, topic, sound, panelists_json, review_music_breaks, review_panel_sources, updated_at, format, music_editor
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        cid, s.index, s.start_hour, s.end_hour, s.title, s.host, s.credit,
-                        s.concept, s.topic, s.sound, json.dumps(list(s.panelists), ensure_ascii=False),
-                        int(s.review_music_breaks), int(s.review_panel_sources), ts, s.format.value, s.music_editor,
-                    ),
-                )
-        return self.list_channel_slots(cid).get(cid, [])
-
-    def clear_channel_slots(self, channel_id: str) -> int:
-        cid = slug(channel_id, "channel")
-        with self.transaction():
-            cur = self.db.execute("DELETE FROM channel_slots WHERE channel_id = ?", (cid,))
-            return cur.rowcount

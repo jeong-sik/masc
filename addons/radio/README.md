@@ -3464,6 +3464,14 @@ slot when inserting or rearranging shows. Give new shows unused indices.
 Without an index the list position becomes part of the programme identity,
 so a reorder can hide working copy and commission the same research again.
 
+The operator's `open_channel`, `set_schedule` and `clear_schedule` requests
+share the station's native schedule writer. It checks the current roster,
+pop-ups and all affected programmes under the database writer lock. A
+conflict leaves the schedule intact. A successful commit tells the running
+station to refresh. After a lost reply, check the active schedule before
+requesting another change. Closing a channel also stops its running audio
+and clears its stage cues, so the running station handles that operation.
+
 The live station sends a private `radio_newsroom_brief` with
 `reason="music_research"`, channel and slot times. The recipient opens
 `radio_newsroom(action="brief")` for that exact start and confirms

@@ -16,7 +16,20 @@ export type TimelinePeriod =
   | FailureRange
   | { readonly kind: 'failure-turn'; readonly keeper: string; readonly turnRef: string; readonly back: FailureRange }
 
-export function callWindowParams(keeper: string, period?: TimelinePeriod): Record<string, string> {
+/** The calls of a Keeper's connected services in a period. Read to fill the
+ *  folded list, never chosen as a filter. */
+export interface ConnectorCallRange {
+  readonly kind: 'calls'
+  readonly keeper: string
+  readonly from: number
+  readonly until: number
+}
+
+export type CallRange = TimelinePeriod | ConnectorCallRange
+
+const selections = { failures: 'connector_failures', calls: 'connector_calls' } as const
+
+export function callWindowParams(keeper: string, period?: CallRange): Record<string, string> {
   if (!period) return {}
   if (period.kind && keeper !== period.keeper) throw new Error('조회 대상과 Keeper가 일치하지 않습니다.')
   if (period.kind === 'turn' || period.kind === 'failure-turn') {
@@ -24,12 +37,12 @@ export function callWindowParams(keeper: string, period?: TimelinePeriod): Recor
     return { turn_ref: period.turnRef }
   }
   return { from: String(period.from), until: String(period.until),
-    ...(period.kind === 'failures' && { selection: 'connector_failures' }) }
+    ...(period.kind && { selection: selections[period.kind] }) }
 }
 
 /** A successful response without the requested selection could be the latest
  * calls. In a personal summary the rows themselves carry no execution IDs. */
-export function readCallWindow(raw: unknown, period?: TimelinePeriod) {
+export function readCallWindow(raw: unknown, period?: CallRange) {
   if (!isRecord(raw) || typeof raw.truncated !== 'boolean') {
     if (period) throw new Error('도구 호출 응답에 조회 범위가 없습니다.')
     return undefined
@@ -43,12 +56,12 @@ export function readCallWindow(raw: unknown, period?: TimelinePeriod) {
     if (typeof raw.clock_reversed !== 'boolean') throw new Error('턴의 시각을 확인할 수 없습니다.')
     return { truncated: raw.truncated, clockReversed: raw.clock_reversed }
   }
-  if (period?.kind === 'failures') {
-    if (raw.scope !== 'connector_failures' || raw.from !== period.from || raw.until !== period.until) {
-      throw new Error('커넥터 실패 조회 범위가 다릅니다.')
+  if (period?.kind) {
+    const scope = selections[period.kind]
+    if (raw.scope !== scope || raw.from !== period.from || raw.until !== period.until) {
+      throw new Error('커넥터 호출 조회 범위가 다릅니다.')
     }
-    return { truncated: raw.truncated, scope: 'connector_failures' as const,
-      partial: typeof raw.ledger_from === 'number' && raw.ledger_from > period.from }
+    return { truncated: raw.truncated, scope }
   }
   return { truncated: raw.truncated }
 }

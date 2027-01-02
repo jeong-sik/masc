@@ -20,7 +20,7 @@ export interface StubCalls {
 }
 
 export interface ToolCallsRead {
-  readonly kind: 'recent' | 'between' | 'failures' | 'turn'
+  readonly kind: 'recent' | 'between' | 'calls' | 'failures' | 'turn'
   readonly keeper: string
   readonly limit: number
   /** The period a period read asked for. */
@@ -32,6 +32,7 @@ export interface ToolCallsRead {
 const kinds: Readonly<Record<string, ToolCallsRead['kind']>> = {
   KeeperToolCallsReadRecentQuery: 'recent',
   KeeperToolCallsReadBetweenQuery: 'between',
+  KeeperToolCallsReadConnectorQuery: 'calls',
   KeeperToolCallsReadFailuresQuery: 'failures',
   KeeperToolCallsReadTurnQuery: 'turn',
   PassageEvidenceCallsQuery: 'turn',
@@ -64,6 +65,7 @@ export function toolCallsData(read: ToolCallsRead, page: StubCalls = {}): Record
   const window = { ...source, from: page.from ?? read.from, until: page.until ?? read.until, truncated, ledgerFrom }
   switch (read.kind) {
     case 'between': return { keeperToolCallsBetween: window }
+    case 'calls': return { keeperConnectorCalls: window }
     case 'failures': return { keeperConnectorFailures: window }
     case 'turn': return { keeperTurnToolCalls: { clockReversed, window } }
   }

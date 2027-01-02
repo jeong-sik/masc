@@ -16,8 +16,8 @@ import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-s
 import { readGatePayload } from '../work/approval-input-preview'
 import { answerInput, inputTopic, loadInputRequests, type InputResponse } from './connector-input'
 import { useInputDrafts } from './connector-input-draft'
-import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type GateScope, type TimelineDecision } from './connector-decision-model'
-import { readTimelineAsks } from './connector-questions'
+import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionPages, type DecisionSource, type GateScope, type TimelineDecision } from './connector-decision-model'
+import { questionHistoryHours, readTimelineAsks } from './connector-questions'
 
 type ReadSource = DecisionSource | 'history'
 const topics: Readonly<Record<ReadSource, readonly string[]>> = {
@@ -51,8 +51,10 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         .map(item => item ? inputRow(item) : null))
     }
     case 'asks': {
-      const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions', force)
-      return { ...decisionPage(asks.rows.map(askRow)), earlierByKeeper: asks.earlierByKeeper }
+      const recent = scope === 'recent-questions'
+      const reached = recent ? Date.now() / 1000 - questionHistoryHours * 3600 : undefined
+      const asks = await readTimelineAsks(signal, readers, recent, force)
+      return { ...decisionPage(asks.rows.map(askRow)), reached, earlierByKeeper: asks.earlierByKeeper }
     }
     case 'approvals': {
       const res = await readKeeperToolApprovals({ signal, noStore: force })
@@ -88,7 +90,13 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         },
       })
       if (!res.ok) throw new Error(res.error.message)
-      return res.value
+      const { rows, gateHistory } = res.value
+      if (!gateHistory) return res.value
+      // A shortened list holds the newest decisions of its period.
+      const reached = gateHistory.partial
+        ? rows.reduce((first, row) => row.decision.kind === 'resolved' && row.ts !== null ? Math.min(first, row.ts) : first, Infinity)
+        : Date.now() / 1000 - gateHistory.windowMinutes * 60
+      return { ...res.value, reached }
     }
   }
 }
@@ -107,7 +115,7 @@ function mergeHistory(prior: DecisionPage, snapshot: DecisionPage, before?: stri
   // larger than a page never hides a gap or an intervening new cursor.
   const ids = new Set(snapshot.rows.map(row => row.id))
   if (!snapshot.next || !prior.rows.some(row => ids.has(row.id))) return snapshot
-  return { ...snapshot, rows: [...snapshot.rows, ...prior.rows.filter(row => !ids.has(row.id))], next: prior.next }
+  return { ...snapshot, rows: [...snapshot.rows, ...prior.rows.filter(row => !ids.has(row.id))], next: prior.next, reached: prior.reached }
 }
 
 // A change while reading invalidates that sample immediately. Finish that
@@ -376,8 +384,10 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     void refreshPendingHitl(undefined, { sources: [row.source] })
   }
   const reads = Object.values(sources)
+  const pages = useMemo<DecisionPages>(() => ({ inputs: inputs.page, asks: asks.page, approvals: approvals.page,
+    gate: gate.page, history: history.page }), [inputs.page, asks.page, approvals.page, gate.page, history.page])
   return {
-    personal, history, gate, asks, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
+    personal, history, gate, asks, rows, reads, pages, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
     includeEarlier, setIncludeEarlier, taskLinked, changingHistory: choice !== undefined && asks.pending,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),

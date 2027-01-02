@@ -38,16 +38,19 @@ let between ~config ~keeper_name ~from ~until ~limit =
 
 let unavailable result = Result.map_error (fun detail -> View.Store_unavailable detail) result
 
-let connector_failures ~config ~keeper_name ~from ~until ~limit =
+let of_attached read ~config ~keeper_name ~from ~until ~limit =
   if until < from
   then Error (View.Invalid_request "the window ends before it starts")
   else
     let* { Keeper_tool_call_index.entries; truncated; ledger_from } =
-      unavailable (Keeper_connector_turns.read_failures ~config ~keeper_name ~from ~until ~limit)
+      unavailable (read ~config ~keeper_name ~from ~until ~limit)
     in
     let* rows = View.rows_of_entries entries in
     Ok (window ~config ~keeper_name ~from ~until ~truncated ~ledger_from rows)
 ;;
+
+let connector_calls = of_attached Keeper_connector_turns.read_attached_calls
+let connector_failures = of_attached Keeper_connector_turns.read_failures
 
 type turn =
   { turn_ref : Ids.Turn_ref.t

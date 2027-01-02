@@ -1,5 +1,5 @@
-(** One Keeper's tool calls of a period, of its connected services' failures in
-    a period, or of one finished turn.
+(** One Keeper's tool calls of a period, those of its connected services or only
+    their failures, or the calls of one finished turn.
 
     The caller authorizes the Keeper first and runs the read off the serving
     fiber. *)
@@ -28,6 +28,15 @@ val between :
 (** The newest [limit] rows with [ts] in [[from, until)], every record kind. A
     window that ends before it starts is [Invalid_request]. A row that cannot be
     read does not cost the others theirs: [status] says it. *)
+
+val connector_calls :
+  config:Workspace.config
+  -> keeper_name:string
+  -> from:float
+  -> until:float
+  -> limit:int
+  -> (t, Keeper_tool_call_view.error) result
+(** As {!connector_failures}, whatever came of the call. *)
 
 val connector_failures :
   config:Workspace.config

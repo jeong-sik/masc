@@ -1241,8 +1241,28 @@ sources=[]
       (fst (filtered "webhooks=hidden" (Masc_test_rbac_fixture.worker_headers fx)));
     List.iter (fun query ->
       check int "bad visibility query" 400 (fst (filtered query admin)))
-      ["webhooks=unknown"; "webhooks=hidden&webhooks=all"];
+      ["webhooks=unknown"; "webhooks=hidden&webhooks=all"; "from=soon"; "until=9"; "from=9&until=9"; "from=1&from=2"];
     let receipt = List.hd rows in
+    let received = Yojson.Safe.Util.(member "ts" receipt |> to_float) in
+    let period from until = Printf.sprintf "from=%.6f&until=%.6f" from until in
+    let status, body = filtered (period (received -. 1.) (received +. 1.)) admin in
+    check int "admin reads one stretch" 200 status;
+    check bool "the stretch holds the arrival" true
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list |> List.mem receipt);
+    let count query headers =
+      send ~meth:"GET" ~path:("/api/v1/external-activity/counts?" ^ query) ~headers ~body:"" in
+    let arrivals query =
+      let status, body = count query admin in
+      check int "admin counts a stretch" 200 status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "counts" |> to_list
+        |> List.filter (fun row -> member "kind" row = `String "webhook_in")
+        |> List.fold_left (fun sum row -> sum + (member "count" row |> to_int)) 0) in
+    check int "the arrival is counted" 1 (arrivals (period (received -. 1.) (received +. 1.)));
+    check int "and not in a later stretch" 0 (arrivals (period (received +. 1.) (received +. 2.)));
+    List.iter (fun query -> check int "counting needs a whole and short period" 400 (fst (count query admin)))
+      ["webhooks=all"; "from=0"; period 0. (External_activity.longest_count +. 1.)];
+    check int "counting does not grant access" 403
+      (fst (count "from=0" (Masc_test_rbac_fixture.worker_headers fx)));
     let anchor = "from_id=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string) in
     let status, linked = filtered anchor admin in
     check int "an activity id opens its delivery history" 200 status;
@@ -1288,6 +1308,16 @@ sources=[]
     check bool "the timeline cuts the Slack message" true
       Yojson.Safe.Util.(preview |> member "message" |> member "truncated" |> to_bool);
     let mine_id = Yojson.Safe.Util.(member "id" preview |> to_string) in
+    let sent = Yojson.Safe.Util.(member "ts" preview |> to_float) in
+    External_activity.observe ~base_path ~owner:(activity_owner stranger) ~key:("same-time-" ^ stranger)
+      ~at:sent (Chat { channel=Slack {team_id=None}; room=Some "design"; interaction=Message });
+    let mine_counts headers =
+      let status, body = mine ("/counts?" ^ period (Float.max 0. (sent -. 1.)) (sent +. 1.)) headers in
+      check int "a member session can count its own timeline" 200 status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "counts" |> to_list
+        |> List.map (fun row -> member "keeper" row |> to_string, member "count" row |> to_int)) in
+    check (list (pair string int)) "a worker counts only its Keeper" [target, 1] (mine_counts worker);
+    check (list (pair string int)) "an admin's own count leaves out everyone else's" [] (mine_counts admin);
     check int "a member can open an owned receipt" 200 (fst (mine ("?from_id=" ^ mine_id) worker));
     check int "an administrator cannot open it as a personal receipt" 400 (fst (mine ("?from_id=" ^ mine_id) admin));
     let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in

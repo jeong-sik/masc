@@ -19,7 +19,9 @@ import {
   approvalRuns, expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
   type StreamGroup, type StreamItem,
 } from './connector-timeline-turns'
-import { lineAnchor, lineFor, timelineLines, windowColumns, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
+import type { ListReach } from './connector-stretch-read'
+import { canCount, canShow, channelsOnly, countMatches, gapsFor, receiptOutcomes, stretchRead, type Gap, type ReceiptCount, type Unread } from './connector-timeline-unread'
+import { isKept, lineAnchor, lineFor, stretchEnd, stretchItems, timelineLines, windowColumns, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
 import { ConversationCard } from './connector-conversation-card'
 import { ActivityGroupRow, TurnRow, WindowHead, WindowRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
@@ -28,14 +30,14 @@ import { OutputLine, OutputPanel } from './connector-timeline-reader'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import type { FailureRange, TimelinePeriod } from './connector-call-window'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
-import { decisionStates } from './connector-decision-model'
+import { decisionConnections, decisionStates } from './connector-decision-model'
 import { DecisionCoverage } from './connector-decision-coverage'
 import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type SlackMentionCheck, type WebhookVisibility } from './external-activity'
 import { SlackMentionChecks } from './connector-slack-mention-checks'
 import { recentRange, rememberedScope, windowMinutes, type AskVisibility, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineCall, type TimelineOutcome, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
@@ -63,6 +65,7 @@ const choicesByFlow = (Object.keys(flows) as (keyof typeof flows)[])
   .map(id => ({ id, label: flows[id], Icon: flowIcons[id] }))
 
 const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
+const momentLabel = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 type RenderResult = (row: TimelineCall) => ReactNode
 interface TimelineProps {
   readonly personal?: boolean
@@ -76,6 +79,10 @@ interface TimelineProps {
   readonly directWebhook?: boolean
   readonly sources: readonly TimelineSource[]
   readonly rows: readonly TimelineRow[]
+  /** What the rows leave out. The folded list marks and counts it. */
+  readonly unread?: Unread
+  /** Hears how far back the folded list goes, and nothing once it is unfolded. */
+  readonly onReach?: (reach: ListReach | undefined) => void
   readonly renderResult: RenderResult
   readonly busy?: boolean
   readonly incomplete?: boolean
@@ -132,8 +139,15 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
 }
 
 const askChoices = { unwithdrawn: 'AskUser 철회만 숨김', hidden: 'AskUser 숨김' } satisfies Record<Exclude<AskVisibility, 'all'>, string>
-const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 40
+const noCounts: readonly ReceiptCount[] = []
+const noGaps: readonly Gap[] = []
+
+/** When a local day begins, in Unix seconds. */
+const dayStart = (day: string, add = 0) => {
+  const [year, month, date] = day.split('-').map(Number)
+  return new Date(year!, month! - 1, date! + add).getTime() / 1000
+}
 
 function revealCursor(container: HTMLElement | null) {
   container?.querySelector<HTMLElement>('[data-kbd-cursor="true"]')
@@ -143,7 +157,7 @@ function revealCursor(container: HTMLElement | null) {
 const groupOpen = (open: ReadonlySet<string>, group: StreamGroup | TimeWindow) =>
   open.size > 0 && expansionKeys(group).some(key => open.has(key))
 
-const leadingOf = ({ item }: TimelineLine) => leadingRow(item.kind === 'window' ? item.items[0]! : item)
+const leadingOf = ({ item }: TimelineLine) => item.kind === 'window' ? item : leadingRow(item)
 
 function useExpandedRows() {
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set())
@@ -172,7 +186,7 @@ interface TimelineViewProps extends TimelineProps {
   readonly setCompact: (compact: boolean) => void
 }
 
-function TimelineView({ target, sources, rows: initialRows, renderResult, notice, slackMentionChecks, busy, incomplete, moreReceipts, sourcesReady,
+function TimelineView({ target, sources, rows: initialRows, unread, onReach, renderResult, notice, slackMentionChecks, busy, incomplete, moreReceipts, sourcesReady,
   actions, refreshReceipts, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook, personal, summaries, decisions, changes, scopeSwitch, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
@@ -514,17 +528,37 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // be far apart in time, but its checkbox must reach them on the first page.
   // Approval boundaries precede filtering. A direct receipt stays addressable.
   const runs = useMemo(() => approvalRuns(received), [received])
-  const ordered = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(results, !linked && !directWebhook, runs)
-    : results.map(row => ({ kind: 'row' as const, row })), [mode, results, linked, directWebhook, runs])
   // Anchor the cursor and citation to their containing item across live
   // inserts and layout changes. Keep a neighbour for the return arrow key.
   // A link, the waiting list and a failure list were opened to read each of
   // their records, so those stay one by one.
   const foldable = mode === 'stream' && !target && !failureSearch && !beforeWaiting
   const stretch = foldable ? minutes : undefined
+  const groupReceipts = !linked && !directWebhook
+  const ordered = useMemo<StreamItem[]>(() => mode !== 'stream' ? results.map(row => ({ kind: 'row' as const, row }))
+    : stretch === undefined ? streamItems(results, groupReceipts, runs) : stretchItems(results, stretch, groupReceipts, runs),
+  [mode, results, stretch, groupReceipts, runs])
+  const byOccurrence = timeBasis === 'occurred'
+  // A count knows when its receipts arrived, not when their events happened.
+  const countable = stretch !== undefined && !byOccurrence && canCount(later)
+  const unreadReceipts = unread?.receipts
+  const unreadCounts = useMemo(() => countable && unreadReceipts?.counts.length
+    ? unreadReceipts.counts.filter(count => countMatches(count, later)) : noCounts, [countable, unreadReceipts, later])
+  const receiptServices = useMemo(() => new Set<string>(visibility === 'hidden' ? channels : [...channels, 'webhook']), [visibility])
+  const gaps = useMemo(() => {
+    if (stretch === undefined || !unread) return noGaps
+    const until = unreadReceipts && (countable ? unreadReceipts.countedFrom : unreadReceipts.readFrom)
+    const all: readonly Gap[] = until === undefined || until === -Infinity ? unread.gaps
+      : [...unread.gaps, { kind: 'receipt', until, services: receiptServices }]
+    // What is missing from before the chosen dates is not missing from the list.
+    const begins = later.from ? dayStart(later.from) : -Infinity
+    return gapsFor(all, later).filter(gap => gap.until > begins
+      && (askView !== 'hidden' || !gap.services?.has(decisionConnections.asks.providerId)))
+  }, [stretch, unread, unreadReceipts, countable, receiptServices, later, askView])
+  const readGaps = useMemo(() => gaps.filter(gap => gap.kind !== 'receipt'), [gaps])
   const lines = useMemo(() => timelineLines(ordered, stretch, span =>
-    groupOpen(expanded, span) || span.rows.some(row => row.id === origin || openReceipts.has(row.id))),
-  [ordered, stretch, expanded, openReceipts, origin])
+    groupOpen(expanded, span) || span.rows.some(row => row.id === origin || openReceipts.has(row.id)), unreadCounts, later.oldest),
+  [ordered, stretch, expanded, openReceipts, origin, unreadCounts, later.oldest])
   const cursorIndex = useMemo(() => cursorRow === null ? -1 : lineFor(lines, cursorRow), [lines, cursorRow])
   const sourceGroup = useMemo(() => origin === null ? -1 : lineFor(lines, origin), [lines, origin])
   const browsing = reader !== null && origin === null
@@ -533,12 +567,37 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1, readerLine + 1)
   // A page never ends between an open window and its first line.
   const items = useMemo(() => {
-    const split = lines[extent - 1]?.item.kind === 'window' && lines[extent]?.nested === true
+    const split = lines[extent - 1]?.open && lines[extent]?.nested === true
     return lines.slice(0, split ? extent + 1 : extent)
   }, [lines, extent])
   // An open window's rows come with its own lines.
-  const shown = useMemo(() => items.flatMap<TimelineRow>(({ item }, i) =>
-    item.kind === 'row' ? [item.row] : item.kind === 'window' && lines[i + 1]?.nested ? [] : item.rows), [items, lines])
+  const shown = useMemo(() => items.flatMap<TimelineRow>(({ item, open }) =>
+    item.kind === 'row' ? [item.row] : open ? [] : item.rows), [items])
+  // The folded list is read and counted as many stretches back as it may show
+  // lines. It starts at the newest record of any kind or at the end of the
+  // chosen dates, and not at the newest match: that can be a month old, and
+  // everything since would be read to reach it. Such a line says what it
+  // leaves out instead.
+  const newest = useMemo(() => stretch === undefined ? undefined
+    : received.reduce<number | undefined>((last, { instant }) => instant
+      ? Math.max(last ?? -Infinity, instant.getTime() / 1000) : last, undefined) ?? unread?.newestEnd,
+  [stretch, received, unread?.newestEnd])
+  const reach = useMemo(() => {
+    if (stretch === undefined) return null
+    const until = later.to ? dayStart(later.to, 1) : undefined
+    const start = newest === undefined ? undefined : Math.min(stretchEnd(newest, stretch), until ?? Infinity)
+    return { until, span: batch * stretch * 60,
+      from: start && Math.max(later.from ? dayStart(later.from) : 0, start - limit * stretch * 60) }
+  }, [stretch, newest, later, limit])
+  const wantsReceipts = countable && visibility !== undefined && gapsFor([{ kind: 'receipt', until: Infinity, services: receiptServices }], later).length > 0
+  const reachFrom = reach?.from
+  const reachUntil = reach?.until
+  const reachSpan = reach?.span
+  useEffect(() => {
+    onReach?.(reachSpan === undefined ? undefined
+      : { from: reachFrom, until: reachUntil, span: reachSpan, filters: later, counted: wantsReceipts })
+  }, [onReach, reachFrom, reachUntil, reachSpan, later, wantsReceipts])
+  useEffect(() => () => onReach?.(undefined), [onReach])
   const selection = useTimelineSelection(received, shown, accounts)
   const reading = browsing && !selection.open ? ordered[readerIndex] : undefined
   const readItem = (item: StreamItem) => {
@@ -602,12 +661,16 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     source.scrollIntoView?.({ block: 'center', inline: 'nearest' })
   }, [citation, origin, items, outsideSource])
   const repeats = useMemo(() => repeatedCalls(results), [results])
-  const folded = useMemo(() => new Set(items.flatMap(({ item }, i) =>
-    (item.kind === 'window' && !lines[i + 1]?.nested)
-      || (item.kind === 'turn' && i !== sourceGroup && !groupOpen(expanded, item)) ? item.rows.map(row => row.id) : [])), [items, lines, expanded, sourceGroup])
+  const folded = useMemo(() => new Set(items.flatMap(({ item, open }, i) =>
+    (item.kind === 'window' && !open)
+      || (item.kind === 'turn' && i !== sourceGroup && !groupOpen(expanded, item)) ? item.rows.map(row => row.id) : [])), [items, expanded, sourceGroup])
   const remaining = lines.length - items.length
   const lineCount = useMemo(() => lines.reduce((sum, line) => sum + Number(!line.nested), 0), [lines])
-  const grouped = lineCount < results.length
+  const grouped = stretch !== undefined || lineCount < results.length
+  const unreadCount = useMemo(() => unreadCounts.reduce((sum, { count }) => sum + count, 0), [unreadCounts])
+  // Every line is on the page and the list still does not reach its beginning.
+  const readBackTo = remaining === 0 && reach?.from !== undefined
+    && reach.from > (later.from ? dayStart(later.from) : 0) && gaps.some(gap => gap.from === undefined && gap.until <= reach.from! && gap.until > -Infinity) ? reach.from : undefined
   const columns = useMemo(() => windowColumns(lines), [lines])
   // Each day names the columns above its first window.
   const heads = useMemo(() => {
@@ -787,9 +850,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     return { key, label, channel, account: choice ? account : undefined, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
   const recovery = changeRecovery(changes, filters)
-  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
-    && (!filters.tool || filters.tool.startsWith('receipt:'))
-    && (!filters.outcome || receiptOutcomes.has(filters.outcome))
+  const canMatchReceipts = canShow('receipt', filters)
   const webhookOperation = filters.tool?.startsWith('receipt:webhook_')
   const canMatchChannels = canMatchReceipts && !webhookOperation
     && (!filters.services?.length || filters.services.some(isChannel))
@@ -833,9 +894,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     returnToStart()
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
-  const countLabel = results.length === 0 && (busy || incomplete)
+  const count = (stretch === undefined ? results.length : results.filter(isKept).length) + unreadCount
+  const countLabel = count === 0 && (busy || incomplete || gaps.length > 0)
     ? busy ? '조회 중' : '조회 불완전'
-    : results.length.toLocaleString() + '건'
+    : count.toLocaleString() + '건'
   const active = hasFilters(filters)
   const turnAction = (row: TimelineRow) => {
     if (failureSearch?.kind !== 'failures' || row.flow !== 'tool' || row.summary || row.outcome !== 'failed'
@@ -868,6 +930,24 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
     더 보기 · ${remaining}${grouped ? '줄' : '건'} 남음
   </button>`
+  // Earlier stretches come in where the list has its oldest line.
+  const readBack = readBackTo !== undefined && html`<button type="button" className="ct-next" onClick=${loadMore}>
+    ${momentLabel.format(readBackTo * 1000)} 이전 더 보기
+  </button>`
+  const messagesOnlyRead = channelsOnly(later)
+  const renderWindow = (span: TimeWindow, open: boolean) => {
+    const uncounted = gaps.some(gap => gap.kind === 'receipt' && gap.until > span.from)
+    const left = span.unread.length > 0 || uncounted
+    // The webhooks of everyone stand between the few messages of one Keeper.
+    // The count says whether any of them is among the records to read.
+    const withoutWebhooks = messagesOnlyRead || (!uncounted && left && span.unread.every(({ service }) => isChannel(service)))
+    const held = unreadReceipts && !byOccurrence ? stretchRead(unreadReceipts.stretches, span, withoutWebhooks) : undefined
+    const read = unreadReceipts?.read
+    const toRead = read && !byOccurrence && left && held?.next !== null
+    return html`<${WindowRow} span=${span} columns=${columns} names=${accounts?.personal} open=${open} toggle=${() => toggleGroup(span)}
+      gaps=${held?.next === null ? readGaps : gaps}
+      held=${held} readMore=${toRead ? () => read(span, withoutWebhooks) : undefined} />`
+  }
   const feed = mode !== 'stream' && shown.length > 0 ? html`
         <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
           selection=${columnSelection} all=${results} revealThrough=${(index: number) => setLimit(n => Math.max(n, index + 1))}
@@ -876,14 +956,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           mark=${(id: string, label: string) => html`<${ServiceMark} id=${id} label=${label} />`} />
       ` : html`
         <div className="ct-stream">
+        ${later.oldest && readBack}
         <div className="ct-list">
           ${items.map((line, i) => {
-            const { item, nested } = line
+            const { item, nested, open: openWindow } = line
             const lead = leadingOf(line)
             const before = items[i - 1]
             const previous = before && leadingOf(before)
-            const open = item.kind === 'window' ? lines[i + 1]?.nested === true
-              : item.kind !== 'row' && (i === sourceGroup || groupOpen(expanded, item))
+            const open = item.kind !== 'window' && item.kind !== 'row' && (i === sourceGroup || groupOpen(expanded, item))
             return html`<div key=${item.kind === 'window' ? item.id : streamItemId(item)} data-nested=${nested || undefined}>
               ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
@@ -893,7 +973,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
-                ${item.kind === 'window' ? html`<${WindowRow} span=${item} columns=${columns} names=${accounts?.personal} open=${open} toggle=${() => toggleGroup(item)} />`
+                ${item.kind === 'window' ? renderWindow(item, openWindow)
                   : browsing ? html`<${OutputLine} item=${item} current=${item === reading} names=${accounts?.personal} onOpen=${() => readItem(item)} />`
                   : renderItem(item, open)}
               </div>
@@ -901,6 +981,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           })}
         </div>
         ${more}
+        ${!later.oldest && readBack}
         </div>
       `
   return html`
@@ -1009,8 +1090,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             </button>
             ${mode === 'stream' && !origin && html`<button type="button" aria-pressed=${browsing}
               onClick=${() => {
-                const item = (items[cursorIndex] ?? items[0])?.item
-                if (item) readItem(item.kind === 'window' ? item.items[0]! : item)
+                // A stretch known only by its count has no record to show.
+                const [item] = [...items.slice(Math.max(0, cursorIndex)), ...items].flatMap(({ item }) =>
+                  item.kind === 'window' ? item.items.slice(0, 1) : [item])
+                if (item) readItem(item)
                 else setReader({ id: null })
               }}><${PanelRightOpen} size=${15} aria-hidden="true" /> 결과 패널</button>`}
           </div>`}
@@ -1260,7 +1343,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
-        : !results.length && (!linked || active) && html`<div className="ct-empty" role="status">
+        : !results.length && !lines.length && (!linked || active) && html`<div className="ct-empty" role="status">
           ${webhookConflict ? html`
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>웹훅 모두로 변경</button>`
@@ -1287,6 +1370,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               : failureSearch?.kind === 'failures' && !filters.query && !filters.tool && !filters.services?.length && !filters.scopes?.length
                 ? '이 기간에 보관된 기록에서 현재 연결된 도구의 실패를 찾지 못했습니다.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
+              : gaps.length > 0 ? '불러온 기록에 일치하는 활동이 없습니다. 확인하지 못한 기록이 있습니다.'
                 : active ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
       ${outsideSource && html`<section className="ct-cited-outside"><strong>현재 필터 밖 원본</strong>

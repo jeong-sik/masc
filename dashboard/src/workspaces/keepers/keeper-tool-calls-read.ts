@@ -1,6 +1,7 @@
 /**
- * One Keeper's recorded tool calls: the newest ones, those of a period, the
- * failures of its connected services in a period, or those of one finished turn.
+ * One Keeper's recorded tool calls: the newest ones, those of a period, those
+ * of its connected services in a period or only their failures, or those of one
+ * finished turn.
  *
  * Each way of asking is its own field, so an answer cannot be the newest calls
  * in place of what was asked. The server judges every outcome. A result whose
@@ -9,6 +10,7 @@
 
 import { graphql, readInlineData } from 'relay-runtime'
 import type { KeeperToolCallsReadBetweenQuery } from '../../__generated__/KeeperToolCallsReadBetweenQuery.graphql'
+import type { KeeperToolCallsReadConnectorQuery } from '../../__generated__/KeeperToolCallsReadConnectorQuery.graphql'
 import type { KeeperToolCallsReadFailuresQuery } from '../../__generated__/KeeperToolCallsReadFailuresQuery.graphql'
 import type { KeeperToolCallsReadRecentQuery } from '../../__generated__/KeeperToolCallsReadRecentQuery.graphql'
 import type { KeeperToolCallsReadTurnQuery } from '../../__generated__/KeeperToolCallsReadTurnQuery.graphql'
@@ -22,7 +24,7 @@ import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { decodeFailed, type ApiError } from '../../core/transport'
 import { recordedToolOutcomeOf } from '../../lib/recorded-tool-outcome'
 import { err, ok, type Result } from '../../lib/result'
-import type { TimelinePeriod } from './connector-call-window'
+import type { CallRange } from './connector-call-window'
 import type { KeeperToolCallEntry, KeeperToolCallsData } from './types'
 
 const callFragment = graphql`
@@ -84,6 +86,14 @@ const recentQuery = graphql`
 const betweenQuery = graphql`
   query KeeperToolCallsReadBetweenQuery($keeper: String!, $from: Float!, $until: Float!, $limit: Int!) {
     keeperToolCallsBetween(keeper: $keeper, from: $from, until: $until, limit: $limit) {
+      ...KeeperToolCallsRead_window
+    }
+  }
+`
+
+const connectorQuery = graphql`
+  query KeeperToolCallsReadConnectorQuery($keeper: String!, $from: Float!, $until: Float!, $limit: Int!) {
+    keeperConnectorCalls(keeper: $keeper, from: $from, until: $until, limit: $limit) {
       ...KeeperToolCallsRead_window
     }
   }
@@ -211,6 +221,19 @@ async function readFailures(
   })
 }
 
+async function readConnector(
+  keeper: string, from: number, until: number, limit: number, options: ReadOptions,
+): Promise<Result<KeeperToolCallsData, ApiError>> {
+  const answer = await fetchRelaySnapshot<KeeperToolCallsReadConnectorQuery>(
+    connectorQuery, { keeper, from, until, limit }, { ...options, noStore: true })
+  if (!answer.ok) return answer
+  const page = readInlineData<KeeperToolCallsRead_window$key>(windowFragment, answer.value.keeperConnectorCalls)
+  return windowOf(keeper, page, {
+    truncated: page.truncated, scope: 'connector_calls', partial: page.ledgerFrom != null && page.ledgerFrom > from,
+    ledgerFrom: page.ledgerFrom ?? undefined,
+  })
+}
+
 async function readBetween(
   keeper: string, from: number, until: number, limit: number, options: ReadOptions,
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
@@ -218,17 +241,20 @@ async function readBetween(
     betweenQuery, { keeper, from, until, limit }, options)
   if (!answer.ok) return answer
   const page = readInlineData<KeeperToolCallsRead_window$key>(windowFragment, answer.value.keeperToolCallsBetween)
-  return windowOf(keeper, page, { truncated: page.truncated })
+  return windowOf(keeper, page, {
+    truncated: page.truncated, partial: page.ledgerFrom != null && page.ledgerFrom > from, ledgerFrom: page.ledgerFrom ?? undefined,
+  })
 }
 
 export async function readKeeperToolCalls(
-  keeper: string, limit: number, signal?: AbortSignal, period?: TimelinePeriod,
+  keeper: string, limit: number, signal?: AbortSignal, period?: CallRange,
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
   const options = { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }
   if (period?.kind && period.keeper !== keeper) return unmatched()
   switch (period?.kind) {
     case 'turn': return readTurn(keeper, period.turnRef, limit, options, period)
     case 'failure-turn': return readTurn(keeper, period.turnRef, limit, options)
+    case 'calls': return readConnector(keeper, period.from, period.until, limit, options)
     case 'failures': return readFailures(keeper, period.from, period.until, limit, options)
     case undefined: return period
       ? readBetween(keeper, period.from, period.until, limit, options)

@@ -9,7 +9,14 @@ export interface KeeperCalls {
   readonly rows: readonly (TimelineCall | TimelineCallSummary)[]
   readonly failed?: boolean
   readonly warning?: string
+  /** More calls than the limit matched, and the oldest were left out. */
   readonly full?: boolean
+  /** When the oldest call this read went through was made, in Unix seconds. */
+  readonly from?: number
+  /** The log keeps no call from before this, and the period began earlier. */
+  readonly keptFrom?: number
+  /** The log lost calls, and does not say which. */
+  readonly lost?: boolean
   readonly clockReversed?: boolean
 }
 
@@ -77,7 +84,9 @@ export async function readConnectorCalls(
               : response.value.window?.scope === 'connector_failures' && rows.length !== entries.length ? '연결 정보 불일치' : undefined
           // A period read says itself whether the period held more rows.
           const full = response.value.window ? response.value.window.truncated : count >= limit
-          page = { name, rows, full, warning, clockReversed: response.value.window?.clockReversed }
+          const from = entries.length ? entries.reduce((first, { ts }) => Math.min(first, ts), Infinity) : undefined
+          const keptFrom = response.value.window?.partial ? response.value.window.ledgerFrom : undefined
+          page = { name, rows, full, from, keptFrom, lost: health === 'coverage_gap', warning, clockReversed: response.value.window?.clockReversed }
         }
       } catch {
         // One unreadable tail cannot make a healthy Keeper's rows disappear.

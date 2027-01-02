@@ -25,6 +25,13 @@ export const receiptActions = {
   webhook_in: '수신', webhook_rejected: '수신 거절', webhook_out: '발신',
 } as const
 
+/** What came of a receipt, before the evidence about its files. */
+export const stateOutcome = {
+  received: 'succeeded', rejected: 'failed', confirmed: 'succeeded', not_sent: 'failed', unconfirmed: 'unsettled',
+} as const satisfies Record<keyof typeof receiptStatus, string>
+
+export const receiptFlow = (state: keyof typeof receiptStatus) => state === 'received' || state === 'rejected' ? 'in' : 'out'
+
 export type Channel = Exclude<keyof typeof providers, 'webhook'>
 export const channels = (Object.keys(providers) as (keyof typeof providers)[])
   .filter((id): id is Channel => id !== 'webhook')
@@ -120,10 +127,9 @@ export function receiptDelivery(receipt: Receipt) {
   const uncertain = (uploads?.counts.unconfirmed ?? 0) > 0
   const missing = (uploads?.counts.not_sent ?? 0) > 0
   const hasFileIssues = unreadable || uncertain || missing
-  const outcome = receipt.state === 'unconfirmed' || uncertain
-    || (unreadable && receipt.state === 'confirmed') ? 'unsettled'
-    : receipt.state === 'not_sent' || receipt.state === 'rejected' || missing ? 'failed'
-    : 'succeeded'
+  const own = stateOutcome[receipt.state]
+  const outcome = own === 'unsettled' || uncertain || (unreadable && own === 'succeeded') ? 'unsettled'
+    : own === 'failed' || missing ? 'failed' : 'succeeded'
   const status = hasFileIssues && receipt.state === 'confirmed'
     ? receipt.kind === 'post' ? '본문 확인' : '답변 확인'
     : receiptLabel(receipt)

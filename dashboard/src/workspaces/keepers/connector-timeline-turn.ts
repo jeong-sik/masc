@@ -1,4 +1,4 @@
-import { Fragment, useId, useMemo, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { ChevronRight, Repeat2, Users } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -6,7 +6,8 @@ import { ServiceMark } from './connector-timeline-event'
 import { clock } from './connector-timeline-labels'
 import type { ApprovalGroup, TurnGroup, WebhookGroup } from './connector-timeline-turns'
 import { TimelineStamp } from './connector-timeline-selection'
-import { operations, windowSummary, type Operation, type TimeWindow, type WindowColumns } from './connector-timeline-windows'
+import type { Gap, StretchRead } from './connector-timeline-unread'
+import { operations, windowSummary, type Count, type Operation, type TimeWindow, type WindowColumns } from './connector-timeline-windows'
 import './connector-timeline-turn.css'
 
 /** One Keeper turn's connector calls behind a single line: what it called and
@@ -73,19 +74,61 @@ export function WindowHead({ columns }: { readonly columns: WindowColumns }) {
   </div>`
 }
 
-function WindowCount({ service, count, children }: { readonly service: string; readonly count: number; readonly children?: ReactNode }) {
-  return count === 0 ? html`<span className="ct-window-count" data-empty="true" aria-hidden="true">–</span>`
-    : html`<span className="ct-window-count" title=${service}>${children}<span className="sr-only">${service} </span><b>${count.toLocaleString()}</b></span>`
+// A record that is not read yet is not an absent one.
+function WindowCount({ service, of: { count, partial }, children }: {
+  readonly service: string; readonly of: Count; readonly children?: ReactNode
+}) {
+  if (count > 0) return html`<span className="ct-window-count" title=${service} data-partial=${partial || undefined}>${children}<span className="sr-only">${service} </span>
+    <b>${count.toLocaleString()}</b>${partial && html`<span aria-hidden="true">+</span><span className="sr-only"> 이상</span>`}</span>`
+  return partial
+    ? html`<span className="ct-window-count" data-partial=${true} title=${service + ' · 확인하지 못함'}>${children}<span aria-hidden="true">?</span><span className="sr-only">${service} 확인하지 못함</span></span>`
+    : html`<span className="ct-window-count" data-empty="true" aria-hidden="true">–</span>`
+}
+
+const gapLabels: Readonly<Record<Gap['kind'], string>> = { tool: '도구 호출', receipt: '수발신', decision: '결정' }
+
+function WindowTotal({ of: { count, partial }, missing, signals }: {
+  readonly of: Count; readonly missing: ReadonlySet<Gap['kind']>; readonly signals: number
+}) {
+  if (partial) return html`<span title=${'확인하지 못한 기록: ' + Array.from(missing, kind => gapLabels[kind]).join(', ')}>
+    ${count > 0 ? count.toLocaleString() + '건 이상' : '일부만 읽음'}</span>`
+  // The line is here for a signal alone, which the columns leave out.
+  return count === 0 && signals > 0
+    ? html`<span title="패치의 마지막 신호와 실시간 알림은 건수에 넣지 않습니다.">신호 ${signals.toLocaleString()}</span>`
+    : html`<span>${count.toLocaleString()}건</span>`
+}
+
+/** What is left of an opened stretch's receipts. Opening it reads the newest
+ *  page of them; a stretch can hold thousands, so the rest waits for a press. */
+function StretchReceipts({ span, held, readMore }: {
+  readonly span: TimeWindow; readonly held?: StretchRead; readonly readMore: () => void
+}) {
+  // A refresh drops what was read, and the stretch on the screen asks again.
+  const ask = useRef(readMore)
+  useLayoutEffect(() => { ask.current = readMore })
+  const unasked = held === undefined
+  useEffect(() => { if (unasked) ask.current() }, [unasked, span.id])
+  const left = span.unread.reduce((sum, { count }) => sum + count, 0)
+  if (held?.failed) return html`<p className="ct-window-left"><span role="alert">이 시간대의 수발신을 읽지 못했습니다.</span>
+    <button type="button" className="ct-next" onClick=${readMore}>다시 읽기</button></p>`
+  if (!held || held.pending) return html`<p className="ct-window-left"><span role="status">이 시간대의 수발신을 읽고 있습니다…</span></p>`
+  return html`<p className="ct-window-left">
+    <span>아직 읽지 않은 수발신${left > 0 ? ' ' + left.toLocaleString() + '건' : '이 더 있습니다'}</span>
+    <button type="button" className="ct-next" onClick=${readMore}>더 읽기</button></p>`
 }
 
 /** One stretch of the clock behind a single line: how many records went through
  *  each service, who acted, and how many calls failed or questions still wait.
  *  Opened, it first says what each Keeper did; the lines themselves follow. */
-export function WindowRow({ span, columns, names, open, toggle }: {
+export function WindowRow({ span, columns, gaps, held, readMore, names, open, toggle }: {
   readonly span: TimeWindow; readonly columns: WindowColumns; readonly names?: ReadonlyMap<string, string>
+  readonly gaps: readonly Gap[]
+  readonly held?: StretchRead
+  /** Reads more of the stretch's receipts. Absent when none are left to read. */
+  readonly readMore?: () => void
   readonly open: boolean; readonly toggle: () => void
 }) {
-  const { counts, others, keepers, failed, waiting } = useMemo(() => windowSummary(span, columns), [span, columns])
+  const { counts, others, total, missing, signals, keepers, failed, waiting } = useMemo(() => windowSummary(span, columns, gaps), [span, columns, gaps])
   const nameOf = (keeper: string | null) => keeper === null ? '공용' : names?.get(keeper) ?? keeper
   const portrait = (keeper: string | null) => keeper === null
     ? html`<span className="ct-window-shared" role="img" aria-label="공용"><${Users} size=${14} aria-hidden="true" /></span>`
@@ -95,9 +138,9 @@ export function WindowRow({ span, columns, names, open, toggle }: {
     <button type="button" className="ct-window" aria-expanded=${open} onClick=${toggle} style=${columnCount(columns)}>
       <span className="ct-window-range"><${ChevronRight} size=${16} aria-hidden="true" />${span.range}</span>
       <span className="ct-window-counts">
-        ${columns.services.map(({ providerId, service }, i) => html`<${WindowCount} key=${providerId} service=${service} count=${counts[i] ?? 0}>
+        ${columns.services.map(({ providerId, service }, i) => html`<${WindowCount} key=${providerId} service=${service} of=${counts[i]!}>
           <${ServiceMark} id=${providerId} label=${service} /><//>`)}
-        ${columns.others && html`<${WindowCount} service="그 외" count=${others}><span className="ct-window-others" aria-hidden="true">그 외</span><//>`}
+        ${columns.others && html`<${WindowCount} service="그 외" of=${others}><span className="ct-window-others" aria-hidden="true">그 외</span><//>`}
       </span>
       <span className="ct-window-keepers" title=${keepers.map(({ keeper }) => nameOf(keeper)).join(', ')}>
         ${keepers.slice(0, shownPortraits).map(({ keeper }) => html`<${Fragment} key=${keeper ?? ''}>${portrait(keeper)}<//>`)}
@@ -109,16 +152,17 @@ export function WindowRow({ span, columns, names, open, toggle }: {
       <span className="ct-window-state">
         ${failed > 0 && html`<span data-state="failed">실패 ${failed.toLocaleString()}</span>`}
         ${waiting > 0 && html`<span data-state="waiting">응답 대기 ${waiting.toLocaleString()}</span>`}
-        <span>${span.rows.length.toLocaleString()}건</span>
+        <${WindowTotal} of=${total} missing=${missing} signals=${signals} />
       </span>
     </button>
-    ${open && html`<ul className="ct-window-did" aria-label="Keeper별로 한 일">
+    ${open && keepers.length > 0 && html`<ul className="ct-window-did" aria-label="Keeper별로 한 일">
       ${keepers.map(({ keeper, did }) => html`<li key=${keeper ?? ''}>
         <strong>${portrait(keeper)}<bdi>${nameOf(keeper)}</bdi></strong>
         <span>${did.map(([first, ...more]) => first && html`<span key=${first.providerId} title=${first.service}>
           <${ServiceMark} id=${first.providerId} label=${first.service} />${[first, ...more].map(times).join(', ')}</span>`)}</span>
       </li>`)}
     </ul>`}
+    ${open && readMore && html`<${StretchReceipts} span=${span} held=${held} readMore=${readMore} />`}
   <//>`
 }
 

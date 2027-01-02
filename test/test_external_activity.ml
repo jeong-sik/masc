@@ -350,6 +350,54 @@ let continuation () =
   check bool "recheck scope when paging" true
     (A.page ~base_path ~readers:[other] ~before = Error A.Invalid_cursor)
 
+let stretches_before_a_page () =
+  in_workspace @@ fun base_path _ ->
+  let readers = [keeper; A.Installation] in
+  let add owner at event = A.observe ~base_path ~owner ~key:(string_of_float at) ~at event in
+  for i = 1 to 130 do add A.Installation (3000. +. 10. *. float_of_int i) (webhook Received) done;
+  add A.Installation 3050.5 (webhook (Rejected 401));
+  (* Two arrivals of one instant stand on either side of the page's end. *)
+  A.observe ~base_path ~owner:Installation ~key:"tie" ~at:3330. (webhook Received);
+  List.iter (fun at -> add keeper at (chat Message)) [3100.5; 3350.5; 4200.5];
+  add other 3200.5 (chat Message);
+  let answer = function
+    | Ok json -> json
+    | Error A.Invalid_cursor -> fail "cursor refused"
+    | Error A.Unavailable -> fail "store unavailable" in
+  let rec rows webhooks period before =
+    let page = answer (A.page_in_period ~webhooks ~period ~base_path ~readers ~before) in
+    entries page @ (match next page with None -> [] | Some _ as before -> rows webhooks period before) in
+  let time row = Yojson.Safe.Util.(row |> member "ts" |> to_float) in
+  (* The newest page ends on one of the arrivals at 3330. *)
+  let cursor = next (read ~base_path ~readers None) in
+  let within from until = { A.from; until = Some until } in
+  check (list (float 0.)) "what the page left of its own stretch" [3330.; 3320.; 3310.; 3300.]
+    (List.map time (rows All (within 3300. 3600.) cursor));
+  let earlier = rows All (within 3000. 3300.) cursor in
+  check (pair (float 0.) (float 0.)) "a whole stretch behind the page" (3290., 3010.)
+    (time (List.hd earlier), time (List.nth earlier (List.length earlier - 1)));
+  let group at row =
+    at / 300 * 300, Yojson.Safe.Util.(row |> member "keeper" |> to_string_option),
+    field "service" row, field "kind" row, field "state" row in
+  let counted webhooks from until before =
+    answer (A.counts ~webhooks ~from ~until ~base_path ~readers ~before)
+    |> Yojson.Safe.Util.member "counts" |> Yojson.Safe.Util.to_list
+    |> List.concat_map (fun row ->
+      let number key = Yojson.Safe.Util.(row |> member key |> to_int) in
+      List.init (number "count") (fun _ -> group (number "at") row)) in
+  List.iter (fun (what, webhooks, from, until, before) ->
+    let read = List.map (fun row -> group (int_of_float (time row)) row) (rows webhooks (within from until) before) in
+    check bool (what ^ " holds records") true (read <> []);
+    check bool (what ^ ": the count agrees with the records") true
+      (List.sort compare read = List.sort compare (counted webhooks from until before)))
+    [ "everything left", A.All, 0., 5000., cursor
+    ; "one stretch", All, 3000., 3300., cursor
+    ; "only chat", Hidden, 0., 5000., None
+    ; "problems and chat", Problems, 0., 5000., None ];
+  check bool "another principal cannot count from this cursor" true
+    (A.counts ~webhooks:All ~from:0. ~until:5000. ~base_path ~readers:[other] ~before:cursor
+     = Error A.Invalid_cursor)
+
 let workspace_cursor () =
   let same_delivery base_path =
     A.observe ~base_path ~owner:keeper ~key:"same-provider-id" ~at:1. (chat Message) in
@@ -1195,6 +1243,7 @@ let () =
                  test_case "link to an older chat" `Quick linked_history;
                  test_case "link to an older Webhook" `Quick linked_port;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;
+                 test_case "stretches before a page" `Quick stretches_before_a_page;
                  test_case "filtered views have an index" `Quick filtered_views_have_an_index;
                  test_case "another format is refused" `Quick another_format_is_refused;
                  test_case "post and reply tenant evidence" `Quick continuation_tenants;

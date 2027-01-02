@@ -116,6 +116,26 @@ val page_with_visibility :
     chat. [Problems] keeps rejections and unsuccessful or unconfirmed sends.
     A cursor must itself be visible in the requested view. *)
 
+type period = { from : float; until : float option }
+(** Unix seconds, [from] inclusive and [until] exclusive. *)
+
+val page_in_period :
+  webhooks:webhook_visibility -> period:period -> base_path:string -> readers:owner list ->
+  before:string option -> (Yojson.Safe.t, error) result
+(** {!page_with_visibility} for the records of one period. The cursor may stand
+    after the period: it is where another page of the same view ended. *)
+
+val longest_count : float
+(** The longest period, in seconds, that a reader may ask to have counted. New
+    receipts wait while a count reads. *)
+
+val counts :
+  webhooks:webhook_visibility -> from:float -> until:float -> base_path:string -> readers:owner list ->
+  before:string option -> (Yojson.Safe.t, error) result
+(** How many records {!page_in_period} would go through, without reading them:
+    one entry per five minutes, principal, service, kind and state. ["at"] is
+    the Unix second a group starts at, and ["step"] is its length. *)
+
 val from_receipt :
   id:string -> base_path:string -> readers:owner list -> before:string option ->
   (Yojson.Safe.t, error) result

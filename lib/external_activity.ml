@@ -828,9 +828,20 @@ let details ~view db scopes page =
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window ~view db scopes before =
+type period = { from : float; until : float option }
+
+let period_clause = function
+  | None -> unbounded
+  | Some { from; until = None } -> " AND at>=?", [Sqlite3.Data.FLOAT from]
+  | Some { from; until = Some until } ->
+      " AND at>=? AND at<?", [Sqlite3.Data.FLOAT from; Sqlite3.Data.FLOAT until]
+
+(* The rows of one scope that a read goes through. A period bounds the scan
+   and never the cursor: a reader asks for an earlier stretch with the cursor
+   its newest page ended on. *)
+let bounded ~view ~period db scopes before =
   let* scopes, (where, params), start = selection ~view db scopes in
-  let* more, cursor_params = match before with
+  let+ more, cursor_params = match before with
     | None -> Ok start
     | Some id ->
         (* Check the original bound on the cursor lookup only. Keeping
@@ -839,8 +850,13 @@ let window ~view db scopes before =
         locate db scopes ~table:(table view) ~columns:"" ~where:(where ^ bound)
           ~params:(params @ values) id
           (fun st _ _ -> " AND (at,id)<(?,?)", [Sqlite3.column st 1; text id]) in
+  let within, period_params = period_clause period in
+  scopes, where ^ more ^ within, params @ cursor_params @ period_params
+
+let window ~view ~period db scopes before =
+  let* scopes, where, params = bounded ~view ~period db scopes before in
   let query = "SELECT id,at FROM " ^ table view ^ " WHERE scope=?"
-    ^ where ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
+    ^ where ^ " ORDER BY at DESC,id DESC LIMIT ?" in
   let operation = "page" in
   statement db ~operation query (fun st ->
     let limit = page_size + 1 in
@@ -853,7 +869,7 @@ let window ~view db scopes before =
           collect (row :: rows) in
     let add key _ previous =
       let* previous = previous in
-      let* () = bind db st (text key :: params @ cursor_params @ [Sqlite3.Data.INT (Int64.of_int limit)]) in
+      let* () = bind db st (text key :: params @ [Sqlite3.Data.INT (Int64.of_int limit)]) in
       let* rows = collect [] in
       let rc = Sqlite3.reset st in
       if not (Sqlite3.Rc.is_success rc) then Error (Sql.failure ~error:storage_failure db ~operation rc)
@@ -867,6 +883,46 @@ let window ~view db scopes before =
       | [] | _ :: _ -> None in
     let+ entries = details ~view db scopes page in
     response view entries next)
+
+(* Local clocks stand a whole number of these from UTC, so a reader in any
+   time zone can add them up to the stretches of its own clock. *)
+let count_step_seconds = 300
+
+(* A count visits every row of its period, and this store takes no write while
+   it is read. A write that waits past the busy timeout loses its receipt. *)
+let longest_count = 172_800.
+
+let tally ~webhooks ~period db scopes before =
+  let* scopes, where, params = bounded ~view:(Receipts webhooks) ~period:(Some period) db scopes before in
+  let operation = "count activity" in
+  let query =
+    Printf.sprintf
+      "SELECT CAST(at/%d AS INTEGER),service,kind,state,count(*) FROM activity WHERE scope=?%s \
+       GROUP BY 1,2,3,4"
+      count_step_seconds where in
+  statement db ~operation query (fun st ->
+    let count keeper =
+      let whole i = match Sqlite3.column st i with
+        | Sqlite3.Data.INT value -> Int64.to_int value
+        | NONE | NULL | FLOAT _ | TEXT _ | BLOB _ -> raise (Sqlite3.Error "invalid activity count") in
+      let col = Sqlite3.column_text st in
+      `Assoc ["at", `Int (whole 0 * count_step_seconds); "keeper", keeper;
+              "service", `String (col 1); "kind", `String (col 2); "state", `String (col 3);
+              "count", `Int (whole 4)] in
+    let rec collect keeper counts =
+      match Sql.step st with
+      | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+      | Done -> Ok counts
+      | Row -> collect keeper (count keeper :: counts) in
+    let add key owner counts =
+      let* counts = counts in
+      let keeper = match owner with Installation -> `Null | Keeper { name; _ } -> `String name in
+      let* () = bind db st (text key :: params) in
+      let* counts = collect keeper counts in
+      let rc = Sqlite3.reset st in
+      if Sqlite3.Rc.is_success rc then Ok counts
+      else Error (Sql.failure ~error:storage_failure db ~operation rc) in
+    Scopes.fold add scopes (Ok []))
 
 module Outcomes = Map.Make (String)
 
@@ -905,39 +961,61 @@ let latest_window db scopes =
     let+ entries = details ~view:Latest db scopes rows in
     response Latest entries None)
 
-let read_page ~view ~base_path ~readers ~before =
+let visible_scopes ~view readers =
   let readers = match view with
     | Receipts (All | Problems) | Linked _ | Latest -> readers
     | Decisions | Receipts Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
-  let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
-  let empty = match view, before with
-    | Linked _, _ | (Decisions | Receipts _ | Latest), Some _ -> Error Invalid_cursor
-    | (Decisions | Receipts _ | Latest), None -> Ok (response view [] None) in
+  List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers
+
+(* One snapshot of the store. Without a scope, a store or a row, the answer is
+   [empty]. *)
+let in_snapshot ~base_path ~scopes ~empty read =
   if Scopes.is_empty scopes then empty
   else
     with_store ~base_path ~write:false ~missing:empty (fun db ->
       let* () = exec db ~operation:"begin page" "BEGIN" in
       let read_result =
         let* stored = stored_format db in
-        match stored, view with
-        | Empty, _ -> empty
-        | Current, Latest -> latest_window db scopes
-        | Current, (Receipts _ | Linked _) -> window ~view db scopes before
-        | Current, Decisions ->
-            let* exists = has_table db
-              "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_decisions'" in
-            if exists then window ~view db scopes before else empty
-      in
+        match stored with
+        | Empty -> empty
+        | Current -> read db in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)
 
-let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks)
+let read_page ~view ~period ~base_path ~readers ~before =
+  let scopes = visible_scopes ~view readers in
+  let empty = match view, before with
+    | Linked _, _ | (Decisions | Receipts _ | Latest), Some _ -> Error Invalid_cursor
+    | (Decisions | Receipts _ | Latest), None -> Ok (response view [] None) in
+  in_snapshot ~base_path ~scopes ~empty (fun db ->
+    match view with
+    | Latest -> latest_window db scopes
+    | Receipts _ | Linked _ -> window ~view ~period db scopes before
+    | Decisions ->
+        let* exists = has_table db
+          "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_decisions'" in
+        if exists then window ~view ~period db scopes before else empty)
+
+let counts ~webhooks ~from ~until ~base_path ~readers ~before =
+  let answer counts =
+    `Assoc ["schema", `String "masc.external_activity.counts.v1";
+            "step", `Int count_step_seconds; "from", `Float from; "counts", `List counts] in
+  let empty = match before with
+    | Some _ -> Error Invalid_cursor
+    | None -> Ok (answer []) in
+  let scopes = visible_scopes ~view:(Receipts webhooks) readers in
+  in_snapshot ~base_path ~scopes ~empty (fun db ->
+    Result.map answer (tally ~webhooks ~period:{ from; until = Some until } db scopes before))
+
+let page_in_period ~webhooks ~period = read_page ~view:(Receipts webhooks) ~period:(Some period)
+let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks) ~period:None
 let page = page_with_visibility ~webhooks:All
-let from_receipt ~id = read_page ~view:(Linked (History id))
+let from_receipt ~id = read_page ~view:(Linked (History id)) ~period:None
 let chat_receipt ~id ~base_path ~readers =
-  read_page ~view:(Linked (Single_chat id)) ~base_path ~readers ~before:None
-let settlements = read_page ~view:Decisions
-let latest ~base_path ~readers = read_page ~view:Latest ~base_path ~readers ~before:None
+  read_page ~view:(Linked (Single_chat id)) ~period:None ~base_path ~readers ~before:None
+let settlements = read_page ~view:Decisions ~period:None
+let latest ~base_path ~readers =
+  read_page ~view:Latest ~period:None ~base_path ~readers ~before:None
 
 let chat_sources ~base_path = function
   | [] -> Ok []

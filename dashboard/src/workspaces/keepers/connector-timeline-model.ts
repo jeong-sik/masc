@@ -12,7 +12,7 @@ import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { gmailThreadLabel } from './connector-mail'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, isChannel, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, isChannel, providerAliases, providers, receiptActions, receiptDelivery, receiptFlow, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -165,7 +165,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const providerLabel = providers[service]
   const instant = new Date(ts * 1000)
   const operation = receiptActions[kind]
-  const direction = state === 'received' || state === 'rejected' ? 'in' : 'out'
+  const direction = receiptFlow(state)
   const event = receipt.kind === 'webhook_in' ? receipt.delivery?.cloudEvent : undefined
   const githubEvent = receipt.kind === 'webhook_in' ? receipt.delivery?.githubEvent : undefined
   const message = service !== 'webhook' && receipt.message?.status === 'shown' ? receipt.message : undefined

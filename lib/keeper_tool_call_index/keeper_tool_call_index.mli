@@ -285,12 +285,15 @@ module For_testing : sig
   (** Exact query used by the batch reader, for query-plan regression checks. *)
 
   val calls_in_window_sql : string
+  val keeperless_calls_in_window_sql : string
   val file_activity_changes_sql : string
   val file_activity_unreadable_counters_sql : string
+  val file_activity_keeperless_unreadable_counters_sql : string
   val repository_activity_changes_with_codebase_sql : string
   val repository_activity_changes_without_codebase_sql : string
   val repository_activity_unreadable_counters_with_codebase_sql : string
   val repository_activity_unreadable_counters_without_codebase_sql : string
+  val repository_activity_keeperless_unreadable_counters_sql : string
   (** Exact SQL queries used by {!file_activity} and {!repository_activity},
       for [EXPLAIN QUERY PLAN] zero-table-scan regression checks. *)
 

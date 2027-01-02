@@ -171,6 +171,13 @@ val index_facts_of_row : Yojson.Safe.t -> index_facts
     so indexed file-activity and repository-activity queries cannot drift from
     {!classify} or {!fold_row}. *)
 
+val classifier_version : string
+(** Deterministic SHA-256 fingerprint of this build's classifier logic and
+    registered {!Keeper_tool_descriptor} table. Stored in
+    {!Keeper_tool_call_index}'s metadata so adding or changing a descriptor
+    triggers automatic reclassification of previously indexed rows without
+    needing a manual schema bump. *)
+
 type unreadable_row = {
   ur_location : location option;
       (** The resolved action-radius target when that independent field was

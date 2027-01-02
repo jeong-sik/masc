@@ -660,7 +660,75 @@ let test_v10_v11_schema_rebuild_and_wal_shm_cleanup () =
         Out_channel.with_open_bin (db_path ^ suffix) (fun oc -> output_string oc sentinel))
       [ "-wal"; "-shm" ]
   in
-  (* Simulate v10 DB with stale orphan -wal/-shm sidecars -> clean v10->v11 rebuild. *)
+  let read_single_int ~db sql =
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      match Sqlite3.step stmt with
+      | Sqlite3.Rc.ROW ->
+        (match Sqlite3.column stmt 0 with
+         | Sqlite3.Data.INT v -> Int64.to_int v
+         | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.FLOAT _
+         | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+           Alcotest.fail ("expected INT for " ^ sql))
+      | rc -> Alcotest.fail (sql ^ " failed: " ^ Sqlite3.Rc.to_string rc))
+  in
+  let read_single_text ~db sql =
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      match Sqlite3.step stmt with
+      | Sqlite3.Rc.ROW ->
+        (match Sqlite3.column stmt 0 with
+         | Sqlite3.Data.TEXT s -> s
+         | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.INT _
+         | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _ ->
+           Alcotest.fail ("expected TEXT for " ^ sql))
+      | rc -> Alcotest.fail (sql ^ " failed: " ^ Sqlite3.Rc.to_string rc))
+  in
+  (* Multi-handle safety (v10->v11): another process/handle stays open on db_path
+     while rebuild runs in-place under .continuity.lock. The DB inode and WAL/SHM
+     are preserved, and the live peer sees v11 immediately. *)
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  let live_peer = Sqlite3.db_open db_path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close live_peer : bool)) (fun () ->
+    let ino_before = (Unix.stat db_path).st_ino in
+    let rc = Sqlite3.exec live_peer "PRAGMA user_version=10" in
+    Alcotest.(check bool) "live peer stamped v10" true (Sqlite3.Rc.is_success rc);
+    let rebuilt =
+      require_ok "v10->v11 with live peer"
+        (Keeper_tool_call_index.file_activity ~store
+           ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+           ~from:0.0 ~until:200.0)
+    in
+    Alcotest.(check int) "change survives live-peer rebuild" 1 (List.length rebuilt.changes);
+    Alcotest.(check int) "in-place rebuild preserves DB inode" ino_before (Unix.stat db_path).st_ino;
+    Alcotest.(check int) "live peer immediately observes user_version=11" 11
+      (read_single_int ~db:live_peer "PRAGMA user_version");
+    Alcotest.(check int) "live peer immediately reads rebuilt rows" 1
+      (read_single_int ~db:live_peer "SELECT COUNT(*) FROM rows");
+    (* Same-v11 classifier version bump: mutate stored classifier_version and
+       force stale is_file_change=0 / unreadable_reason='malformed' on the row.
+       Index must detect classifier drift and reclassify in place without
+       needing a schema_version bump or unlinking the live peer's DB/WAL. *)
+    let rc =
+      Sqlite3.exec live_peer
+        "UPDATE index_metadata SET value = 'stale-classifier-v0' WHERE key = 'classifier_version'; \
+         UPDATE rows SET is_file_change = 0, unreadable_reason = 'malformed'"
+    in
+    Alcotest.(check bool) "seeded stale classifier metadata" true (Sqlite3.Rc.is_success rc);
+    let reclassified =
+      require_ok "classifier bump recomputation"
+        (Keeper_tool_call_index.file_activity ~store
+           ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+           ~from:0.0 ~until:200.0)
+    in
+    Alcotest.(check int) "reclassified change restored" 1 (List.length reclassified.changes);
+    Alcotest.(check int) "stale malformed counter cleared" 0 reclassified.incomplete_malformed;
+    Alcotest.(check int) "classifier rebuild keeps DB inode" ino_before (Unix.stat db_path).st_ino;
+    Alcotest.(check string) "live peer sees refreshed classifier_version"
+      Keeper_tool_call_file_change.classifier_version
+      (read_single_text ~db:live_peer
+         "SELECT value FROM index_metadata WHERE key = 'classifier_version'"));
+  (* Closed-connection version mismatch + orphan -wal/-shm sidecars. *)
   List.iter
     (fun (label, simulated_version) ->
       Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
@@ -693,7 +761,26 @@ let test_v10_v11_schema_rebuild_and_wal_shm_cleanup () =
               (contains_substring ~haystack:bytes ~needle:sentinel))
         [ "-wal"; "-shm" ])
     [ "v10->v11", 10; "future->v11 rollback inequality", 12 ];
-  (* Corrupt the DB plus orphan sidecars -> discard path removes DB + -wal + -shm and rebuilds. *)
+  (* Warm cached handle detects external inode replacement under .continuity.lock. *)
+  let _warm =
+    require_ok "warm handle before external replacement"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  let replacement = db_path ^ ".replaced" in
+  let repl_db = Sqlite3.db_open replacement in
+  ignore (Sqlite3.db_close repl_db : bool);
+  Unix.rename replacement db_path;
+  let after_replace =
+    require_ok "cached handle reopens replaced DB inode"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "authoritative row recovered after external inode swap"
+    1 (List.length after_replace.changes);
+  (* Corrupt non-SQLite DB plus orphan sidecars -> discard unlinks DB + -wal + -shm under lock. *)
   Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
   Out_channel.with_open_bin db_path (fun oc -> output_string oc "corrupt-not-sqlite");
   let discard_sentinel = "ORPHAN-DISCARD-SENTINEL" in
@@ -746,12 +833,18 @@ let test_v11_activity_explain_query_plan_zero_table_scans () =
   Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
   let checks =
     [ "calls_in_window", Index.calls_in_window_sql, [ "COVERING INDEX rows_ts" ]
+    ; ( "keeperless_calls_in_window"
+      , Index.keeperless_calls_in_window_sql
+      , [ "COVERING INDEX keeperless_activity_ts" ] )
     ; ( "file_activity_changes"
       , Index.file_activity_changes_sql
       , [ "rows_fc_codebase_file_ts"; "rows_fc_repo_file_ts" ] )
     ; ( "file_activity_unreadable_counters"
       , Index.file_activity_unreadable_counters_sql
       , [ "COVERING INDEX rows_fc_unreadable_ts" ] )
+    ; ( "file_activity_keeperless_unreadable_counters"
+      , Index.file_activity_keeperless_unreadable_counters_sql
+      , [ "COVERING INDEX keeperless_activity_unreadable_ts" ] )
     ; ( "repository_activity_changes_with_codebase"
       , Index.repository_activity_changes_with_codebase_sql
       , [ "rows_fc_codebase_ts"; "rows_fc_repo_ts" ] )
@@ -764,6 +857,9 @@ let test_v11_activity_explain_query_plan_zero_table_scans () =
     ; ( "repository_activity_unreadable_counters_without_codebase"
       , Index.repository_activity_unreadable_counters_without_codebase_sql
       , [ "COVERING INDEX rows_fc_unreadable_ts" ] )
+    ; ( "repository_activity_keeperless_unreadable_counters"
+      , Index.repository_activity_keeperless_unreadable_counters_sql
+      , [ "COVERING INDEX keeperless_activity_unreadable_ts" ] )
     ]
   in
   List.iter
@@ -1025,6 +1121,213 @@ let test_v11_activity_8_edge_cases_parity_with_classify_all () =
           ~repo_id:"masc" ~codebase:None ~from:Float.nan ~until:200.0))
 ;;
 
+(* Direct parity against legacy [Keeper_tool_call_log.file_change_tally] for:
+   1. Rows without [keeper] (valid [ts] counted in [calls_in_window] and
+      classified into incomplete/unattributed counters; missing [ts] excluded),
+      while general [recent_rows] retains its [keeper] requirement.
+   2. Exact ledger append order under timestamp inversion within a segment and
+      timestamp ties across rotated (.001.jsonl) vs active (.jsonl) segments. *)
+let test_v11_keeperless_and_ledger_order_parity_with_legacy_tally () =
+  let module Log = Masc.Keeper_tool_call_log in
+  let base_path = Unix.realpath (Filename.temp_dir "tool-call-index-parity-" "") in
+  Log.reset_for_testing ();
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+        (Log.store_dir ());
+      Option.iter Dated_jsonl.close (Log.store ());
+      Log.reset_for_testing ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      Log.init ~base_path ();
+      let store =
+        match Log.store () with
+        | Some s -> s
+        | None -> Alcotest.fail "tool-call store was not initialized"
+      in
+      let active_path =
+        match Log.current_log_path () with
+        | Some p -> p
+        | None -> Alcotest.fail "no active log path"
+      in
+      let rotated_path = Filename.remove_extension active_path ^ ".001.jsonl" in
+      let write_lines path jsons =
+        Fs_compat.mkdir_p (Filename.dirname path);
+        Out_channel.with_open_bin path (fun oc ->
+          List.iter
+            (fun json ->
+              output_string oc (Yojson.Safe.to_string json);
+              output_char oc '\n')
+            jsons)
+      in
+      let now = Unix.gettimeofday () in
+      let masc_codebase = "github.com_jeong-sik_masc" in
+      let edit_row ~keeper ~ts =
+        `Assoc
+          [ "ts", `Float ts
+          ; "keeper", `String keeper
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", edit_input_json
+          ]
+      in
+      let tie_ts = now -. 10.0 in
+      let rotated_rows =
+        [ (* Timestamp inversion inside rotated segment: later ts appended BEFORE earlier ts *)
+          edit_row ~keeper:"rot-inverted-later-ts" ~ts:(now -. 20.0)
+        ; edit_row ~keeper:"rot-inverted-earlier-ts" ~ts:(now -. 40.0)
+        ; (* Tie timestamp at end of rotated segment *)
+          edit_row ~keeper:"rot-tie" ~ts:tie_ts
+        ; (* Keeper-less malformed edit targeting repos/masc/lib/a.ml *)
+          `Assoc
+            [ "ts", `Float (now -. 25.0)
+            ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+            ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+            ; "disposition", `String "completed"
+            ; "input", edit_input_json
+            ]
+        ; (* Keeper-less over-budget write without action_radius *)
+          `Assoc
+            [ "ts", `Float (now -. 24.0)
+            ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+            ; "disposition", `String "completed"
+            ; "input", `String "truncated over-budget without keeper"
+            ]
+        ]
+      in
+      let active_rows =
+        [ (* Exact tie timestamp at start of active segment (must come AFTER rot-tie) *)
+          edit_row ~keeper:"cur-tie" ~ts:tie_ts
+        ; (* Timestamp inversion inside active segment *)
+          edit_row ~keeper:"cur-earlier-ts" ~ts:(now -. 30.0)
+        ; (* Keeper-less read call -> counts in calls_in_window only *)
+          `Assoc
+            [ "ts", `Float (now -. 15.0)
+            ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.read_file" ]
+            ; "disposition", `String "completed"
+            ; "input", `Assoc [ "file_path", `String "lib/a.ml" ]
+            ]
+        ; (* Row without ts -> excluded by BOTH legacy and indexed readers *)
+          `Assoc
+            [ "keeper", `String "missing-ts"
+            ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+            ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+            ; "disposition", `String "completed"
+            ; "input", edit_input_json
+            ]
+        ]
+      in
+      write_lines rotated_path rotated_rows;
+      write_lines active_path active_rows;
+      (* Legacy fleet tally ground truth *)
+      let legacy_tally = Log.file_change_tally ~window_hours:24.0 () in
+      let count_reason reason =
+        List.fold_left
+          (fun n (u : Keeper_tool_call_file_change.unreadable_row) ->
+            match reason, u.ur_reason with
+            | `Over_budget, Keeper_tool_call_file_change.Input_exceeded_log_budget -> n + 1
+            | `Malformed, Keeper_tool_call_file_change.Malformed _ -> n + 1
+            | `Over_budget, Keeper_tool_call_file_change.Malformed _
+            | `Malformed, Keeper_tool_call_file_change.Input_exceeded_log_budget -> n)
+          0
+      in
+      let legacy_file_changes =
+        Keeper_tool_call_file_change.for_repo_file
+          ~repo_id:"masc" ~codebase:(Some masc_codebase) ~relative_path:"lib/a.ml"
+          legacy_tally.changes
+      in
+      let legacy_file_inc =
+        Keeper_tool_call_file_change.unreadable_for_repo_file
+          ~repo_id:"masc" ~codebase:(Some masc_codebase) ~relative_path:"lib/a.ml"
+          legacy_tally.unreadable_rows
+      in
+      let legacy_file_unattr =
+        List.filter
+          (fun (u : Keeper_tool_call_file_change.unreadable_row) -> Option.is_none u.ur_location)
+          legacy_tally.unreadable_rows
+      in
+      let legacy_repo_changes =
+        Keeper_tool_call_file_change.in_repository
+          ~repo_id:"masc" ~codebase:(Some masc_codebase) legacy_tally.changes
+      in
+      let legacy_repo_inc =
+        List.length
+          (Keeper_tool_call_file_change.unreadable_in_repository
+             ~repo_id:"masc" ~codebase:(Some masc_codebase) legacy_tally.unreadable_rows)
+      in
+      let legacy_repo_unattr =
+        List.length
+          (List.filter
+             (fun (u : Keeper_tool_call_file_change.unreadable_row) ->
+               Option.is_none u.ur_location && Option.is_none u.ur_address)
+             legacy_tally.unreadable_rows)
+      in
+      (* Indexed readers *)
+      let indexed_file =
+        match
+          Log.read_file_activity
+            ~codebase:masc_codebase ~repo_id:"masc" ~file_path:"lib/a.ml" ~window_hours:24.0 ()
+        with
+        | Ok v -> v
+        | Error (Log.Index_unavailable detail) -> Alcotest.fail ("read_file_activity: " ^ detail)
+      in
+      let indexed_repo =
+        match
+          Log.read_repository_activity
+            ~repo_id:"masc" ~codebase:(Some masc_codebase) ~window_hours:24.0 ()
+        with
+        | Ok v -> v
+        | Error (Log.Index_unavailable detail) -> Alcotest.fail ("read_repository_activity: " ^ detail)
+      in
+      let expected_order =
+        [ "rot-inverted-later-ts"
+        ; "rot-inverted-earlier-ts"
+        ; "rot-tie"
+        ; "cur-tie"
+        ; "cur-earlier-ts"
+        ]
+      in
+      Alcotest.(check (list string)) "legacy tally preserves exact ledger append order"
+        expected_order
+        (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) legacy_file_changes);
+      Alcotest.(check (list string)) "indexed file_activity matches legacy ledger append order"
+        (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) legacy_file_changes)
+        (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) indexed_file.changes);
+      Alcotest.(check (list string)) "indexed repository_activity matches legacy ledger append order"
+        (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) legacy_repo_changes)
+        (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) indexed_repo.changes);
+      Alcotest.(check int) "calls_in_window matches legacy (includes keeper-less, excludes no-ts)"
+        (Keeper_tool_call_file_change.rows_counted legacy_tally) indexed_file.calls_in_window;
+      Alcotest.(check int) "calls_in_window exact count" 8 indexed_file.calls_in_window;
+      Alcotest.(check int) "incomplete_over_budget parity"
+        (count_reason `Over_budget legacy_file_inc) indexed_file.incomplete_over_budget;
+      Alcotest.(check int) "incomplete_malformed parity (includes keeper-less malformed edit)"
+        (count_reason `Malformed legacy_file_inc) indexed_file.incomplete_malformed;
+      Alcotest.(check int) "unattributed_over_budget parity (includes keeper-less over-budget)"
+        (count_reason `Over_budget legacy_file_unattr) indexed_file.unattributed_over_budget;
+      Alcotest.(check int) "unattributed_malformed parity"
+        (count_reason `Malformed legacy_file_unattr) indexed_file.unattributed_malformed;
+      Alcotest.(check (list int)) "exact keeper-less file 4-counters"
+        [ 0; 1; 1; 0 ]
+        [ indexed_file.incomplete_over_budget
+        ; indexed_file.incomplete_malformed
+        ; indexed_file.unattributed_over_budget
+        ; indexed_file.unattributed_malformed
+        ];
+      Alcotest.(check int) "repo incomplete parity" legacy_repo_inc indexed_repo.incomplete;
+      Alcotest.(check int) "repo unattributed parity" legacy_repo_unattr indexed_repo.unattributed;
+      Alcotest.(check (pair int int)) "exact keeper-less repo counters"
+        (1, 1) (indexed_repo.incomplete, indexed_repo.unattributed);
+      (* General index queries still exclude keeper-less rows. *)
+      let general_recent =
+        require_ok "general recent_rows"
+          (Keeper_tool_call_index.recent_rows ~store ~n:50 ())
+      in
+      Alcotest.(check int) "general recent_rows keeps only keyed rows with keeper"
+        5 (List.length general_recent))
+;;
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -1086,5 +1389,7 @@ let () =
             test_v11_activity_explain_query_plan_zero_table_scans;
           Alcotest.test_case "v11 activity matches classify_all across all 8 edge cases" `Quick
             test_v11_activity_8_edge_cases_parity_with_classify_all;
+          Alcotest.test_case "v11 keeper-less rows and ledger order match legacy file_change_tally" `Quick
+            test_v11_keeperless_and_ledger_order_parity_with_legacy_tally;
         ] );
     ]

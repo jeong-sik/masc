@@ -257,71 +257,22 @@ let writing_input_and_keeper row =
       Result.map (fun keeper -> input, keeper) (required_string row "keeper"))
 ;;
 
-(* This is the single exhaustive handler classification. Non-writing handlers
-   return without reading [input], preserving the durable projection's legacy
-   treatment of their truncated or malformed arguments. A peer-artifact
-   export has valid writing-tool input but returns [None] because it reads the
-   file into the blob store; materialize returns its typed file change. *)
-let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
+(* Single exhaustive handler classification shared by [kind_of_row] and
+   [classifier_version]. Adding a new runtime handler stops compilation here
+   until its file-change category is stated explicitly. *)
+type handler_classification =
+  | Writing_edit_file
+  | Writing_write_file
+  | Writing_ide_annotate
+  | Writing_peer_artifact
+  | Non_writing_handler
+
+let classify_handler (handler : Keeper_tool_descriptor.runtime_handler) =
   match handler with
-  | Keeper_tool_descriptor.Tool_edit_file ->
-    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
-      match (required_string input "old_string", required_string input "new_string") with
-      | Ok before, Ok after ->
-          (* [replace_all] is optional in the tool's own schema, and its
-             absence means the call replaced one occurrence. *)
-          let replace_all =
-            Option.value ~default:false (Json_field.to_option (Json_field.bool input "replace_all"))
-          in
-          Ok (Some (keeper, Edited { before; after; replace_all }))
-      | Error detail, _ | _, Error detail -> Error detail)
-  | Keeper_tool_descriptor.Tool_write_file ->
-    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
-      match required_string input "content" with
-      | Ok content -> Ok (Some (keeper, Written { content }))
-      | Error detail -> Error detail)
-  | Keeper_tool_descriptor.Tool_ide_annotate ->
-    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
-      (* The line the file received is composed the way the tool composed
-         it, from the same three inputs and the same function, so the
-         projection shows the comment that is in the file. *)
-      match
-        ( required_string input "file_path"
-        , required_int input "line"
-        , required_string input "text" )
-      with
-      | Ok file_path, Ok line, Ok text -> (
-          let kind =
-            match Json_field.string input "kind" with
-            | Json_field.Found word -> Ide_memo.kind_of_word word
-            | Json_field.Field_absent -> Some Agent_observation.Comment
-            | Json_field.Wrong_shape _ -> None
-          in
-          match kind with
-          | None -> Error (Malformed "kind is not a memo kind")
-          | Some kind -> (
-              match Ide_memo.make ~author:keeper ~kind ~text with
-              | Error why -> Error (Malformed ("memo: " ^ why))
-              | Ok memo -> (
-                  match Lsp_process_manager.memo_line ~path:file_path memo with
-                  | Error refusal ->
-                      Error (Malformed (Lsp_process_manager.memo_line_error_to_string refusal))
-                  | Ok comment_line ->
-                    Ok (Some (keeper, Inserted { line; text = comment_line })))))
-      | Error detail, _, _ | _, Error detail, _ | _, _, Error detail -> Error detail)
-  | Keeper_tool_descriptor.Tool_peer_artifact ->
-    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
-      (* Only materialization and receipt into the sandbox change its files.
-         A shared folder is another host source. Do not project its contents. *)
-      match Keeper_peer_artifact_request.of_json input with
-      | Error detail -> Error (Malformed detail)
-      | Ok (Keeper_peer_artifact_request.Export _ | Attach _ | Storage_list | Host_list _ | To_host _) -> Ok None
-      | Ok (From_host _) -> Ok (Some (keeper, Received_from_host))
-      | Ok (Keeper_peer_artifact_request.Materialize { artifact; _ }) ->
-        Ok
-          (Some
-             ( keeper
-             , Materialized { sha256 = (artifact :> Agent_core_sha256.t) } )))
+  | Keeper_tool_descriptor.Tool_edit_file -> Writing_edit_file
+  | Keeper_tool_descriptor.Tool_write_file -> Writing_write_file
+  | Keeper_tool_descriptor.Tool_ide_annotate -> Writing_ide_annotate
+  | Keeper_tool_descriptor.Tool_peer_artifact -> Writing_peer_artifact
   | Keeper_tool_descriptor.Tool_execute
   | Keeper_tool_descriptor.Tool_search_files
   | Keeper_tool_descriptor.Tool_read_file
@@ -378,7 +329,108 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
   | Keeper_tool_descriptor.Tool_lane_addon _
   | Keeper_tool_descriptor.Tool_machine _
   | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
-  | Keeper_tool_descriptor.Tool_music_render -> Ok None
+  | Keeper_tool_descriptor.Tool_music_render -> Non_writing_handler
+
+let handler_classification_tag = function
+  | Writing_edit_file -> "edit_file"
+  | Writing_write_file -> "write_file"
+  | Writing_ide_annotate -> "ide_annotate"
+  | Writing_peer_artifact -> "peer_artifact"
+  | Non_writing_handler -> "non_writing"
+
+(* Bump when classification rules outside the descriptor table change. *)
+let classifier_logic_version = "v1"
+
+let classifier_version =
+  let entries =
+    Keeper_tool_descriptor.all_descriptors ()
+    |> List.map (fun (d : Keeper_tool_descriptor.t) ->
+      d.id, handler_classification_tag (classify_handler d.runtime_handler))
+    |> List.sort (fun (id_a, tag_a) (id_b, tag_b) ->
+      match String.compare id_a id_b with
+      | 0 -> String.compare tag_a tag_b
+      | order -> order)
+  in
+  let acc =
+    List.fold_left
+      (fun acc (id, tag) ->
+        let acc = Agent_core_sha256.feed_string acc id in
+        let acc = Agent_core_sha256.feed_string acc "=" in
+        let acc = Agent_core_sha256.feed_string acc tag in
+        Agent_core_sha256.feed_string acc "\n")
+      (Agent_core_sha256.feed_string
+         (Agent_core_sha256.feed_string Agent_core_sha256.empty classifier_logic_version)
+         "\n")
+      entries
+  in
+  Agent_core_sha256.to_hex (Agent_core_sha256.get acc)
+
+(* Non-writing handlers return without reading [input], preserving the durable
+   projection's legacy treatment of their truncated or malformed arguments. A
+   peer-artifact export has valid writing-tool input but returns [None] because
+   it reads the file into the blob store; materialize returns its typed file
+   change. *)
+let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
+  match classify_handler handler with
+  | Writing_edit_file ->
+    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
+      match (required_string input "old_string", required_string input "new_string") with
+      | Ok before, Ok after ->
+          (* [replace_all] is optional in the tool's own schema, and its
+             absence means the call replaced one occurrence. *)
+          let replace_all =
+            Option.value ~default:false (Json_field.to_option (Json_field.bool input "replace_all"))
+          in
+          Ok (Some (keeper, Edited { before; after; replace_all }))
+      | Error detail, _ | _, Error detail -> Error detail)
+  | Writing_write_file ->
+    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
+      match required_string input "content" with
+      | Ok content -> Ok (Some (keeper, Written { content }))
+      | Error detail -> Error detail)
+  | Writing_ide_annotate ->
+    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
+      (* The line the file received is composed the way the tool composed
+         it, from the same three inputs and the same function, so the
+         projection shows the comment that is in the file. *)
+      match
+        ( required_string input "file_path"
+        , required_int input "line"
+        , required_string input "text" )
+      with
+      | Ok file_path, Ok line, Ok text -> (
+          let kind =
+            match Json_field.string input "kind" with
+            | Json_field.Found word -> Ide_memo.kind_of_word word
+            | Json_field.Field_absent -> Some Agent_observation.Comment
+            | Json_field.Wrong_shape _ -> None
+          in
+          match kind with
+          | None -> Error (Malformed "kind is not a memo kind")
+          | Some kind -> (
+              match Ide_memo.make ~author:keeper ~kind ~text with
+              | Error why -> Error (Malformed ("memo: " ^ why))
+              | Ok memo -> (
+                  match Lsp_process_manager.memo_line ~path:file_path memo with
+                  | Error refusal ->
+                      Error (Malformed (Lsp_process_manager.memo_line_error_to_string refusal))
+                  | Ok comment_line ->
+                    Ok (Some (keeper, Inserted { line; text = comment_line })))))
+      | Error detail, _, _ | _, Error detail, _ | _, _, Error detail -> Error detail)
+  | Writing_peer_artifact ->
+    Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
+      (* Only materialization and receipt into the sandbox change its files.
+         A shared folder is another host source. Do not project its contents. *)
+      match Keeper_peer_artifact_request.of_json input with
+      | Error detail -> Error (Malformed detail)
+      | Ok (Keeper_peer_artifact_request.Export _ | Attach _ | Storage_list | Host_list _ | To_host _) -> Ok None
+      | Ok (From_host _) -> Ok (Some (keeper, Received_from_host))
+      | Ok (Keeper_peer_artifact_request.Materialize { artifact; _ }) ->
+        Ok
+          (Some
+             ( keeper
+             , Materialized { sha256 = (artifact :> Agent_core_sha256.t) } )))
+  | Non_writing_handler -> Ok None
 
 (* The call's own outcome, read by the rule every tool-call log reader shares.
    A deferred write has not changed the file yet. A row that does not say how

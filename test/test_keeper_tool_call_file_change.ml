@@ -972,7 +972,11 @@ let test_index_facts_of_row_matches_classify () =
   | Change.Indexed_unreadable { reason; has_location; repo_location } ->
     expect_unreadable_reason "unknown descriptor" Change.Indexed_malformed reason;
     check bool "unknown descriptor has_location" true has_location;
-    expect_repo_location "unknown descriptor" (Some ("masc", "lib/a.ml")) repo_location
+    expect_repo_location "unknown descriptor" (Some ("masc", "lib/a.ml")) repo_location;
+    check int "classifier_version is a 64-char SHA-256 hex digest" 64
+      (String.length Change.classifier_version);
+    check bool "classifier_version parses as valid SHA-256 hex" true
+      (Result.is_ok (Agent_core_sha256.of_hex Change.classifier_version))
   | Change.Indexed_not_file_change | Change.Indexed_file_change _ ->
     fail "unknown descriptor with repo target must produce Indexed_unreadable"
 ;;

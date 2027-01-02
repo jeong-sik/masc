@@ -4,7 +4,7 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, STATION, ScriptDeskCase
 from models import (FillSource, PresenterReview, RequestStatus, SegmentKind, SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id
@@ -265,7 +265,7 @@ class PresenterCalls(ScriptDeskCase):
         await self.air.tick()
         (event, payload), = self.solo_script_wakes()
         self.now += 1
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="main", listener_name="Listener", query_text="첫차", note="야간 근무를 마쳤어요.", now=self.now)
         self.assertFalse(self.air.signal_current(event, payload, self.now))
         self.assertFalse(self.air.return_ready(event, payload, self.now))

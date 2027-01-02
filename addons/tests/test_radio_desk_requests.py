@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import _kst_ts
+from radio_fixture import _kst_ts, seed_request
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
 from models import (PlaybackMode,
                     RequestStatus, SegmentKind, TrackSource)
@@ -310,7 +310,7 @@ class Requests(ScriptDeskCase):
                                 artist="하늘", title="먼 바다", seconds=181)
         self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["apple:112244", "ABCDEFGHIJK", "secondVid01"]\n')
         for i in range(3):
-            self.store.add_listener_request(listener_name="listener", query_text=f"바다 {i}",
+            seed_request(self.store, listener_name="listener", query_text=f"바다 {i}",
                                             track_id=song["id"], now=self.now + i)
         reply = await self.call("host-a", "radio_requests", channel="main")
         rows = reply["requests"]
@@ -360,7 +360,7 @@ class Requests(ScriptDeskCase):
         await self.air.tick()
         short = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
                                         artist="DJ", title="Shorter", seconds=self.track["seconds"] - 1)
-        other = self.store.add_listener_request(listener_name="M", query_text="short", track_id=short["id"], now=self.now)
+        other = seed_request(self.store, listener_name="M", query_text="short", track_id=short["id"], now=self.now)
         await self.call("host-a", "radio_play", track_id=short["id"], request_id=other["id"],
                         intro="A short song.", consent=True, delivery="ad_lib")
         self.assertEqual(self.store.get_segment(accepted["voice_segment_id"])["status"], "queued")
@@ -372,7 +372,7 @@ class Requests(ScriptDeskCase):
 
     async def test_a_withdrawn_reply_returns_its_request_to_the_inbox(self):
         await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
-        rid = self.store.add_listener_request(listener_name="L", query_text="Question", now=self.now)["id"]
+        rid = seed_request(self.store, listener_name="L", query_text="Question", now=self.now)["id"]
         ref = await self.draft(text="Here is the first answer.", track_id=None, request_id=rid)
         reply = (await self.review(EDITOR, **ref, decision="approve"))["voice_segment_id"]
 
@@ -479,7 +479,7 @@ class Requests(ScriptDeskCase):
 
     async def test_a_shortened_goodbye_cannot_start_or_claim_a_listener_reply(self):
         self.now = _kst_ts(23, 59) + 58
-        message = self.store.add_listener_request(listener_name="L", query_text="인사", now=self.now)
+        message = seed_request(self.store, listener_name="L", query_text="인사", now=self.now)
         ref = await self.draft(track_id=None, request_id=message["id"], text="새해에도 이 시간에 만나요.")
         refused = await self.review(EDITOR, **ref, decision="approve", rejected=True)
         self.assertEqual(refused["code"], "no_airtime")
@@ -511,7 +511,7 @@ class Requests(ScriptDeskCase):
         self.now = end - self.track["seconds"] - 5
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         song = self.store.current_segment()
-        message = self.store.add_listener_request(listener_name="L", query_text="해넘이", now=self.now)
+        message = seed_request(self.store, listener_name="L", query_text="해넘이", now=self.now)
         ref = await self.draft(track_id=None, request_id=message["id"], text="그 시간에 저도 창밖을 봤어요.")
         await self.review(EDITOR, **ref, decision="approve")
         await self.air.tick()
@@ -646,7 +646,7 @@ class Requests(ScriptDeskCase):
         held = self.request()
         ref = await self.draft(request_id=held)
         self.now += 1
-        fresh = self.store.add_listener_request(listener_name="L", query_text="Rain", now=self.now)["id"]
+        fresh = seed_request(self.store, listener_name="L", query_text="Rain", now=self.now)["id"]
 
         async def first(status="pending"):
             page = await self.call("host-a", "radio_requests", channel="main", limit=1, status=status)
@@ -887,7 +887,7 @@ class Requests(ScriptDeskCase):
         self.cfg_live.reload_strict()
         await self.air.tick()
         ch = self.cfg_live.station.channel("main")
-        request = self.store.add_listener_request(channel="main", listener_name="L", query_text="Earlier",
+        request = seed_request(self.store, channel="main", listener_name="L", query_text="Earlier",
                                                   now=self.now - 90)
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         ref = await self.draft(request_id=request["id"])
@@ -905,7 +905,7 @@ class Requests(ScriptDeskCase):
     async def test_carryover_has_priority_again_during_review_and_revision(self):
         ch = self.cfg_live.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.cfg_live.station.tz())
-        request = self.store.add_listener_request(channel="main", listener_name="L", query_text="Earlier show",
+        request = seed_request(self.store, channel="main", listener_name="L", query_text="Earlier show",
                                                   now=start - 1)
         self.assertFalse(self.air.listener_has_priority(ch, self.now))
         ref = await self.draft(request_id=request["id"])

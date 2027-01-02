@@ -6,7 +6,7 @@ import json
 import os
 from unittest.mock import patch
 
-from radio_fixture import _kst_ts
+from radio_fixture import seed_request, _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from models import (FillSource, RequestStatus, SegmentKind, SegmentStatus, TrackSource)
 from search import TrackSearcher, Videos
@@ -904,7 +904,7 @@ class SongChoice(ScriptDeskCase):
                                        artist="하늘", title="먼 바다", seconds=181)
         self.cfg.write_text(STATION + f'\n[[recordings]]\ntracks = ["{song["id"]}", "{tid}"]\n'
                             f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
-        rid = self.store.add_listener_request(listener_name="listener", query_text="바다",
+        rid = seed_request(self.store, listener_name="listener", query_text="바다",
                                               track_id=song["id"], now=self.now)["id"]
         ref = await self.draft(track_id=song["id"], request_id=rid)
         grant = self.event(ref)
@@ -931,7 +931,7 @@ class SongChoice(ScriptDeskCase):
                                        artist="하늘", title="먼 바다", seconds=181)
         apple = self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
                                         artist="하늘", title="먼 바다", seconds=181)
-        rid = self.store.add_listener_request(listener_name="listener", query_text="바다",
+        rid = seed_request(self.store, listener_name="listener", query_text="바다",
                                               track_id=song["id"], now=self.now)["id"]
 
         async def pick():

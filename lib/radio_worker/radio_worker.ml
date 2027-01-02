@@ -139,10 +139,13 @@ let changing ?(on_commit = ignore) run =
   let started = ref false in
   let mark_effect () = started := true in
   match run ~mark_effect with
-  | Error (Command.Refused _) when !started -> Error (Desk_error (Command.Failed "radio operation already started"))
-  | Error (Failed _) when not !started -> Error Unavailable_before_effect
   | Ok value -> on_commit !started; Ok value
-  | Error cause -> Error (Desk_error cause)
+  | Error (Command.Refused _ as cause) ->
+    if !started then Error (Desk_error (Command.Failed "radio operation already started"))
+    else Error (Desk_error cause)
+  | Error (Command.Failed _ as cause) ->
+    if !started then Error (Desk_error cause)
+    else Error Unavailable_before_effect
 
 let send ~max_reply_bytes ?id port target what run =
   let change = Laws.after_call target what in

@@ -104,6 +104,11 @@ val of_string : string -> (Yojson.Safe.t, string) result
     string it cannot encode, is refused here. Repeated keys are kept for
     the readers to refuse. *)
 
+val of_private_file_contents : string -> (Yojson.Safe.t, string) result
+(** As {!of_string}, accepting an optional UTF-8 BOM at the start of a
+    file. Diagnostics never quote file contents. Byte offsets from the
+    scanner count from the beginning of the file, including the BOM. *)
+
 val prefix_of_string : string -> int -> (Yojson.Safe.t, string) result
 (** The one value that starts at the offset, after any JSON white space,
     read as {!of_string} reads; what follows it is ignored, as Python's

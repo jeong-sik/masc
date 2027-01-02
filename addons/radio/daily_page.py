@@ -111,8 +111,9 @@ def sheet(headers, rows):
     return headers, list(rows)
 
 
-def card(channel, tag, title, context, body, *, opened=False, audio=None):
-    return (channel, tag, title, context, body, opened, audio)
+def card(*, channel, tag, heading, caption, content, opened=False, audio=None):
+    return {"channel": channel, "tag": tag, "heading": heading, "caption": caption,
+            "content": content, "opened": opened, "audio": audio}
 
 
 def _gaps(timeline, channel, start, end):
@@ -244,7 +245,7 @@ class Book:
         return self.station.credits.get(person, person) if person else ""
 
     def section(self, key, label, hint, cards, headers, rows):
-        self.tabs[key] = label, hint, cards
+        self.tabs[key] = {"title": label, "help": hint, "cards": cards}
         self.sheets[key + ".csv"] = sheet(headers, rows)
 
     def choices(self, row, starts, export, related):
@@ -380,23 +381,26 @@ class Book:
                     if url := source(excerpt.get(k)):
                         references.append(url)
                         body += link(url, title)
-            cards.append(card(channel, begin, row["title"],
-                              f'{finish}까지 · {host} · {phase} · {status}',
-                              body, opened=active))
+            entry = card(channel=channel, tag=begin, heading=row["title"],
+                         caption=f'{finish}까지 · {host} · {phase} · {status}', content=body, opened=active)
+            cards.append(entry)
             if preview:
                 if state == "withdrawn":
-                    withdrawn.append(cards[-1])
+                    withdrawn.append(entry)
                 elif row["key"] and not note:
-                    missing.append(cards[-1])
+                    missing.append(entry)
                 continue
             rows.append([channel, begin, finish, row["title"], host, panel, row["topic"], row["audience"], row["aim"],
                          row["concept"], row["sound"], row["lens"], row["direction"], row["version"], author,
                          prepared, note.get("body"), " ".join(references), planned])
         if preview:
-            self.tabs["programmes"] = ("전체 편성", "패널은 초대 후보입니다. 준비한 곡도 방송 중에 바뀔 수 있습니다.", upcoming)
-            self.tabs["missing"] = ("메모 없는 회차", "새로 준비할 회차입니다. 철회한 메모는 따로 모았습니다.", missing)
+            self.tabs["programmes"] = {"title": "전체 편성", "cards": upcoming,
+                                       "help": "패널은 초대 후보입니다. 준비한 곡도 방송 중에 바뀔 수 있습니다."}
+            self.tabs["missing"] = {"title": "메모 없는 회차", "cards": missing,
+                                    "help": "새로 준비할 회차입니다. 철회한 메모는 따로 모았습니다."}
             if withdrawn:
-                self.tabs["withdrawn"] = (f"철회한 회차 {len(withdrawn)}개", "제작진이 메모를 거둔 회차입니다.", withdrawn)
+                self.tabs["withdrawn"] = {"title": f"철회한 회차 {len(withdrawn)}개", "cards": withdrawn,
+                                          "help": "제작진이 메모를 거둔 회차입니다."}
             return
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
         self.sheets["solo.csv"] = sheet(
@@ -422,8 +426,8 @@ class Book:
             channel, at = row["channel"], self.when(row["started_at"])
             if wire := row.get("wire"):
                 if not wire["matched"]:
-                    cards.append(card(channel, at, "뉴스 출처 확인 필요", "원문 연결 미확인",
-                                      paragraph("발언 확인", "같은 채널과 시각의 발언표를 확인하세요.")))
+                    cards.append(card(channel=channel, tag=at, heading="뉴스 출처 확인 필요", caption="원문 연결 미확인",
+                                      content=paragraph("발언 확인", "같은 채널과 시각의 발언표를 확인하세요.")))
                     rows.append([channel, "뉴스 출처 확인 필요", at, "", "", "", ""])
                     continue
                 date = self.when(wire["published_at"], "%Y-%m-%d %H:%M:%S")
@@ -435,7 +439,8 @@ class Book:
                     body += paragraph("피드 변경 감지", changed + "에 제목이나 발행 시각의 차이를 확인했습니다. "
                                       "다시 인용하기 전에 원문을 확인하세요.")
                 body += link(url, "발행처 기사")
-                cards.append(card(channel, at, wire["publisher"], f"{state} · 피드 시각 {date}", body))
+                cards.append(card(channel=channel, tag=at, heading=wire["publisher"],
+                                  caption=f"{state} · 피드 시각 {date}", content=body))
                 rows.append([channel, state, at, wire["publisher"], date, wire["title"], url])
                 continue
             if not row["report"]:
@@ -444,7 +449,8 @@ class Book:
             url = source(report.get("url"))
             body = paragraph("송출한 발언", row["words"]) + paragraph("검수한 보도 요지", report.get("fact"))
             body += link(url, "근거 보기")
-            cards.append(card(channel, at[:5], report.get("publisher"), "보도 관련 발언 송출 · " + report.get("published_on", ""), body))
+            cards.append(card(channel=channel, tag=at[:5], heading=report.get("publisher"),
+                              caption="보도 관련 발언 송출 · " + report.get("published_on", ""), content=body))
             rows.append([channel, "발언 송출", at, report.get("publisher"), report.get("published_on"), report.get("fact"), url])
         for row in self.edition.headlines:
             channel = row["channel"]
@@ -453,7 +459,8 @@ class Book:
             state = "추천" if row["status"] == "approved" else "취재 후보"
             url = source(row["url"])
             body = paragraph("자료 유효 시각", self.when(row["expires_at"], "%m.%d %H:%M")) + link(url, "발행처 기사")
-            cards.append(card(channel, section, row["title"], f'{row["publisher"]} · {date} · {state}', body))
+            cards.append(card(channel=channel, tag=section, heading=row["title"],
+                              caption=f'{row["publisher"]} · {date} · {state}', content=body))
             rows.append([channel, state, "", row["publisher"], date, row["title"], url])
         self.section("news", "오늘의 안건", "뉴스 송출은 끝까지 읽은 보도입니다. 보도일에는 피드에 기록된 시각을 적었습니다. "
                      "취재 후보와 추천 기사에는 아직 방송하지 않은 자료가 포함됩니다.",
@@ -499,7 +506,8 @@ class Book:
                 intro = row["intro"]
                 body = paragraph("곡 소개 · " + self.when(row["intro_at"]), intro or "완료된 소개 기록이 없습니다.")
                 body += paragraph("편성 시각", f"{at} – {until} · {state}") + link(url, service)
-                songs.append(card(channel, at[:5], song, f"{artist} · {person} · {service}", body))
+                songs.append(card(channel=channel, tag=at[:5], heading=song,
+                                  caption=f"{artist} · {person} · {service}", content=body))
                 tracks.append([channel, at, until, state, person, artist, song, service, url, self.when(row["intro_at"]), intro])
             if not row["words"]:
                 continue
@@ -507,7 +515,8 @@ class Book:
             body = (paragraph("방송한 말", row["words"]) + paragraph("앞선 발언에 대한 회고", row["observation"])
                     + paragraph("이번에 바꾼 점", row["adjustment"]))
             timing, stages = _presenter_timing(row)
-            voices.append(card(channel, at[:5], person, f"{at} – {until} · {seconds:g}초", body + timing))
+            voices.append(card(channel=channel, tag=at[:5], heading=person, caption=f"{at} – {until} · {seconds:g}초",
+                               content=body + timing))
             spoken.append([channel, at, until, seconds, person, row["words"], row["observation"], row["adjustment"],
                            *stages])
             if row["question"]:
@@ -518,8 +527,8 @@ class Book:
                 body = (paragraph(f'{row["presenter"]} · {start}', row["question"])
                         + paragraph(f"{person} · {at}", row["words"]))
                 continuation, columns = self.presenter_return(row, by_start.get(row["return_seq"]))
-                pairs.append(card(channel, at[:5], f'{row["presenter"]} × {person}',
-                                  f'{row["turn_index"]}번째 대화 · {timing}', body + continuation))
+                pairs.append(card(channel=channel, tag=at[:5], heading=f'{row["presenter"]} × {person}',
+                                  caption=f'{row["turn_index"]}번째 대화 · {timing}', content=body + continuation))
                 dialogue.append([channel, row["turn_index"], start, row["presenter"], row["question"], at, person,
                                  row["words"], gap, *columns])
         self.section("dialogue", "실제 대담", "패널이 말한 날에 기록합니다. 같은 대화에서 진행자가 곧바로 이어받은 "
@@ -553,8 +562,8 @@ class Book:
                 elapsed = max(0, round((row["reviewed_at"] or self.edition.at) - row["submitted_at"], 1))
             body = paragraph("제출", submitted) + paragraph("판정", reviewed) + paragraph("편집 의견", row["feedback"])
             timing = " · " + duration(elapsed) if elapsed != "" else ""
-            cards.append(card(row["channel"], submitted[-8:-3], f'{by} · {row["revision"]}판',
-                              f"{result}{timing}　{editor}", body))
+            cards.append(card(channel=row["channel"], tag=submitted[-8:-3], heading=f'{by} · {row["revision"]}판',
+                              caption=f"{result}{timing}　{editor}", content=body))
             rows.append([row["channel"], submitted, by, row["revision"], result, reviewed, editor, row["feedback"], elapsed])
         self.section("reviews", "제작 검수", "진행 원고의 판정과 편집 의견입니다. 승인 기록까지 걸린 시간에는 음성 제작이 포함될 수 있습니다. "
                      "미방송 패널 답변과 신청 사연은 제외했습니다.",
@@ -573,7 +582,8 @@ class Book:
             body = paragraph("소재", item["text"]) + paragraph("사용 종료", end)
             body += paragraph("전체 채널의 같은 제목 송출", f"{count}회")
             channels = " ".join(item["channels"])
-            cards.append(card(channels, category, name, f'{time} · {item["seconds"]:.1f}초', body, audio=item["file"]))
+            cards.append(card(channel=channels, tag=category, heading=name, caption=f'{time} · {item["seconds"]:.1f}초',
+                              content=body, audio=item["file"]))
             rows.append([channels, category, name, item["seconds"], time, end, count, item["text"]])
         self.section("breaks", "광고와 코너", "오늘 사용 기간이 겹치는 소재입니다. 원본은 방송국 기기에서만 미리 들을 수 있습니다.",
                      cards, ("채널", "종류", "제목", "길이(초)", "시각", "사용 종료", "같은 제목 시작 횟수", "소재"), rows)
@@ -626,7 +636,8 @@ class Book:
                     body += paragraph(f"{clocks} · {b - a:.3f}초", context)
             if waiting:
                 summary += _wait_text(waiting, initial)
-            cards.append((longest, card(channel, self.when(start, "%H:%M"), slot["title"], summary, body)))
+            cards.append((longest, card(channel=channel, tag=self.when(start, "%H:%M"), heading=slot["title"],
+                                        caption=summary, content=body)))
         cards.sort(key=lambda pair: -pair[0])
         self.section("unlogged", "송출 기록 공백",
                      "편성별로 기록이 가장 오래 비었던 순서입니다. 중간에 안내 한 건이라도 나갔다면 구간을 나눕니다. "
@@ -688,7 +699,8 @@ class Book:
                     + paragraph("방송국 소재가 채운 시간", duration(covered))
                     + paragraph("송출 기록이 없는 시간", f"{missing:.1f}초"))
             stamp = " · 집계 중" if end == self.edition.at and end < slot["end"] else ""
-            cards.append(card(channel, a[:5], slot["title"], f"{a} – {b} · {duration(elapsed)}{stamp}", body))
+            cards.append(card(channel=channel, tag=a[:5], heading=slot["title"],
+                              caption=f"{a} – {b} · {duration(elapsed)}{stamp}", content=body))
         self.section("intervals", "진행 공백",
                      "멘트와 정규곡 사이를 긴 순서로 봅니다. 방송국 소재와 송출 기록이 없는 시간을 따로 집계합니다. "
                      "수신기의 예비 재생은 포함되지 않습니다. 1초 미만은 CSV에서 확인하세요.",
@@ -703,7 +715,8 @@ class Book:
             words = sum(1 for s in entries if s["words"])
             body = paragraph("종류별 시작 횟수", " · ".join(
                 f"{CATEGORIES.get(key, key)} {count}회" for key, count in counts.items()) or "없음")
-            cards.append(card(channel, "기록", name, f"전체 {len(entries)}건 · 완료한 발언 {words}건", body))
+            cards.append(card(channel=channel, tag="기록", heading=name,
+                              caption=f"전체 {len(entries)}건 · 완료한 발언 {words}건", content=body))
         for s in air:
             rows.append([s["channel"], self.when(s["started_at"]), self.when(s["ends_at"]), s["category"] or s["kind"],
                          s["speaker_name"], s["status"], s["title"]])
@@ -742,7 +755,7 @@ def render_preview(edition, *, program: str) -> bytes:
     hosted = [row for row in edition.programmes if row["key"]]
     prepared = sum(bool(row["note"]) for row in hosted)
     stats = (("채널", len(edition.station.channels)), ("편성", len(edition.programmes)),
-             ("메모 있음", prepared), ("메모 필요", len(book.tabs["missing"][2])))
+             ("메모 있음", prepared), ("메모 필요", len(book.tabs["missing"]["cards"])))
     return _render(program, {"kind": "preview", "page": _page(book, stats)}).html
 
 

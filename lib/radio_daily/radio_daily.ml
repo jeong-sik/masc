@@ -32,28 +32,35 @@ let master file =
   let* digest = Text.after "station-" stem in
   Result.to_option (Text.sha256 digest)
 
-let heading = function
+let read_heading key = function
   | `Null -> Ok ""
-  | value -> Fields.as_text "heading" value
+  | value -> Fields.as_text key value
 
-let recording = function
+let read_audio key = function
   | `Null -> Ok None
-  | value -> Result.map master (Fields.as_text "recording" value)
+  | value -> Result.map master (Fields.as_text key value)
 
-let card _ : Yojson.Safe.t -> (Page.card, string) result = function
-  | `List [ `String channel; `String tag; title; `String caption; `String content; `Bool opened; file ] ->
-    let* heading = heading title in
-    let+ audio = recording file in
-    { Page.channel; tag; heading; caption; content; opened; audio }
-  | _ -> Error "Invalid card in the daily edition"
+let card fields =
+  let* () = Fields.only [ "channel"; "tag"; "heading"; "caption"; "content"; "opened"; "audio" ] fields in
+  let field = Fields.need Fields.as_text in
+  let* channel = field "channel" fields in
+  let* tag = field "tag" fields in
+  let* heading = Fields.need read_heading "heading" fields in
+  let* caption = field "caption" fields in
+  let* content = field "content" fields in
+  let* opened = Fields.need Fields.as_choice "opened" fields in
+  let+ audio = Fields.need read_audio "audio" fields in
+  { Page.channel; tag; heading; caption; content; opened; audio }
 
 let tab (key, data) =
   let* name = Text.slug key in
-  match data with
-  | `List [ `String title; `String help; cards ] ->
-    let+ cards = Fields.as_list card "daily cards" cards in
-    { Page.name; title; help; cards }
-  | _ -> Error "Invalid tab in the daily edition"
+  let read fields =
+    let* () = Fields.only [ "title"; "help"; "cards" ] fields in
+    let* title = Fields.need Fields.as_text "title" fields in
+    let* help = Fields.need Fields.as_text "help" fields in
+    let+ cards = Fields.need (Fields.as_list (Fields.as_object card)) "cards" fields in
+    { Page.name; title; help; cards } in
+  Fields.as_object read "daily tab" data
 
 let tabs fields =
   match fields, Json.repeated (List.map fst fields) with

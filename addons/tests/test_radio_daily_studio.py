@@ -61,10 +61,11 @@ class DeskDocument(HTMLParser):
 
 class EditionTests(unittest.TestCase):
     def edition(self):
+        line = {"content": "<p>출연</p>", "caption": "생방송", "opened": True, "channel": "one",
+                "heading": None, "audio": "station-../outside.mp3", "tag": "21:00"}
         page = {"day": "2028-02-29", "station": '봄 <FM>', "timezone": "Asia/Seoul", "motto": "&",
                 "timestamp": "02.29 21:00:00", "stats": [["<기록>", 1]],
-                "tabs": {"lines": ["일지", "한글", [["one", "21:00", None, "", "<p>출연</p>",
-                                                 True, "station-../outside.mp3"]]]}}
+                "tabs": {"lines": {"cards": [line], "help": "한글", "title": "일지"}}}
         return {"kind": "edition", "page": page, "previous": ["2028-02-28"],
                 "sheets": {"lines.csv": [["이름", "값"], [["\u3000＝계산", -2], ['말, "인용"\r\n', None],
                                                      [True, 3.5], ["@계정", "-23"]]]}}
@@ -72,7 +73,8 @@ class EditionTests(unittest.TestCase):
     def test_one_binary_transfer_keeps_csv_types_and_escapes_and_supports_large_pages(self):
         request = self.edition()
         body = "실제 방송 " * 50000
-        request["page"]["tabs"]["lines"][2][0][4] = f"<p>{body}</p>"
+        line, = request["page"]["tabs"]["lines"]["cards"]
+        line["content"] = f"<p>{body}</p>"
         result = _render("masc-addon-worker", request)
         self.assertGreater(len(result.html), 512 * 1024)
         with ZipFile(BytesIO(result.archive)) as book:
@@ -87,7 +89,22 @@ class EditionTests(unittest.TestCase):
                 document = DeskDocument(raw.decode())
                 self.assertEqual(document.stats, [("<기록>", 1)])
                 self.assertIsNone(document.root.find(".//audio"))
-                self.assertEqual(document.tabs["lines"][0].findtext("div/p"), body)
+                self.assertEqual(document.root.findtext(".//nav/button[@data-view='lines']"), "일지")
+                self.assertEqual(document.root.findtext(".//div[@data-pane='lines']"), "한글")
+                self.assertEqual(document.headings("lines"), [("one", "")])
+                published, = document.tabs["lines"]
+                self.assertIn("open", published.attrib)
+                self.assertEqual(published.findtext("summary/span/time"), "21:00")
+                self.assertEqual(published.findtext("summary/span/small"), "생방송")
+                self.assertEqual(published.findtext("div/p"), body)
+
+    def assert_refused(self, request):
+        # The streaming encoder visits items() even when a fixture repeats a name.
+        data = "".join(json.JSONEncoder(ensure_ascii=False).iterencode(request)).encode()
+        result = subprocess.run(["masc-addon-worker", "radio-daily"], input=data, capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertNotIn("출연".encode(), result.stderr)
 
     def test_invalid_input_publishes_no_partial_output_and_no_private_body(self):
         request = self.edition()
@@ -97,12 +114,45 @@ class EditionTests(unittest.TestCase):
                         {"sheets": {"rows.csv": [["title"], [["one", "excess"]]]}},
                         {"sheets": {"rows.csv": [["title"], [[{}]]]}}):
             with self.subTest(invalid=invalid):
-                invalid_request = json.dumps({**request, **invalid}, ensure_ascii=False).encode()
-                result = subprocess.run(["masc-addon-worker", "radio-daily"], input=invalid_request,
-                                        capture_output=True, timeout=10)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, b"")
-                self.assertNotIn("출연".encode(), result.stderr)
+                self.assert_refused({**request, **invalid})
+
+    def test_tabs_and_cards_require_each_named_field_once(self):
+        # Emit a duplicate JSON member even when the two values agree.
+        class Repeated(dict):
+            def __init__(self, fields, name):
+                super().__init__(fields)
+                self.name = name
+
+            def items(self):
+                yield from super().items()
+                yield self.name, self[self.name]
+
+        request = self.edition()
+        tabs = request["page"]["tabs"]
+        tab = tabs["lines"]
+        line, = tab["cards"]
+
+        def with_card(value):
+            return {**tab, "cards": [value]}
+
+        with self.subTest(problem="duplicate tab name"):
+            page = {**request["page"], "tabs": Repeated(tabs, "lines")}
+            self.assert_refused({**request, "page": page})
+        for problem, invalid in (
+            ("missing tab help", {"title": tab["title"], "cards": tab["cards"]}),
+            ("unknown tab field", {**tab, "hint": tab["help"]}),
+            ("duplicate tab title", Repeated(tab, "title")),
+            ("positional tab", [tab["title"], tab["help"], tab["cards"]]),
+            ("missing card heading", with_card({k: v for k, v in line.items() if k != "heading"})),
+            ("missing card audio", with_card({k: v for k, v in line.items() if k != "audio"})),
+            ("unknown card field", with_card({**line, "title": "다른 제목"})),
+            ("invalid opened flag", with_card({**line, "opened": 1})),
+            ("duplicate card caption", with_card(Repeated(line, "caption"))),
+            ("positional card", with_card(["one", "21:00", None, "생방송", "<p>출연</p>", True, None])),
+        ):
+            with self.subTest(problem=problem):
+                tabs["lines"] = invalid
+                self.assert_refused(request)
 
     def test_a_misdirected_or_incomplete_reply_cannot_replace_an_edition(self):
         for header in (["preview", 4, 0], ["edition", True, 3], ["edition", 4, 0],

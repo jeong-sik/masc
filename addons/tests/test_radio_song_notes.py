@@ -669,6 +669,7 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                          (200, JPEG.body, "public, max-age=1"))
         self.now += 1.5
         self.assertEqual((await self.client.head(address)).status, 404)
+        self.assertEqual((await self.client.get(address)).status, 404)
 
     async def test_shared_write_access_denies_both_reading_and_refreshing_artwork(self):
         await self.keep()
@@ -682,7 +683,6 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.shelf.path.chmod(0o644)
         response = await self.client.get(PHOTO_PATH)
         self.assertEqual((response.status, await response.read()), (200, JPEG.body))
-        self.assertEqual((await self.client.get(address)).status, 404)
 
     async def test_picture_reads_refuse_wrong_media_and_oversize_data(self):
         await self.keep()

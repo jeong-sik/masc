@@ -212,13 +212,32 @@ let test_the_first_walk_does_not_hold_the_caller () =
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       Eio.Switch.run (fun sw ->
-        Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+        let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+        let worker_entered, signal_worker_entered = Eio.Promise.create () in
+        let release_worker, open_gate = Eio.Promise.create () in
+        (* A CPU job occupies all capacity on the sole worker, including for IO jobs. *)
+        let blocker =
+          Domain_pool.submit_cpu_async ~sw ~name:__FUNCTION__ pool (fun () ->
+            Eio.Promise.resolve signal_worker_entered ();
+            Eio.Promise.await release_worker)
+        in
+        Domain_pool_ref.set pool;
         Fun.protect
-          ~finally:Domain_pool_ref.clear_for_tests
+          ~finally:(fun () ->
+            Eio.Promise.try_resolve open_gate () |> ignore;
+            Domain_pool_ref.clear_for_tests ())
           (fun () ->
+            Eio.Time.with_timeout_exn clock 20.0 (fun () -> Eio.Promise.await worker_entered);
             let walked () = List.length (Obs.store_observations ()) in
-            Obs.start_store_writer ~sw ~clock ~masc_root ();
+            (match Eio.Time.with_timeout_exn clock 20.0 (fun () ->
+               Obs.start_store_writer ~sw ~clock ~masc_root ())
+             with
+             | () -> ()
+             | exception Eio.Time.Timeout ->
+               fail "start_store_writer did not return while the worker was blocked");
             check int "no walk is over when the call returns" 0 (walked ());
+            Eio.Promise.resolve open_gate ();
+            Eio.Promise.await_exn blocker;
             let rec await_first_walk () =
               if walked () = 0
               then (

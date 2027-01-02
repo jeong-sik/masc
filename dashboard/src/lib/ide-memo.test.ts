@@ -5,6 +5,8 @@ import {
   appendMemoSteerDraft,
   extractDiffIdeMemos,
   extractIdeMemos,
+  formatCodeLineSteerDraft,
+  formatDiffLineSteerDraft,
   formatMemoSteerDraft,
   parseIdeMemoBody,
   parseIdeMemoLine,
@@ -197,5 +199,79 @@ describe('formatMemoSteerDraft and appendMemoSteerDraft', () => {
     expect(appendMemoSteerDraft('', snippet)).toBe(snippet)
     expect(appendMemoSteerDraft('   ', snippet)).toBe(snippet)
     expect(appendMemoSteerDraft('기존 질문 초안  \n', snippet)).toBe(`기존 질문 초안\n\n${snippet}`)
+    expect(appendMemoSteerDraft('기존 질문 초안', '')).toBe('기존 질문 초안')
+    expect(appendMemoSteerDraft('', '/slash-menu')).toBe('> /slash-menu')
+    expect(appendMemoSteerDraft('', '@mention-menu')).toBe('> @mention-menu')
+  })
+
+  it('formats arbitrary single and multi-line code steer snippets with revision, clipping, and menu guards', () => {
+    const longLine = `const payload = "${'x'.repeat(200)}"`
+    const single = formatCodeLineSteerDraft({
+      path: 'lib/foo.ml',
+      line: 42,
+      text: longLine,
+      revision: 'abcdef1234567890abcdef1234567890',
+    })
+    expect(single.startsWith('[lib/foo.ml:42 rev:abcdef123456] ')).toBe(true)
+    expect(single.endsWith('…\n→ ')).toBe(true)
+    expect(single.startsWith('/') || single.startsWith('@')).toBe(false)
+
+    const batch = formatCodeLineSteerDraft([
+      { path: '/abs/like.ts', line: 15, text: '  return ok\t(v)\nignored', revision: 'rev-1' },
+      { path: '@scope/pkg.ts', line: 3, text: '/slash @user', revision: 'rev-1' },
+    ])
+    expect(batch).toBe(
+      '[@scope/pkg.ts:3 rev:rev-1] /slash @user\n[/abs/like.ts:15 rev:rev-1] return ok  (v) ignored\n→ ',
+    )
+    expect(batch.startsWith('[')).toBe(true)
+    expect(formatCodeLineSteerDraft([])).toBe('')
+  })
+
+  it('formats diff line steer snippets with uncommitted, since_fork, and commit anchors plus old/new line numbers', () => {
+    const commitBatch = formatDiffLineSteerDraft([
+      {
+        path: 'lib/run.ml',
+        diffKind: 'del',
+        oldLine: 10,
+        newLine: null,
+        text: '-let old_guard = false',
+        anchor: { kind: 'commit', commit: '1234567890abcdef1234567890abcdef', file_revision: 'fedcba9876543210' },
+      },
+      {
+        path: 'lib/run.ml',
+        diffKind: 'add',
+        oldLine: null,
+        newLine: 12,
+        text: '+let new_guard = true',
+        anchor: { kind: 'commit', commit: '1234567890abcdef1234567890abcdef', file_revision: 'fedcba9876543210' },
+      },
+    ])
+    expect(commitBatch).toBe([
+      '[lib/run.ml:10 diff:commit:1234567890ab rev:fedcba987654 old:10] - let old_guard = false',
+      '[lib/run.ml:12 diff:commit:1234567890ab rev:fedcba987654 new:12] + let new_guard = true',
+      '→ ',
+    ].join('\n'))
+
+    const sinceFork = formatDiffLineSteerDraft({
+      path: 'lib/run.ml',
+      diffKind: 'ctx',
+      oldLine: 8,
+      newLine: 9,
+      text: ' let shared = 1',
+      anchor: { kind: 'since_fork', base_ref: 'origin/main', file_revision: 'r7' },
+    })
+    expect(sinceFork).toBe('[lib/run.ml:9 diff:since_fork:origin/main rev:r7 old:8 new:9] let shared = 1\n→ ')
+
+    const uncommitted = formatDiffLineSteerDraft({
+      path: 'lib/run.ml',
+      diffKind: 'add',
+      oldLine: null,
+      newLine: 1,
+      text: '+@decorator()',
+      anchor: { kind: 'uncommitted' },
+    })
+    expect(uncommitted).toBe('[lib/run.ml:1 diff:uncommitted new:1] + @decorator()\n→ ')
+    expect(uncommitted.startsWith('[')).toBe(true)
+    expect(formatDiffLineSteerDraft([])).toBe('')
   })
 })

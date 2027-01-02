@@ -49,6 +49,27 @@ describe('decoders', () => {
     expect(() => decodeFileChange({ unified: [{ kind: 'moved', text: 'a' }], has_changes: true })).toThrow(/moved/)
     expect(() => decodeFileChange({ unified: [] })).toThrow(/has_changes/)
   })
+
+  it('decodes optional git/diff anchor metadata strictly for uncommitted, since_fork, and commit kinds', () => {
+    const base = {
+      unified: [
+        { kind: 'hunk', oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 },
+        { kind: 'add', oldLine: null, newLine: 1, text: 'x = 2' },
+      ],
+      has_changes: true,
+    }
+    expect(decodeFileChange({ ...base, anchor: { kind: 'uncommitted', file_revision: 'abc123' } }))
+      .toEqual({ kind: 'lines', diffText: '@@ -1,1 +1,1 @@\n+x = 2', anchor: { kind: 'uncommitted', file_revision: 'abc123' } })
+    expect(decodeFileChange({ ...base, anchor: { kind: 'since_fork', base_ref: 'origin/main', file_revision: 'def456' } }))
+      .toEqual({ kind: 'lines', diffText: '@@ -1,1 +1,1 @@\n+x = 2', anchor: { kind: 'since_fork', base_ref: 'origin/main', file_revision: 'def456' } })
+    expect(decodeFileChange({ ...base, anchor: { kind: 'commit', commit: 'deadbeef' } }))
+      .toEqual({ kind: 'lines', diffText: '@@ -1,1 +1,1 @@\n+x = 2', anchor: { kind: 'commit', commit: 'deadbeef' } })
+
+    expect(() => decodeFileChange({ ...base, anchor: { kind: 'branch_head' } })).toThrow(/anchor\.kind/)
+    expect(() => decodeFileChange({ ...base, anchor: { kind: 'since_fork', base_ref: '  ' } })).toThrow(/base_ref/)
+    expect(() => decodeFileChange({ ...base, anchor: { kind: 'commit', commit: '' } })).toThrow(/commit/)
+    expect(() => decodeFileChange({ ...base, anchor: { kind: 'uncommitted', file_revision: 123 } })).toThrow(/file_revision/)
+  })
 })
 
 describe('a file’s history in the Files tab', () => {

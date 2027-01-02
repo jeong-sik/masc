@@ -1,0 +1,341 @@
+/* Lazy-loaded Symbol Lookup & Workspace Grep Drawer (keeper-symbol-grep-drawer.ts). */
+
+.kp-symgrep-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-symgrep-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kp-symgrep-tabs {
+  display: inline-flex;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-2);
+}
+
+.kp-symgrep-tab {
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.kp-symgrep-tab:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kp-symgrep-tab.is-active {
+  background: var(--brass-1);
+  color: var(--bg-0);
+  font-weight: 700;
+}
+
+.kp-symgrep-tab:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.kp-symgrep-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kp-symgrep-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-symgrep-input,
+.kp-symgrep-scope-input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-size: var(--fs-12);
+}
+
+.kp-symgrep-input:focus-visible,
+.kp-symgrep-scope-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-color: var(--focus);
+}
+
+.kp-symgrep-scope-label {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+.kp-symgrep-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.kp-symgrep-quick-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.kp-symgrep-scope-chip {
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-10);
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.kp-symgrep-scope-chip:hover {
+  border-color: var(--brass-1);
+  color: var(--fg-1);
+}
+
+.kp-symgrep-scope-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.kp-symgrep-body {
+  max-height: 18rem;
+  overflow: auto;
+  min-width: 0;
+}
+
+.kp-symgrep-notice,
+.kp-symgrep-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font-size: var(--fs-11);
+}
+
+.kp-symgrep-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--err-border);
+  border-radius: var(--radius-sm);
+  background: var(--err-soft);
+  color: var(--err-fg);
+  font-size: var(--fs-11);
+}
+
+.kp-symgrep-status,
+.kp-symgrep-empty {
+  margin: var(--sp-1) 0;
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+
+.kp-symgrep-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.kp-symgrep-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.kp-symgrep-warn-inline {
+  color: var(--warn-fg);
+  font-weight: 600;
+}
+
+.kp-symgrep-notes {
+  margin: 0;
+  padding-left: var(--sp-4);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+
+.kp-symgrep-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kp-symgrep-group-title {
+  margin: 0;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+
+.kp-symgrep-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kp-symgrep-item,
+.kp-symgrep-place {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  min-width: 0;
+}
+
+.kp-symgrep-loc-btn {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brass-1);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.kp-symgrep-loc-btn:hover {
+  text-decoration: underline;
+}
+
+.kp-symgrep-loc-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.kp-symgrep-preview {
+  font-size: var(--fs-11);
+  color: var(--fg-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kp-symgrep-comment {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.kp-symgrep-place-path {
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.kp-symgrep-place-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.kp-symgrep-line-chip {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-xs);
+  background: var(--bg-2);
+  color: var(--brass-1);
+  font-size: var(--fs-10);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.kp-symgrep-line-chip:hover {
+  border-color: var(--brass-1);
+  background: color-mix(in oklch, var(--brass-1) 14%, var(--bg-2));
+}
+
+.kp-symgrep-line-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+:where(:root[data-mobile="true"]) :is(.kp-symgrep-tab, .kp-symgrep-input, .kp-symgrep-scope-input, .kp-symgrep-scope-chip, .kp-symgrep-loc-btn, .kp-symgrep-line-chip) {
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-symgrep-tab {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .kp-symgrep-tab {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .kp-symgrep-drawer,
+  .kp-symgrep-tabs,
+  .kp-symgrep-item,
+  .kp-symgrep-place,
+  .kp-symgrep-line-chip,
+  .kp-symgrep-scope-chip,
+  .kp-symgrep-notice,
+  .kp-symgrep-warn,
+  .kp-symgrep-error {
+    border-color: CanvasText;
+  }
+
+  .kp-symgrep-tab.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

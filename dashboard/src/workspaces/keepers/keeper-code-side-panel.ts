@@ -13,9 +13,11 @@
  *   draft without touching `keeper-chat-composer.ts` or `keeper-chat-draft.ts`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { HighlightedCodeBlock, type CodeLineSelection } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
+import type { DiffLineSelection } from '../../components/common/unified-diff'
 import {
   authSession,
   canAccessAdmin,
@@ -36,16 +38,20 @@ import {
   appendMemoSteerDraft,
   extractDiffIdeMemos,
   extractIdeMemos,
+  formatCodeLineSteerDraft,
+  formatDiffLineSteerDraft,
   formatMemoSteerDraft,
   indexDiffIdeMemos,
   indexLineIdeMemos,
+  type DiffAnchor,
   type DiffIdeMemo,
   type IdeMemo,
 } from '../../lib/ide-memo'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { isRecord } from '../../lib/type-guards'
 import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
 import { isPersonKeeperOwner } from './keeper-access'
-import { ChangedFilesPanel, type OpenChange } from './keeper-changed-files'
+import { ChangedFilesPanel } from './keeper-changed-files'
 import {
   folderChangesKey,
   loadFolderChanges,
@@ -71,8 +77,13 @@ import {
   type FilesFileRead,
 } from './keeper-files-api'
 import { keeperEvent } from './keeper-observer-events'
+import type { KeeperSymbolGrepDrawerProps } from './keeper-symbol-grep-drawer'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keeper-code-side-panel.css'
+
+const symbolGrepDrawer = createPreloadableLazy<KeeperSymbolGrepDrawerProps>(
+  async () => (await import('./keeper-symbol-grep-drawer')).KeeperSymbolGrepDrawer,
+)
 
 const REFRESH_DEBOUNCE_MS = 350
 
@@ -130,7 +141,7 @@ function observedCodeChange(
   if (comparison.kind !== 'new_file') {
     return resourceCache.observeKeepingLastValue<FileChange>(changeKey(keeperName, path, comparison)).value
   }
-  return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content) } : file
+  return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content, file.data.revision) } : file
 }
 
 function hasRetainedRefreshError(obs: Observed<unknown> | null | undefined): boolean {
@@ -176,18 +187,25 @@ export function KeeperCodeSidePanel(props: KeeperCodeSidePanelProps) {
   return html`<${KeeperCodeSidePanelView} key=${JSON.stringify([epoch, props.keeper.name])} ...${props} />`
 }
 
+interface PanelSelectedFile {
+  readonly path: string
+  readonly comparison: FileComparison | null
+}
+
 function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   const { keeper, onClose, onFocusComposer, embedded = false, liveSync = true } = props
   const keeperName = keeper.name
-  const [selected, setSelected] = useState<OpenChange | null>(null)
+  const [selected, setSelected] = useState<PanelSelectedFile | null>(null)
+  const [highlightLine, setHighlightLine] = useState<number | null>(null)
   const [viewMode, setViewMode] = useState<CodePanelViewMode>('diff')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
   const mountedRef = useRef(true)
   const prevLiveSyncRef = useRef(liveSync)
   const refreshSeqRef = useRef(0)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const selectedRef = useRef<OpenChange | null>(selected)
+  const selectedRef = useRef<PanelSelectedFile | null>(selected)
   const viewModeRef = useRef<CodePanelViewMode>(viewMode)
   const ownershipRef = useRef<KeeperOwnership | undefined>(keeper.ownership)
   selectedRef.current = selected
@@ -205,11 +223,22 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   const handleOpenChange = useCallback(
     (path: string, comparison: FileComparison) => {
       setSelected({ path, comparison })
+      setHighlightLine(null)
       setViewMode('diff')
       void loadFile(keeperName, path, 'mount')
       if (comparison.kind !== 'new_file') {
         void loadFileChange(keeperName, path, comparison, 'mount')
       }
+    },
+    [keeperName],
+  )
+
+  const handleOpenLocationFromDrawer = useCallback(
+    (path: string, line: number) => {
+      setSelected({ path, comparison: null })
+      setHighlightLine(line)
+      setViewMode('source')
+      void loadFile(keeperName, path, 'mount')
     },
     [keeperName],
   )
@@ -237,13 +266,14 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
       if (curSelected !== null) {
         const shouldReloadFile =
           resourceCache.peek<FilesFileRead>(fileKey(keeperName, curSelected.path)) !== undefined
+          || curSelected.comparison === null
           || curSelected.comparison.kind === 'new_file'
           || viewModeRef.current === 'source'
         if (shouldReloadFile) {
           resourceCache.invalidateKey(fileKey(keeperName, curSelected.path))
           loads.push(loadFile(keeperName, curSelected.path, 'mount'))
         }
-        if (curSelected.comparison.kind !== 'new_file') {
+        if (curSelected.comparison !== null && curSelected.comparison.kind !== 'new_file') {
           resourceCache.invalidateKey(changeKey(keeperName, curSelected.path, curSelected.comparison))
           loads.push(loadFileChange(keeperName, curSelected.path, curSelected.comparison, 'mount'))
         }
@@ -322,7 +352,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
       ? null
       : resourceCache.observeKeepingLastValue<FilesFileRead>(fileKey(keeperName, selected.path)).value
   const activeChange: Observed<FileChange> | null =
-    selected === null || file === null
+    selected === null || selected.comparison === null || file === null
       ? null
       : observedCodeChange(keeperName, selected.path, selected.comparison, file)
 
@@ -390,17 +420,54 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   }, [sourceContent])
 
   const canSteer = keeperChatDraftScope(keeper, authSession.value, sessionEpoch.value) !== null
+  const steerReadOnlyNotice = canSteer
+    ? null
+    : '이 Keeper의 채팅 입력 권한이 없어 코드 줄 메모는 읽기 전용으로 표시합니다.'
 
-  const steerWithMemo = useCallback(
-    (path: string, line: number | null, memo: IdeMemo) => {
+  const appendSteerSnippet = useCallback(
+    (snippet: string) => {
+      if (snippet.trim().length === 0) return
       const scope = keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())
       if (scope === null) return
       const draft = keeperChatDraft(scope)
-      const snippet = formatMemoSteerDraft({ path, line, memo })
       typeMessage(draft, appendMemoSteerDraft(draft.text.peek(), snippet))
       onFocusComposer()
     },
     [keeper, onFocusComposer],
+  )
+
+  const steerWithMemo = useCallback(
+    (path: string, line: number | null, memo: IdeMemo) => {
+      appendSteerSnippet(formatMemoSteerDraft({ path, line, memo }))
+    },
+    [appendSteerSnippet],
+  )
+
+  const steerWithCodeLines = useCallback(
+    (path: string, lines: readonly CodeLineSelection[], revision: string | null) => {
+      appendSteerSnippet(
+        formatCodeLineSteerDraft(lines.map((entry) => ({ path, line: entry.line, text: entry.text, revision }))),
+      )
+    },
+    [appendSteerSnippet],
+  )
+
+  const steerWithDiffLines = useCallback(
+    (path: string, selections: readonly DiffLineSelection[], anchor: DiffAnchor) => {
+      appendSteerSnippet(
+        formatDiffLineSteerDraft(
+          selections.map((entry) => ({
+            path,
+            diffKind: entry.diffKind,
+            oldLine: entry.oldLine,
+            newLine: entry.newLine,
+            text: entry.text,
+            anchor,
+          })),
+        ),
+      )
+    },
+    [appendSteerSnippet],
   )
 
   const filesTargetPath = keeperTabAddress(keeperName, currentRoute.peek().query, 'files')
@@ -421,6 +488,15 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
           >${liveStatus.label}</span>
         </div>
         <div className="kp-code-panel-head-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            aria-expanded=${searchOpen ? 'true' : 'false'}
+            data-testid="code-panel-symbol-grep-toggle"
+            onPointerEnter=${() => void symbolGrepDrawer.preload()}
+            onFocus=${() => void symbolGrepDrawer.preload()}
+            onClick=${() => setSearchOpen((value) => !value)}
+          >심볼 · 검색</button>
           ${(embedded || !liveSync) && html`
             <button
               type="button"
@@ -441,6 +517,28 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
       </div>
 
       <div className="kp-companion-body kp-code-panel-body" data-file-open=${selected === null ? 'false' : 'true'}>
+        ${searchOpen && html`
+          <${ErrorBoundary}
+            label="심볼 · 검색"
+            severity="recoverable"
+            resetKey=${keeperName}
+            fallback=${(_error: Error, reset: () => void) => html`
+              <div className="kp-code-retained-banner" role="alert">
+                <span>심볼 · 검색 드로어를 불러오지 못했습니다.</span>
+                <button type="button" className="rich-code-btn" onClick=${reset}>다시 시도</button>
+              </div>
+            `}
+          >
+            <${Suspense} fallback=${html`<p className="kp-code-panel-note" role="status">심볼 · 검색 불러오는 중…</p>`}>
+              <${symbolGrepDrawer.Component}
+                keeperName=${keeperName}
+                currentPath=${selected?.path ?? null}
+                onOpenLocation=${handleOpenLocationFromDrawer}
+                onClose=${() => setSearchOpen(false)}
+              />
+            <//>
+          <//>
+        `}
         <div className="kp-code-panel-changes">
           ${changesRetainedError && html`
             <div className="kp-code-retained-banner" role="status" data-testid="code-panel-changes-retained-note">
@@ -450,7 +548,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
           `}
           <${ChangedFilesPanel}
             keeper=${keeperName}
-            open=${selected}
+            open=${selected !== null && selected.comparison !== null ? { path: selected.path, comparison: selected.comparison } : null}
             onOpen=${handleOpenChange}
           />
         </div>
@@ -471,7 +569,14 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
                       className="kp-code-viewer-toggle-btn"
                       aria-pressed=${viewMode === 'diff' ? 'true' : 'false'}
                       data-testid="code-panel-mode-diff"
-                      onClick=${() => setViewMode('diff')}
+                      onClick=${() => {
+                        setViewMode('diff')
+                        if (selected.comparison === null) {
+                          const nextComp: FileComparison = { kind: 'uncommitted' }
+                          setSelected({ path: selected.path, comparison: nextComp })
+                          void loadFileChange(keeperName, selected.path, nextComp, 'mount')
+                        }
+                      }}
                     >Diff</button>
                     <button
                       type="button"
@@ -493,25 +598,35 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
                       type="button"
                       className="rich-code-btn"
                       onClick=${() => {
-                        if (viewMode === 'diff') readSelectedChange(selected.path, selected.comparison, 'manual')
-                        else void loadFile(keeperName, selected.path, 'manual')
+                        if (viewMode === 'diff' && selected.comparison !== null) {
+                          readSelectedChange(selected.path, selected.comparison, 'manual')
+                        } else {
+                          void loadFile(keeperName, selected.path, 'manual')
+                        }
                       }}
                     >다시</button>
                   </div>
                 `}
 
                 <div className="kp-code-viewer-body" data-testid="code-panel-viewer-body">
-                  ${viewMode === 'diff' && activeChange !== null
+                  ${viewMode === 'diff' && activeChange !== null && selected.comparison !== null
                     ? html`
                         <${FileChangeView}
                           observed=${activeChange}
                           path=${selected.path}
                           comparison=${selected.comparison}
-                          onRetry=${() => readSelectedChange(selected.path, selected.comparison, 'manual')}
+                          onRetry=${() => readSelectedChange(selected.path, selected.comparison!, 'manual')}
                           ideMemos=${diffMemos}
                           onMemoSteer=${canSteer
                             ? (entry: DiffIdeMemo) => steerWithMemo(selected.path, entry.newLine ?? entry.oldLine, entry.memo)
                             : undefined}
+                          onLineSteer=${canSteer
+                            ? (sel: DiffLineSelection, anchor: DiffAnchor) => steerWithDiffLines(selected.path, [sel], anchor)
+                            : undefined}
+                          onBatchLinesSteer=${canSteer
+                            ? (sels: readonly DiffLineSelection[], anchor: DiffAnchor) => steerWithDiffLines(selected.path, sels, anchor)
+                            : undefined}
+                          steerReadOnlyNotice=${steerReadOnlyNotice}
                         />
                       `
                     : html`
@@ -544,12 +659,19 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
                             source=${file.data.content}
                             rawLang=${languageTagOfPath(selected.path) ?? ''}
                             firstLine=${1}
-                            highlightLine=${null}
+                            highlightLine=${highlightLine}
                             fold=${false}
                             ideMemos=${sourceMemos}
                             onMemoSteer=${canSteer
                               ? (line: number, memo: IdeMemo) => steerWithMemo(selected.path, line, memo)
                               : undefined}
+                            onLineSteer=${canSteer
+                              ? (line: number, text: string) => steerWithCodeLines(selected.path, [{ line, text }], file.data.revision)
+                              : undefined}
+                            onBatchLinesSteer=${canSteer
+                              ? (lines: readonly CodeLineSelection[]) => steerWithCodeLines(selected.path, lines, file.data.revision)
+                              : undefined}
+                            steerReadOnlyNotice=${steerReadOnlyNotice}
                           />
                         `}
                       `}

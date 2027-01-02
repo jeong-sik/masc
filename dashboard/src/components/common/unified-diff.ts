@@ -123,6 +123,33 @@ export function useDiffLayout() {
   return { split, setSplit, wrapped, setWrapped }
 }
 
+export interface DiffLineSelection {
+  readonly rowIndex: number
+  readonly diffKind: UnifiedDiffLineKind
+  readonly oldLine: number | null
+  readonly newLine: number | null
+  readonly text: string
+}
+
+const EMPTY_DIFF_ROW_SET: ReadonlySet<number> = new Set()
+
+function isSelectableDiffRow(row: UnifiedDiffRow): boolean {
+  return row.kind !== 'hunk' && (row.oldLine !== null || row.newLine !== null)
+}
+
+function diffRowShortLabel(row: UnifiedDiffRow): string {
+  if (row.newLine !== null && row.oldLine === null) return `+L${row.newLine}`
+  if (row.oldLine !== null && row.newLine === null) return `-L${row.oldLine}`
+  if (row.newLine !== null) return `L${row.newLine}`
+  if (row.oldLine !== null) return `L${row.oldLine}`
+  return '?'
+}
+
+function summarizeDiffRowLabels(labels: readonly string[]): string {
+  if (labels.length <= 4) return labels.join(', ')
+  return `${labels.slice(0, 4).join(', ')} 외 ${labels.length - 4}`
+}
+
 export function UnifiedDiffView(props: {
   readonly diffText: string
   readonly maxLines?: number
@@ -135,6 +162,9 @@ export function UnifiedDiffView(props: {
   readonly allowSplit?: boolean
   readonly ideMemos?: ReadonlyMap<number, DiffIdeMemo>
   readonly onMemoSteer?: (entry: DiffIdeMemo) => void
+  readonly onLineSteer?: (selection: DiffLineSelection) => void
+  readonly onBatchLinesSteer?: (selections: readonly DiffLineSelection[]) => void
+  readonly steerReadOnlyNotice?: string | null
 }) {
   const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const [copied, setCopied] = useState(false)
@@ -143,7 +173,17 @@ export function UnifiedDiffView(props: {
     readonly rowIndex: number
     readonly seq: number
   } | null>(null)
+  const [rowSelection, setRowSelection] = useState<{
+    readonly diffText: string
+    readonly rows: ReadonlySet<number>
+    readonly anchorRow: number | null
+  } | null>(null)
   const activeMemoJump = memoJump !== null && memoJump.diffText === props.diffText ? memoJump : null
+  const selectedRows: ReadonlySet<number> =
+    rowSelection !== null && rowSelection.diffText === props.diffText
+      ? rowSelection.rows
+      : EMPTY_DIFF_ROW_SET
+  const canLineSteer = !props.inline && (props.onLineSteer !== undefined || props.onBatchLinesSteer !== undefined)
   const mountedRef = useRef(true)
   const preRef = useRef<HTMLPreElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -183,6 +223,46 @@ export function UnifiedDiffView(props: {
     return list
   }, [props.ideMemos, rows.length])
 
+  const orderedSelectedRows = useMemo<readonly DiffLineSelection[]>(() => {
+    if (selectedRows.size === 0) return []
+    const indices = [...selectedRows].sort((a, b) => a - b)
+    const list: DiffLineSelection[] = []
+    for (const idx of indices) {
+      const row = rows[idx]
+      if (row && isSelectableDiffRow(row)) {
+        list.push({
+          rowIndex: idx,
+          diffKind: row.kind,
+          oldLine: row.oldLine,
+          newLine: row.newLine,
+          text: row.text,
+        })
+      }
+    }
+    return list
+  }, [selectedRows, rows])
+
+  const toggleRowSelection = (rowIndex: number, shiftKey: boolean) => {
+    setRowSelection((cur) => {
+      const sameScope = cur !== null && cur.diffText === props.diffText
+      const next = new Set<number>(sameScope ? cur.rows : [])
+      const anchor = sameScope ? cur.anchorRow : null
+      if (shiftKey && anchor !== null) {
+        const lo = Math.max(0, Math.min(anchor, rowIndex))
+        const hi = Math.min(rows.length - 1, Math.max(anchor, rowIndex))
+        for (let idx = lo; idx <= hi; idx += 1) {
+          const candidate = rows[idx]
+          if (candidate && isSelectableDiffRow(candidate)) next.add(idx)
+        }
+      } else if (next.has(rowIndex)) {
+        next.delete(rowIndex)
+      } else {
+        next.add(rowIndex)
+      }
+      return { diffText: props.diffText, rows: next, anchorRow: rowIndex }
+    })
+  }
+
   const shownText = useMemo(() => rows.map((r) => r.text).join('\n'), [rows])
   const tokens = useCodeTokens(
     shownText,
@@ -221,16 +301,66 @@ export function UnifiedDiffView(props: {
     `
   }
 
+  const renderLineActions = (idx: number, row: UnifiedDiffRow) => {
+    if (!canLineSteer) return null
+    if (!isSelectableDiffRow(row)) return html`<span className="ide-line-actions" aria-hidden="true" />`
+    const isSelected = selectedRows.has(idx)
+    const label = diffRowShortLabel(row)
+    const selectionPayload = (): DiffLineSelection => ({
+      rowIndex: idx,
+      diffKind: row.kind,
+      oldLine: row.oldLine,
+      newLine: row.newLine,
+      text: row.text,
+    })
+    return html`
+      <span className="ide-line-actions">
+        ${props.onBatchLinesSteer && html`
+          <button
+            type="button"
+            className=${`ide-line-select-btn${isSelected ? ' is-selected' : ''}`}
+            aria-pressed=${isSelected ? 'true' : 'false'}
+            aria-label=${`변경 ${label} 일괄 선택`}
+            title=${`${label} 선택 (Shift+클릭 범위 선택)`}
+            data-testid="diff-line-select-btn"
+            data-diff-select-row=${idx}
+            onClick=${(event: ReactMouseEvent) => {
+              event.stopPropagation()
+              toggleRowSelection(idx, event.shiftKey)
+            }}
+          >${isSelected ? '✓' : '·'}</button>
+        `}
+        ${props.onLineSteer && html`
+          <button
+            type="button"
+            className="ide-line-steer-btn"
+            aria-label=${`변경 ${label} 채팅 초안에 담기`}
+            title=${`${label} 줄을 채팅 초안에 담기`}
+            data-testid="diff-line-steer-btn"
+            data-diff-steer-row=${idx}
+            onClick=${(event: ReactMouseEvent) => {
+              event.stopPropagation()
+              props.onLineSteer!(selectionPayload())
+            }}
+          >+</button>
+        `}
+      </span>
+    `
+  }
+
   const showToolbar = props.showToolbar ?? true
   const side = (index: number | undefined, which: 'oldLine' | 'newLine') => {
     if (index === undefined) return html`<span className="udiff-blank" />`
     const row = rows[index]!
     const entry = props.ideMemos?.get(index)
     // On mobile split view, CSS hides the second ctx cell (`newLine`), so place
-    // ctx memos and jump anchors on `oldLine` (visible on both desktop and mobile).
-    const showMemoHere = entry !== undefined && (row.kind === 'add' ? which === 'newLine' : which === 'oldLine')
+    // ctx memos, line actions, and jump anchors on `oldLine` (visible on both desktop and mobile).
+    const isActionSide = row.kind === 'add' ? which === 'newLine' : which === 'oldLine'
+    const showMemoHere = entry !== undefined && isActionSide
+    const showLineActionsHere = canLineSteer && isActionSide && isSelectableDiffRow(row)
+    const isSelected = selectedRows.has(index)
     const isJumped = activeMemoJump?.rowIndex === index
-    const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}`
+    const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}${showLineActionsHere ? ' has-line-steer' : ''}${isSelected ? ' is-line-selected' : ''}`
     return html`<span
       className=${cls}
       data-kind=${row.kind}
@@ -238,6 +368,7 @@ export function UnifiedDiffView(props: {
       data-ide-memo-kind=${entry?.memo.kind}
     >
       <span className="udiff-gutter" aria-hidden="true">${row[which]}</span>
+      ${showLineActionsHere && renderLineActions(index, row)}
       <span className="udiff-code">${codeLineContent(tokens, index, row.text)}</span>
       ${showMemoHere && renderInlineMemo(entry)}
     </span>`
@@ -287,6 +418,35 @@ export function UnifiedDiffView(props: {
           </div>
         </div>
       `}
+      ${!canLineSteer && props.steerReadOnlyNotice && html`
+        <div className="ide-steer-readonly-notice" role="status" data-testid="ide-steer-readonly-notice">
+          ${props.steerReadOnlyNotice}
+        </div>
+      `}
+      ${props.onBatchLinesSteer && orderedSelectedRows.length > 0 && html`
+        <div className="ide-line-batch-bar" role="region" aria-label="선택한 변경 줄" data-testid="diff-line-batch-bar">
+          <span className="ide-line-batch-summary mono">
+            선택 ${orderedSelectedRows.length}줄 (${summarizeDiffRowLabels(orderedSelectedRows.map((s) => diffRowShortLabel(rows[s.rowIndex]!)))})
+          </span>
+          <div className="ide-line-batch-actions">
+            <button
+              type="button"
+              className="ide-memo-steer-btn"
+              data-testid="diff-line-batch-steer-btn"
+              onClick=${() => {
+                props.onBatchLinesSteer!(orderedSelectedRows)
+                setRowSelection(null)
+              }}
+            >선택한 ${orderedSelectedRows.length}줄 초안에 담기</button>
+            <button
+              type="button"
+              className="rich-code-btn"
+              data-testid="diff-line-batch-clear-btn"
+              onClick=${() => setRowSelection(null)}
+            >선택 해제</button>
+          </div>
+        </div>
+      `}
       ${memoEntries.length > 0 && html`
         <div className="ide-memo-bar" role="region" aria-label="변경 내역 메모" data-testid="ide-memo-bar">
           <span className="ide-memo-bar-label">메모 ${memoEntries.length}</span>
@@ -326,7 +486,9 @@ export function UnifiedDiffView(props: {
         </span>` : rows.map((row, idx) => {
           const entry = props.ideMemos?.get(idx)
           const isJumped = activeMemoJump?.rowIndex === idx
-          const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}`
+          const isSelected = selectedRows.has(idx)
+          const showRowActions = canLineSteer && row.kind !== 'hunk'
+          const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}${showRowActions ? ' has-line-steer' : ''}${isSelected ? ' is-line-selected' : ''}`
           return html`
             <span
               key=${idx}
@@ -337,6 +499,7 @@ export function UnifiedDiffView(props: {
             >
               <span className="udiff-gutter udiff-gutter--old" aria-hidden="true">${row.oldLine ?? ''}</span>
               <span className="udiff-gutter udiff-gutter--new" aria-hidden="true">${row.newLine ?? ''}</span>
+              ${showRowActions && renderLineActions(idx, row)}
               <span className="udiff-code">${codeLineContent(tokens, idx, row.text)}</span>
               ${renderInlineMemo(entry)}
             </span>

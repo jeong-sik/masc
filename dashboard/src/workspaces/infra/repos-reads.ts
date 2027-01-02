@@ -16,11 +16,14 @@ import {
   canAccessAdmin,
   canAccessMemberWorkspace,
   resourceCache,
+  type ApiError,
   type AuthSession,
   type Observed,
 } from '../../core'
+import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import { createStoreRead } from '../../core/relay-store-read'
 import {
+  describeWireType,
   expectNullableStringField,
   expectRecordElements,
   expectRequiredArrayField,
@@ -96,6 +99,16 @@ function decodeFileChange(change: Record<string, unknown>, where: string): FileC
   }
 }
 
+function decodeOptionalTurnRef(row: Record<string, unknown>, where: string): string | null {
+  const value = row['turn_ref']
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') {
+    throw new Error(`${where}: "turn_ref" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 function decodeRepoActivityChange(row: Record<string, unknown>, where: string): RepoActivityChange {
   if (typeof row.succeeded !== 'boolean') throw new Error(`${where}: succeeded is not a boolean`)
   const path = expectRequiredStringField(expectRequiredRecordField(row, 'location', where), 'path', where)
@@ -103,6 +116,7 @@ function decodeRepoActivityChange(row: Record<string, unknown>, where: string): 
     at: expectRequiredNumberField(row, 'at', where),
     keeper: expectRequiredStringField(row, 'keeper', where),
     turn: row.turn === null ? null : expectRequiredNumberField(row, 'turn', where),
+    turn_ref: decodeOptionalTurnRef(row, where),
     task_id: expectNullableStringField(row, 'task_id', where),
     // A Keeper that tried to write the repository's own folder: the path inside the repository is empty.
     path: path === '' ? './' : path,
@@ -111,7 +125,7 @@ function decodeRepoActivityChange(row: Record<string, unknown>, where: string): 
   }
 }
 
-function decodeRepoActivityData(raw: unknown): RepoActivityData {
+export function decodeRepoActivityData(raw: unknown): RepoActivityData {
   const ctx = 'GET /api/v1/ide/repository-activity'
   const rec = expectWireRecord(raw, ctx)
   const changes = expectRecordElements(expectRequiredArrayField(rec, 'changes', ctx), 'changes', ctx)
@@ -121,6 +135,16 @@ function decodeRepoActivityData(raw: unknown): RepoActivityData {
     unattributed: expectRequiredNumberField(rec, 'unattributed', ctx),
     changes,
   }
+}
+
+/** Honest user-facing failure text for `/api/v1/ide/repository-activity` and `/file-activity`,
+ *  including HTTP 503 `tool_call_store_unavailable` from PR 1A. */
+export function repoActivityFailureText(error: ApiError): string {
+  if (error.code === SERVER_BOOTING_CODE) return error.message
+  if (error.code === 'tool_call_store_unavailable') {
+    return '도구 호출 색인 저장소를 일시적으로 읽을 수 없습니다. 색인 재구축 또는 복구 후 다시 시도하세요.'
+  }
+  return error.message
 }
 
 export function loadGit(repoId: string, reason: Reason): Promise<Observed<RepoGitState>> {

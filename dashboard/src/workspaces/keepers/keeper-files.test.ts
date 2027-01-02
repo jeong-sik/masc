@@ -493,4 +493,76 @@ describe('KeeperFilesTab', () => {
       '/api/v1/lsp/question?keeper=ocaml-dev&question=definition&path=a.py&line=3&symbol=run&occurrence=1',
     )
   })
+
+  it('opens the lazy Symbol/Grep drawer in KeeperFilesTab, jumps to path:line, and shows read-only notice when caller cannot steer', async () => {
+    await resourceCache.fetch(
+      keeperRosterSources.listing,
+      async () => ok({
+        rows: [{
+          name: 'other-personal',
+          ownership: { kind: 'person', ownerAccountId: 'other-owner' } satisfies KeeperOwnership,
+        }],
+        observerInstance: null,
+        hasCandleProjection: false,
+        readOrder: 1,
+      }),
+      { ttlMs: 60_000, reason: 'manual' },
+    )
+
+    serve((url) => {
+      if (url.startsWith('/api/v1/workspace/children?keeper=other-personal')) {
+        return { status: 200, body: [node('a.py', false)] }
+      }
+      if (url.startsWith('/api/v1/workspace/file?keeper=other-personal&path=a.py')) {
+        return { status: 200, body: { ok: true, content: source, revision: 'r1' } }
+      }
+      if (url.startsWith('/api/v1/workspace/file?keeper=other-personal&path=lib%2Fb.py')) {
+        return { status: 200, body: { ok: true, content: 'line1 = 1\nline2 = 2\nline3 = 3\n', revision: 'r2' } }
+      }
+      if (url.startsWith('/api/v1/lsp/symbol-lookup')) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            data: {
+              symbol: 'line2',
+              path: null,
+              definitions: [{ path: 'lib/b.py', line: 2, declaration: 'line2 = 2', comment: null }],
+              other_places: [],
+              truncated: false,
+              definitions_complete: true,
+              notes: [],
+            },
+          },
+        }
+      }
+      if (url.startsWith('/api/v1/git/checkouts')) {
+        return { status: 200, body: { folders: [], complete: true } }
+      }
+      if (url.startsWith('/api/v1/git/log')) {
+        return { status: 200, body: { ok: true, commits: [] } }
+      }
+      return { status: 404, body: { ok: false, error: 'not found' } }
+    })
+
+    const view = render(html`<${KeeperFilesTab} keeperName="other-personal" />`)
+    await waitFor(() => expect(view.getByTestId('files-symbol-grep-toggle')).toBeTruthy())
+
+    fireEvent.click(view.getByTestId('files-symbol-grep-toggle'))
+    const queryInput = await view.findByTestId('symgrep-query-input')
+    fireEvent.change(queryInput, { target: { value: 'line2' } })
+    fireEvent.submit(view.getByTestId('symgrep-form'))
+    const hit = await view.findByTestId('symbol-def-item')
+    fireEvent.click(hit)
+
+    await waitFor(() => {
+      expect(view.getByTestId('files-open-path').textContent).toBe('lib/b.py')
+      expect(view.container.querySelector('.rich-code-row.is-marked[data-row="1"]')).not.toBeNull()
+    })
+
+    // Admin viewing another person's Person Keeper cannot steer chat -> honest read-only notice, no dead buttons
+    expect(view.getByTestId('ide-steer-readonly-notice').textContent).toContain('읽기 전용')
+    expect(view.queryByTestId('code-line-steer-btn')).toBeNull()
+    expect(view.queryByTestId('code-line-select-btn')).toBeNull()
+  })
 })

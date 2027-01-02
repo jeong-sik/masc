@@ -176,10 +176,11 @@ function keeperCell(activity: Observed<RepoActivityData> | null, fileCount: numb
     return html`<${SummaryCell} label=${label} value=${`${formatCount(fileCount)}개`} sub=${sub} />`
   }
   if (activity.kind === 'failed') {
+    const unavailable = activity.error.code === 'tool_call_store_unavailable'
     return html`
       <${SummaryCell}
         label=${label}
-        value="조회 실패"
+        value=${unavailable ? '저장소 일시 불가' : '조회 실패'}
         tone="bad"
         sub=${html`<button type="button" className="rp-textbtn" onClick=${onRetry}>다시 시도</button>`}
       />

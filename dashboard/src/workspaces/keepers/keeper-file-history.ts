@@ -4,13 +4,14 @@
  */
 
 import { html } from '../../lib/html'
-import type { DiffIdeMemo } from '../../lib/ide-memo'
+import type { DiffAnchor, DiffIdeMemo } from '../../lib/ide-memo'
 import { TimeAgo } from '../../components/common/time-ago'
-import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { UnifiedDiffView, type DiffLineSelection } from '../../components/common/unified-diff'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import type { Observed } from '../../core'
 import {
   FILE_HISTORY_LIMIT,
+  fallbackDiffAnchor,
   gitReadFailureText,
   sameComparison,
   type FileChange,
@@ -136,6 +137,9 @@ export function FileChangeView(props: {
   readonly onRetry: () => void
   readonly ideMemos?: ReadonlyMap<number, DiffIdeMemo>
   readonly onMemoSteer?: (entry: DiffIdeMemo) => void
+  readonly onLineSteer?: (selection: DiffLineSelection, anchor: DiffAnchor) => void
+  readonly onBatchLinesSteer?: (selections: readonly DiffLineSelection[], anchor: DiffAnchor) => void
+  readonly steerReadOnlyNotice?: string | null
 }) {
   const { observed } = props
   switch (observed.kind) {
@@ -158,7 +162,8 @@ export function FileChangeView(props: {
           return html`<${Note} testId="files-change-none" text=${noChangeText(props.comparison)} />`
         case 'whole':
           return html`<${Note} testId="files-change-whole" text=${wholeFileText(change.what)} />`
-        case 'lines':
+        case 'lines': {
+          const anchor = change.anchor ?? fallbackDiffAnchor(props.comparison)
           return html`<${UnifiedDiffView}
             diffText=${change.diffText}
             language=${languageTagOfPath(props.path) ?? undefined}
@@ -166,7 +171,13 @@ export function FileChangeView(props: {
             testId="files-change-lines"
             ideMemos=${props.ideMemos}
             onMemoSteer=${props.onMemoSteer}
+            onLineSteer=${props.onLineSteer ? (sel: DiffLineSelection) => props.onLineSteer!(sel, anchor) : undefined}
+            onBatchLinesSteer=${props.onBatchLinesSteer
+              ? (sels: readonly DiffLineSelection[]) => props.onBatchLinesSteer!(sels, anchor)
+              : undefined}
+            steerReadOnlyNotice=${props.steerReadOnlyNotice}
           />`
+        }
       }
     }
   }

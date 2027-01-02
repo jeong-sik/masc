@@ -665,7 +665,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     })
   })
 
-  it('highlights Ide_memo in KeeperFilesTab and steers into scoped chat draft with navigation', async () => {
+  it('highlights Ide_memo in KeeperFilesTab and adds to chat draft without jumping, offering explicit chat navigation', async () => {
     const keeper = makeRosterKeeper({ name: 'ocaml-dev' })
     const listing: KeeperListing = {
       rows: [keeper],
@@ -688,6 +688,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     const sourceWithMemo = [
       'let init () = ()',
       '(* masc(ocaml-dev) question: should this guard abort? *)',
+      'let finish () = 1',
     ].join('\n')
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -697,7 +698,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
         return jsonResponse([{ path: 'lib/run.ml', label: 'run.ml', hasChildren: false }])
       }
       if (url.pathname === '/api/v1/workspace/file') {
-        return jsonResponse({ ok: true, content: sourceWithMemo, revision: 'r1' })
+        return jsonResponse({ ok: true, content: sourceWithMemo, revision: 'rev-files-1' })
       }
       if (url.pathname === '/api/v1/git/log') {
         return jsonResponse({ ok: true, commits: [] })
@@ -719,12 +720,164 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     })
     expect(view.container.querySelector('.rich-code-row[data-ide-memo-kind="question"]')).not.toBeNull()
 
+    // Non-jumping add-to-draft: stays on Files tab and shows inline confirmation
     fireEvent.click(view.getByTestId('ide-memo-steer-btn'))
     expect(draft.text.peek()).toBe(
       '기존 파일 메모\n\n[lib/run.ml:2] (question · ocaml-dev): should this guard abort?\n→ ',
     )
     expect(draft.focusOnOpen).toBe(true)
+    expect(currentRoute.peek().path).toBe('/keepers/ocaml-dev/files')
+    expect(view.getByTestId('files-draft-added-notice').textContent).toContain('lib/run.ml:2')
+
+    // Multi-line batch add from arbitrary code lines ALSO stays on Files tab and preserves draft
+    const lineSelectBtns = view.getAllByTestId('code-line-select-btn')
+    fireEvent.click(lineSelectBtns[0]!)
+    fireEvent.click(lineSelectBtns[2]!)
+    expect(view.getByTestId('code-line-batch-bar').textContent).toContain('선택 2줄')
+    fireEvent.click(view.getByTestId('code-line-batch-steer-btn'))
+
+    expect(currentRoute.peek().path).toBe('/keepers/ocaml-dev/files')
+    expect(draft.text.peek()).toContain('[lib/run.ml:1 rev:rev-files-1] let init () = ()')
+    expect(draft.text.peek()).toContain('[lib/run.ml:3 rev:rev-files-1] let finish () = 1')
+
+    // Explicit jump button moves to Chat tab
+    fireEvent.click(view.getByTestId('files-draft-go-chat'))
     expect(currentRoute.peek().path).toBe('/keepers/ocaml-dev/chat')
+  })
+
+  it('supports arbitrary code/diff line batch steer with diff anchor, read-only canSteer notice, and lazy Symbol/Grep drawer jump', async () => {
+    const keeper = makeRosterKeeper({ name: 'ide-bot' })
+    const onFocusComposer = vi.fn()
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/git/checkouts') {
+        return jsonResponse({
+          folders: [{ path: 'repo', state: 'branch', branch: 'feat/1c', worked_at_ms: null }],
+          complete: true,
+        })
+      }
+      if (url.pathname === '/api/v1/git/changes') {
+        return jsonResponse({
+          root: 'repo',
+          uncommitted: {
+            files: [{ path: 'repo/src/guard.ts', change: 'modified' }],
+            total: 1,
+            withheld: 0,
+          },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      if (url.pathname === '/api/v1/git/diff') {
+        return jsonResponse({
+          has_changes: true,
+          anchor: { kind: 'uncommitted', file_revision: '1122334455667788' },
+          unified: [
+            { kind: 'hunk', oldStart: 1, oldCount: 2, newStart: 1, newCount: 2 },
+            { kind: 'delete', oldLine: 1, newLine: null, text: 'export const x = 1' },
+            { kind: 'add', oldLine: null, newLine: 1, text: 'export const x = 2' },
+            { kind: 'context', oldLine: 2, newLine: 2, text: 'export const y = 3' },
+          ],
+        })
+      }
+      if (url.pathname === '/api/v1/workspace/file') {
+        const p = url.searchParams.get('path')
+        if (p === 'repo/src/target.ts') {
+          return jsonResponse({
+            ok: true,
+            content: 'const a = 1\nexport function targetSymbol() {}\n',
+            revision: 'target-rev-99',
+          })
+        }
+        return jsonResponse({
+          ok: true,
+          content: 'export const x = 2\nexport const y = 3\n',
+          revision: '1122334455667788',
+        })
+      }
+      if (url.pathname === '/api/v1/lsp/symbol-lookup') {
+        return jsonResponse({
+          ok: true,
+          data: {
+            symbol: 'targetSymbol',
+            path: null,
+            definitions: [
+              { path: 'repo/src/target.ts', line: 2, declaration: 'export function targetSymbol()', comment: null },
+            ],
+            other_places: [],
+            truncated: false,
+            definitions_complete: true,
+            notes: [],
+          },
+        })
+      }
+      return jsonResponse({})
+    }))
+
+    const scope = keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())
+    expect(scope).not.toBeNull()
+    const draft = keeperChatDraft(scope)
+    typeMessage(draft, '기존 리뷰 메모')
+
+    const view = render(html`
+      <${KeeperCodeSidePanel} keeper=${keeper} onClose=${vi.fn()} onFocusComposer=${onFocusComposer} />
+    `)
+    const changedRow = await waitFor(() => {
+      const el = view.container.querySelector('[data-changed-path="repo/src/guard.ts"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(changedRow)
+    await waitFor(() => expect(view.getByTestId('files-change-lines')).toBeTruthy())
+
+    // Multi-line batch steer on diff includes anchor + old/new lines
+    const diffSelects = view.getAllByTestId('diff-line-select-btn')
+    fireEvent.click(diffSelects[0]!)
+    fireEvent.click(diffSelects[1]!)
+    fireEvent.click(view.getByTestId('diff-line-batch-steer-btn'))
+
+    expect(draft.text.peek()).toBe([
+      '기존 리뷰 메모',
+      '',
+      '[repo/src/guard.ts:1 diff:uncommitted rev:112233445566 old:1] - export const x = 1',
+      '[repo/src/guard.ts:1 diff:uncommitted rev:112233445566 new:1] + export const x = 2',
+      '→ ',
+    ].join('\n'))
+    expect(onFocusComposer).toHaveBeenCalledTimes(1)
+
+    // Lazy Symbol/Grep drawer opens and jumps straight to target file & line
+    fireEvent.click(view.getByTestId('code-panel-symbol-grep-toggle'))
+    const queryInput = await view.findByTestId('symgrep-query-input')
+    fireEvent.change(queryInput, { target: { value: 'targetSymbol' } })
+    fireEvent.submit(view.getByTestId('symgrep-form'))
+    const defHit = await view.findByTestId('symbol-def-item')
+    fireEvent.click(defHit)
+
+    await waitFor(() => {
+      expect(view.getByTestId('code-panel-open-path').textContent).toBe('repo/src/target.ts')
+      expect(view.container.querySelector('.rich-code-row.is-marked[data-row="1"]')).not.toBeNull()
+    })
+    view.unmount()
+
+    // Admin inspecting ANOTHER person's Person Keeper can view code, cannot steer -> honest read-only notice
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'admin-1' })
+    const otherPersonKeeper = makeRosterKeeper({
+      name: 'other-personal',
+      ownership: { kind: 'person', ownerAccountId: 'other-user-9' },
+    })
+    const readOnlyView = render(html`
+      <${KeeperCodeSidePanel} keeper=${otherPersonKeeper} onClose=${vi.fn()} onFocusComposer=${vi.fn()} />
+    `)
+    const roRow = await waitFor(() => {
+      const el = readOnlyView.container.querySelector('[data-changed-path="repo/src/guard.ts"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(roRow)
+    const notice = await readOnlyView.findByTestId('ide-steer-readonly-notice')
+    expect(notice.textContent).toContain('읽기 전용')
+    expect(readOnlyView.queryByTestId('diff-line-steer-btn')).toBeNull()
+    expect(readOnlyView.queryByTestId('diff-line-select-btn')).toBeNull()
   })
 
   it('keeps HighlightedCodeBlock and UnifiedDiffView untouched when ideMemos is omitted', () => {

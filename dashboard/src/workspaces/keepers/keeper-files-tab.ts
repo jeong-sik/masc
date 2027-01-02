@@ -21,20 +21,26 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { HighlightedCodeBlock, type CodeLineSelection } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
+import type { DiffLineSelection } from '../../components/common/unified-diff'
 import { authSession, canAccessAdmin, currentSessionEpoch, resourceCache, sessionEpoch, type Observed } from '../../core'
 import {
   appendMemoSteerDraft,
   extractDiffIdeMemos,
   extractIdeMemos,
+  formatCodeLineSteerDraft,
+  formatDiffLineSteerDraft,
   formatMemoSteerDraft,
   indexDiffIdeMemos,
   indexLineIdeMemos,
+  type DiffAnchor,
   type DiffIdeMemo,
   type IdeMemo,
 } from '../../lib/ide-memo'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { sharedStoragePath } from '../../routes/paths'
 import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
 import {
@@ -89,8 +95,13 @@ import {
   type NameQuestion,
 } from './keeper-files-api'
 import { readKeeperRosterSources } from './keeper-roster-read'
+import type { KeeperSymbolGrepDrawerProps } from './keeper-symbol-grep-drawer'
 import './keeper-code-outline.css'
 import './keeper-files.css'
+
+const symbolGrepDrawer = createPreloadableLazy<KeeperSymbolGrepDrawerProps>(
+  async () => (await import('./keeper-symbol-grep-drawer')).KeeperSymbolGrepDrawer,
+)
 
 export interface KeeperFilesTabProps {
   readonly keeperName: string
@@ -133,7 +144,7 @@ function observedChange(
   if (comparison.kind !== 'new_file') {
     return resourceCache.observe<FileChange>(changeKey(keeper, path, comparison)).value
   }
-  return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content) } : file
+  return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content, file.data.revision) } : file
 }
 
 function TreeLevel(props: {
@@ -468,6 +479,8 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   // The file whose outline the operator asked for; another file shows the
   // button again.
   const [outlineAskedFor, setOutlineAskedFor] = useState<string | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [draftAdded, setDraftAdded] = useState<{ readonly label: string; readonly seq: number } | null>(null)
 
   // The cache is the system kept in step with; it dedupes and keeps the TTL.
   useEffect(() => {
@@ -636,17 +649,74 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     ? roster.data.rows.find((keeper) => keeper.name === keeperName) ?? null
     : null
   const canSteerMemo = keeperChatDraftScope(keeperRow, authSession.value, sessionEpoch.value) !== null
-  const steerWithMemo = useCallback(
-    (path: string, line: number | null, memo: IdeMemo) => {
+  const steerReadOnlyNotice = canSteerMemo || roster.kind === 'loading'
+    ? null
+    : authSession.value.kind !== 'signed_in'
+      ? '로그인 후 코드 줄 메모를 채팅 초안에 담을 수 있습니다.'
+      : keeperRow !== null
+        ? '이 Keeper의 채팅 입력 권한이 없어 코드 줄 메모는 읽기 전용으로 표시합니다.'
+        : 'Keeper 채팅 권한을 확인할 수 없어 코드 줄 메모는 읽기 전용으로 표시합니다.'
+
+  const appendSnippetToChatDraft = useCallback(
+    (snippet: string, label: string) => {
+      if (snippet.trim().length === 0) return
       const scope = keeperChatDraftScope(keeperRow, authSession.peek(), currentSessionEpoch())
       if (scope === null) return
       const draft = keeperChatDraft(scope)
-      const snippet = formatMemoSteerDraft({ path, line, memo })
       typeMessage(draft, appendMemoSteerDraft(draft.text.peek(), snippet))
       draft.focusOnOpen = true
-      navigate(keeperTabAddress(keeperName, currentRoute.peek().query, 'chat'))
+      setDraftAdded((cur) => ({ label, seq: (cur?.seq ?? 0) + 1 }))
     },
-    [keeperName, keeperRow],
+    [keeperRow],
+  )
+
+  const steerWithMemo = useCallback(
+    (path: string, line: number | null, memo: IdeMemo) => {
+      const label = line != null && line > 0 ? `${path}:${line}` : path
+      appendSnippetToChatDraft(formatMemoSteerDraft({ path, line, memo }), label)
+    },
+    [appendSnippetToChatDraft],
+  )
+
+  const steerWithCodeLines = useCallback(
+    (path: string, selectedLines: readonly CodeLineSelection[], revision: string | null) => {
+      if (selectedLines.length === 0) return
+      const label = selectedLines.length === 1
+        ? `${path}:${selectedLines[0]!.line}`
+        : `${path} ${selectedLines.length}줄`
+      appendSnippetToChatDraft(
+        formatCodeLineSteerDraft(
+          selectedLines.map((entry) => ({ path, line: entry.line, text: entry.text, revision })),
+        ),
+        label,
+      )
+    },
+    [appendSnippetToChatDraft],
+  )
+
+  const steerWithDiffLines = useCallback(
+    (path: string, selections: readonly DiffLineSelection[], anchor: DiffAnchor) => {
+      if (selections.length === 0) return
+      const first = selections[0]!
+      const firstLine = first.newLine ?? first.oldLine
+      const label = selections.length === 1
+        ? firstLine !== null ? `${path}:${firstLine}` : path
+        : `${path} 변경 ${selections.length}줄`
+      appendSnippetToChatDraft(
+        formatDiffLineSteerDraft(
+          selections.map((entry) => ({
+            path,
+            diffKind: entry.diffKind,
+            oldLine: entry.oldLine,
+            newLine: entry.newLine,
+            text: entry.text,
+            anchor,
+          })),
+        ),
+        label,
+      )
+    },
+    [appendSnippetToChatDraft],
   )
 
   // A click on a row of the code block picks its line; the block numbers
@@ -670,6 +740,17 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   return html`
     <div className="kp-scroll-pane kp-files" data-keeper-tab="files">
       <div className="kp-files-left">
+        <div className="kp-files-left-tools">
+          <button
+            type="button"
+            className=${`rich-code-btn kp-files-search-toggle${searchOpen ? ' is-active' : ''}`}
+            aria-expanded=${searchOpen ? 'true' : 'false'}
+            data-testid="files-symbol-grep-toggle"
+            onPointerEnter=${() => void symbolGrepDrawer.preload()}
+            onFocus=${() => void symbolGrepDrawer.preload()}
+            onClick=${() => setSearchOpen((value) => !value)}
+          >심볼 · 검색</button>
+        </div>
         <${ChangedFilesPanel}
           keeper=${keeperName}
           open=${openPath !== null && comparison !== null ? { path: openPath, comparison } : null}
@@ -705,6 +786,50 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
         aria-label="열린 파일"
         data-reading-change=${readingChange ? 'true' : undefined}
       >
+        ${draftAdded !== null && canSteerMemo && html`
+          <div className="kp-files-draft-confirm" role="status" data-testid="files-draft-added-notice">
+            <span>채팅 초안에 담았습니다 · <strong className="mono">${draftAdded.label}</strong></span>
+            <div className="kp-files-draft-confirm-actions">
+              <button
+                type="button"
+                className="rich-code-btn is-primary"
+                data-testid="files-draft-go-chat"
+                onClick=${() => navigate(keeperTabAddress(keeperName, currentRoute.peek().query, 'chat'))}
+              >채팅으로 이동</button>
+              <button
+                type="button"
+                className="rich-code-btn"
+                data-testid="files-draft-dismiss"
+                onClick=${() => setDraftAdded(null)}
+              >닫기</button>
+            </div>
+          </div>
+        `}
+        ${searchOpen && html`
+          <div className="kp-files-search-wrap">
+            <${ErrorBoundary}
+              label="심볼 · 검색"
+              severity="recoverable"
+              resetKey=${keeperName}
+              fallback=${(_error: Error, reset: () => void) => html`
+                <div className="kp-files-note" role="alert">
+                  <span>심볼 · 검색 드로어를 불러오지 못했습니다.</span>
+                  <button type="button" className="rich-code-btn" onClick=${reset}>다시 시도</button>
+                </div>
+              `}
+            >
+              <${Suspense} fallback=${html`<p className="kp-files-note" role="status">심볼 · 검색 불러오는 중…</p>`}>
+                <${symbolGrepDrawer.Component}
+                  keeperName=${keeperName}
+                  currentPath=${openPath}
+                  initialQuery=${pickedName?.name ?? null}
+                  onOpenLocation=${(path: string, line: number) => openFile(path, line)}
+                  onClose=${() => setSearchOpen(false)}
+                />
+              <//>
+            <//>
+          </div>
+        `}
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
           : openShared !== null && openSharedRevoked
@@ -780,6 +905,13 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 onMemoSteer=${canSteerMemo
                   ? (entry: DiffIdeMemo) => steerWithMemo(change.path, entry.newLine ?? entry.oldLine, entry.memo)
                   : undefined}
+                onLineSteer=${canSteerMemo
+                  ? (sel: DiffLineSelection, anchor: DiffAnchor) => steerWithDiffLines(change.path, [sel], anchor)
+                  : undefined}
+                onBatchLinesSteer=${canSteerMemo
+                  ? (sels: readonly DiffLineSelection[], anchor: DiffAnchor) => steerWithDiffLines(change.path, sels, anchor)
+                  : undefined}
+                steerReadOnlyNotice=${steerReadOnlyNotice}
               />
             `
               : html`
@@ -827,6 +959,13 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                     onMemoSteer=${canSteerMemo
                       ? (line: number, memo: IdeMemo) => steerWithMemo(openPath!, line, memo)
                       : undefined}
+                    onLineSteer=${canSteerMemo
+                      ? (line: number, text: string) => steerWithCodeLines(openPath!, [{ line, text }], file.data.revision)
+                      : undefined}
+                    onBatchLinesSteer=${canSteerMemo
+                      ? (selectedLines: readonly CodeLineSelection[]) => steerWithCodeLines(openPath!, selectedLines, file.data.revision)
+                      : undefined}
+                    steerReadOnlyNotice=${steerReadOnlyNotice}
                   />
                 </div>
                 ${cursorLine !== null && html`

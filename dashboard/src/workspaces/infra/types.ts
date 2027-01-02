@@ -20,6 +20,7 @@ export interface RepoActivityChange {
   readonly at: number
   readonly keeper: string
   readonly turn: number | null
+  readonly turn_ref: string | null
   readonly task_id: string | null
   readonly path: string
   readonly change: FileChange

@@ -12,29 +12,58 @@ let protocol_value = Radio_worker.host_protocol
 let protocol = Yojson.Safe.to_string protocol_value
 let worker ~package = Filename.concat package Options.companion
 
-(* The reader uses the compiled documents, even when started in a
-   directory containing other files with the same names. *)
-let weather_files = [
-  "weather-bulletin.toml", Radio_data.Weather_bulletin.text;
-  "weather-points.toml", Radio_data.Weather_points.text;
-]
+(* A reader identifies the documents compiled into its executable. The
+   publisher independently hashes the files in the target package. *)
+type bulletin = {
+  command : string;
+  field : string;
+  version : int;
+  documents : (string * string) list;
+}
 
-let weather_reply hashes : Yojson.Safe.t =
-  `Assoc [ "radio_weather", `Int 1; "sha256", `Assoc hashes ]
+let weather = {
+  command = "radio-weather"; field = "radio_weather"; version = 2;
+  documents = [
+    "weather-bulletin.toml", Radio_data.Weather_bulletin.text;
+    "weather-points.toml", Radio_data.Weather_points.text;
+  ];
+}
 
-let weather_protocol =
+let traffic = {
+  command = "radio-traffic"; field = "radio_traffic"; version = 1;
+  documents = [ "traffic-bulletin.toml", Radio_data.Traffic_bulletin.text ];
+}
+
+let bulletin_reply bulletin hashes : Yojson.Safe.t =
+  `Assoc [ bulletin.field, `Int bulletin.version; "sha256", `Assoc hashes ]
+
+let embedded_protocol bulletin =
   let embedded (name, text) = name, `String Digestif.SHA256.(to_hex (digest_string text)) in
-  Yojson.Safe.to_string (weather_reply (List.map embedded weather_files))
+  Yojson.Safe.to_string (bulletin_reply bulletin (List.map embedded bulletin.documents))
 
-let packaged_weather ~package =
+let weather_protocol = embedded_protocol weather
+let traffic_protocol = embedded_protocol traffic
+
+let packaged_reply ~package bulletin =
   let digest (name, _) =
     let path = Filename.concat package name in
     match Fs.sha256_owned_regular_file ~ownership_root:package path with
     | Ok (Some hash) -> Ok (name, `String hash)
-    | Ok None -> Error ("Missing radio weather document: " ^ name)
+    | Ok None -> Error ("Missing " ^ bulletin.command ^ " document: " ^ name)
     | Error reason -> Error (Fs.owned_regular_file_read_error_to_string reason) in
-  let+ hashes = Masc_result_list.map digest weather_files in
-  weather_reply hashes
+  let+ hashes = Masc_result_list.map digest bulletin.documents in
+  bulletin_reply bulletin hashes
+
+let packaged_bulletins ~package =
+  Masc_result_list.map (fun bulletin ->
+    let+ expected = packaged_reply ~package bulletin in
+    bulletin, expected) [ weather; traffic ]
+
+let check_documents ~package bulletins =
+  Masc_result_list.iter (fun (bulletin, expected) ->
+    let* actual = packaged_reply ~package bulletin in
+    if Yojson.Safe.equal actual expected then Ok ()
+    else Error (bulletin.command ^ " documents changed while checking the companion")) bulletins
 
 type program = Clock | Recording | Companion
 
@@ -88,7 +117,11 @@ let executable ~package program =
   let key = name program in
   Paths.generator key (Filename.concat package key)
 
-type checked = { package : string; files : (program * Unix.stats) list; weather : Yojson.Safe.t }
+type checked = {
+  package : string;
+  files : (program * Unix.stats) list;
+  bulletins : (bulletin * Yojson.Safe.t) list;
+}
 
 let names checked = List.map (fun (program, _) -> name program) checked.files
 
@@ -97,8 +130,8 @@ let check ~package ~options =
   let* files = Masc_result_list.map (fun (program, _) ->
     let+ path = executable ~package program in
     program, Unix.lstat path) expected in
-  let+ weather = packaged_weather ~package in
-  { package; files; weather }
+  let+ bulletins = packaged_bulletins ~package in
+  { package; files; bulletins }
 
 let unchanged checked =
   let* () = Masc_result_list.iter (fun (program, written) ->
@@ -106,9 +139,7 @@ let unchanged checked =
     protect key (fun () ->
       let* path = executable ~package:checked.package program in
       if same written (Unix.lstat path) then Ok () else Error (key ^ " changed during staging"))) checked.files in
-  let* weather = packaged_weather ~package:checked.package in
-  if Yojson.Safe.equal weather checked.weather then Ok ()
-  else Error "Radio weather documents changed while checking the companion"
+  check_documents ~package:checked.package checked.bulletins
 
 let with_checked checked work =
   let* () = unchanged checked in
@@ -147,14 +178,15 @@ let decider ~source ~key ~path ~names run =
     | (WEXITED _ | WSIGNALED _ | WSTOPPED _), (None | Some _) ->
       Error (Printf.sprintf "%s does not report a valid radio source ID. Pass the one built from this commit: %s" key path)
 
-let require ~key ~path run command protocol =
+let require ~key ~path ~package ~bulletins run command protocol =
   let* status, answer = run [ command; "--protocol" ] in
-  if status = Unix.WEXITED 0 && agrees protocol answer then Ok ()
+  (* A later probe cannot conceal a document swap by an earlier one. *)
+  if status = Unix.WEXITED 0 && agrees protocol answer then check_documents ~package bulletins
   else Error (Printf.sprintf "Use a %s with the %s protocol: %s" key command path)
 
 let stage ~source ~staging ~options =
   let* wanted = programs options in
-  let* weather = packaged_weather ~package:staging in
+  let* bulletins = packaged_bulletins ~package:staging in
   let carry (program, path) =
     let key = name program in
     protect key (fun () ->
@@ -164,17 +196,18 @@ let stage ~source ~staging ~options =
         | Clock -> decider ~source ~key ~path ~names:Radio_clock_wire.names_line run
         | Recording -> decider ~source ~key ~path ~names:Radio_recording_wire.names_line run
         | Companion ->
-          let need = require ~key ~path run in
+          let need = require ~key ~path ~package:staging ~bulletins run in
           let* () = need "radio-patchbay" protocol_value in
           let* () = need "radio-daily" Radio_daily.protocol in
-          let* () = need "radio-weather" weather in
+          let* () = Masc_result_list.iter (fun (bulletin, expected) ->
+            need bulletin.command expected) bulletins in
           let* () = need "radio-receipts" Radio_web.Receipts.protocol in
           match options.station_socket with
           | None -> Ok ()
           | Some _ -> need "radio-controller" Radio_install_link.protocol in
       Ok (program, written)) in
   let* files = Masc_result_list.map carry wanted in
-  let checked = { package = staging; files; weather } in
+  let checked = { package = staging; files; bulletins } in
   (* A later program has also run in the package since the first probe. *)
   let+ () = unchanged checked in
   checked

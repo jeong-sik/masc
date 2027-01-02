@@ -103,17 +103,45 @@ let with_character_numbers source =
   copy 0 0;
   Buffer.contents fixed
 
-let html_signals ?context ?encoding source =
+let html_parser ?report ?context ?encoding source =
   source
   |> with_character_numbers
   |> Markup.string
-  |> Markup.parse_html ?context ?encoding
-  |> Markup.signals
+  |> Markup.parse_html ?report ?context ?encoding
+
+let html_signals ?context ?encoding source =
+  Markup.signals (html_parser ?context ?encoding source)
 
 let parse_html source = trees ~element:html_element (html_signals source)
 
 let parse_html_text text =
   trees ~element:html_element (html_signals ~encoding:Markup.Encoding.utf_8 text)
+
+(* A recovered DOM also contains elements the parser closed at EOF. Pair a
+   parser error with its own start tag, never with another element of the
+   same name. An error can be emitted before the last buffered signal. *)
+module Locations = Set.Make (struct
+  type t = Markup.location
+  let compare = Stdlib.compare
+end)
+
+let parse_html_text_with_closed_element ~name ~id text =
+  let selected = ref Locations.empty and unmatched = ref Locations.empty in
+  let report location = function
+    | `Unmatched_start_tag tag when String.equal name tag ->
+      unmatched := Locations.add location !unmatched
+    | _ -> () in
+  let parser = html_parser ~report ~encoding:Markup.Encoding.utf_8 text in
+  let remember (signal : Markup.signal) =
+    (match signal with
+     | `Start_element ((_, tag), attributes)
+       when String.equal tag name && List.assoc_opt ("", "id") attributes = Some id ->
+       selected := Locations.add (Markup.location parser) !selected
+     | _ -> ());
+    signal in
+  let nodes = trees ~element:html_element (Markup.map remember (Markup.signals parser)) in
+  if Locations.disjoint !selected !unmatched then Ok nodes
+  else Error "The selected HTML element has an unmatched start tag"
 
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of

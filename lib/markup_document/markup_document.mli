@@ -17,6 +17,11 @@ val parse_html_text : string -> t list
     names is the one its bytes came in, and [parse_html] would read the text as
     that encoding once more. *)
 
+val parse_html_text_with_closed_element : name:string -> id:string -> string -> (t list, string) result
+(** Like {!parse_html_text}, refusing an unmatched start tag reported by the
+    HTML parser for an element with this name and ID. The caller checks its
+    presence and uniqueness. Other elements retain HTML5 error recovery. *)
+
 val root_html_attribute : string -> string -> string option
 (** [root_html_attribute key html] is the unqualified attribute [key] on the
     [<html>] start tag the parser opens first, read without building the rest of

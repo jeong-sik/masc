@@ -117,10 +117,17 @@ let second { year; month; day; hour } =
   | Some time -> Ok (int_of_float (Ptime.to_float_s time))
   | None -> Error "the table is of no real date"
 
-(* The links of the rows leave out the first zero of the hour. *)
-let written { year; month; day; hour } =
-  let date = Printf.sprintf "%04d.%02d.%02d" year month day in
-  [ Printf.sprintf "%s.%02d:00" date hour; Printf.sprintf "%s.%d:00" date hour ]
+(* The table heading is padded. A row can omit the leading zero of
+   each of the month, day and hour independently. *)
+let same_hour { year; month; day; hour } time =
+  let matches value token = Digits.read ~least:1 ~most:2 token = Some value in
+  match String.split_on_char '.' time with
+  | [ y; m; d; clock ] ->
+    Digits.read ~least:4 ~most:4 y = Some year && matches month m && matches day d &&
+    (match String.split_on_char ':' clock with
+     | [ h; "00" ] -> matches hour h
+     | _ -> false)
+  | _ -> false
 
 let cells row = match row with
   | Document.Text _ -> []
@@ -177,20 +184,20 @@ let asked name link =
 let observation_page = page_name (Uri.of_string source)
 
 (* The point that a row is of, when its link leads to the table of this hour. *)
-let point_of times cell =
+let point_of hour cell =
   let open Option.Syntax in
   let* anchor = List.nth_opt (List.rev (Document.elements_named "a" [ cell ])) 0 in
   let* href = Document.attribute "href" anchor in
   let link = Uri.of_string href in
   match asked "tm" link, asked "stn" link with
-  | [ time ], [ number ] when List.mem time times && Option.equal String.equal observation_page (page_name link) ->
+  | [ time ], [ number ] when same_hour hour time && Option.equal String.equal observation_page (page_name link) ->
     Option.bind (Digits.read ~least:2 ~most:3 number) Points.find
   | ([] | _ :: _), ([] | _ :: _) -> None
 
-let add columns times readings row =
+let add columns hour readings row =
   let shown = List.map (fun cell -> Json.stripped (Document.text_content cell)) (cells row) in
   let at column = List.nth shown column in
-  match Option.bind (List.nth_opt (cells row) 0) (point_of times) with
+  match Option.bind (List.nth_opt (cells row) 0) (point_of hour) with
   | Some point when Int.equal (List.length shown) columns.count && String.equal point.name (at columns.name) ->
     if List.exists (fun reading -> Int.equal reading.point.number point.number) readings then
       Error (point.name ^ " is in the table twice")
@@ -204,8 +211,9 @@ let place reading = reading.point.number
 let named readings number = List.find_opt (fun reading -> Int.equal (place reading) number) readings
 
 let table_at page ~now =
-  let document = Document.parse_html page in
-  let tables = List.filter (is ~id:"weather_table") (Document.elements_named "table" document) in
+  let id = "weather_table" in
+  let* document = Document.parse_html_text_with_closed_element ~name:"table" ~id page in
+  let tables = List.filter (is ~id) (Document.elements_named "table" document) in
   let headings = List.filter (has_class "cmp-table-topinfo") (Document.elements_named "div" document) in
   let* table = the_only "table of the cities" tables in
   let* hour = the_only "hour of the table" (List.filter_map hour_of headings) in
@@ -216,7 +224,7 @@ let table_at page ~now =
     let rows = Document.elements_named "tr" [ table ] in
     let* header = the_only "names of the columns" (List.filter (is ~id:"table_header2") rows) in
     let* columns = columns header in
-    let add readings row = Result.bind readings (fun readings -> add columns (written hour) readings row) in
+    let add readings row = Result.bind readings (fun readings -> add columns hour readings row) in
     let* latest_first = List.fold_left add (Ok []) rows in
     let readings = List.rev latest_first in
     match Laws.one_of_each (List.map place readings) areas with

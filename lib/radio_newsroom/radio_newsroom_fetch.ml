@@ -6,3 +6,8 @@ let run fetch =
   | exception ((Eio.Cancel.Cancelled _ | Sys.Break | Out_of_memory | Stack_overflow) as exn) ->
     Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
   | exception exn -> Error ("publisher failed (" ^ Printexc.exn_slot_name exn ^ ")")
+
+let editions ~fetch feeds =
+  let one (feed : Radio_reports.Feeds.t) =
+    feed.id, run (fun () -> fetch feed) in
+  Eio.Fiber.List.map one feeds

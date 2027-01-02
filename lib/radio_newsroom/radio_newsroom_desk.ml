@@ -239,9 +239,7 @@ let ask t ~fetch taken =
   let* on_air = Mode.on_air t.station.records in
   if feeds = [] || not on_air then Ok ()
   else
-    let one (feed : Feeds.t) =
-      feed.id, Radio_newsroom_fetch.run (fun () -> fetch feed) in
-    let answers = Eio.Fiber.List.map one feeds in
+    let answers = Radio_newsroom_fetch.editions ~fetch feeds in
     List.iter (fun (feed, answer) -> Result.iter_error (fun why -> t.station.warn (feed ^ ": " ^ why)) answer) answers;
     (* Meanwhile the operator may have chosen other feeds. The next look asks for those. *)
     let* still_taken = sync t in

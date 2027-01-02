@@ -9,6 +9,9 @@ type t = {
   expires_at : float;  (** It is no news any more. *)
 }
 
+val longest_answer : int
+(** Maximum feed or article size in bytes. *)
+
 val read : Radio_reports_feeds.t -> string -> (t list, string) result
 (** The articles of a feed, the newest first. An item without the address, the
     date or the headline of an article is left out. Two versions of an article

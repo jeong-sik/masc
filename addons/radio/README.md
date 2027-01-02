@@ -2592,7 +2592,7 @@ An incompatible greeting prevents requests. A late answer or an unexpected
 line causes the worker to replace the process before another exchange.
 
 A temporary launch failure, a greeting timeout (five seconds), a greeting
-I/O error or an exit before the first answer stops idle retries. The next
+I/O error or an exit before the first question stops idle retries. The next
 question starts a fresh process. That song keeps its usual end while the
 process starts, so a booked clip may wait for the song to finish.
 A process that has answered and exits between songs is replaced on the

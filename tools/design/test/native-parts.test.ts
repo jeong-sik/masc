@@ -45,14 +45,16 @@ test('a component that is given what a place gives its part draws what the page 
 test('a part that no view of its own can draw is written out, and somebody is told', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
   t.after(() => eyes.close())
-  const odd = {
-    'both-terms': '<dt>{name}</dt><dd>{value}</dd>', 'fresh-word': '<em>{name}</em>', 'thick-line': '<hr style="height: {high}px">',
+  // Of two that are the outermost ones of a part nobody can tell which one somebody pressed. What is in a field is told from what a button beside it does.
+  const sized = 'style="width: 80px; height: 40px; border: 0"', odd = {
+    'both-terms': '<dt>{name}</dt><dd>{value}</dd>', 'qty-buttons': `<button ${sized}>덜기</button><button ${sized}>더하기</button>`, 'bread-row': '<section style="display: flex"><qty-buttons></qty-buttons></section>', 'ask-name': `<input aria-label="이름" ${sized}><button ${sized}>보내기</button>`, 'fresh-word': '<em>{name}</em>', 'thick-line': '<hr style="height: {high}px">',
     'next-step': '<style>.step { counter-increment: step } .step::before { content: counter(step) }</style><p class="step">{name}</p>',
   }
-  const parts = Object.entries({ ...odd, 'plain-line': '<p>{name}</p>' }).map(([name, html]) => ({ name, html })), html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><dl><both-terms name="빵" value="4,500원"></both-terms></dl><p>오늘은 <fresh-word name="새로 구운"></fresh-word> 빵이 있어요.</p>
-    <thick-line high="2"></thick-line><thick-line high="9"></thick-line><next-step name="반죽을 펴요"></next-step><next-step name="화덕에 넣어요"></next-step><plain-line name="식빵"></plain-line><plain-line name="바게트"></plain-line>`
+  const parts = Object.entries({ ...odd, 'plain-line': '<p>{name}</p>', 'ask-row': '<section style="display: flex"><ask-name></ask-name></section>' }).map(([name, html]) => ({ name, html })), html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><dl><both-terms name="빵" value="4,500원"></both-terms></dl><p>오늘은 <fresh-word name="새로 구운"></fresh-word> 빵이 있어요.</p>
+    <thick-line high="2"></thick-line><thick-line high="9"></thick-line><next-step name="반죽을 펴요"></next-step><next-step name="화덕에 넣어요"></next-step><plain-line name="식빵"></plain-line><plain-line name="바게트"></plain-line><bread-row></bread-row><ask-row></ask-row>`
   const { screen, lost } = await readFrom(hand, html, parts), drawn = new Set(nodesOf(screen).flatMap(({ use }) => (use?.is === undefined ? [] : [use.part])))
-  assert.deepEqual([...drawn], ['plain-line'])
+  assert.deepEqual([...drawn], ['plain-line', 'ask-row'])
+  assert.deepEqual(screen.components.find(({ part }) => part === 'ask-row')?.takes.map(({ is }) => is), ['state', 'action'])
   assert.deepEqual(new Set(lost.map(({ what }) => what.split(' ')[0])), new Set(Object.keys(odd)))
   await stands(hand, html, parts, fromComponents(screen))
 })

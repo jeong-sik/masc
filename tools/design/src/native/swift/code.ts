@@ -1,8 +1,8 @@
 // Pieces of Swift.
-import { camel, type Code, indented, UNSEEN } from '../code.ts'
+import { block, camel, type Code, indented, UNSEEN } from '../code.ts'
 
-/** What is done to a view stands below it: under its own end, or one step in where it ends in its first line. */
-export const changed = (view: Code, changes: Code): string[] => [...view, ...(view.some(line => /^[})]/.test(line)) ? changes : indented(changes))]
+/** What is done to a view stands below it: under its own end, or one step in where it ends in its first line. One of two is a view once it is in a group. */
+export const changed = (view: Code, changes: Code): string[] => { const one = changes.length && view[0]?.startsWith('if ') ? block('Group', view) : view; return [...one, ...(one.some(line => /^[})]/.test(line)) ? changes : indented(changes))] }
 export const quoted = (text: string): string => `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n').replace(UNSEEN, space => `\\u{${space.codePointAt(0)!.toString(16).toUpperCase()}}`)}"`
 
 /** Words of Swift, and what every view has. */

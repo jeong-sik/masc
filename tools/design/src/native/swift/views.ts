@@ -225,17 +225,21 @@ extension Binding<String> {
 
 // MARK: - What opens and closes
 
-/// A title that shows what lies below it, and hides that again.
+/// A title that shows what lies below it, and hides that again. One that changes with that is told whether it is open.
 struct Folds<Title: View, Rest: View>: View {
   @State private var isOpen: Bool
-  private let spacing: CGFloat, title: Title, rest: Rest
-  init(isOpen: Bool = false, spacing: CGFloat = 0, @ViewBuilder _ title: () -> Title, @ViewBuilder rest: () -> Rest) {
+  private let spacing: CGFloat, title: (Bool) -> Title, rest: Rest
+  init(isOpen: Bool = false, spacing: CGFloat = 0, @ViewBuilder _ title: @escaping (Bool) -> Title, @ViewBuilder rest: () -> Rest) {
     _isOpen = State(initialValue: isOpen)
-    (self.spacing, self.title, self.rest) = (spacing, title(), rest())
+    (self.spacing, self.title, self.rest) = (spacing, title, rest())
+  }
+  init(isOpen: Bool = false, spacing: CGFloat = 0, @ViewBuilder _ title: () -> Title, @ViewBuilder rest: () -> Rest) {
+    let title = title()
+    self.init(isOpen: isOpen, spacing: spacing, { _ in title }, rest: rest)
   }
   var body: some View {
     VStack(alignment: .leading, spacing: spacing) {
-      Button { isOpen.toggle() } label: { title.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
+      Button { isOpen.toggle() } label: { title(isOpen).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
       if isOpen { rest }
     }
   }

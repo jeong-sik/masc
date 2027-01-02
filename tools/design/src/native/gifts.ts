@@ -103,9 +103,11 @@ export interface Signed { readonly layout: LayoutBox; /** By the marks of the ba
 const shared = (part: LayoutBox): LayoutBox => ({ ...part, ...(part.tag === '::-webkit-progress-value' ? { asked: { ...part.asked, width: `${SHARE * 100}%` } } : {}), kids: part.kids.map(kid => (isWords(kid) ? kid : shared(kid))) })
 /** The boxes of the drawn page with the signs of the page that `html` is. */
 export function signedIn(layout: LayoutBox, html: string): Signed {
-  const elements = [...nodesOf(pageOf(html))].filter(isElement), byMark = Map.groupBy(elements, one => attributeOf(one, MARK)), counted = new Map<string, Counted>(), kept = new Map<string, string>(), redrawn = new Set<string>()
-  const elementOf = ({ mark, tag }: LayoutBox): Tree.Element | undefined => {
-    const all = (mark === undefined ? undefined : byMark.get(mark)) ?? [], at = all.findIndex(one => one.tagName === tag)
+  const elements = [...nodesOf(pageOf(html))].filter(isElement), counted = new Map<string, Counted>(), kept = new Map<string, string>(), redrawn = new Set<string>()
+  /** Those that no box has yet, by their marks. */
+  type Left = ReadonlyMap<string | undefined, Tree.Element[]>
+  const elementOf = ({ mark, tag }: LayoutBox, left: Left): Tree.Element | undefined => {
+    const all = (mark === undefined ? undefined : left.get(mark)) ?? [], at = all.findIndex(one => one.tagName === tag)
     // The outermost elements of a part have one mark, and follow each other here as they do there.
     return at < 0 ? undefined : all.splice(at, 1)[0]
   }
@@ -119,19 +121,21 @@ export function signedIn(layout: LayoutBox, html: string): Signed {
     }
     return Object.fromEntries(Object.entries(attributes).map(([name, drawn]) => [name, SAID.some(one => one === name) || (name === 'value' && isPressed) ? said(name, drawn) : drawn]))
   }
-  const signed = (box: LayoutBox): LayoutBox => {
-    const element = elementOf(box), words = box.kids.filter((kid): kid is Words => isWords(kid) && kid.text.trim() !== ''), texts = element?.childNodes.filter(isText).filter(({ value }) => unsigned(value).trim()) ?? []
+  const signed = (box: LayoutBox, left: Left): LayoutBox => {
+    // What opens and closes has the same elements either way.
+    const otherwise = box.otherwise && signed(box.otherwise, new Map([...left].map(([mark, all]) => [mark, [...all]])))
+    const element = elementOf(box, left), words = box.kids.filter((kid): kid is Words => isWords(kid) && kid.text.trim() !== ''), texts = element?.childNodes.filter(isText).filter(({ value }) => unsigned(value).trim()) ?? []
     if (element && box.drawing !== undefined && box.mark !== undefined && isRedrawn(element)) redrawn.add(box.mark)
     // A list position, counter or attribute can produce any characters.
     // Without a literal declaration keep the words at this particular use.
     const beside = (kid: LayoutBox): LayoutBox => {
-      if (!kid.tag.startsWith('::')) return signed(kid)
+      if (!kid.tag.startsWith('::')) return signed(kid, left)
       if (kid.literalContent) return kid
       return { ...kid, kids: kid.kids.map(one => (isWords(one) ? { ...one, text: untold(one.text) } : one)) }
     }
     const textOf = (word: Words): string => { const at = words.indexOf(word), text = texts[at]; return at < 0 || box.mark === undefined ? word.text : (element && words.length === texts.length && text ? signedAs(word.text, text.value) : undefined) ?? untold(word.text) }
     const isGiven = box.tag === 'progress' && isSigned(element ? attributeOf(element, 'value') ?? '' : '')
-    return { ...box, ...(element ? { attributes: attributesOf(box, element) } : {}), ...(box.offers ? { offers: offered(box.offers, element) } : {}), kids: box.kids.map(kid => (isWords(kid) ? { ...kid, text: textOf(kid) } : isGiven ? shared(kid) : beside(kid))) }
+    return { ...box, ...(element ? { attributes: attributesOf(box, element) } : {}), ...(box.offers ? { offers: offered(box.offers, element) } : {}), ...(otherwise ? { otherwise } : {}), kids: box.kids.map(kid => (isWords(kid) ? { ...kid, text: textOf(kid) } : isGiven ? shared(kid) : beside(kid))) }
   }
-  return { layout: signed(layout), counted, kept, redrawn }
+  return { layout: signed(layout, Map.groupBy(elements, one => attributeOf(one, MARK))), counted, kept, redrawn }
 }

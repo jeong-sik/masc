@@ -7,6 +7,7 @@ import { barIn, hintOf, lineOf, offersOf, seenOf, stateOf } from './controls.ts'
 import { filteredOf } from './filtered.ts'
 import { openNumbers } from './numbers.ts'
 import { pointOf } from './points.ts'
+import { settleAll } from './rest.ts'
 import { readRules } from './rules.ts'
 
 export type { Area } from './boxes.ts'
@@ -56,8 +57,8 @@ export interface LayoutBox {
   readonly still?: string
   /** Sizes in CSS URL order. A null entry marks an undecodable image. */
   readonly files?: readonly (PictureSize | null)[]
-  /** The title of a part that opens and closes, where it looks another way with the part the other way. */
-  readonly changes?: true
+  /** All of something that opens and closes as it is the other way: closed where it is open here, and open where it is closed. */
+  readonly otherwise?: LayoutBox
   readonly kids: readonly (LayoutBox | Words)[]
 }
 
@@ -117,30 +118,26 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const still = new CSSStyleSheet()
   still.replaceSync('*, ::before, ::after, ::marker { transition: none !important }')
   document.adoptedStyleSheets.push(still)
-  /** All that a title wears, with what stands in it. Which point a browser would put before it says nothing where it has none. */
-  const looksOf = (title: Element) => [title, ...title.querySelectorAll('*')].flatMap(e => [null, '::before', '::after'].flatMap(side => { const s = getComputedStyle(e, side); return ['content', ...Object.keys(PLAIN)].map(p => (p === 'list-style-type' && !s.display.includes('list-item') ? '' : s.getPropertyValue(p))) })).join('|')
-  const changing = new Set([...document.querySelectorAll('details')].flatMap(e => {
-    // Of those that have one name no more than one is open, so it goes without its own for a moment.
-    const title = e.querySelector(':scope > summary'), name = e.getAttribute('name')
-    if (!title) return []
-    e.removeAttribute('name')
-    const was = looksOf(title)
-    e.toggleAttribute('open')
-    const is = looksOf(title)
-    e.toggleAttribute('open')
-    if (name !== null) e.setAttribute('name', name)
-    return is === was ? [] : [title]
-  }))
 
-  // What turns something is done to it after it was laid out, so it is taken off for as long as the page is read, and told by its style.
-  const isStroke = (e: Element) => e instanceof SVGElement && e.ownerSVGElement !== null
-  const turned = [...document.body.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap(e => {
-    const s = getComputedStyle(e)
-    if (isStroke(e) || MOVES.slice(0, -1).every(p => s.getPropertyValue(p) === 'none')) return []
-    return [{ e, before: e.getAttribute('style'), as: Object.fromEntries(MOVES.map(p => [p, s.getPropertyValue(p)])) }]
-  })
-  const moves = new Map<Element, Style>(turned.map(({ e, as }) => [e, as]))
-  for (const { e } of turned) for (const p of MOVES.slice(0, -1)) e.style.setProperty(p, 'none', 'important')
+  // What turns something is done to it after it was laid out, so it is taken off for as long as that is read, and told by its style.
+  const TURNS = MOVES.slice(0, -1), isStroke = (e: Element) => e instanceof SVGElement && e.ownerSVGElement !== null
+  let turned: ReadonlyMap<Element, { readonly before: string | null; readonly as: Style }> = new Map()
+  const lay = (e: HTMLElement | SVGElement) => { for (const p of TURNS) e.style.setProperty(p, 'none', 'important') }
+  const raise = (e: Element, before: string | null) => { if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before) }
+  const lyingFlat = <T>(root: Element, work: () => T): T => {
+    const around = turned, here = new Map(around), all = [...root.querySelectorAll<HTMLElement | SVGElement>('*')], known = all.filter(e => around.has(e))
+    // Something else can turn them where a part around them is the other way.
+    for (const e of known) { raise(e, around.get(e)!.before); here.delete(e) }
+    const own = all.filter(e => { const s = getComputedStyle(e); return !isStroke(e) && TURNS.some(p => s.getPropertyValue(p) !== 'none') })
+    for (const e of own) { const s = getComputedStyle(e); here.set(e, { before: e.getAttribute('style'), as: Object.fromEntries(MOVES.map(p => [p, s.getPropertyValue(p)])) }) }
+    for (const e of own) lay(e)
+    turned = here
+    const came = work()
+    for (const e of own) raise(e, here.get(e)!.before)
+    for (const e of known) lay(e)
+    turned = around
+    return came
+  }
 
   const wears = (s: CSSStyleDeclaration, moved: Style = {}): Style => {
     const style = Object.fromEntries(Object.entries(PLAIN).flatMap(([property, plain]) => {
@@ -221,7 +218,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
         const room = [use.hasAttribute('width') ? width.baseVal.value : all.width, use.hasAttribute('height') ? height.baseVal.value : all.height] as const, by = its?.width ? Math.min(room[0] / its.width, room[1] / its.height) : 1
         if (its?.width) fits = `translate(${(room[0] - its.width * by) / 2} ${(room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
         // It is a group here, with what it says of itself, by which a style sheet finds what is in it. The turn of one that is seen as well is taken off for now.
-        const taken = turned.find(({ e }) => e === of), style = taken ? taken.before : of.getAttribute('style')
+        const taken = turned.get(of), style = taken ? taken.before : of.getAttribute('style')
         what = within(what, [...what.childNodes], { ...Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|style|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])), ...(style === null ? {} : { style }) })
         from.set(what, of)
       }
@@ -416,22 +413,34 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     ...(e instanceof HTMLInputElement && accentColor !== 'auto' ? { 'accent-color': hex(accentColor) } : {}),
   })
   const barOf = (e: HTMLProgressElement) => barIn(e, areaOf(e.getBoundingClientRect()), rules.filter(({ selector }) => reaches(e, selector)), besides.filter(({ of }) => reaches(e, of)), () => ({ style: wears(getComputedStyle(e)), asked: asks(e) }))
-  const boxOf = (e: Element): readonly LayoutBox[] => {
+  /** What nobody sees because the part around it is closed. */
+  const HIDDEN = 'details:not([open]) > :not(summary), details:not([open]) > :not(summary) *'
+  /** Of those that have one name no more than one is open, so it goes without its own for as long. What moves as it opens has come to its end. */
+  const otherwiseOf = (part: HTMLDetailsElement): LayoutBox | undefined => {
+    const name = part.getAttribute('name'), turn = () => { part.toggleAttribute('open'); settleAll() }
+    part.removeAttribute('name')
+    turn()
+    const [box] = numbers.aside(() => lyingFlat(part, () => boxOf(part, true)))
+    turn()
+    if (name !== null) part.setAttribute('name', name)
+    return box
+  }
+  const boxOf = (e: Element, isOther = false): readonly LayoutBox[] => {
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
+    const otherwise = e instanceof HTMLDetailsElement && !isOther && !e.matches(HIDDEN) && e.querySelector(':scope > summary') ? otherwiseOf(e) : undefined
     numbers.meet(s)
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e, MARK), ...inked(e, s) }
     // An element in a text has a piece in each of its lines.
-    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e))), offers = offersOf(e), tall = lineOf(e)
+    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, turned.get(e)?.as)), offers = offersOf(e), tall = lineOf(e)
     const box: LayoutBox = {
       ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes, ...(offers ? { offers } : {}), ...(tall === undefined ? {} : { tall: hundredth(tall) }),
-      ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
+      ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(otherwise ? { otherwise } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
     }
     if (svg) drawings.push(box)
     return [box]
   }
-  const root = document.documentElement, page = boxOf(document.body)
-  for (const { e, before } of turned) if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
+  const root = document.documentElement, page = lyingFlat(document.body, () => boxOf(document.body))
   document.adoptedStyleSheets.pop()
   await Promise.all([...pictures].map(async ([address, places]) => {
     const file = new Image()
@@ -442,4 +451,4 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   await Promise.all(drawings.map(async box => Object.assign(box, await filteredOf(box))))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [backgroundUrls, readRules, openNumbers, pointOf, stateOf, offersOf, lineOf, seenOf, hintOf, barIn, filteredOf]
+readLayout.uses = [backgroundUrls, readRules, settleAll, openNumbers, pointOf, stateOf, offersOf, lineOf, seenOf, hintOf, barIn, filteredOf]

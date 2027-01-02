@@ -16,6 +16,7 @@ import type { LayoutBox } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { piecesOf } from '../src/native/compose/pieces.ts'
+import { isUnseen, meansOf } from '../src/native/means.ts'
 import { ungridded } from '../src/native/plain.ts'
 import { heldBy, type Node, nodesOf, turned, withEach } from '../src/native/screen.ts'
 import { isLinked } from '../src/native/seen.ts'
@@ -265,6 +266,46 @@ test('what somebody does in something that closes is still there when that opens
   // A list in Flutter has a space on both sides of everything in it, so what is closed is not in it.
   const [list] = around(dart, dart.findLastIndex(line => /^ +Opens\($/.test(line))), beside = dart.filter((line, i) => /^ +[^\s)\]]/.test(line) && around(dart, i)[0] === list)
   assert.deepEqual(beside.map(line => line.trim().split('(')[0]), ['Opens', 'if '], dart.join('\n'))
+})
+
+/** How far something is turned, from none to all the way around. */
+const turnOf = (degrees: string): string => `${((parseFloat(degrees) % 360) + 360) % 360}deg`
+/** All the words of a page that somebody can see, one after the other, and how far each thing there is turned. What is closed shows only its title. */
+function seenIn(box: LayoutBox): readonly string[] {
+  const isShut = box.tag === 'details' && box.attributes['open'] === undefined, { rotate } = box.style
+  return [...(rotate === undefined ? [] : [turnOf(rotate)]), ...box.kids.flatMap(kid => (isWords(kid) ? [kid.text.trim()].filter(Boolean) : isUnseen(kid) || (isShut && kid.tag !== 'summary') ? [] : seenIn(kid)))]
+}
+/** What each title of a page is called, for those with words that nobody sees. */
+const titlesIn = (layout: LayoutBox) => boxesIn(layout).filter(({ tag }) => tag === 'summary').map(box => { const { means: { whole: isWhole, label } } = meansOf(box); return isWhole ? label : undefined })
+/** The same of a screen of React Native. */
+const seenOn = (all: readonly Props[]): readonly string[] => all.flatMap(({ style, children }) => {
+  const turns = [style].flat(Infinity).flatMap(one => (one as { transform?: readonly { rotate?: string }[] } | undefined)?.transform ?? []).flatMap(({ rotate }) => (rotate === undefined ? [] : [turnOf(rotate)]))
+  return [...turns, ...[children].flat(Infinity).filter(one => typeof one === 'string')]
+})
+
+test('a title says what it says on the page each time that somebody opens or closes its part, and is turned as it is there', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-titles-'))
+  t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
+  // One of them is a component that is given something by the name that the code has for whether a part is open. One opens over the page, and one is open to begin with. Two have words for those who do not see the page.
+  const all = ['over', 'sign', 'arrow', 'worded', 'fold-box', 'heard', 'over heard', 'sign'], heard = '<i class="shut">열기</i><i class="open">닫기</i>'
+  const page = (open: readonly boolean[]) => {
+    const as = (nth: number) => (open[nth] ? ' open' : ''), parts = [{ name: 'fold-box', html: `<details${as(4)}><summary>{is-open}</summary><slot></slot></details>` }], sheet = `<style>* { margin: 0 } summary { display: flex; gap: 8px; list-style: none } .over { position: relative } nav { position: absolute; top: 100%; left: 0; background: #fff }
+      summary::after { content: "펼치기" } [open] > summary::after { content: "접기" } .arrow > summary::after { content: "›"; rotate: 90deg } .arrow[open] > summary::after { content: "›"; rotate: 270deg } .worded > summary::after, .heard > summary::after { content: none } .heard > summary { display: block } [open] > summary > .shut, details:not([open]) > summary > .open { display: none } i { position: absolute; width: 1px; height: 1px; overflow: hidden }</style>`
+    return { html: `${sheet}<details class="over"${as(0)}><summary>메뉴</summary><nav><p>빵 목록</p></nav></details><details${as(1)}><summary>몇 시에 여나요?</summary><p>여덟 시</p></details><details class="arrow"${as(2)}><summary>오는 길</summary><p>정류장 앞</p></details>
+      <details class="worded"${as(3)}><summary><b class="shut">더 보기</b><b class="open">그만 보기</b></summary><p>호밀빵</p></details><fold-box is-open="주문"><p>두 개</p></fold-box><details class="heard"${as(5)}><summary>남은 빵${heard}</summary><p>세 개</p></details>
+      <details class="over heard"${as(6)}><summary>지도${heard}</summary><nav><p>정류장 앞</p></nav></details><details${as(7)}><summary>쉬는 날</summary><p>월요일</p></details>`, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }
+  }
+  let open: readonly boolean[] = all.map((_, i) => i === all.length - 1)
+  const job = page(open), layout = await hand.layout(job, frame), { files, lost } = await codeOf(job.html, job.parts, layout), screen = await runningFrom(folder, files), titles = () => screen().filter(props => props['aria-expanded'] !== undefined)
+  assert.deepEqual(lost.filter(({ what }) => what.includes('title')), [])
+  const now = () => [titles().map(props => props['aria-expanded']), titles().map(props => props['aria-label']), seenOn(screen())]
+  assert.deepEqual(now(), [open, titlesIn(layout), seenIn(layout)])
+  for (const nth of [...all.keys(), ...all.keys()]) {
+    open = open.map((is, i) => (i === nth ? !is : is))
+    ;(titles()[nth]!['onPress'] as () => void)()
+    const read = await hand.layout(page(open), frame)
+    assert.deepEqual(now(), [open, titlesIn(read), seenIn(read)], `after somebody pressed ${all[nth]}`)
+  }
 })
 
 test('what is long in Kotlin is in several functions, and what has to stay where it is in none of them', () => {

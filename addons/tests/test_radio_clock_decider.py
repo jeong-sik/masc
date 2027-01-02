@@ -930,26 +930,34 @@ name = "Waiting"
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 
         at = _kst_ts(16, 12)
-        for mode in (PlaybackMode.LIVE, PlaybackMode.OFF):
+        for mode, second_aired in ((PlaybackMode.LIVE, True), (PlaybackMode.OFF, True), (PlaybackMode.LIVE, False)):
             async with self.station_copy(MULTI_CHANNEL_TOML, at) as (archive, air):
                 store = air.store
                 questions = []
-                for name, start in (("one", at - 6), ("two", at - 3)):
+                first = None
+                for name, start, aired in (("one", at - 6, True), ("two", at - 3, second_aired)):
                     key = air._programme_key(air.config.station.channel("main"), start)
-                    store.enqueue_segment(channel="main", seg_id=name, kind=SegmentKind.VOICE, duration=1,
-                                          speaker="host-a", programme_key=key, thread_id=name, now=start)
+                    audio, duration = await air.voice.synthesize("host-a", name)
+                    queued = store.enqueue_segment(channel="main", seg_id=name, kind=SegmentKind.VOICE,
+                                                   audio_file=audio, duration=duration, text=name,
+                                                   speaker="host-a", programme_key=key, thread_id=name, now=start)
                     questions.append(store.create_panel_ask(ask_segment_id=name, guest="guest-c", prompt=name, now=start))
+                    if not aired:
+                        first = self.front(name, voice_ready=air._voice_ready(queued, observe=True))
+                        continue
                     self.assertIsNotNone(store.start_segment(name, start))
                     store.finish_segment(name, now=start + 1)
                 store.set_mode(mode, now=at)
                 reported = [[q["id"], air.question_live(q, at)] for q in questions]
-                self.assertEqual([live for _, live in reported], [mode == PlaybackMode.LIVE] * 2)
+                live = mode == PlaybackMode.LIVE
+                self.assertEqual([answer for _, answer in reported], [live, live and second_aired])
                 observed = self.reading(air, at)
-            cases = [(MULTI_CHANNEL_TOML, "main", at, {**self.devices(), "live_questions": reported}, observed),
-                     (MULTI_CHANNEL_TOML, "main", at, {**self.devices(), "live_questions": reported[:1]}, None)]
-            if mode == PlaybackMode.OFF:
+            facts = self.devices(first=first)
+            cases = [(MULTI_CHANNEL_TOML, "main", at, {**facts, "live_questions": reported}, observed),
+                     (MULTI_CHANNEL_TOML, "main", at, {**facts, "live_questions": reported[:1]}, None)]
+            if not live or not second_aired:
                 wrong = [reported[0], [questions[1]["id"], True]]
-                cases.append((MULTI_CHANNEL_TOML, "main", at, {**self.devices(), "live_questions": wrong}, None))
+                cases.append((MULTI_CHANNEL_TOML, "main", at, {**facts, "live_questions": wrong}, None))
             await self.compare_observations(archive, cases)
 
     async def test_request_reservation_needs_the_current_script_and_revision(self):

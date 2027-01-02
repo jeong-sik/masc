@@ -1,0 +1,37 @@
+foundation slow-bread "동네 빵집의 주문 사이트"
+screen = 360px..1440px
+colour
+  paper      = #fbf7f0                     because 빵을 싸는 종이 색이다
+  paper.alt  = #f1e8da
+  ink        = #2a1d12
+  ink.soft   = mix(ink, paper, 35%)
+  rule       = mix(ink, paper, 82%)
+  accent     = #b4532a                     because 잘 구운 껍질의 색이다
+  accent.ink = #ffffff
+type
+  title.face   = "Gowun Batang", serif
+  text.face    = "Pretendard", sans-serif
+  title.weight = 700
+  text.weight  = 400
+  title.lead   = 1.25
+  text.lead    = 1.6
+scale
+  title.size = 30px..52px
+  head.size  = 20px..26px
+  text.size  = 16px
+  note.size  = 13px
+space
+  edge       = 20px..48px
+  gap        = 16px
+  gap.wide   = 32px
+  gap.section = 64px
+shape
+  radius         = 14px
+  radius.control = 999px
+  rule.width     = 1px
+motion
+  quick = 160ms
+keep contrast(ink, paper) >= 7
+keep contrast(accent.ink, accent) >= 4.5
+keep area(accent) <= 8%
+keep sizes <= 5

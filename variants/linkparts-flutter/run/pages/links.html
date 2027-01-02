@@ -1,0 +1,21 @@
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0 }
+  body { font: 16px/1.5 "Noto Sans KR", sans-serif; color: #2b1a10; background: #faf3e6; word-break: keep-all }
+  main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px }
+  h1 { font-size: 24px; line-height: 1.3 }
+  a { color: #a23b12 }
+  .card, summary { padding: 12px; border-radius: 10px; background: #ffe1a8 }
+  summary { list-style: none }
+</style>
+<main>
+  <h1>느린화덕 이야기</h1>
+  <bread-note name="호밀빵" to="/rye"></bread-note>
+  <bread-note name="귀리빵" to="/oat"></bread-note>
+  <shop-rules shop="가게" to="/shop"></shop-rules>
+  <shop-rules shop="택배" to="/parcel"></shop-rules>
+  <week-card to="/barley"></week-card>
+  <p>다른 빵은 <a href="/찾기?말=빵%26잼">여기서 찾기</a>로 찾아요.</p>
+  <p>영어 이름은 <a href="/search?q=rye%26oat">따로 모은 곳</a>에 있어요.</p>
+  <div class="card" role="button">오늘의 빵은 <a href="/today">자세히 보기</a>에 있어요</div>
+  <details><summary>빵 이야기는 <a href="/all">모두 보기</a>에 있어요</summary><p>오늘은 호밀빵을 구웠어요.</p></details>
+</main>

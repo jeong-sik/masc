@@ -508,6 +508,11 @@ participating Keepers through Patchbay cables.
   no matches returns 200 with an empty list. A failed listing is not cached.
   File paths, contributor information and tags stay off the page.
 
+  A recording with unreadable public fields is left out before the page is
+  filled. A private warning reports the number of unreadable rows in the
+  final catalogue read, without names or search text. A database query
+  failure still makes the page unavailable.
+
   `GET /songs` browses the local catalogue. A blank query lists the newest
   recordings. Two recordings with the same title and artist keep both IDs.
   It has its own read-only connection and never looks a link up online.

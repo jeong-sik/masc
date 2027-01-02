@@ -4571,6 +4571,12 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await found("https://www.youtube.com/watch?v=validSong01"), ["validSong01"])
         self.store.db.execute("UPDATE tracks SET release_year = 2024 WHERE id = 'wrongSong02'")
         self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), ["wrongSong02"])
+        for field in ("artist", "title", "channel", "album", "url"):
+            with self.subTest(field=field):
+                self.store.db.execute(f"UPDATE tracks SET {field} = CAST(X'FF' AS TEXT) WHERE id = 'wrongSong02'")
+                self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), [])
+                self.assertEqual(await found("Morning Quartet"), ["validSong01"])
+                self.store.db.execute(f"UPDATE tracks SET {field} = 'fixed' WHERE id = 'wrongSong02'")
 
     async def test_discovery_distinguishes_protocol_and_query_failures_without_echoing_private_data(self):
         child = await asyncio.create_subprocess_exec(
@@ -4598,15 +4604,27 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
                     self.store.db.execute("ALTER TABLE tracks RENAME COLUMN missing_seconds TO seconds")
                 self.assertEqual(await frame(query), {"items": []})
                 self.assertEqual(await frame(listing), {"tracks": []})
+                for name in ("wrongSong01", "wrongSong02"):
+                    self.store.upsert_track(track_id=name, source=TrackSource.YOUTUBE, seconds=125,
+                                            artist="Private artist", title="Private title", added_by="host-a")
+                self.store.db.execute("UPDATE tracks SET title = CAST(X'FF' AS TEXT) WHERE id = 'wrongSong01'")
+                self.store.db.execute("UPDATE tracks SET seconds = 2.5 WHERE id = 'wrongSong02'")
+                self.assertEqual(await frame(listing), {"tracks": []})
+                # An unknown link has no row to reject. A broken link has exactly one.
+                for name in ("validSong01", "wrongSong01"):
+                    url = "https://www.youtube.com/watch?v=" + name
+                    self.assertEqual(await frame(["KR", False, url, None]), {"items": []})
+                self.assertEqual(await frame(["KR", False, "wrongSong01", None]), {"items": []})
                 child.stdin.close()
                 stdout, stderr = await child.communicate()
                 self.assertEqual((child.returncode, stdout), (0, b""))
-                notices = []
-                for line in stderr.splitlines():
-                    self.assertEqual(line[:3], b"<3>")
-                    notices.append(json.loads(line[3:]))
-                self.assertEqual(notices, [{"radio_discover": stage} for stage in
-                                           ("invalid_request", "invalid_country", "catalogue_read", "catalogue_read")])
+                notices = [(line[:3], json.loads(line[3:])) for line in stderr.splitlines()]
+                failures = ("invalid_request", "invalid_country", "catalogue_read", "catalogue_read")
+                expected = [(b"<3>", {"radio_discover": stage}) for stage in failures]
+                # A bare video ID may fall through to words. Count the final
+                # catalogue read once, even if the link also found an unreadable row.
+                expected.extend((b"<4>", {"radio_discover": "unreadable_tracks", "count": n}) for n in (2, 1, 2))
+                self.assertEqual(notices, expected)
         finally:
             if child.returncode is None:
                 child.kill()

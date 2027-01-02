@@ -337,7 +337,7 @@ def plain(value: str, maximum: int = 240) -> str:
     return unicodedata.normalize("NFC", value.strip())
 
 
-def _stored_label(value: str, maximum: int) -> str:
+def programme_label(value: str, maximum: int) -> str:
     """Keep the exact label approved and normalized by the programme desk.
 
     The reader may have an older Unicode database. Its Cn (unassigned)
@@ -1435,7 +1435,7 @@ class StationConfig:
             cid = slug(row["id"], "channel")
             if cid in static_ids:
                 raise ValueError(f"Dynamic channel '{cid}' conflicts with static channel in station.toml")
-            ch_name = _stored_label(row["name"], 80)
+            ch_name = programme_label(row["name"], 80)
             dhost = handle(row["host"]) if row.get("host") else None
             sh = _strict_int(row.get("start_hour", 0), "start_hour", minimum=0, maximum=23)
             eh = _strict_int(row.get("end_hour", 24), "end_hour", minimum=1, maximum=24)
@@ -1450,18 +1450,18 @@ class StationConfig:
             if has_show_fields:
                 show = (ShowSlot(
                     index=0, start_hour=sh, end_hour=eh,
-                    title=_stored_label(row["title"], 120) if row.get("title") else ch_name,
+                    title=programme_label(row["title"], 120) if row.get("title") else ch_name,
                     host=dhost,
-                    concept=_stored_label(row["concept"], 160) if row.get("concept") else "",
-                    topic=_stored_label(row["topic"], 240) if row.get("topic") else "",
-                    sound=_stored_label(row["sound"], 120) if row.get("sound") else "",
+                    concept=programme_label(row["concept"], 160) if row.get("concept") else "",
+                    topic=programme_label(row["topic"], 240) if row.get("topic") else "",
+                    sound=programme_label(row["sound"], 120) if row.get("sound") else "",
                     panelists=panels,
                 ),)
             ch = ChannelConfig(
                 id=cid,
                 name=ch_name,
-                frequency=_stored_label(row.get("frequency") or cid.upper(), 24),
-                description=_stored_label(row["description"], 180) if row.get("description") else "",
+                frequency=programme_label(row.get("frequency") or cid.upper(), 24),
+                description=programme_label(row["description"], 180) if row.get("description") else "",
                 default_host=dhost if not show else None,
                 enabled=bool(row.get("enabled", True)),
                 dynamic=True,
@@ -1490,7 +1490,7 @@ class StationConfig:
         for ch in self.channels:
             raw_slots = slots_by_channel.get(ch.id)
             if raw_slots:
-                parsed_shows = self._parse_shows(raw_slots, ch.default_host, label=_stored_label)
+                parsed_shows = self._parse_shows(raw_slots, ch.default_host, label=programme_label)
                 updated_channels.append(replace(ch, shows=parsed_shows))
                 changed = True
             else:

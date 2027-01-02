@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
 from air import AirEngine
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
@@ -782,6 +782,25 @@ sha256 = "{other}"
         self.now = booked["ends_at"] + .1
         await self.boot(campaign=True)
         self.air.reconcile_on_boot()
+        self.assertEqual((await self.at(self.now))["title"], "Cinema doors")
+
+    async def test_the_opening_follows_the_exact_title_accepted_by_the_programme_desk(self):
+        title = "극장 \U0001faea"
+        self.air.config = self.config = LiveConfig(self.home, schedule_provider=self.store.list_channel_slots)
+        worker = RadioWorker(self.store, self.config, TrackSearcher(self.store), self.air)
+        attach_station_host(self, worker)
+        result = await worker.call("lane_operator", {"tool": "radio_configure", "arguments": {
+            "action": "set_schedule", "channel_id": "cinema",
+            "slots": [{"start_hour": 16, "end_hour": 18, "title": title, "host": "host-b"}],
+        }})
+        self.assertEqual(result["structuredContent"]["status"], "confirmed", result)
+        show, = self.config.station.channel("cinema").shows
+        self.assertEqual(show.title, title)
+        self.assertIsNone(self.air.music.lookup("cinema", show=show))
+        self.listing.write_text(self.plan.replace("Afternoon Cinema", title))
+        await self.air.music.refresh()
+        self.assertFalse(self.air.music.error)
+        self.assertEqual(self.air.music.lookup("cinema", show=show).sha256, self.opening)
         self.assertEqual((await self.at(self.now))["title"], "Cinema doors")
 
     async def test_rejected_or_withdrawn_programme_files_cannot_play(self):

@@ -240,7 +240,9 @@ class Worker(BroadcastCase):
         await write("first", "open_channel", name="First")
         await write("first", "set_schedule", slots=[show])
         await write("second", "open_channel", name=name, title=title, topic=name, description=title)
-        await write("cinema", "set_schedule", slots=[{**show, "title": title, "topic": name}])
+        await write("continuous", "open_channel", name=name, host="guest-c")
+        await write("cinema", "set_schedule", slots=[{
+            "start_hour": 16, "end_hour": 18, "title": title, "topic": name, "host": "host-b"}])
 
         def check():
             station = live.station
@@ -261,6 +263,16 @@ class Worker(BroadcastCase):
             self.assertEqual(reply["structuredContent"]["status"], "failed_before_effect", reply)
         live.reload_strict()
         self.assertEqual(check(), revision)
+        self.air.config = self.worker.config = live
+        await self.air.tick(self.now)
+        for channel, host, label in (("cinema", "host-b", title), ("continuous", "guest-c", name)):
+            shift = self.store.active_shift_for_host(host, self.now)
+            self.assertIsNotNone(shift, channel)
+            self.assertEqual((shift["channel"], shift["status"], shift["show_title"]), (channel, "on_air", label))
+        cues = {row["kind"]: json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)
+                if row["binding"] == "mic-host-b"}
+        self.assertEqual(cues[SignalKind.SHIFT_START]["show_title"], title)
+        self.assertEqual(cues[SignalKind.BREAK_DUE]["channel"], "cinema")
 
     async def test_schedule_replacement_must_fit_the_confirmed_operator_frame_before_commit(self):
         slots = [{"index": 4, "start_hour": 9, "end_hour": 12, "title": "아침 극장", "host": "host-b", "panelists": []},

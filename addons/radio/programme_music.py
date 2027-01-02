@@ -10,9 +10,11 @@ import math
 from pathlib import Path
 import sqlite3
 import tomllib
+import unicodedata
 
 from audio_files import AudioStamp, MAX_VOICE_BYTES
-from models import FillSource, LiveConfig, PlayPurpose, SegmentKind, identity, plain, read_private_file, slug, token
+from models import (FillSource, LiveConfig, PlayPurpose, SegmentKind, identity, plain,
+                    programme_label, read_private_file, slug, token)
 from voice import _atomic_write_mp3, _mp3_frame_duration, voice_stamp
 
 LOG = logging.getLogger("radio.programme_music")
@@ -97,7 +99,10 @@ def _recording(row, kind, directory, cache):
         mark = _positive(row["talk_at"])
         if type(hour) is not int or not 0 <= hour < 24 or mark >= seconds:
             raise ValueError("Opening needs a broadcast hour and a point within the recording")
-        timing = Opening(hour, plain(row["programme"], 160), mark)
+        # This is a reference to a title approved by the programme desk.
+        # Only an exact match on channel, hour and title can play it.
+        programme = programme_label(row["programme"], 160)
+        timing = Opening(hour, unicodedata.normalize("NFC", programme.strip()), mark)
     else:
         beat = _positive(60 / _positive(row["bpm"]))
         if beat > seconds or not math.isfinite(seconds / beat):

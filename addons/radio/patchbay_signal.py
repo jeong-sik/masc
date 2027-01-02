@@ -1,6 +1,7 @@
 """Private station connections to the installed companion."""
 
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -8,7 +9,10 @@ from pathlib import Path
 
 from fed_program import distinct_fields
 from inputs import Refusal
-from models import HOST_PIPE_TIMEOUT_SECONDS, KEY_RE, STATION_HANDSHAKE_TIMEOUT, ReactionKind, identity, slug
+from models import (
+    HOST_PIPE_TIMEOUT_SECONDS, KEY_RE, STANDALONE_ROSTER, STATION_HANDSHAKE_TIMEOUT,
+    LiveConfig, ReactionKind, identity, slug,
+)
 from protocol import webhook_event_id as event_id
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
@@ -46,7 +50,9 @@ def compatible(line: str) -> bool:
 class Audience(StdioLineProcess[str]):
     """One pipe for listener writes and station totals. Never replay a write."""
 
-    def __init__(self, program: str, state: Path, station: Path, clock):
+    def __init__(self, program: str, state: Path, config: LiveConfig, clock):
+        self.config = config
+        station = config.station_path or STANDALONE_ROSTER
         super().__init__(
             program, name="radio-audience", logger=logging.getLogger("radio.audience"),
             greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
@@ -77,8 +83,13 @@ class Audience(StdioLineProcess[str]):
 
     async def _receipt(self, action: str, body: dict, *extra, success: int, effect: str) -> tuple[int, dict, bool]:
         """Only a complete public response can carry a committed effect to the host."""
+        # Only the station supplies the last file accepted for playout. Even
+        # the largest allowed document fits the pipe after base64 encoding.
+        await self.config.refresh()
+        active = self.config.active_document
+        document = base64.b64encode(active).decode("ascii") if active is not None else None
         try:
-            frame = await self._ask([action, body, *extra])
+            frame = await self._ask([action, body, *extra, document])
         except Refusal:
             # A private tool refusal has no public representation on these routes.
             raise OSError("Unexpected audience refusal") from None
@@ -103,6 +114,8 @@ class Audience(StdioLineProcess[str]):
                 (404, "receipt_not_found"), (409, "reading_programme"), (409, "submission_mismatch"),
             ):
                 raise OSError("Invalid audience error reason")
+            if status == 500:
+                logging.getLogger("radio.audience").error("Station rejected the %s transaction", action)
         return status, reply, changed
 
     async def submit(self, body: dict, outputs: set[str]) -> tuple[int, dict, bool]:

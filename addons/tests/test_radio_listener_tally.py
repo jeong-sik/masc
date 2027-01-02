@@ -86,7 +86,7 @@ class ListenerStation(unittest.IsolatedAsyncioTestCase):
         self.station_path.chmod(0o600)
 
     def open_audience(self):
-        audience = Audience("masc-addon-worker", self.store.state_dir, self.station_path, lambda: self.now)
+        audience = Audience("masc-addon-worker", self.store.state_dir, LiveConfig(self.data_dir), lambda: self.now)
         self.addAsyncCleanup(audience.close)
         return audience
 

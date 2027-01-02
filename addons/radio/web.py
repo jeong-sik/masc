@@ -56,6 +56,7 @@ from models import (
     video_id,
 )
 from patchbay_signal import decode_reply, has_protocol
+from protocol import validate_json
 from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
 import studio
 from studio_output import Output, Permit
@@ -554,7 +555,8 @@ def build_app(
             raise exc
         try:
             parsed = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            validate_json(parsed)
+        except (ValueError, RecursionError):
             raise web.HTTPBadRequest(text=json.dumps({"error": "Invalid JSON body"}), content_type="application/json")
         if not isinstance(parsed, dict):
             raise web.HTTPBadRequest(text=json.dumps({"error": "Expected JSON object"}), content_type="application/json")

@@ -4,7 +4,7 @@
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
-             radio-weather | \
+             radio-weather | radio-receipts | \
              signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
 
 let () =
@@ -82,5 +82,7 @@ let () =
   | "radio-patchbay" :: arguments -> exit (Masc_radio_patchbay.main arguments)
   | [ "radio-daily"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_daily.protocol)
   | [ "radio-daily" ] -> exit (Radio_daily.main ())
+  | [ "radio-receipts"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_web.Receipts.protocol)
+  | [ "radio-receipts"; "--state"; state ] -> exit (Masc_radio_receipts.main state)
   | "radio-signal" :: arguments -> exit (Masc_radio_signal.main arguments)
   | _ -> prerr_endline usage; exit 2

@@ -499,7 +499,7 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
         return dict(turn_running=turn_running, recording_request=recording_request, first=first,
                     announced=None, chime=None, ambience=None, answer_by=None, next_minute=next_minute,
                     served=served, timed=None, opening=None, song=None, news=None, report=None, part=None,
-                    live_questions=[], current_scripts=[])
+                    current_scripts=[])
 
     @staticmethod
     def case(at, deadline, bound, *, inputs, slot=Slot.HOSTLESS, served=0, action=Action.SILENCE, start=None, **facts):
@@ -896,6 +896,43 @@ name = "Waiting"
             first = replies[0]["ok"]["request"]["world"]
             self.assertEqual((first["left"], first["song"], first["report"]), (10, 10, 11))
 
+    async def invite(self, air, thread, guest, at, *, play=True):
+        """Record independent invitations, including a second one before the first answer."""
+        from models import SegmentKind
+
+        station = air.config.station
+        channel = station.channel("main")
+        host = air.effective_host(channel, at, station.tz())[0]
+        self.assertTrue(station.panel_allowed(channel, at, guest))
+        self.assertNotIn(guest, air.busy_hosts(station, at, channel.id))
+        audio, duration = await air.voice.synthesize(host, thread)
+        line = air.store.enqueue_segment(channel=channel.id, speaker=host, kind=SegmentKind.VOICE,
+                                         audio_file=audio, duration=duration, text=thread, thread_id=thread,
+                                         programme_key=air._programme_key(channel, at), now=at)
+        ask = air.store.create_panel_ask(ask_segment_id=line["id"], guest=guest, prompt=thread, now=at)
+        if play:
+            playing = air.store.start_segment(line["id"], at)
+            self.assertIsNotNone(playing)
+            air.store.finish_segment(line["id"], now=playing["ends_at"])
+        return ask
+
+    def panel_case(self, source, air, at, *waiting, queued=None, regime=Regime.LIVE):
+        before = air.store.db.total_changes
+        self.assertEqual([ask["id"] for ask in air.live_panel_questions("main", at)],
+                         [ask["id"] for ask in waiting])
+        self.assertIs(air._has_live_question("main", at), bool(waiting))
+        observed = self.reading(air, at)
+        self.assertIs(observed.world.regime, regime)
+        self.assertIs(observed.world.panel, Panel.WAITING if waiting else Panel.NONE)
+        first = None
+        if queued is not None:
+            line = air.store.next_queued("main")
+            self.assertEqual(line["id"], queued["ask_segment_id"])
+            first = self.front(line["id"], voice_ready=air._voice_ready(line, observe=True))
+        self.assertIs(observed.world.head, Head.READY if queued is not None else Head.NONE)
+        self.assertEqual(air.store.db.total_changes, before)
+        return source, "main", at, self.devices(first=first), observed
+
     async def test_aired_question_keeps_the_floor_until_the_reply_deadline(self):
         from models import AskState, Delivery, SegmentStatus
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
@@ -911,54 +948,103 @@ name = "Waiting"
             question = air.store.get_panel_ask(turn["panel_ask"]["ask_id"])
             self.assertEqual(question["state"], AskState.OPEN)
             deadline = playing["started_at"] + air.config.station.panel_ask_timeout_seconds
-            # No tick retires the invitation between these two observations.
-            for at, panel in ((playing["started_at"] - 1, Panel.WAITING),
-                              (math.nextafter(deadline, -math.inf), Panel.WAITING), (deadline, Panel.NONE)):
-                live = air.question_live(question, at)
-                self.assertIs(live, panel is Panel.WAITING)
-                observed = self.reading(air, at)
-                self.assertEqual((observed.world.panel, observed.world.head), (panel, Head.NONE))
-                inputs = {**self.devices(), "live_questions": [[question["id"], live]]}
-                cases.append((MULTI_CHANNEL_TOML, "main", at, inputs, observed))
-                cases.append((MULTI_CHANNEL_TOML, "main", at, self.devices(), None))
-            late = {**self.devices(), "live_questions": [[question["id"], True]]}
-            cases.append((MULTI_CHANNEL_TOML, "main", deadline, late, None))
+            # A clock correction cannot undo the recorded start. No tick retires the invitation.
+            for at in (playing["started_at"] - 1, math.nextafter(deadline, -math.inf)):
+                cases.append(self.panel_case(MULTI_CHANNEL_TOML, air, at, question))
+            cases.append(self.panel_case(MULTI_CHANNEL_TOML, air, deadline))
+            # Even a correct answer about an aired question is not an input from the booth.
+            early = playing["ends_at"]
+            self.assertTrue(air.question_live(question, early))
+            reported = {**self.devices(), "live_questions": [[question["id"], True]]}
+            cases.append((MULTI_CHANNEL_TOML, "main", early, reported, None))
+            cases.append((MULTI_CHANNEL_TOML, "main", deadline, reported, None))
         await self.compare_observations(archive, cases)
 
-    async def test_earlier_live_question_cannot_hide_a_missing_later_answer_or_an_off_air_station(self):
-        from models import PlaybackMode, SegmentKind
+    async def test_only_aired_questions_hold_the_floor_and_only_while_live(self):
+        from models import PlaybackMode
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 
         at = _kst_ts(16, 12)
         for mode, second_aired in ((PlaybackMode.LIVE, True), (PlaybackMode.OFF, True), (PlaybackMode.LIVE, False)):
             async with self.station_copy(MULTI_CHANNEL_TOML, at) as (archive, air):
-                store = air.store
-                questions = []
-                first = None
-                for name, start, aired in (("one", at - 6, True), ("two", at - 3, second_aired)):
-                    key = air._programme_key(air.config.station.channel("main"), start)
-                    audio, duration = await air.voice.synthesize("host-a", name)
-                    queued = store.enqueue_segment(channel="main", seg_id=name, kind=SegmentKind.VOICE,
-                                                   audio_file=audio, duration=duration, text=name,
-                                                   speaker="host-a", programme_key=key, thread_id=name, now=start)
-                    questions.append(store.create_panel_ask(ask_segment_id=name, guest="guest-c", prompt=name, now=start))
-                    if not aired:
-                        first = self.front(name, voice_ready=air._voice_ready(queued, observe=True))
-                        continue
-                    self.assertIsNotNone(store.start_segment(name, start))
-                    store.finish_segment(name, now=start + 1)
-                store.set_mode(mode, now=at)
-                reported = [[q["id"], air.question_live(q, at)] for q in questions]
-                live = mode == PlaybackMode.LIVE
-                self.assertEqual([answer for _, answer in reported], [live, live and second_aired])
-                observed = self.reading(air, at)
-            facts = self.devices(first=first)
-            cases = [(MULTI_CHANNEL_TOML, "main", at, {**facts, "live_questions": reported}, observed),
-                     (MULTI_CHANNEL_TOML, "main", at, {**facts, "live_questions": reported[:1]}, None)]
-            if not live or not second_aired:
-                wrong = [reported[0], [questions[1]["id"], True]]
-                cases.append((MULTI_CHANNEL_TOML, "main", at, {**facts, "live_questions": wrong}, None))
-            await self.compare_observations(archive, cases)
+                one = await self.invite(air, "one", "guest-c", at - 20)
+                two = await self.invite(air, "two", "guest-c", at - 10, play=second_aired)
+                air.store.set_mode(mode, now=at)
+                waiting = (one, two) if second_aired else (one,)
+                queued = None if second_aired else two
+                if mode is PlaybackMode.OFF:
+                    waiting = ()
+                regime = Regime.OFF if mode is PlaybackMode.OFF else Regime.LIVE
+                case = self.panel_case(MULTI_CHANNEL_TOML, air, at, *waiting, queued=queued, regime=regime)
+            reply, = await self.compare_observations(archive, [case])
+            expected = (Action.SILENCE, None) if second_aired else (Action.QUEUE, two["ask_segment_id"])
+            self.assertEqual((reply["ok"]["action"], reply["ok"]["start"]), expected)
+
+    async def test_panel_duty_follows_the_actual_presenter_and_current_programme(self):
+        import json
+        from models import ShiftStatus
+        from radio_fixture import _kst_ts
+
+        def schedule(*, title="Studio", host="host-a", panel=("guest-c", "host-b"), cinema="Cinema"):
+            return f"""
+[station]
+timezone = "Asia/Seoul"
+[participants]
+hosts = ["host-a", "host-b", "cover"]
+standby_hosts = ["guest-c"]
+panelists = ["guest-c", "host-b"]
+[[channels]]
+id = "main"
+name = "First channel"
+[[channels.shows]]
+title = "{title}"
+start_hour = 15
+end_hour = 17
+host = "{host}"
+panelists = {json.dumps(panel)}
+[[channels]]
+id = "cinema"
+name = "Second channel"
+[[channels.shows]]
+title = "{cinema}"
+start_hour = 16
+end_hour = 18
+host = "host-b"
+"""
+
+        source = schedule()
+        change = _kst_ts(16, 0)
+        cases = []
+        async with self.station_copy(source, change) as (archive, air):
+            one = await self.invite(air, "one", "guest-c", change - 20)
+            two = await self.invite(air, "two", "host-b", change - 10)
+            station = air.config.station
+            other = station.channel("cinema")
+            show, start, end = other.current_show(change, station.tz())
+            air.store.upsert_shift(channel=other.id, slot_start=start, slot_end=end, show_title=show.title,
+                                   host=one["guest"], status=ShiftStatus.COMMITTED, now=start - 1)
+            self.assertEqual(other.active_host(start, station.tz()), two["guest"])
+            self.assertEqual(air.effective_host(other, start, station.tz())[0], one["guest"])
+            # The replacement takes the other microphone at the hour. The second
+            # invitation still counts even though the first one is no longer live.
+            before = start - 0.125
+            cases.append(self.panel_case(source, air, before, one, two))
+            cases.append(self.panel_case(source, air, start, two))
+            for revised, at, waiting in (
+                (schedule(panel=("guest-c",)), before, (one,)),
+                (schedule(panel=("guest-c",)), start, ()),
+                (schedule(panel=("host-b",)), start, (two,)),
+                (schedule(panel=()), start, ()),
+                (schedule(host="cover"), start, ()),
+                (schedule(title="New programme"), start, ()),
+                # The booking does not carry over to a different programme at the same hour.
+                (schedule(cinema="Concert", panel=("guest-c",)), start, (one,)),
+                (schedule(cinema="Concert", panel=("host-b",)), start, ()),
+            ):
+                air.config.station_path.write_text(revised, encoding="utf-8")
+                air.config.reload_strict()
+                cases.append(self.panel_case(revised, air, at, *waiting))
+        await self.compare_observations(archive, cases)
 
     async def test_request_reservation_needs_the_current_script_and_revision(self):
         from models import Delivery, TrackSource
@@ -1033,13 +1119,11 @@ end_hour = 24
         # In neither case has the guest heard the question.
         private = Request(observed.served, replace(observed.world, head=Head.NONE))
         head = self.front(line["id"], private_question=True, voice_ready=ready)
-        answer = [question["id"], live]
-        facts = {**self.devices(first=head), "live_questions": [answer]}
+        facts = self.devices(first=head)
         invalid = [{k: v for k, v in facts.items() if k != missing} for missing in facts]
         invalid += [{**facts, **bad} for bad in (
-            {"stage_audio": False}, {"live_questions": []}, {"live_questions": [["unrelated", False]]},
+            {"stage_audio": False}, {"live_questions": []}, {"live_questions": [[question["id"], live]]},
             {"live_questions": [[question["id"], True]]},
-            {"live_questions": [answer, answer]}, {"live_questions": [[question["id"], 1]]},
             {"current_scripts": [["script", 2, True], ["script", 2, False]]},
             {"current_scripts": [["script", 0, False]]}, {"first": {**head, "id": "other"}},
             {"first": {**head, "id": "missing"}}, {"first": {**head, "continues": "false"}},

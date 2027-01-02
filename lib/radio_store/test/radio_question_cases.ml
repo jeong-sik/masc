@@ -44,15 +44,17 @@ let copy ?request ?(urls = [ url ]) words =
 
 let page = { Question.title = Some "Timetable"; text = String.make 4000 'x' ^ " weekdays until eight" }
 
-let desk ?(fits = Fun.const true) ?(fetched = fun _ -> Ok page) () : Question.desk =
-  { previous = (fun _ _ _ -> Ok None); passage = (fun _ _ -> Ok None); fetched; fits }
+let bytes json = String.length (Yojson.Safe.to_string json)
+
+let desk ?(most = max_int) ?(fetched = fun _ -> Ok page) () : Question.desk =
+  { previous = (fun _ _ _ -> Ok None); passage = (fun _ _ -> Ok None); fetched; size = bytes; most }
 
 let context db = Radio_assignment_cases.context db station during_the_morning
 
 (* The station composes it in the transaction that files the script. *)
-let compose ?ctx ?fits ?fetched db kept =
+let compose ?ctx ?overflow ?most ?fetched db kept =
   let ctx = match ctx with Some ctx -> ctx | None -> context db in
-  Database.transaction db (fun w -> Question.write (Database.reading w) ctx (desk ?fits ?fetched ()) kept)
+  Database.transaction db (fun w -> Question.write ?overflow (Database.reading w) ctx (desk ?most ?fetched ()) kept)
 
 let shown (question : Verdict.question) = Yojson.Safe.from_string question.text
 let strings name rows = List.map (fun row -> Json.to_string (Json.member name row)) rows
@@ -100,22 +102,22 @@ let whole db =
 let room db =
   lines db;
   let kept = Radio_verdict_cases.script db ~copy:(copy "The last bus leaves at eight") () in
-  let bytes request = String.length (Yojson.Safe.to_string request) in
   let size = bytes (Verdict.widest_request kept (ok (compose db kept)).text) in
-  let at_most most request = bytes request <= most in
-  let tight = ok (compose db kept ~fits:(at_most (size - 1))) in
+  let exact = ok (compose db kept ~most:size) in
+  Alcotest.(check int) "all of it in just enough room" 2 (List.length (list "recently_aired" (shown exact)));
+  let tight = ok (compose db kept ~most:(size - 1)) in
   sources "the source stays" [ url, None ] (not_fetched tight.sources);
   texts "and the last line" [ "Good morning" ] (strings "text" (list "recently_aired" (shown tight)));
   Alcotest.(check bool) "it says that there were others" true
     Json.(shown tight |> member "earlier_lines_left_out" |> to_bool);
-  let short = ok (compose db kept ~fits:(at_most (size - 1000))) in
+  let short = ok (compose db kept ~most:(size - 1000)) in
   Alcotest.(check bool) "a source is there whole or not at all" true
     (List.for_all (fun (_, why) -> Option.is_some why) (not_fetched short.sources));
   Alcotest.(check bool) "no part of it" false
     (List.exists (fun row -> Json.member "text" row <> `Null) (list "sources" (shown short)));
   Alcotest.(check int) "the lines fit without it" 2 (List.length (list "recently_aired" (shown short)));
   Alcotest.(check bool) "a script without room is not asked about" true
-    (Result.is_error (compose db kept ~fits:(at_most 10)));
+    (Result.is_error (compose db kept ~most:10));
   let closed = ok (compose db kept ~fetched:(fun _ -> Error "the server answered with HTTP 404")) in
   sources "why there is no text" [ url, Some "the server answered with HTTP 404" ] (not_fetched closed.sources)
 
@@ -142,7 +144,6 @@ let without_programmes db =
 (* Long work on a script does not keep it from being judged. *)
 let rewritten db =
   lines db;
-  let bytes request = String.length (Yojson.Safe.to_string request) in
   let rewrite (kept : Script.kept) words =
     let asked = Radio_verdict_cases.ask db ~sources:[ Radio_verdict_cases.held url ] kept in
     let _ = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "revise" ~note:"Say on which days") in
@@ -160,13 +161,11 @@ let rewritten db =
   check "both versions before it" whole ([ 2; 1 ], false);
   let part name question = bytes (Json.member name (shown question)) in
   let size = bytes (Verdict.widest_request kept whole.text) in
-  let without most = ok (compose db kept ~fits:(fun request -> bytes request <= size - most)) in
-  check "the lines go first" (without (part "recently_aired" whole)) ([ 2; 1 ], false);
-  let no_lines = ok (compose db kept ~fits:(fun request ->
-    let text = Json.(member "messages" request |> to_list |> List.hd |> member "text" |> to_string) in
-    list "recently_aired" (Yojson.Safe.from_string text) = [] && bytes request < size)) in
+  let no_lines = ok (compose db kept ~most:(size - part "recently_aired" whole)) in
+  check "the lines go first" no_lines ([ 2; 1 ], false);
+  Alcotest.(check int) "all of them" 0 (List.length (list "recently_aired" (shown no_lines)));
   let size = bytes (Verdict.widest_request kept no_lines.text) in
-  let without most = ok (compose db kept ~fits:(fun request -> bytes request <= size - most)) in
+  let without part = ok (compose db kept ~most:(size - part)) in
   check "then the oldest version" (without 1) ([ 2 ], true);
   check "then the other one" (without (part "earlier_versions" no_lines)) ([], true)
 
@@ -176,15 +175,36 @@ let several db =
     if String.equal address url then Ok page else Ok { Question.title = None; text = String.make 3000 'y' } in
   let whole = ok (compose db kept ~fetched) in
   sources "in the order of the script" [ url, None; holidays, None ] (not_fetched whole.sources);
-  let size = String.length (Yojson.Safe.to_string (Verdict.widest_request kept whole.text)) in
-  let fits request = String.length (Yojson.Safe.to_string request) <= size - 1000 in
-  let tight = ok (compose db kept ~fetched ~fits) in
+  let size = bytes (Verdict.widest_request kept whole.text) in
+  let tight = ok (compose db kept ~fetched ~most:(size - 1000)) in
   Alcotest.(check (list (pair string bool))) "only the one without room is left out"
     [ url, true; holidays, false ]
     (List.map (fun (address, why) -> address, Option.is_none why) (not_fetched tight.sources));
   let read row = match Json.member "text" row with `Null -> None | text -> Some (Json.to_string text) in
   Alcotest.(check (list (option string))) "the other one is there whole" [ Some page.text; None ]
     (List.map read (list "sources" (shown tight)))
+
+(* The addresses alone can fill the question. The judge has to confirm each of
+   them, so none is dropped without a word. *)
+let crowded db =
+  let urls = List.init 40 (fun n -> Printf.sprintf "%s/%d" url n) in
+  let kept = Radio_verdict_cases.script db ~copy:(copy ~urls "The last bus leaves at eight") () in
+  let least = ok (compose db kept ~overflow:Question.Leave_to_listing ~most:10) in
+  Alcotest.(check (list string)) "each address is there" urls (strings "url" (list "sources" (shown least)));
+  Alcotest.(check bool) "without its text" true
+    (List.for_all (fun (_, why) -> Option.is_some why) (not_fetched least.sources));
+  let size = bytes (Verdict.widest_request kept least.text) in
+  Alcotest.(check bool) "nobody is asked when they do not fit" true
+    (Result.is_error (compose db kept ~most:(size - 1)));
+  let first = ok (compose db kept ~most:(size + String.length page.text)) in
+  Alcotest.(check (list bool)) "the first text takes the room that is left" (true :: List.init 39 (Fun.const false))
+    (List.map (fun (_, why) -> Option.is_none why) (not_fetched first.sources));
+  let short = { page with text = "At eight" } in
+  let whole = ok (compose db kept ~fetched:(fun _ -> Ok short)) in
+  let size = bytes (Verdict.widest_request kept whole.text) in
+  let exact = ok (compose db kept ~fetched:(fun _ -> Ok short) ~most:size) in
+  Alcotest.(check bool) "a text shorter than the excuse stays" true
+    (List.for_all (fun (_, why) -> Option.is_none why) (not_fetched exact.sources))
 
 (* A guest read the presenter's article with the question, and cannot cite it. *)
 let answer db =

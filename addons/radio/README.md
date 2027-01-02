@@ -5258,8 +5258,10 @@ the choice for an ordinary song. For a listener pick, supply `request_id` instea
 For a scripted introduction, wait for approval before promising playback.
 Use a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.
-Any script can carry one, with or without a song, so an author can also answer
-the last feedback there. Dropping or replacing the song clears the old note.
+Presenters can add one to any scripted line, with or without a song. Every
+author can add one in `radio_script_revise`, where it answers the last
+feedback. Guests and the newsroom have no such field on their first draft.
+Dropping or replacing the song clears the old note.
 For a threaded draft or a song with a break note, the assigned editor's current
 `radio_scripts` detail can include `aired_dialogue`. Compare the spoken
 `latest` exchange to `opening` when present. A song introduction without a

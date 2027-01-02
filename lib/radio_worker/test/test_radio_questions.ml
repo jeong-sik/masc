@@ -78,7 +78,8 @@ let every_question state =
     let first = List.hd (List.concat all) in
     let tight = Reply.bytes (call db List_requests [ "after", `String "b-1-1" ]) in
     Alcotest.(check (pair bool bool)) "the limit for one of them" (true, false)
-      (Questions.carries ~max_reply_bytes:tight first, Questions.carries ~max_reply_bytes:(tight - 1) first);
+      (let fits max_reply_bytes = Questions.(size first <= room ~max_reply_bytes) in
+       fits tight, fits (tight - 1));
     listed "one on a page" [ [ "a-1-1" ]; [ "b-1-1" ]; [ "c-1-1" ] ] (ids (pages ~most:tight db)))
 
 let smaller_answers state =

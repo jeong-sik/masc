@@ -16,8 +16,8 @@ type desk = {
   (** What the station itself found at this address before the transaction, or
       why it has no text. Never the presenter's account of it. The text is valid
       UTF-8. The reason is the station's own short sentence. *)
-  fits : Yojson.Safe.t -> bool;
-  (** Whether one answer of the worker can carry this request. *)
+  size : Yojson.Safe.t -> int;  (** In bytes, as the worker sends it. *)
+  most : int;  (** What one answer of the worker can carry of a request. *)
 }
 
 type overflow = Reject | Leave_to_listing

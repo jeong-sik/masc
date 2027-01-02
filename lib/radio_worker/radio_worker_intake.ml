@@ -185,7 +185,7 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
         let fetched url = Option.value (List.assoc_opt url readings) ~default:(Error "The cited address changed") in
         let desk = { Question.previous = Radio_store.Review_turns.previous reading;
                      passage = passage reading ctx ~rights:(Some rights); fetched;
-                     fits = Questions.carries ~max_reply_bytes } in
+                     size = Questions.size; most = Questions.room ~max_reply_bytes } in
         let+ question = Question.write ~overflow:Question.Leave_to_listing reading ctx desk kept in
         Some (kept, how, question, ctx.at)
       | Some _ | None -> Ok None in

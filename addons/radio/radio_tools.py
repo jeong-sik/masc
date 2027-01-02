@@ -56,7 +56,8 @@ ALLOW_STATION_MUSIC = {
 BREAK_NOTE = {
     **STR, "maxLength": PRIVATE_NOTE_MAX,
     "description": "Private note to whoever judges the script, with or without a song. Never aired. "
-                   "Say what you changed after feedback, or why music belongs here now.",
+                   "Say what you changed after feedback, or why music belongs here now. Guests and the "
+                   "newsroom add theirs in radio_script_revise, once a script comes back.",
 }
 SELF_REVIEW = closed({
     "voice_segment_id": {**STR, "description": "Use recent_host_lines.lines for a host, last_reply_review "

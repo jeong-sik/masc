@@ -23,8 +23,8 @@ let accepted known = Reply.text ~structured:(`Assoc [ "accepted", `Bool known ])
 let empty_page = Reply.bytes (page ~preparing:false [])
 let preparing_page = Reply.bytes (page ~preparing:true [])
 let size request = String.length (Yojson.Safe.to_string request)
-let fits ~max_reply_bytes size = empty_page + size <= max_reply_bytes
-let carries ~max_reply_bytes request = fits ~max_reply_bytes (size request)
+let room ~max_reply_bytes = max_reply_bytes - empty_page
+let fits ~max_reply_bytes size = size <= room ~max_reply_bytes
 
 type waiting = { id : string; request : Yojson.Safe.t; size : int }
 

@@ -8,9 +8,11 @@ type preparation = Ready | Preparing | Retrying_write of string
 
 val tool : string -> tool option
 
-val carries : max_reply_bytes:int -> Yojson.Safe.t -> bool
-(** Whether one answer can hold this request, for the desk of
-    {!Radio_store.Script_question}. The host gets to see what this admits. *)
+val size : Yojson.Safe.t -> int
+val room : max_reply_bytes:int -> int
+(** The bytes of a request and how many of them one answer can hold, for the
+    desk of {!Radio_store.Script_question}. The host gets to see a request
+    within this. *)
 
 val answer :
   ?prepare:(unit -> (preparation, string) result) ->

@@ -21,7 +21,8 @@ type desk = {
   previous : Script.kept -> Script.version -> string -> (Yojson.Safe.t option, string) result;
   passage : Script.kept -> string -> (Briefs.passage option, string) result;
   fetched : string -> (page, string) result;
-  fits : Yojson.Safe.t -> bool;
+  size : Yojson.Safe.t -> int;
+  most : int;
 }
 
 let text value = `String value
@@ -127,86 +128,100 @@ let written json =
 
 type material = {
   draft : (string * Yojson.Safe.t) list;
-  earlier : Yojson.Safe.t list;  (* The last version before the draft first. *)
   attached : (string * Yojson.Safe.t) list;
 }
+
+let version desk kept = Summary.version ~previous:(desk.previous kept)
 
 let material db (ctx : Clock.context) desk (kept : Script.kept) =
   let zone = ctx.station.zone and script = kept.script and copy = kept.version.copy in
   let* now = local zone ctx.at in
-  let* versions = Script.versions db script.sc_id () in
-  let* versions = Masc_result_list.map (Summary.version ~previous:(desk.previous kept)) versions in
+  let* draft = version desk kept kept.version in
   let* request = named "listener_request" (request db zone) (Copy.request copy) in
   let* song = named "song_in_catalogue" (song db) (Copy.song copy) in
   let* excerpt = named "excerpt" (excerpt desk kept) (Copy.excerpt copy) in
-  let* question = panel_question db kept in
-  match versions with
-  | [] -> Error "a script without a version has nothing to judge"
-  | draft :: earlier ->
-    Ok { draft = [ "script_id", text script.sc_id; "author", text script.sc_author; "channel", text kept.channel;
-                   "local_time", now; "programme", `Assoc kept.context; "draft", draft ];
-         earlier; attached = question @ request @ song @ excerpt }
+  let+ question = panel_question db kept in
+  { draft = [ "script_id", text script.sc_id; "author", text script.sc_author; "channel", text kept.channel;
+              "local_time", now; "programme", `Assoc kept.context; "draft", draft ];
+    attached = question @ request @ song @ excerpt }
 
-(* So many of them go along: [few] do and [many] do not. *)
-let rec between fits few many =
-  if many - few <= 1 then few
-  else
-    let half = (few + many) / 2 in
-    if fits half then between fits half many else between fits few half
+(* -- What has room. Each part is measured once. -- *)
 
-(* As many of [all] as fit. It is known to fit without any of them. *)
-let most fits all = if fits all then all else between fits 0 all
+(* The request carries the question as one string. Each character of that is
+   escaped by itself, so the parts add up. *)
+let weight desk part =
+  let+ part = written part in
+  desk.size (`String part) - desk.size (`String "")
 
-(* Each source is there whole or not at all. The author reads which of them
-   had no room, and can cite a shorter one. *)
-let with_room fits sources =
-  let without source = { source with found = Result.bind source.found (Fun.const (Error too_large)) } in
-  let rec place placed = function
-    | [] -> List.rev placed
-    | source :: later ->
-      let all_if_whole = List.rev_append placed (source :: List.map without later) in
-      place ((if fits all_if_whole then source else without source) :: placed) later in
-  place [] sources
+(* A source is there whole or not at all. The author reads which of them had
+   no room, and can cite a shorter one. That sentence can be longer than a
+   short text, and then the text is the least that a source takes. *)
+type form = { least : source; whole : source; more : int }
+
+let form desk source =
+  let without_text = { source with found = Result.bind source.found (Fun.const (Error too_large)) } in
+  let* whole = weight desk (source_json source) in
+  let+ least = weight desk (source_json without_text) in
+  if whole <= least then { least = source; whole = source; more = 0 }
+  else { least = without_text; whole = source; more = whole - least }
+
+let place room { least; whole; more } = if more <= room then room - more, whole else room, least
+
+(* As many as fit, and whether another one is left out. [next] reads one at a
+   time, so nothing is read after the first that has no room. *)
+let rec fill desk ~next room at taken =
+  let* found = next at in
+  match found with
+  | None -> Ok (room, (List.rev taken, false))
+  | Some (part, at) ->
+    let* bytes = weight desk part in
+    let comma = if List.is_empty taken then 0 else 1 in
+    let bytes = bytes + comma in
+    if bytes > room then Ok (room, (List.rev taken, true))
+    else fill desk ~next (room - bytes) at (part :: taken)
+
+let earlier_version db desk (kept : Script.kept) before =
+  let* found = Script.versions db kept.script.sc_id ~before ~most:1 () in
+  match found with
+  | [] -> Ok None
+  | (older : Script.version) :: _ ->
+    let+ json = version desk kept older in
+    Some (json, older.revision)
+
+let earlier_line zone = function
+  | [] -> Ok None
+  | said :: older ->
+    let+ json = line zone said in
+    Some (json, older)
 
 type overflow = Reject | Leave_to_listing
 
 let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept) =
   let* material = material db ctx desk kept in
-  let* said = said db ctx in
-  let* said = Masc_result_list.map (line ctx.station.zone) said in
-  let all_versions = List.length material.earlier and all_lines = List.length said in
-  let text sources ~versions ~lines =
+  let text sources (earlier, older_left_out) (lines, lines_left_out) =
     written
       (`Assoc (material.draft @
-               [ "earlier_versions", `List (List.take versions material.earlier);
-                 "older_versions_left_out", `Bool (versions < all_versions) ] @
+               [ "earlier_versions", `List earlier; "older_versions_left_out", `Bool older_left_out ] @
                material.attached @
-               [ "sources", `List (List.map source_json sources);
-                 "recently_aired", `List (List.take lines said);
-                 "earlier_lines_left_out", `Bool (lines < all_lines); "untrusted_content", `Bool true ])) in
-  let question sources text = { Verdict.text; sources = List.filter_map for_the_records sources } in
+               [ "sources", `List (List.map source_json sources); "recently_aired", `List lines;
+                 "earlier_lines_left_out", `Bool lines_left_out; "untrusted_content", `Bool true ])) in
   let* cited = Sources.cited db kept in
   let* cited = Option.to_result cited ~none:"The newsroom no longer has the story that this script reads" in
   let* behind = Sources.behind_the_question db kept in
   let source cited url = { url; cited; found = desk.fetched url } in
-  let sources = List.map (source true) cited @ List.map (source false) behind in
-  let fits_one text = desk.fits (Verdict.widest_request kept text) in
-  let* whole = text sources ~versions:all_versions ~lines:all_lines in
-  if fits_one whole then Ok (question sources whole)
-  else
-    (* All of it could be written, so each part of it can. *)
-    let fits sources versions lines =
-      Result.fold ~ok:fits_one ~error:(Fun.const false) (text sources ~versions ~lines) in
-    let alone sources = fits sources 0 0 in
-    (* Without its sources nobody can approve the script, so the lines and the
-       earlier versions make room. What was said of the draft before it was
-       rewritten matters more than what the channel said. *)
-    let sources = if alone sources then sources else with_room alone sources in
-    if not (alone sources) then
-      match overflow with
-      | Reject -> Error "The script and what belongs to it are too large for one question"
-      | Leave_to_listing -> Result.map (question sources) (text sources ~versions:0 ~lines:0)
-    else
-      let versions = most (fun versions -> fits sources versions 0) all_versions in
-      let lines = most (fits sources versions) all_lines in
-      Result.map (question sources) (text sources ~versions ~lines)
+  let* forms = Masc_result_list.map (form desk) (List.map (source true) cited @ List.map (source false) behind) in
+  (* [false] is the longer word. *)
+  let* least = text (List.map (fun form -> form.least) forms) ([], false) ([], false) in
+  let room = desk.most - desk.size (Verdict.widest_request kept least) in
+  match overflow with
+  | Reject when room < 0 -> Error "The script and what belongs to it are too large for one question"
+  | Reject | Leave_to_listing ->
+    (* Without its sources nobody can approve the script, so they come first.
+       What was said of the draft before it was rewritten matters more than
+       what the channel said. *)
+    let room, sources = List.fold_left_map place room forms in
+    let* room, earlier = fill desk ~next:(earlier_version db desk kept) room kept.version.revision [] in
+    let* said = said db ctx in
+    let* _, lines = fill desk ~next:(earlier_line ctx.station.zone) room said [] in
+    let+ text = text sources earlier lines in
+    { Verdict.text; sources = List.filter_map for_the_records sources }

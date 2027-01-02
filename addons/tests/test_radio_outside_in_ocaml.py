@@ -2,8 +2,8 @@
 
 A server on this computer stands in for the weather service, the traffic centre,
 the publishers and the music services. It answers whole, in pieces, too much, with
-another status, half, or not at all. Both clients request the same pages. Weather
-reports are checked against the observations used to build the server's reply.
+another status, half, or not at all. Check both bulletins against the observations
+that generated the replies. Compare the remaining requests with the Python client.
 """
 
 from __future__ import annotations
@@ -42,13 +42,13 @@ import search  # noqa: E402
 import test_radio_feeds_in_ocaml as feeds  # noqa: E402
 import test_radio_reports_in_ocaml as reports  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-import traffic  # noqa: E402
-import weather_kma  # noqa: E402
 
 STEPS = 200
 KIB = 1024
 # The most that is read of a page.
-MOST = {"weather": 1024 * KIB, "traffic": 16 * KIB, "articles": 2048 * KIB, "summary": 2048 * KIB, "search": 512 * KIB}
+MOST = {"weather": reports.PAGE_BYTES, "traffic": reports.TRAFFIC_BYTES,
+        "articles": 2048 * KIB, "summary": 2048 * KIB, "search": 512 * KIB}
+SOURCES = {"weather": (reports.URL, None), "traffic": (reports.TRAFFIC["source"], "no-cache")}
 # Nobody waits for a page that never comes as long as a station does.
 IMPATIENT = 1 / 40
 LONG = 20.0
@@ -68,7 +68,7 @@ class Page:
     status: int = 200
     headers: dict[str, str] = field(default_factory=dict)
     manner: str = "whole"
-    weather: dict[str, object] | None = None
+    report: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,18 +170,19 @@ def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
             report = expected.get("ok")
             # An HTTP request asks for the present observation only.
             weather = report | {"holds": []} if isinstance(report, dict) else None
-            return ["weather", now], Page(text.encode(), headers={"Content-Type": "text/html; charset=utf-8"},
-                                          weather=weather)
+            return ["weather", now], Page(text.encode(), headers={"Content-Type": "text/html; charset=utf-8"}, report=weather)
         case "traffic":
-            _, text, date, age, now = reports.roads(rng)
-            assert isinstance(text, str)
-            kind = rng.choice(("application/json", "application/json", "application/json;charset=UTF-8",
-                               "Application/JSON ; charset=utf-8", "text/html", "application/json-seq"))
-            headers = {rng.choice(("Date", "date")): str(date), "Age": str(age), "Content-Type": kind}
-            for name in ("Age", "Content-Type", "Date"):
+            road = reports.roads(rng)
+            kind, valid = rng.choice((("application/json", True), ("application/json", True),
+                                      ("application/json;charset=UTF-8", True), ("Application/JSON ; charset=utf-8", True),
+                                      ("text/html", False), ("application/json-seq", False)))
+            date = rng.choice(("Date", "date"))
+            headers = {date: road.date, "Age": road.age, "Content-Type": kind}
+            for name in ("Age", "Content-Type", date):
                 if rng.random() < 0.06:
                     headers.pop(name, None)
-            return ["traffic", now], Page(text.encode(), headers=headers)
+            supplied = valid and "Content-Type" in headers and date in headers and ("Age" not in headers or road.age_ok)
+            return ["traffic", road.now], Page(road.body.encode(), headers=headers, report=road.report if supplied else None)
         case "articles":
             _, key, text = feeds.feed_text(rng)
             assert isinstance(text, str)
@@ -219,10 +220,11 @@ def spoil(rng: random.Random, kind: str, page: Page) -> None:
             page.headers["Location"] = "/elsewhere/0/example.com/"
         case 5:
             page.body = page.body.decode().encode("euc-kr", errors="replace")
-            page.weather = None
+            if kind == "weather":  # Traffic samples are ASCII in either encoding.
+                page.report = None
         case 6:
             page.body = b""
-            page.weather = None
+            page.report = None
         case _:
             sized(page, MOST[kind] + 1)
             page.manner = rng.choice(("whole", "in pieces", "until the end"))
@@ -259,7 +261,11 @@ def edges(step: Step) -> list[tuple[bool, Step]]:
         # The half that comes has all the words. addons/radio does not notice that in a search.
         found.append((False, with_page(size=2 * size + 1, manner="half")))
     if kind == "traffic":
-        found += [(True, with_page(size=size, Age="60")), (False, with_page(size=size, Age="61"))]
+        found += [(True, with_page(size=size, Age=str(reports.MAX_AGE))),
+                  (False, with_page(size=size, Age=str(reports.MAX_AGE + 1)))]
+        for omitted, usable in (("age", True), ("date", False), ("content-type", False)):
+            kept = {name: value for name, value in step.page.headers.items() if name.lower() != omitted}
+            found.append((usable, Step(step.question, replace(step.page, headers=kept))))
     return found
 
 
@@ -281,28 +287,9 @@ def instead_of_everybody(here: str, patience: float) -> Iterator[None]:
         yield
 
 
-def weather_reply(page: Page) -> dict[str, object] | None:
-    """Check the real HTTP transport before using the seed's independent expectation."""
-    complete = page.status == 200 and page.manner in ("whole", "in pieces", "until the end")
-    allowed = complete and len(page.body) <= MOST["weather"]
-    try:
-        received = asyncio.run(weather_kma.fetch_observations())
-    except (ValueError, TimeoutError, aiohttp.ClientError) as error:
-        if allowed:
-            raise AssertionError("The weather client refused a complete HTTP response") from error
-        return None
-    if not allowed or received != page.body:
-        raise AssertionError("The weather client accepted an invalid response or changed the source bytes")
-    return page.weather
-
-
 def found_by_python(question: list[object]) -> object:
     """None when there is nothing to use."""
     match question:
-        case ["traffic", float() as now]:
-            report = asyncio.run(traffic.fetch_topis(lambda: now))
-            return {"checked": report.checked, "city": report.city.tenths, "centre": report.centre.tenths,
-                    "words": report.words()}
         case ["articles", str() as key]:
             return feeds.answer(["articles", key, asyncio.run(news_wire.fetch_feed(key)).decode()]).get("ok")
         case ["summary", str() as key, str() as address, str() as headline]:
@@ -314,10 +301,12 @@ def found_by_python(question: list[object]) -> object:
             raise AssertionError(f"not a question: {question}")
 
 
-def said_by_python(server: Everybody, number: int, step: Step) -> object:
+def expected_reply(server: Everybody, number: int, step: Step) -> object:
+    kind, page = str(step.question[0]), step.page
+    if kind in SOURCES:
+        complete = page.status == 200 and page.manner in ("whole", "in pieces", "until the end")
+        return page.report if complete and len(page.body) <= MOST[kind] else None
     with instead_of_everybody(server.here("python", number), step.patience):
-        if step.question[0] == "weather":
-            return weather_reply(step.page)
         try:
             return found_by_python(step.question)
         except (ValueError, TypeError, TimeoutError, aiohttp.ClientError, ElementTree.ParseError):
@@ -386,15 +375,18 @@ class OutsideInOcaml(unittest.TestCase):
     def test_the_same_answers_are_taken(self) -> None:
         made = steps(random.Random(71_000))
         server = self.everybody([step.page for step in made])
-        expected = [said_by_python(server, number, step) for number, step in enumerate(made)]
+        expected = [expected_reply(server, number, step) for number, step in enumerate(made)]
         for kind, most in MOST.items():
             taken = next(step for step, wanted in zip(made, expected)
                          if step.question[0] == kind and wanted is not None and len(step.page.body) < most // 2)
             for still, step in edges(taken):
                 server.pages.append(step.page)
-                expected.append(said_by_python(server, len(made), step))
+                if kind in SOURCES:
+                    expected.append(taken.page.report if still else None)
+                else:
+                    expected.append(expected_reply(server, len(made), step))
+                    self.assertEqual(expected[-1] is not None, still, step.question)
                 made.append(step)
-                self.assertEqual(expected[-1] is not None, still, step.question)
         said = replies_by_ocaml(self.folder(), server, made)
         done: Counter[str] = Counter()
         for number, (step, wanted, reply) in enumerate(zip(made, expected, said, strict=True)):
@@ -409,9 +401,11 @@ class OutsideInOcaml(unittest.TestCase):
                 python, ocaml = ([(one.method, one.address, one.headers.get("Cache-Control"), one.body)
                                   for one in server.asked if (one.by, one.step) == (who, number)]
                                  for who in ("python", "ocaml"))
-                if step.question[0] == "weather":
-                    self.assertEqual(python, [("GET", reports.URL.removeprefix("https://"), None, b"")])
-                self.assertEqual(ocaml, python)
+                if step.question[0] in SOURCES:
+                    url, cache = SOURCES[step.question[0]]
+                    self.assertEqual(ocaml, [("GET", url.removeprefix("https://"), cache, b"")])
+                else:
+                    self.assertEqual(ocaml, python)
         self.assertEqual(len(done), 2 * len(MOST), done)
         self.assertGreater(min(done.values()), 5, done)
         self.assertEqual({one.headers["User-Agent"] for one in server.asked if one.by == "ocaml"}, {STATION})

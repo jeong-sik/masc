@@ -261,6 +261,14 @@ let station_host state =
         | Ok reply -> reply))
 
 let () = match Sys.argv with
+  | [| _; "--song-desk"; state; directory |] ->
+    (match Radio_research_requests.desk ~state ~directory ~lines with
+     | Ok () -> ()
+     | Error reason -> prerr_endline reason; exit 1)
+  | [| _; "--song-desk" |] | [| _; "--song-desk"; _ |] ->
+    prerr_endline "name the station state and song notes folders"; exit 2
+  | [| _; "--research"; directory |] -> Radio_research_requests.run ~directory
+  | [| _; "--research" |] -> prerr_endline "name the folder of the song notes"; exit 2
   | [| _; "--station-host"; state |] -> station_host state
   | [| _; "--station-host" |] -> prerr_endline "name the folder for the test station"; exit 2
   | [| _; "--archive"; state |] ->

@@ -78,15 +78,14 @@ val broadcast :
 val read :
   Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> ('a available, string) result) ->
-  live_question:(context -> Radio_store_ask.kept -> (bool, string) result) ->
   current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
   ('a decision, string) result
 (** Supply the settings file's station and the tick's Unix time. Dynamic
     channels and timetables are read in this transaction. The callbacks read
     the same programme and time without mutating the station.
-    [live_question] supplies guest availability for every open question
-    on this channel. A positive observation requires an actual broadcast
-    in the reply window. A question queued for preparation is insufficient.
+    The station's own records determine whether a panel question still
+    holds the floor. It must have aired, the reply window must be open
+    and the guest must still be available for this programme.
 
     [first] is the queue head after expiry and withdrawals, including a
     private question still awaiting its recording. Its id must be first
@@ -111,7 +110,6 @@ val read :
 val replay :
   Radio_store_stage.t -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> stage_audio:bool -> ('a available, string) result) ->
-  live_question:(context -> Radio_store_ask.kept -> (bool, string) result) ->
   current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
   ('a decision, string) result
 (** Evaluate the same decision as {!read} in a read transaction. [stage_audio]

@@ -3327,13 +3327,28 @@ Remove the file or a channel to stop future reports after the next refresh.
 
 The native reader embeds the observation URL, lifetime and ordered regional
 candidates from `weather-bulletin.toml`. Each candidate must name one point
-in `weather-points.toml` and can occur only once. Rebuild the companion when
-changing either file. To compare a saved observation offline, give
+in `weather-points.toml` and can occur only once. The same bulletin file sets
+the input size, maximum recovered HTML errors, CPU seconds and cumulative
+allocation budget per page. The reader checks the size and UTF-8 of the
+complete HTTP body before trimming HTML whitespace at its outer edges.
+It parses the entire remaining document, including any additional tables.
+The isolated reader checks the budgets at each
+KiB consumed and at parser errors and output events, including when markup
+delays the first output. Allocation includes temporary values the collector
+has already reclaimed. The desk also bounds the whole child process in wall
+time. Rebuild the companion when changing either file.
+
+To compare a saved observation offline, give
 `masc-addon-worker radio-weather` one JSON array per line,
 `["observe", receipt_unix_seconds, page_text]`. It returns the reporting
 hour, readings, expiry and exact national and regional scripts in `ok`, or
 a `refused` reason. This command never fetches a page or plays a recording.
-The station still calls the Python reader during the comparison.
+The weather desk sends each fetched table to the companion bundled with
+its station, off the playout loop. The reader has 15 seconds to respond.
+On failure the desk does not start synthesis and can retry. Its last audio
+remains subject to the original expiry and channel settings. The publisher
+requires `radio-weather --protocol` to identify both embedded TOML files by
+the SHA-256 of the staged bytes, including comments.
 
 Open **전국 날씨** and choose a station or request a one-time location
 lookup with **내 위치로 찾기**. Coordinates stay in the browser. It compares

@@ -1,25 +1,28 @@
-"""The OCaml station reads the weather and the traffic as the Python station does.
+"""The station reads seeded weather observations, traffic and channel settings.
 
-Each page of the weather service and each answer of the traffic centre is made
-from a seed, in the shape in which they are published, and many are spoiled in
-one place. The store driver and the weather worker must agree with the Python
-station on which pages to accept and what to say about them.
+The weather service draws the measurements and the faults before sending its
+HTML. Check both programs against those facts without reading the HTML back.
 """
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import format_datetime
 import html
+from itertools import batched
 import json
 from pathlib import Path
 import random
 import shutil
 import sys
 import tempfile
+import tomllib
 import unittest
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,24 +30,67 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_store_in_ocaml as records  # noqa: E402
 import traffic  # noqa: E402
-import weather_audio  # noqa: E402
 import weather_desk  # noqa: E402
-import weather_kma  # noqa: E402
 from fed_program import run_fed  # noqa: E402
-from weather_kma import POINTS  # noqa: E402
+
+RADIO = Path(__file__).resolve().parents[1] / "radio"
+KST = ZoneInfo("Asia/Seoul")
+with (RADIO / "weather-points.toml").open("rb") as source:
+    POINTS = {int(code): (point["name"], point.get("latitude"), point.get("longitude"))
+              for code, point in tomllib.load(source).items()}
+with (RADIO / "weather-bulletin.toml").open("rb") as source:
+    BULLETIN = tomllib.load(source)
+URL = BULLETIN["source"]
+DIRECTORY, _, TABLE = urlsplit(URL).path.rpartition("/")
+LINK_BASES = ("", DIRECTORY + "/", urlsplit(URL)._replace(path="/", query="", fragment="").geturl())
+VALID_FOR = BULLETIN["valid_seconds"]
+AREAS = tuple(tuple(area) for area in BULLETIN["areas"])
 
 PAGES = 300
 ANSWERS = 300
 SETTINGS = 200
-PAGE_BYTES = 1_048_576
+LIMITS = ("max_page_kib", "max_html_errors", "max_parse_cpu_seconds", "max_parse_allocated_mib")
+PAGE_BYTES = BULLETIN["max_page_kib"] * 1024
 COLUMNS = ("이름", "현재 일기", "시정 km", "운량 1/10", "현재 기온", "이슬점 온도", "습도 %", "풍속")
-SKIES = ("맑음", "구름조금", "구름많음", "흐림", "비", "눈 끝", "박무", "황사", "", "10", "우박", "약한 비", "강한 눈 연속적",
-         "보통 진눈깨비 단속적", "약한 안개", "강한  비", "약한 소나기 가끔")
-WARMTHS = ("-12.4", "-0.3", "-0.0", "0.0", "0.7", "7", "10.0", "19.5", "20.1", "31.8", "-7")
-NO_WARMTH = ("", "-", "100.0", "1.25", "+3.0", "3,1", "영하")
+# Each draw supplies both the published field and what the listener can hear.
+SKIES = (("맑음", "맑음"), ("구름조금", "구름 조금"), ("구름많음", "구름 많음"), ("흐림", "흐림"),
+         ("비", "비"), ("눈 끝", "눈 끝"), ("박무", "옅은 안개"), ("황사", "황사"), ("", ""),
+         ("10", ""), ("우박", ""), ("약한 비", "약한 비"), ("강한 눈 연속적", "강한 눈"),
+         ("보통 진눈깨비 단속적", "보통 진눈깨비"), ("약한 안개", ""), ("강한  비", ""), ("약한 소나기 가끔", ""))
+WARMTHS = (("-12.4", -12.4, "영하 십이 점 사 도"), ("-0.3", -0.3, "영하 영 점 삼 도"),
+           ("-0.0", 0.0, "영 도"), ("0.0", 0.0, "영 도"), ("0.7", 0.7, "영 점 칠 도"),
+           ("7", 7.0, "칠 도"), ("10.0", 10.0, "십 도"), ("19.5", 19.5, "십구 점 오 도"),
+           ("20.1", 20.1, "이십 점 일 도"), ("31.8", 31.8, "삼십일 점 팔 도"), ("-7", -7.0, "영하 칠 도"))
+NO_WARMTH = tuple((raw, None, "") for raw in ("", "-", "100.0", "1.25", "+3.0", "3,1", "영하"))
+PERCENT = ("영", *(tens + unit for tens in ("", "십", "이십", "삼십", "사십", "오십", "육십", "칠십", "팔십", "구십")
+                  for unit in ("", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구") if tens or unit), "백")
+HOURS = ("자정", "오전 한 시", "오전 두 시", "오전 세 시", "오전 네 시", "오전 다섯 시", "오전 여섯 시",
+         "오전 일곱 시", "오전 여덟 시", "오전 아홉 시", "오전 열 시", "오전 열한 시",
+         "정오", "오후 한 시", "오후 두 시", "오후 세 시", "오후 네 시", "오후 다섯 시", "오후 여섯 시",
+         "오후 일곱 시", "오후 여덟 시", "오후 아홉 시", "오후 열 시", "오후 열한 시")
 CONDITIONS = tuple(traffic.CONDITIONS)
 
 type Request = records.Request
+
+
+@dataclass(slots=True)
+class Observation:
+    code: int
+    celsius: float | None = None
+    degrees: str = ""
+    humidity: int | None = None
+    sky: str = ""
+
+    def public(self) -> dict[str, object]:
+        name, lat, lon = POINTS[self.code]
+        return dict(id=self.code, name=name, lat=lat, lon=lon, celsius=self.celsius, humidity=self.humidity, sky=self.sky)
+
+    def local(self) -> str:
+        parts = [self.sky] if self.sky else []
+        parts.append(f"기온 {self.degrees}")
+        if self.humidity is not None:
+            parts.append(f"습도 {PERCENT[self.humidity]} 퍼센트")
+        return f"{POINTS[self.code][0]} 관측소입니다. {', '.join(parts)}입니다."
 
 
 class Page:
@@ -59,110 +105,172 @@ class Page:
         self.tables = 1
         self.header = "table_header2"
         self.first_cell = lambda station: self.name(station, POINTS[station][0])
+        self.excluded: set[int] = set()
+        self.repeated: int | None = None
+        self.rejected = False
 
-    def name(self, station: int, name: str, *, time: str | None = None, page: str = "city-obs.do", again: str = "") -> str:
+    def name(self, station: int, name: str, *, time: str | None = None, page: str = TABLE, again: str = "") -> str:
         at = self.at
         stamp = self.rng.choice((f"{at:%Y.%m.%d.%H}:00", f"{at.year}.{at.month}.{at.day}.{at.hour}:00"))
         query = f"tm={time or stamp}&type=t99&mode=0&reg=100&auto_man=m&stn={station}{again}"
-        link = f"{self.rng.choice(('', '/w/weather/land/', 'https://www.weather.go.kr/w/'))}{page}?{query}"
+        link = f"{self.rng.choice(LINK_BASES)}{page}?{query}"
         return f'<a href="{html.escape(link) if self.rng.random() < 0.5 else link}">{name}</a>'
 
-    def cell(self, column: str) -> str:
+    def cell(self, column: str, seed: Observation) -> str:
         rng = self.rng
-        match column.replace(" ", ""):
-            case "현재기온":
-                return rng.choice(WARMTHS if rng.random() < 0.95 else NO_WARMTH)
-            case "습도%":
-                return str(rng.randint(0, 100)) if rng.random() < 0.95 else rng.choice(("", "101", "4.5", "-"))
-            case "현재일기":
-                return rng.choice(SKIES)
+        match column:
+            case "현재 기온":
+                choice = rng.choice(WARMTHS if rng.random() < 0.95 else NO_WARMTH)
+                # A repeated observation has two usable measurements.
+                raw, seed.celsius, seed.degrees = WARMTHS[0] if seed.code == self.repeated else choice
+                return raw
+            case "습도 %":
+                if rng.random() < 0.95:
+                    seed.humidity = rng.randint(0, 100)
+                    return str(seed.humidity)
+                return rng.choice(("", "101", "4.5", "-"))
+            case "현재 일기":
+                raw, seed.sky = rng.choice(SKIES)
+                return raw
             case "풍속":
                 return "<script>writeWindSpeed('3.0', false, '', '', 1);</script>"
             case _:
                 return rng.choice(("", "10.5", "3"))
 
-    def row(self, station: int) -> str:
+    def row(self, seed: Observation) -> str:
         pad = self.rng.choice(("", " ", "\n\t\t", "&nbsp;"))
-        cells = [self.first_cell(station), *(self.cell(column) for column in self.columns[1:])]
+        cells = [self.first_cell(seed.code), *(self.cell(column, seed) for column in self.columns[1:])]
         return "<tr>" + "".join(f"<td>{pad}{cell}{pad}</td>" for cell in cells) + "</tr>\n"
 
-    def text(self) -> str:
+    def draw(self) -> tuple[str, dict[int, Observation]]:
+        seeds = [Observation(code) for code in self.stations]
         head = "".join(f'<th scope="col">\n\t{name}\n</th>' for name in self.columns)
-        rows = "".join(self.row(station) for station in self.stations)
+        rows = "".join(self.row(seed) for seed in seeds)
         headings = "".join(f'<div class="wide cmp-table-topinfo">{heading}</div>\n' for heading in self.headings)
         table = (f'<table class="table-col" id="weather_table">\n<caption>도시별 기상실황표</caption>\n<thead>'
                  f'<tr id="table_header1"><th colspan="{len(self.columns)}">날씨</th></tr>'
                  f'<tr id="{self.header}">{head}</tr></thead>\n<tbody>{rows}</tbody></table>\n')
-        other = '<table id="weather_table2"><tr><td><a href="city-obs.do">지난 표</a></td></tr></table>'
-        return (f"<!DOCTYPE html>\n<html lang=\"ko\"><head><title>도시별 관측</title></head><body>{headings}"
+        other = f'<table id="weather_table2"><tr><td><a href="{TABLE}">지난 표</a></td></tr></table>'
+        text = (f"<!DOCTYPE html>\n<html lang=\"ko\"><head><title>도시별 관측</title></head><body>{headings}"
                 f"{table * self.tables}{other}<script>$('#weather_table').tablesorter();</script></body></html>")
+        return text, {s.code: s for s in seeds if s.code not in self.excluded and s.celsius is not None}
+
+    def text(self) -> str:
+        return self.draw()[0]
 
 
 def january(time: str, *, ending: str = "</table>") -> tuple[float, str]:
     # All stations report in this edition. Only the link time varies.
-    stamp = datetime(2027, 1, 2, 9, tzinfo=weather_kma.KST).timestamp()
+    stamp = datetime(2027, 1, 2, 9, tzinfo=KST).timestamp()
     header = '<div class="cmp-table-topinfo">기상실황표 2027.01.02.09:00</div>'
     columns = '<table id="weather_table"><tr id="table_header2"><th>이름</th><th>현재기온</th><th>습도%</th><th>현재일기</th></tr>'
-    rows = "".join(f'<tr><td><a href="city-obs.do?tm={time}&amp;stn={code}">{name}</a></td>'
+    rows = "".join(f'<tr><td><a href="{TABLE}?tm={time}&amp;stn={code}">{name}</a></td>'
                    '<td>-0.3</td><td>51</td><td>흐림</td></tr>' for code, (name, _, _) in POINTS.items())
     return stamp, header + columns + rows + ending
 
 
 def without_an_area(page: Page) -> None:
-    gone = page.rng.choice(weather_kma.AREAS)
+    gone = page.rng.choice(AREAS)
     page.stations = [station for station in page.stations if station not in gone]
 
 
 def few_elsewhere(page: Page) -> None:
     """The closing names two places outside the areas, when there are two."""
-    areas = [station for area in weather_kma.AREAS for station in area]
+    areas = [station for area in AREAS for station in area]
     others = page.rng.sample([station for station in page.stations if station not in areas], page.rng.randint(0, 3))
     page.stations = areas + others
 
 
-def other_names(page: Page, change: Callable[[int, str], str]) -> None:
-    """Some rows are not of a place at this hour."""
+def other_names(page: Page, change: Callable[[int, str], str], *, usable: bool = False) -> None:
     odd = set(page.rng.sample(page.stations, 12))
+    if not usable:
+        page.excluded.update(odd)
     good = page.first_cell
     page.first_cell = lambda station: change(station, POINTS[station][0]) if station in odd else good(station)
+
+
+def repeat_station(page: Page) -> None:
+    page.repeated = page.rng.choice(page.stations)
+    page.stations.append(page.repeated)
+
+
+def reject(change: Callable[[Page], None]) -> Callable[[Page], None]:
+    """This fault invalidates the entire bulletin, even if all areas remain."""
+    def apply(page: Page) -> None:
+        page.rejected = True
+        change(page)
+    return apply
 
 
 SPOILED: tuple[Callable[[Page], None], ...] = (
     without_an_area,
     few_elsewhere,
     few_elsewhere,
-    lambda page: page.columns.remove(page.rng.choice(("이름", "현재 일기", "현재 기온", "습도 %"))),
-    lambda page: page.columns.append(page.rng.choice(("현재 일기", "현재 기온", "습도 %"))),
-    lambda page: page.headings.append(page.headings[0]),
-    lambda page: page.headings.clear(),
+    reject(lambda page: page.columns.remove(page.rng.choice(("이름", "현재 일기", "현재 기온", "습도 %")))),
+    reject(lambda page: page.columns.append(page.rng.choice(("현재 일기", "현재 기온", "습도 %")))),
+    reject(lambda page: page.headings.append(page.headings[0])),
+    reject(lambda page: page.headings.clear()),
     lambda page: page.headings.insert(0, "최근 자료"),
-    lambda page: page.headings.__setitem__(0, page.headings[0].replace(":00", page.rng.choice((":30", "", ":00 발표")))),
-    lambda page: page.headings.__setitem__(0, "기상실황표2026.02.30.09:00"),
-    lambda page: setattr(page, "tables", page.rng.choice((0, 2))),
-    lambda page: setattr(page, "header", "table_header3"),
-    lambda page: page.stations.append(page.rng.choice(page.stations)),
+    reject(lambda page: page.headings.__setitem__(0, page.headings[0].replace(":00", page.rng.choice((":30", "", ":00 발표"))))),
+    reject(lambda page: page.headings.__setitem__(0, "기상실황표2026.02.30.09:00")),
+    reject(lambda page: setattr(page, "tables", page.rng.choice((0, 2)))),
+    reject(lambda page: setattr(page, "header", "table_header3")),
+    reject(repeat_station),
     lambda page: other_names(page, lambda station, name: page.name(station, name + "시")),
     lambda page: other_names(page, lambda station, name: page.name(1000 + station, name)),
     lambda page: other_names(page, lambda station, name: page.name(7, name)),
-    lambda page: other_names(page, lambda station, name: page.name(station, name, time="2026.01.01.09:00")),
+    lambda page: other_names(page, lambda station, name: page.name(station, name, time="2025.01.01.09:00")),
     lambda page: other_names(page, lambda station, name: page.name(station, name, page="city-obs.php")),
     lambda page: other_names(page, lambda station, name: page.name(station, name, again="&stn=108")),
     lambda page: other_names(page, lambda station, name: name),
-    lambda page: other_names(page, lambda station, name: '<a href="#top"></a>' + page.name(station, name)),
+    lambda page: other_names(page, lambda station, name: '<a href="#top"></a>' + page.name(station, name), usable=True),
     lambda page: other_names(page, lambda station, name: page.name(station, name) + '<a href="#top"></a>'),
     lambda page: other_names(page, lambda station, name: page.name(station, name) + "</td><td>"),
 )
 
 
-def weather(rng: random.Random) -> Request:
-    at = datetime(2026, rng.randint(1, 12), rng.randint(1, 28), rng.randint(0, 23), tzinfo=weather_kma.KST)
+def bulletin(at: datetime, readings: dict[int, Observation], instants: list[int]) -> dict[str, object]:
+    """Rank the seeded measurements by round and area, independently of row order."""
+    slots = sorted((rank, region, code) for region, area in enumerate(AREAS)
+                   for rank, code in enumerate(n for n in area if n in readings))
+    representatives = [code for rank, _, code in slots if rank == 0]
+    if len(representatives) != len(AREAS):
+        return {"refused": True}
+
+    def sentence(codes: tuple[int, ...]) -> str:
+        return ", ".join(f"{POINTS[n][0]} {readings[n].degrees}" for n in codes) + "입니다."
+
+    stamp = int(at.timestamp())
+    national = [f"전국 날씨입니다. 기상청 {HOURS[at.hour]} 관측입니다."]
+    national.extend(sentence(pair) for pair in batched(representatives, 2))
+    local = [code for _, _, code in slots]
+    elsewhere = deque(sorted(readings.keys() - set(local)))
+    elsewhere.rotate(-(stamp // 3600))
+    local.extend(elsewhere)
+    closing = "기상청 관측 지점에 따라 같은 도시 안에서도 기온은 다를 수 있습니다."
+    if len(elsewhere) >= 2:
+        temperatures = [(readings[code].celsius, code) for code in elsewhere]
+        closing = "이어서 " + sentence((min(temperatures)[1], max(temperatures)[1]))
+    return {"ok": {"observed": stamp, "expires": stamp + VALID_FOR,
+                   "holds": [0 <= when - stamp < VALID_FOR for when in instants],
+                   "readings": [seed.public() for seed in readings.values()],
+                   "national": " ".join(national), "closing": closing,
+                   "local": [[code, readings[code].local()] for code in local]}}
+
+
+def weather(rng: random.Random) -> tuple[Request, dict[str, object]]:
+    at = datetime(2026, rng.randint(1, 12), rng.randint(1, 28), rng.randint(0, 23), tzinfo=KST)
     page = Page(rng, at)
     if rng.random() < 0.5:
         rng.choice(SPOILED)(page)
     measured = int(at.timestamp())
-    late = rng.choice((0.0, 1200.25, 3000.5, 4499.75)) if rng.random() < 0.9 else rng.choice((-0.25, -3600.0, 4500.0, 90000.0))
-    instants = [measured + second for second in (-1, 0, 4499, 4500, rng.randint(-5000, 9000))]
-    return ["weather", page.text(), measured + late, instants]
+    current = (0.0, 1200.25, 3000.5, VALID_FOR - 0.25)
+    outside = (-0.25, -3600.0, float(VALID_FOR), 90000.0)
+    late = rng.choice(current if rng.random() < 0.9 else outside)
+    instants = [measured + second for second in (-1, 0, VALID_FOR - 1, VALID_FOR, rng.randint(-5000, 9000))]
+    text, readings = page.draw()
+    expected = {"refused": True} if page.rejected or not 0 <= late < VALID_FOR else bulletin(at, readings, instants)
+    return ["weather", text, measured + late, instants], expected
 
 
 def speed(rng: random.Random, number: int) -> dict[str, object]:
@@ -172,7 +280,7 @@ def speed(rng: random.Random, number: int) -> dict[str, object]:
 
 def roads(rng: random.Random) -> Request:
     now = datetime(2026, 12, rng.randint(1, 31), rng.choice((0, 9, 12, rng.randint(0, 23))),
-                   rng.choice((0, rng.randint(0, 59))), rng.randint(0, 59), tzinfo=weather_kma.KST).timestamp()
+                   rng.choice((0, rng.randint(0, 59))), rng.randint(0, 59), tzinfo=KST).timestamp()
     now += rng.choice((0.0, 0.25, 0.75))
     off = rng.choice((0, 5, 59)) if rng.random() < 0.8 else rng.choice((-12, -11, -10, 60, 60, 61, 4000))
     date = format_datetime(datetime.fromtimestamp(int(now) - off, tz=UTC), usegmt=True)
@@ -234,13 +342,6 @@ def answer(request: Request) -> dict[str, object]:
     """What the Python station makes of it."""
     try:
         match request:
-            case ["weather", str() as page, float() as now, list() as instants]:
-                report = weather_kma.parse_observations(page.encode(), now)
-                local = [[code, words] for code, words in weather_audio._jobs(report).items() if code]
-                return {"ok": {"observed": report.observed, "expires": report.expires,
-                               "holds": [report.observed <= at < report.expires for at in instants],
-                               "readings": [reading.public() for reading in report.readings.values()],
-                               "national": report.national(), "closing": report.closing(), "local": local}}
             case ["traffic", str() as body, str() as date, str() as age, float() as now]:
                 report = traffic.parse(body.encode(), date, age, now)
                 return {"ok": {"checked": report.checked, "city": report.city.tenths, "centre": report.centre.tenths,
@@ -266,10 +367,10 @@ def worker_answer(expected: dict[str, object]) -> dict[str, object]:
         case {"refused": _}:
             return {"refused": True}
         case {"ok": {"observed": int() as stamp, "holds": _, **report}}:
-            return {"ok": {**report, "observed": stamp, "source": weather_kma.URL,
-                           "hour": weather_kma.clock_word(stamp), "batch_size": len(weather_kma.AREAS)}}
+            return {"ok": {**report, "observed": stamp, "source": URL,
+                           "hour": HOURS[datetime.fromtimestamp(stamp, KST).hour], "batch_size": len(AREAS)}}
         case _:
-            raise AssertionError("Missing Python observation")
+            raise AssertionError("Missing seeded observation")
 
 
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
@@ -305,19 +406,22 @@ class ReportsInOcaml(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder).resolve()
             pages = [weather(rng) for _ in range(PAGES)]
-            requests = pages + [roads(rng) for _ in range(ANSWERS)]
+            other = [roads(rng) for _ in range(ANSWERS)]
             for index in range(SETTINGS):
-                requests += settings(rng, home, index)
-            bulletins = iter(self.worker([frame("observe", now, page) for _, page, now, _ in pages]))
-            for index, (request, said) in enumerate(zip(requests, records.ask(home, requests), strict=True)):
-                wanted = answer(request)
+                other += settings(rng, home, index)
+            cases = pages + [(request, answer(request)) for request in other]
+            requests = [request for request, _ in cases]
+            bulletins = self.worker([frame("observe", now, page) for (_, page, now, _), _ in pages])
+            for index, ((_, wanted), actual) in enumerate(zip(pages, bulletins, strict=True)):
+                with self.subTest(program="radio-weather", index=index):
+                    self.assertEqual(records.comparable(actual), worker_answer(wanted))
+            for index, ((request, wanted), said) in enumerate(zip(cases, records.ask(home, requests), strict=True)):
                 done[f"{request[0]}: {'refused' if 'refused' in wanted else 'taken'}"] += 1
                 with self.subTest(program=records.PROGRAM, operation=request[0], index=index):
                     self.assertEqual(records.comparable(said), records.comparable(wanted))
-                if request[0] == "weather":
-                    with self.subTest(program="radio-weather", index=index):
-                        self.assertEqual(records.comparable(next(bulletins)), worker_answer(wanted))
-        self.assertGreater(min(done.values()), 40, done)
+        for operation in ("weather", "traffic", "weather channels", "traffic plan"):
+            for outcome in ("taken", "refused"):
+                self.assertGreater(done[f"{operation}: {outcome}"], 40, done)
 
     def test_row_dates_identify_the_heading_and_only_the_selected_table_must_close(self) -> None:
         cases = [january(f"2027.{month}.{day}.{hour}:00")
@@ -328,23 +432,24 @@ class ReportsInOcaml(unittest.TestCase):
         bad.extend(january("2027.1.2.9:00", ending=tail)
                    for tail in ("", "<!-- </table> -->", '<script>const end = "</table>";</script>'))
         replies = self.worker([frame("observe", stamp, text) for stamp, text in cases + bad])
-        for index, ((stamp, text), result) in enumerate(zip(cases + bad, replies, strict=True)):
+        readings = {code: Observation(code, -0.3, "영하 영 점 삼 도", 51, "흐림") for code in POINTS}
+        expected = worker_answer(bulletin(datetime(2027, 1, 2, 9, tzinfo=KST), readings, []))
+        for index, result in enumerate(replies):
             with self.subTest(case=index):
-                expected = worker_answer(answer(["weather", text, stamp, []]))
-                self.assertEqual(records.comparable(result), expected)
                 if index < len(cases):
+                    self.assertEqual(result, expected)
                     self.assertEqual({row["id"] for row in result["ok"]["readings"]}, set(POINTS))
                 else:
                     self.assertEqual(set(result), {"refused"})
 
     def test_bad_frames_are_private_and_do_not_consume_the_next_observation(self) -> None:
-        at = datetime(2026, 12, 15, 12, tzinfo=weather_kma.KST)
+        at = datetime(2026, 12, 15, 12, tzinfo=KST)
         stamp = int(at.timestamp())
         page = Page(random.Random(64_001), at)
         cells = {"현재 기온": "-0.3", "습도 %": "51", "현재 일기": "구름조금"}
         page.columns = ["이름", *cells]
         page.stations = [251, 184, 159, 156, 133, 105, 108]
-        page.cell = cells.__getitem__
+        page.cell = lambda column, seed: cells[column]
         private = "resident-note-must-stay-private"
         prefix = page.text() + "<!--" + private
         valid = prefix + "-->"
@@ -352,9 +457,17 @@ class ReportsInOcaml(unittest.TestCase):
         count, tail = divmod(PAGE_BYTES - len(valid.encode()), len("가".encode()))
         padded = prefix + "가" * count + "." * tail
         good = frame("observe", stamp, valid)
-        page.first_cell = lambda code: page.name(code, POINTS[code][0], page="other-city-obs.do")
+        gap = PAGE_BYTES - len(valid.encode())
+        left = "\r\n\t\f "
+        spaced = left + valid + " " * (gap - len(left))
+        self.assertEqual(len(spaced.encode()), PAGE_BYTES)
+        page.first_cell = lambda code: page.name(code, POINTS[code][0], page="other-" + TABLE)
         bad = {
             "excess nesting": frame("observe", stamp, valid + "<div>" * 200_000),
+            "formatting recovery": frame("observe", stamp, valid + "<p><b></p>" * 400),
+            # A formatting element makes the parser buffer the subtree.
+            # This input cannot rely on an early start-element signal.
+            "buffered subtree": frame("observe", stamp, valid + "<b>note</b>" + "<div>" * 16_000),
             "different page with matching suffix": frame("observe", stamp, page.text()),
             "truncated": good[:-1],
             "unexpected field": frame("observe", stamp, valid, True),
@@ -364,34 +477,49 @@ class ReportsInOcaml(unittest.TestCase):
             "invalid UTF-8": good.replace(private.encode(), b"\xff" + private.encode()),
             "missing table": frame("observe", stamp, f"<p>{private}</p>"),
             "one byte over": frame("observe", stamp, padded + "x-->"),
+            "one space over": frame("observe", stamp, spaced + " "),
+            "second table past whitespace": frame("observe", stamp, valid + " " * 4096 +
+                                                  '<table id="weather_table"></table>'),
         }
         exact = frame("observe", stamp + 0.25, padded + "-->")
-        *refusals, full, recovered = self.worker([*bad.values(), exact, good], private=private)
+        *refusals, full, boundary, recovered = self.worker(
+            [*bad.values(), exact, frame("observe", stamp, spaced), good], private=private)
         for name, refusal in zip(bad, refusals, strict=True):
             with self.subTest(frame=name):
                 self.assertEqual(set(refusal), {"refused"})
         self.assertIn("ok", full)
         self.assertEqual(full, recovered)
+        self.assertEqual(boundary, recovered)
+        # The limit counts parser diagnostics. Literal text in a comment
+        # cannot use up that allowance or introduce a second table.
+        harmless = valid + "<!--" + "<p><b></p>" * 400 + "-->"
+        self.assertEqual(self.worker([frame("observe", stamp, harmless)]), [recovered])
         report = recovered["ok"]
-        self.assertEqual((report["observed"], report["expires"], report["hour"]), (stamp, stamp + 4500, "정오"))
+        self.assertEqual((report["observed"], report["expires"], report["hour"]), (stamp, stamp + VALID_FOR, "정오"))
         self.assertEqual(report["readings"][0], {"id": 251, "name": "고창군", "lat": None, "lon": None,
                                                 "celsius": -0.3, "humidity": 51, "sky": "구름 조금"})
         self.assertEqual([code for code, _ in report["local"]], [108, 105, 133, 156, 159, 184, 251])
         self.assertEqual(report["local"][-1], [251, "고창군 관측소입니다. 구름 조금, 기온 영하 영 점 삼 도, 습도 오십일 퍼센트입니다."])
 
     def test_bulletin_coverage_keeps_area_and_station_preference_order(self) -> None:
-        shipped = Path(__file__).resolve().parents[1] / "radio" / "weather-bulletin.toml"
-        source = weather_kma.URL
-        areas = [list(area) for area in weather_kma.AREAS]
+        shipped = RADIO / "weather-bulletin.toml"
+        areas = [list(area) for area in AREAS]
 
-        def document(groups, *, url=source, seconds=4500):
-            return f'source = "{url}"\nvalid_seconds = {seconds}\nareas = {json.dumps(groups)}\n'
+        def document(groups, *, url=URL, seconds=VALID_FOR, **limits):
+            return (f'source = "{url}"\nvalid_seconds = {seconds}\nareas = {json.dumps(groups)}\n'
+                    + "".join(f"{key} = {limits.get(key, BULLETIN[key])}\n" for key in LIMITS))
 
         changed = [[189, 184], [119, 108, 112], [251]]
         other = "https://example.org/observations"
-        valid = [(shipped.read_text(encoding="utf-8"), [source, 4500, areas]),
-                 (document(changed, url=other, seconds=900), [other, 900, changed])]
+        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas, 1024, 200, 3, 1024]),
+                 (document(changed, url=other, seconds=900, max_page_kib=512, max_html_errors=0,
+                           max_parse_cpu_seconds=2, max_parse_allocated_mib=128),
+                  [other, 900, changed, 512, 0, 2, 128])]
         invalid = {
+            "empty page budget": document(areas, max_page_kib=0),
+            "negative error budget": document(areas, max_html_errors=-1),
+            "missing CPU budget": document(areas, max_parse_cpu_seconds=0),
+            "invalid allocation budget": document(areas, max_parse_allocated_mib="true"),
             "duplicate within area": document([[108, 108]]),
             "duplicate across areas": document([[108, 112], [119, 108]]),
             "no areas": document([]),

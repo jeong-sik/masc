@@ -1,9 +1,9 @@
-"""The OCaml station asks others as the Python station does.
+"""The station asks for reports and other resources.
 
 A server on this computer stands in for the weather service, the traffic centre,
 the publishers and the music services. It answers whole, in pieces, too much, with
-another status, half, or not at all. radio-store-driver and addons/radio must ask
-for the same pages and take the same answers.
+another status, half, or not at all. Both clients request the same pages. Weather
+reports are checked against the observations used to build the server's reply.
 """
 
 from __future__ import annotations
@@ -68,6 +68,7 @@ class Page:
     status: int = 200
     headers: dict[str, str] = field(default_factory=dict)
     manner: str = "whole"
+    weather: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,9 +165,13 @@ class Answer(BaseHTTPRequestHandler):
 def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
     match rng.choice(tuple(MOST)):
         case "weather":
-            _, text, now, _ = reports.weather(rng)
+            (_, text, now, _), expected = reports.weather(rng)
             assert isinstance(text, str)
-            return ["weather", now], Page(text.encode(), headers={"Content-Type": "text/html; charset=utf-8"})
+            report = expected.get("ok")
+            # An HTTP request asks for the present observation only.
+            weather = report | {"holds": []} if isinstance(report, dict) else None
+            return ["weather", now], Page(text.encode(), headers={"Content-Type": "text/html; charset=utf-8"},
+                                          weather=weather)
         case "traffic":
             _, text, date, age, now = reports.roads(rng)
             assert isinstance(text, str)
@@ -214,8 +219,10 @@ def spoil(rng: random.Random, kind: str, page: Page) -> None:
             page.headers["Location"] = "/elsewhere/0/example.com/"
         case 5:
             page.body = page.body.decode().encode("euc-kr", errors="replace")
+            page.weather = None
         case 6:
             page.body = b""
+            page.weather = None
         case _:
             sized(page, MOST[kind] + 1)
             page.manner = rng.choice(("whole", "in pieces", "until the end"))
@@ -274,12 +281,24 @@ def instead_of_everybody(here: str, patience: float) -> Iterator[None]:
         yield
 
 
+def weather_reply(page: Page) -> dict[str, object] | None:
+    """Check the real HTTP transport before using the seed's independent expectation."""
+    complete = page.status == 200 and page.manner in ("whole", "in pieces", "until the end")
+    allowed = complete and len(page.body) <= MOST["weather"]
+    try:
+        received = asyncio.run(weather_kma.fetch_observations())
+    except (ValueError, TimeoutError, aiohttp.ClientError) as error:
+        if allowed:
+            raise AssertionError("The weather client refused a complete HTTP response") from error
+        return None
+    if not allowed or received != page.body:
+        raise AssertionError("The weather client accepted an invalid response or changed the source bytes")
+    return page.weather
+
+
 def found_by_python(question: list[object]) -> object:
     """None when there is nothing to use."""
     match question:
-        case ["weather", float() as now]:
-            page = asyncio.run(weather_kma.fetch_observations())
-            return reports.answer(["weather", page.decode(), now, []]).get("ok")
         case ["traffic", float() as now]:
             report = asyncio.run(traffic.fetch_topis(lambda: now))
             return {"checked": report.checked, "city": report.city.tenths, "centre": report.centre.tenths,
@@ -297,17 +316,24 @@ def found_by_python(question: list[object]) -> object:
 
 def said_by_python(server: Everybody, number: int, step: Step) -> object:
     with instead_of_everybody(server.here("python", number), step.patience):
+        if step.question[0] == "weather":
+            return weather_reply(step.page)
         try:
             return found_by_python(step.question)
         except (ValueError, TypeError, TimeoutError, aiohttp.ClientError, ElementTree.ParseError):
             return None
 
 
-def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[object]:
+def replies_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[dict]:
     [answer] = records.ask(folder, [["ask others", [
         [server.here("ocaml", number), step.patience, step.question] for number, step in enumerate(made)]]])
     said = answer["ok"]
     assert isinstance(said, list)
+    return said
+
+
+def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[object]:
+    said = replies_by_ocaml(folder, server, made)
     return [usable(step, reply.get("ok")) for step, reply in zip(made, said, strict=True)]
 
 
@@ -369,19 +395,22 @@ class OutsideInOcaml(unittest.TestCase):
                 expected.append(said_by_python(server, len(made), step))
                 made.append(step)
                 self.assertEqual(expected[-1] is not None, still, step.question)
-        said = said_by_ocaml(self.folder(), server, made)
+        said = replies_by_ocaml(self.folder(), server, made)
         done: Counter[str] = Counter()
-        for number, (step, wanted, answer) in enumerate(zip(made, expected, said, strict=True)):
+        for number, (step, wanted, reply) in enumerate(zip(made, expected, said, strict=True)):
+            answer = usable(step, reply.get("ok"))
             done[f"{step.question[0]}: {'nothing' if wanted is None else 'taken'}"] += 1
             with self.subTest(step=number, question=step.question, status=step.page.status, manner=step.page.manner,
                               size=len(step.page.body)):
-                self.assertEqual(answer, wanted)
+                self.assertEqual(answer, wanted, reply.get("refused"))
                 if step.patience < 1:
                     # The time may be over before anything was sent.
                     continue
                 python, ocaml = ([(one.method, one.address, one.headers.get("Cache-Control"), one.body)
                                   for one in server.asked if (one.by, one.step) == (who, number)]
                                  for who in ("python", "ocaml"))
+                if step.question[0] == "weather":
+                    self.assertEqual(python, [("GET", reports.URL.removeprefix("https://"), None, b"")])
                 self.assertEqual(ocaml, python)
         self.assertEqual(len(done), 2 * len(MOST), done)
         self.assertGreater(min(done.values()), 5, done)

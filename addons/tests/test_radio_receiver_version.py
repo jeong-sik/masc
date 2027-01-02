@@ -110,12 +110,12 @@ class ReportTests(unittest.TestCase):
     def test_only_tables_read_by_loaded_modules_change_the_receiver_identity(self):
         for root in (self.package, self.release):
             (root / "weather_kma.py").write_bytes(b"# observation reader\n")
-            (root / "weather-points.toml").write_bytes(b'251 = {name = "local"}\n')
+            (root / "weather-bulletin.toml").write_bytes(b'valid_seconds = 4500\n')
         modules = [*self.modules, module(self.release / "weather_kma.py")]
         watch = ReceiverWatch(self.package)
         watch.observe(self.report(modules=modules), NOW, page=self.site)
         self.assertEqual(watch.fields(NOW)["receiver_code"], "same")
-        (self.package / "weather-points.toml").write_bytes(b'251 = {name = "revised"}\n')
+        (self.package / "weather-bulletin.toml").write_bytes(b'valid_seconds = 3900\n')
         current = ReceiverWatch(self.package)
         current.observe(self.report(modules=modules), NOW, page=self.site)
         self.assertEqual(current.fields(NOW)["receiver_code"], "different")

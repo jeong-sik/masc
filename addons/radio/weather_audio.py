@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, replace
 import hashlib
-from itertools import zip_longest
 import json
 import logging
 from pathlib import Path
@@ -18,7 +17,7 @@ from models import read_private_file
 from spot_mix import probe_audio_duration
 from station_breaks import StationClip, Rotation
 from voice import MAX_MP3_BYTES, _atomic_write_mp3
-from weather_kma import AREAS, Report, clock_word
+from weather_kma import Report
 
 LOG = logging.getLogger("radio.weather")
 
@@ -45,14 +44,7 @@ def _encode(ffmpeg: str, source: bytes) -> bytes:
 
 
 def _jobs(report: Report):
-    # Visit one station per area before returning for another. Rotate the
-    # remaining observations each hour without knowing listeners' locations.
-    regions = [[n for n in area if n in report.readings] for area in AREAS]
-    lead = [n for group in zip_longest(*regions) for n in group if n is not None]
-    others = sorted(set(report.readings) - set(lead))
-    start = report.observed // 3600 % len(others) if others else 0
-    order = lead + others[start:] + others[:start]
-    return {0: report.closing(), **{n: report.readings[n].local() for n in order}}
+    return {0: report.closing, **report.local}
 
 
 async def _endings(voice, report: Report, eligible, progress):
@@ -97,7 +89,7 @@ async def _endings(voice, report: Report, eligible, progress):
                         break
                     if line.strip() != b"0":
                         updates += 1
-                    if updates < len(AREAS) and (not first or time.monotonic() < first):
+                    if updates < report.batch_size and (not first or time.monotonic() < first):
                         continue
                 await progress(Path(temp), jobs)
                 first = None
@@ -141,10 +133,10 @@ def _voices(voice, report: Report, national: str, closing: bytes, endings: dict)
     duration = probe_audio_duration(voice.ffmpeg, target)
     if not duration or abs(duration - len(full) / 12000) > 0.1:
         raise ValueError("Invalid national weather audio")
-    lead = report.national()
+    lead = report.national
     clip = StationClip(
-        f"전국 날씨 · 기상청 {clock_word(report.observed)} 관측",
-        lead + (" " + report.closing() if closing else ""), name, duration, None,
+        f"전국 날씨 · 기상청 {report.hour} 관측",
+        lead + (" " + report.closing if closing else ""), name, duration, None,
         Rotation(kind="weather", start=report.observed, end=report.expires),
     )
     return ObservationAudio(clip, lead, prefix, endings)
@@ -153,7 +145,7 @@ def _voices(voice, report: Report, national: str, closing: bytes, endings: dict)
 async def prepare(voice, report: Report, eligible, *, reader=None, publish=None):
     """`reader` speaks the national report. `voice` makes the regional endings and holds the files."""
     filename, _ = await (reader or voice).synthesize(
-        "station", report.national(), language="ko", key=f"kma-{report.observed}", eligible=eligible,
+        "station", report.national, language="ko", key=f"kma-{report.observed}", eligible=eligible,
     )
     if not filename or not eligible():
         return None

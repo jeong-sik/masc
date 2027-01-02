@@ -75,6 +75,7 @@ let () =
         | Error message -> prerr_endline message; exit 1))
   (* A radio station starts this one beside itself. *)
   | "radio-heard" :: arguments -> exit (Masc_radio_heard.main arguments)
+  | [ "radio-weather"; "--protocol" ] -> print_endline Radio_install.Programs.weather_protocol
   | [ "radio-weather" ] -> exit (Eio_main.run Masc_radio_weather.main)
   | "radio-install" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.main env arguments))
   | "radio-controller" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.Link.main env arguments))

@@ -62,8 +62,8 @@ class Edition:
         return {
             "observed_at": self.report.observed, "expires_at": self.report.expires,
             "source": URL,
-            "readings": [dict(r.public(), audio=str(r.station) in self.alternatives)
-                         for r in self.report.readings.values()],
+            "readings": [dict(row, audio=str(code) in self.alternatives)
+                         for code, row in self.report.readings.items()],
         }
 
     def on_air(self) -> dict:
@@ -76,7 +76,8 @@ class Edition:
 
 
 class WeatherDesk:
-    def __init__(self):
+    def __init__(self, *, program: str = "masc-addon-worker"):
+        self.program = program
         self.home: Path | None = None
         self.channels = frozenset()
         self.latest: Edition | None = None
@@ -153,7 +154,7 @@ class WeatherDesk:
             return False
         requested = self.channels
         raw = await fetch()
-        report = parse_observations(raw, air.clock())
+        report = await asyncio.to_thread(parse_observations, raw, air.clock(), program=self.program)
         self.next_check = now + 120
         if self.latest and report.observed <= self.latest.report.observed:
             return True

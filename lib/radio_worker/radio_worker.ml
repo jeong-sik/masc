@@ -144,11 +144,14 @@ let send ~max_reply_bytes ?id port target what run =
   let+ answer = run change ~fits in
   confirmed answer
 
-let settings ~db ~station ~settings_changed send fields =
+let settings ~connect ~station ~settings_changed send fields =
   let* request = invalid (Settings.request fields) in
   match station with
   | None -> Command.refused "refused" "Configure a radio data directory and station.toml first"
   | Some path ->
+    let* db = match connect () with
+      | Ok db -> Ok db
+      | Error _ -> Command.refused "unavailable" "Check that the station has opened its records." in
     let on_air = Configure.check_edit db in
     send (Settings.edit request) (fun change ~fits ->
       edit ~settings_changed ~desk:"settings" change (fun writes ->
@@ -158,7 +161,8 @@ let respond worker ?id port target ~by fields =
   let send = send ~max_reply_bytes:worker.max_reply_bytes ?id port target in
   match target with
   | Settings ->
-    settings ~db:worker.db ~station:(Some worker.station) ~settings_changed:worker.settings_changed send fields
+    settings ~connect:(fun () -> Ok worker.db) ~station:(Some worker.station)
+      ~settings_changed:worker.settings_changed send fields
   | Voices ->
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->
@@ -227,11 +231,11 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let operator_settings ~db ~station ~settings_changed ~max_reply_bytes ~previous_pending ?id name arguments =
+let operator_settings ~connect ~station ~settings_changed ~max_reply_bytes ~previous_pending ?id name arguments =
   let respond (port : Reply.port) (target : Laws.desk) ~by:_ fields =
     match port, target with
     | Operator, Settings ->
-      settings ~db ~station ~settings_changed (send ~max_reply_bytes ?id port target) fields
+      settings ~connect ~station ~settings_changed (send ~max_reply_bytes ?id port target) fields
     | Keeper, Settings
     | (Operator | Keeper), (Voices | Configure | Listeners | Shifts | Request_reply | Newsroom) ->
       unknown_tool () in

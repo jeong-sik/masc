@@ -20,18 +20,6 @@ let prepare env db ~reader ~load ~now ~max_reply_bytes () =
     { Radio_store.Script_question.title = page.title; text = page.text } in
   Intake.prepare ~reader db ~load ~now ~max_reply_bytes ~fetch
 
-let answer ~prepare ~may_send db ~now ~station ~settings_changed ~max_reply_bytes line =
-  let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
-  match Addon_records.Json.of_string line with
-  | Ok (`List [ `String name; `Bool previous_pending; arguments ]) ->
-    Radio_worker.operator_settings ~db ~station ~settings_changed ~max_reply_bytes
-      ~previous_pending name (Some arguments)
-  | Ok (`List [ `String name; arguments ]) ->
-    (match Questions.tool name with
-     | None -> invalid ()
-     | Some tool -> Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes tool arguments)
-  | Ok _ | Error _ -> invalid ()
-
 let serve env ~sw ~state ~settings ~max_reply_bytes =
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
@@ -49,15 +37,24 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
       Eio.Switch.on_release sw (fun () -> Database.close db);
       connected := Some db;
       db in
+  let question tool arguments =
+    match connect () with
+    | Error reason -> Reply.text ~is_error:true reason
+    | Ok db ->
+      let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
+      let may_send = Intake.may_send db ~load ~now in
+      Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes tool arguments in
   let exchange line =
     let changed = ref false in
     let settings_changed () = changed := true in
-    let reply = match connect () with
-      | Error reason -> Reply.text ~is_error:true reason
-      | Ok db ->
-        let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
-        let may_send = Intake.may_send db ~load ~now in
-        answer ~prepare ~may_send db ~now ~station ~settings_changed ~max_reply_bytes line in
+    let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
+    let reply = match Addon_records.Json.of_string line with
+      | Ok (`List [ `String name; `Bool previous_pending; arguments ]) ->
+        Radio_worker.operator_settings ~connect ~station ~settings_changed ~max_reply_bytes
+          ~previous_pending name (Some arguments)
+      | Ok (`List [ `String name; arguments ]) ->
+        (match Questions.tool name with None -> invalid () | Some tool -> question tool arguments)
+      | Ok _ | Error _ -> invalid () in
     `Assoc [ "reply", Mcp_protocol.Mcp_types.tool_result_to_yojson reply;
              "settings_changed", `Bool !changed ] in
   let input = Eio.Buf_read.of_flow ~max_size:(max (1024 * 1024) (2 * max_reply_bytes)) (Eio.Stdenv.stdin env) in

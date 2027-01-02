@@ -40,8 +40,10 @@ let observed path ~was text event =
     | `Null -> Ok Observe
     | _ -> Error "unknown sync event" in
   let intervention = ref (Ok ()) in
+  let directory = Unix.stat (Filename.dirname path) in
   let fsync descriptor =
-    let kind = (Unix.fstat descriptor).st_kind in
+    let target = Unix.fstat descriptor in
+    let kind = target.st_kind in
     let fail () = raise (Unix.Unix_error (Unix.EIO, "fsync", path)) in
     match event with
     | File_sync when kind = Unix.S_REG -> fail ()
@@ -49,7 +51,7 @@ let observed path ~was text event =
     | Another other when kind = Unix.S_REG ->
       Unix.fsync descriptor;
       intervention := Edit.save None path ~was other
-    | After_rename other when kind = Unix.S_DIR ->
+    | After_rename other when target.st_dev = directory.st_dev && target.st_ino = directory.st_ino ->
       Unix.fsync descriptor;
       intervention := Edit.save None path ~was:text other
     | File_sync | Directory_sync | Observe | Another _ | After_rename _ -> Unix.fsync descriptor in

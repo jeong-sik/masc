@@ -102,14 +102,7 @@ let read file =
     | Some path -> Radio_station.File.read path ~most:(4 * 1024 * 1024) in
   match contents with
   | None -> Ok { songs = []; skipped = 0 }
-  | Some bytes ->
-    let bom = "\xEF\xBB\xBF" in
-    let offset = String.length bom in
-    let text = if String.starts_with ~prefix:bom bytes
-      then String.sub bytes offset (String.length bytes - offset) else bytes in
-    (* A parser's message can include the rejected content. *)
-    let* json = Result.map_error (fun _ -> "invalid UTF-8 JSON") (Json.of_string text) in
-    prepare json
+  | Some bytes -> Result.bind (Json.of_private_file_contents bytes) prepare
 
 let install db batch ~at =
   let save song = Result.map ignore (Tracks.add db song ~by:(Some keeper) ~at) in

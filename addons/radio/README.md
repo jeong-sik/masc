@@ -57,6 +57,8 @@ participating Keepers through Patchbay cables.
   alone cannot tell these apart. To correct a known recording, supply
   its service ID, credits and measured `seconds` in `library.json` and
   reload the station when the recording is neither playing nor queued.
+  For SoundCloud, supply the public track URL in `soundcloud_url`. The
+  stored `sc:` ID alone cannot recover the player address.
 
   Supply a second public artist and title in `compare_with` to run two lookups
   concurrently. Compare `tracks` and `comparison.tracks` under the same channel,
@@ -588,7 +590,9 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   the file must be a readable JSON array and the music root must open as a
   directory. Otherwise startup stops and an explicit reload keeps the last
   settings and catalogue. The station writes the failed input and reason
-  to its private error stream. Fix the path or document and retry.
+  to its private error stream at error priority. A JSON syntax error's
+  byte offset counts from zero, including the three bytes of a UTF-8 BOM
+  when present. Fix the path or document and retry.
   Local paths come only from the station's music folder. A queued or
   playing song keeps its existing details.
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.
@@ -2584,6 +2588,13 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
   --plan "$RADIO_HOME/station-break-plan.json" \
   --elevenlabs-key-file "$RADIO_HOME/elevenlabs.key"
 ```
+
+Before synthesizing the first announcement, the tool checks the mix
+settings for every announcement it will render. The `[break_plan]` table
+in `spot-mix.toml` maps calendar kinds to voice profiles and sets the
+default mood. A campaign can use a promo voice while it stays a campaign
+on the calendar. The mood of an original labels its genre and is outside
+this check. Correct an invalid mood at the reported plan row and retry.
 
 The preparation tool renders station announcements and checks the masters
 before atomically publishing `station-breaks.json`. The finished recordings
@@ -4647,9 +4658,10 @@ Only a station started without `--data-dir` uses the packaged read-only
 If the configured directory has no `station.toml` at first startup, both
 the worker and the listener desk use `unconfigured-station.toml`. They
 accept requests and reactions on the main channel and keep the missing
-configuration warning. No presenter is authorized by that roster. After
-the first accepted settings, a missing or invalid edit keeps the last
-accepted file. A removed channel's stored schedule cannot redirect a
+configuration warning. No presenter is authorized by that roster. While
+the station runs, a missing or invalid edit keeps the last accepted file.
+Restarting with the file missing returns to the unconfigured roster.
+A removed channel's stored schedule cannot redirect a
 request for a remaining channel. The station error stream identifies
 the failed listener operation and transaction stage. Neither the message
 nor the underlying database error is included.

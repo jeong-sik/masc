@@ -8,7 +8,7 @@ import subprocess
 from unittest.mock import patch
 
 from radio_fixture import _kst_ts
-from air_signals import RecoveryFailure
+from air_signals import RecoveryExit, RecoveryFailure
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from models import ControlCommand, PlaybackMode, SegmentKind, SignalKind
 from patchbay_signal import event_id
@@ -109,14 +109,31 @@ class ReviewDelivery(ScriptDeskCase):
 
     async def test_an_unrecognised_or_contradictory_receipt_cannot_name_a_failure_stage(self):
         for status, frame in ((0, {"failed_at": "request"}), (1, {"recovered": True}),
+                              (-9, {"recovered": True}), (-15, {"failed_at": "transaction"}),
                               (1, {"failed_at": "private content"}),
                               (1, {"failed_at": "open_station", "detail": "private content"})):
             reply = subprocess.CompletedProcess([], status, json.dumps(frame).encode(), b"private content")
             with self.subTest(status=status, frame=frame), patch("air_signals.run_fed", return_value=reply):
-                with self.assertRaises(RuntimeError) as failed:
+                with self.assertRaises(RecoveryExit) as failed:
                     self.air.reconcile_on_boot()
-                self.assertNotIsInstance(failed.exception, RecoveryFailure)
+                self.assertEqual(failed.exception.returncode, status)
                 self.assertNotIn("private content", str(failed.exception))
+
+    async def test_recovery_exit_and_timeout_do_not_replay_or_report_a_stage(self):
+        for status in (-9, 1, 2, 124):
+            reply = subprocess.CompletedProcess([], status, b"", b"private content")
+            with self.subTest(status=status), patch("air_signals.run_fed", return_value=reply) as run:
+                with self.assertRaises(RecoveryExit) as failed:
+                    self.air.reconcile_on_boot()
+                run.assert_called_once()
+                self.assertEqual(failed.exception.returncode, status)
+                self.assertNotIn("private content", str(failed.exception))
+        expired = subprocess.TimeoutExpired("private content", 10, output=b"private content")
+        with patch("air_signals.run_fed", side_effect=expired) as run:
+            with self.assertRaises(TimeoutError) as failure:
+                self.air.reconcile_on_boot()
+            run.assert_called_once()
+            self.assertNotIn("private content", str(failure.exception))
 
     async def test_a_lost_boot_receipt_does_not_run_recovery_again_or_send_the_invitation(self):
         from fed_program import run_fed

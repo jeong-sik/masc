@@ -280,13 +280,23 @@ let parse text =
   | value -> Ok value
   | exception Yojson.Json_error problem -> Error problem
 
-let of_string text =
+let document ~start ~decode text =
   if not (String.is_valid_utf_8 text) then Error "it is not UTF-8"
   else
-    match Addon_records_json_scan.scan text 0 with
+    match Addon_records_json_scan.scan text start with
     | Error problem -> Error problem
     | Ok (_, rest) when rest < String.length text -> Error (Printf.sprintf "Extra data at byte %d" rest)
-    | Ok _ -> parse text
+    | Ok _ -> decode (if start = 0 then text else String.sub text start (String.length text - start))
+
+let of_string text = document ~start:0 ~decode:parse text
+
+let of_private_file_contents text =
+  (* The scanner uses only its own vocabulary and absolute byte offsets.
+     Yojson may quote part of the document when decoding a string. *)
+  let bom = "\xEF\xBB\xBF" in
+  let start = if String.starts_with ~prefix:bom text then String.length bom else 0 in
+  let decode bytes = Result.map_error (fun _ -> "Invalid JSON value") (parse bytes) in
+  document ~start ~decode text
 
 let prefix_of_string text start =
   match Addon_records_json_scan.scan text start with

@@ -12,6 +12,17 @@ let install ~state library =
       Database.transaction db (fun writer ->
           Library.install writer library ~at:(Unix.gettimeofday ())))
 
+let report (inputs : Library.inputs) failure =
+  let source, path, reason = match failure with
+    | Library.Song_list why -> "song_list", inputs.seed_file, why
+    | Library.Music_folder why -> "music_folder", inputs.music_dir, why in
+  (* A path can contain line breaks or non-UTF-8 bytes. Keep the report
+     on one priority-tagged line without obscuring ordinary Unicode. *)
+  let string text = `String (if String.is_valid_utf_8 text then text else String.escaped text) in
+  let file = Option.fold ~none:`Null ~some:string path in
+  let notice = `Assoc [ "input", `String source; "path", file; "reason", string reason ] in
+  prerr_endline ("<3>" ^ Yojson.Safe.to_string notice)
+
 let exchange env ~state inputs =
   let output = Eio.Stdenv.stdout env in
   let send name value =
@@ -20,8 +31,8 @@ let exchange env ~state inputs =
   (* Measure before taking any database lock. The owner checks the other
      settings before it commits this exact batch. EOF discards the batch. *)
   match Library.prepare inputs with
-  | Error reason ->
-    prerr_endline reason;
+  | Error failure ->
+    report inputs failure;
     send "refused" (`String "library");
     1
   | Ok library ->
@@ -36,7 +47,7 @@ let exchange env ~state inputs =
       | Ok (`Assoc [ "install", `Bool true ]) ->
         (match install ~state library with
          | Ok () -> send "installed" (`Bool true); 0
-         | Error _ -> prerr_endline "Could not install the station catalogue"; 1)
+         | Error _ -> prerr_endline "<3>Could not install the station catalogue"; 1)
       | Ok _ | Error _ -> 1
 
 let run state seed_file music_dir probe =

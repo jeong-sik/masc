@@ -14,13 +14,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
 from listening import interval_seconds, master_path
 from models import MAX_CONFIG_BYTES, StationConfig, directory, plain, read_private_file, spoken
-from spot_mix import probe_audio_duration
+from spot_mix import planned_spot, probe_audio_duration
 from station_breaks import Rotation, check_timed_minute, load_breaks_document
 from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
 
@@ -142,14 +141,24 @@ async def main():
         bgm_dirs=(), ffmpeg=ffmpeg,
     )
     plan = json.loads(read_private_file(args.plan))
-    language = tomllib.loads(read_private_file(root / "station.toml").decode()).get("station", {}).get("language", "ko")
     if not isinstance(plan, list) or not plan or not all(isinstance(r, dict) for r in plan):
         raise ValueError("Provide a list of station announcements")
     policies = [Rotation.parse(row) for row in plan]
     # The worker refuses a library whose campaign or ad misses the station's windows.
-    timed_minutes = StationConfig.load(root / "station.toml").timed_minutes
-    for policy in policies:
+    station = StationConfig.load(root / "station.toml")
+    timed_minutes, language = station.timed_minutes, station.language
+    listener = args.stage_listener_music
+    prepared = []
+    for number, (row, policy) in enumerate(zip(plan, policies, strict=True), 1):
         check_timed_minute(policy, timed_minutes)
+        if listener and policy.kind != "original":
+            continue
+        title = plain(row["title"], 120)
+        notice = spoken(row["notice"], 480)
+        mix = None if policy.kind == "original" else planned_spot(
+            row, origin=f"{args.plan.name!r} row {number} title={title!r}",
+        )
+        prepared.append((row, policy, title, notice, mix))
     clips = []
     active = root / "station-breaks.json"
     stage = args.stage_only or args.stage_additions
@@ -166,15 +175,10 @@ async def main():
         print("Base station-breaks.json SHA-256", hashlib.sha256(previous).hexdigest(), flush=True)
     elif not any(p.evergreen_notice for p in policies) or not any(p.kind == "original" for p in policies):
         raise ValueError("Supply an evergreen station ID and an announced station original")
-    listener = args.stage_listener_music
     if listener:
         dest = directory(root / "intervals")
         directory(dest / "announced")
-    for row, policy in zip(plan, policies):
-        if listener and policy.kind != "original":
-            continue
-        title = plain(row["title"], 120)
-        notice = spoken(row["notice"], 480)
+    for row, policy, title, notice, mix in prepared:
         kind = policy.kind
         offset = None
         key = "break:" + hashlib.sha256(notice.encode()).hexdigest()
@@ -195,9 +199,10 @@ async def main():
             raw = (announced_master(ffmpeg, cache / name, source) if listener
                    else original_excerpt(ffmpeg, cache / name, source, seconds))
         else:
+            mix_kind, mood = mix
             name, _ = await voice.synthesize_spot(
                 "station", notice, key="no-bed:" + key, language=language,
-                kind="promo" if kind == "campaign" else kind, mood=row.get("mood", "jazz"),
+                kind=mix_kind, mood=mood,
             )
             if not name:
                 raise ValueError(f"No station audio for {title}")

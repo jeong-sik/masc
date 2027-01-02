@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -266,17 +267,43 @@ class ReportTests(unittest.TestCase):
         current.observe(self.report(), NOW, page=self.site)
         self.assertEqual(current.fields(NOW)["receiver_code"], "same")
 
+    def test_public_receiver_identity_uses_desk_messages_without_the_worker_catalogue(self):
+        # This test process also imports the worker. Ask a fresh receiver which
+        # modules it actually loaded before calculating its first report.
+        read = """
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+import public_receiver
+print(json.dumps(sorted(public_receiver.loaded_code(root, list(sys.modules.values())))))
+"""
+        modules = json.loads(subprocess.check_output(
+            [sys.executable, "-I", "-B", "-c", read, str(RADIO)], timeout=15))
+        self.assertIn("script_desk", modules)
+        self.assertNotIn("radio_tools", modules)
+        for name in ("script_desk.py", "radio_tools.py", "recording-approval.sql",
+                     "script-guidance.toml", "tool-guidance.toml"):
+            shutil.copyfile(RADIO / name, self.package / name)
+        before = package_code(self.package, modules)
+        tools = self.package / "tool-guidance.toml"
+        tools.write_text('[tools]\nradio_status = ["Changed"]\n')
+        self.assertEqual(package_code(self.package, modules), before)
+        (self.package / "script-guidance.toml").write_text(
+            '[shared]\nauthored = ["My scripts"]\nmusic_break = ["One song"]\n')
+        self.assertNotEqual(package_code(self.package, modules), before)
+
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
         for name, inputs in (("models", ("station-reader.toml",)),
                              ("traffic", ("traffic-bulletin.toml",)),
                              ("web", ("site-routes.toml", "public-search.toml")),
                              ("news_wire", ("news-sources.toml",)),
-                             ("radio_mcp", ("tool-guidance.toml",)),
+                             ("radio_tools", ("tool-guidance.toml",)),
                              ("spot_mix", ("spot-mix.toml",)),
                              ("store", ("station-schema.sql",)),
                              ("store_readings", ("playlist.sql",)),
                              ("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
-                             ("script_desk", ("recording-approval.sql",)),
+                             ("script_desk", ("recording-approval.sql", "script-guidance.toml")),
                              ("receiver_version", ("receiver-inputs.toml",))):
             inactive = [item for item in self.modules if Path(item.__file__).stem != name]
             modules = [*inactive, module(self.release / f"{name}.py")]

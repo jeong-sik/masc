@@ -303,6 +303,7 @@ class EditsInOcaml(unittest.TestCase):
         root = self.folder()
         before, ours, theirs = (f'[station]\nname = "{name}"\n' for name in ("첫 방송", "새 편성", "다른 편성"))
         cases = (("raced", ["another", theirs], theirs, "started", False),
+                 ("superseded", ["after rename", theirs], theirs, "started", False),
                  ("file failure", "file", before, "started", False),
                  ("directory failure", "directory", ours, "started", False),
                  ("saved", None, ours, "done", True))

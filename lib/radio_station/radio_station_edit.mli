@@ -59,6 +59,7 @@ val programmes : string -> edit list -> (string, string) result
 
 val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
 (** Check the expected contents and permissions before staging and again
-    immediately before rename. Only a change writes a new, owner-only file.
+    immediately before rename. Re-read the published bytes after syncing
+    the directory. Only a change writes a new, owner-only file.
     As with the station itself, writers must serialize the final check and
     rename. An independent editor does not share that protocol. *)

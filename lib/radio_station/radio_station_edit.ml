@@ -235,13 +235,15 @@ let programmes text edits =
   checked text
 
 let save writes path ~was text =
-  let current () =
+  let current expected =
     let* now = Radio_station_file.read path ~most:Config.most_bytes in
-    if now = Some was then Ok () else Table.error "%s was changed meanwhile" path in
-  let* () = current () in
+    if now = Some expected then Ok () else Table.error "%s was changed meanwhile" path in
+  let* () = current was in
   if String.equal was text then Ok ()
   else
-    let check () = Result.map_error (fun why -> `Changed why) (current ()) in
+    let verify expected = Result.map_error (fun why -> `Changed why) (current expected) in
+    let check () = verify was in
     Addon_records.Writes.perform writes (fun ~fsync ->
-      Addon_records.Disk.replace_checked ~fsync ~check path text)
+      let* () = Addon_records.Disk.replace_checked ~fsync ~check path text in
+      verify text)
     |> Result.map_error (function `Io_error why | `Changed why -> why)

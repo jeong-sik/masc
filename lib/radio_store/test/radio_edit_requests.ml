@@ -29,11 +29,12 @@ let speech text profile =
 
 (* Place a second editor or a sync failure at an actual durability boundary.
    No scheduling, timeout or polling determines which edit wins. *)
-type event = Another of string | File_sync | Directory_sync | Observe
+type event = Another of string | After_rename of string | File_sync | Directory_sync | Observe
 
 let observed path ~was text event =
   let* event = match event with
     | `List [ `String "another"; `String text ] -> Ok (Another text)
+    | `List [ `String "after rename"; `String text ] -> Ok (After_rename text)
     | `String "file" -> Ok File_sync
     | `String "directory" -> Ok Directory_sync
     | `Null -> Ok Observe
@@ -48,7 +49,10 @@ let observed path ~was text event =
     | Another other when kind = Unix.S_REG ->
       Unix.fsync descriptor;
       intervention := Edit.save None path ~was other
-    | File_sync | Directory_sync | Observe | Another _ -> Unix.fsync descriptor in
+    | After_rename other when kind = Unix.S_DIR ->
+      Unix.fsync descriptor;
+      intervention := Edit.save None path ~was:text other
+    | File_sync | Directory_sync | Observe | Another _ | After_rename _ -> Unix.fsync descriptor in
   let transfer, answer = Addon_records.Writes.observe ~fsync (fun writes -> Edit.save (Some writes) path ~was text) in
   let* () = !intervention in
   let changed = match transfer with

@@ -21,8 +21,9 @@ const timetable: Timetable = {
   revision: 'a'.repeat(64),
   limits: { title: 120, concept: 12, aim: 240, topic: 240, audience: 160, sound: 120, lens: 160, direction: 400, credit: 40 },
   people: [
-    { name: 'ann', credit: '앤', host: false, panel: true }, { name: 'ben', credit: '벤', host: false, panel: true },
-    { name: 'dj', credit: '디제이', host: true, panel: false },
+    { name: 'ann', credit: '앤', host: false, panel: true, newsroom: false },
+    { name: 'ben', credit: '벤', host: false, panel: true, newsroom: false },
+    { name: 'dj', credit: '디제이', host: true, panel: false, newsroom: false },
   ],
   channels: [{
     id: 'main', name: '메인', enabled: true, default_host: 'dj',
@@ -32,11 +33,17 @@ const timetable: Timetable = {
   }],
 }
 
-type Call = { action: string; revision?: string; programmes?: ProgrammeEdit[] }
+type Call = { action: string; revision?: string; programmes?: ProgrammeEdit[]; name?: string; roles?: string[]; credit?: string }
+type KeeperGroups = { __typename: 'KeeperGroupsSnapshot'; groups: []; configuredKeeperNames: string[] }
+  | { __typename: 'KeeperGroupsUnavailable'; detail: string }
+const keepers: KeeperGroups = {
+  __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['zoe', 'dj', 'cho'],
+}
 function stub(save: (args: Call) => unknown = () => ({ status: 'confirmed', result: timetable }),
-              read: () => Timetable = () => timetable) {
+              read: () => Timetable = () => timetable, groups: () => KeeperGroups = () => keepers) {
   const calls: Call[] = []
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (String(url).includes('/graphql')) return Response.json({ data: { keeperGroups: groups() } })
     const request = JSON.parse(String(init.body))
     expect(request.arguments.tool).toBe('radio_settings')
     const args: Call = request.arguments.arguments
@@ -190,4 +197,52 @@ it('shows the default host when the last scheduled programme is removed', async 
   fireEvent.click(screen.getByRole('button', { name: /밤/ }))
   fireEvent.click(screen.getByRole('button', { name: '편성에서 빼기' }))
   expect(screen.getByRole('button', { name: /00–24.*기본 진행자 디제이/ })).toBeTruthy()
+})
+
+it('puts a Keeper that the station does not know on its lists and keeps the unsaved programme', async () => {
+  const cho = { name: 'cho', credit: '초', host: true, panel: true, newsroom: false }
+  const calls = stub(() => ({ status: 'confirmed', result: {
+    ...timetable, revision: 'b'.repeat(64), people: [...timetable.people, cho] } }))
+  const screen = await open()
+  fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
+  fireEvent.change(screen.getByLabelText('제목'), { target: { value: '새 아침' } })
+  fireEvent.click(screen.getByRole('button', { name: '사람 추가' }))
+  const form = within(screen.getByRole('group', { name: '사람 추가' }))
+  await form.findByRole('option', { name: 'cho' })
+  expect(form.getByRole('option', { name: /^dj .*진행자/ })).toBeTruthy()
+  const put = () => form.getByRole('button', { name: '명단에 넣기' })
+  fireEvent.change(form.getByLabelText('Keeper'), { target: { value: 'cho' } })
+  expect(put()).toHaveProperty('disabled', true)
+  fireEvent.click(form.getByLabelText('패널'))
+  fireEvent.click(form.getByLabelText('진행자'))
+  fireEvent.change(form.getByLabelText('방송에 보일 이름'), { target: { value: ' 초 ' } })
+  fireEvent.click(put())
+  await screen.findByText(/cho: 명단에 넣었습니다/)
+  expect(calls[1]).toEqual({ action: 'add_person', revision: timetable.revision, name: 'cho', roles: ['panel', 'host'],
+    credit: '초' })
+  expect(screen.queryByRole('group', { name: '사람 추가' })).toBeNull()
+  fireEvent.click(within(screen.getByRole('group', { name: '패널' })).getByLabelText('초'))
+  fireEvent.click(save(screen)!)
+  await screen.findByText(/저장했습니다/)
+  expect(calls[2]).toEqual({ action: 'save_programmes', revision: 'b'.repeat(64), programmes: [
+    { channel: 'main', start_hour: 8, values: [{ key: 'title', text: '새 아침' }, { key: 'panelists', names: ['ann', 'cho'] }] },
+  ] })
+})
+
+it('reads the Keepers again after a failure and keeps the form when the station refuses', async () => {
+  let groups: KeeperGroups = { __typename: 'KeeperGroupsUnavailable', detail: '설정 폴더를 읽지 못함' }
+  stub(() => ({ status: 'failed_before_effect', result: { code: 'refused', message: 'Station settings changed.' } }),
+    undefined, () => groups)
+  const screen = await open()
+  fireEvent.click(screen.getByRole('button', { name: '사람 추가' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('설정 폴더를 읽지 못함')
+  groups = keepers
+  fireEvent.click(screen.getByRole('button', { name: '목록 다시 불러오기' }))
+  await screen.findByRole('option', { name: 'zoe' })
+  fireEvent.change(screen.getByLabelText('Keeper'), { target: { value: 'zoe' } })
+  fireEvent.click(screen.getByLabelText('보도팀'))
+  fireEvent.click(screen.getByRole('button', { name: '명단에 넣기' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Station settings changed.')
+  expect(screen.getByLabelText('Keeper')).toHaveProperty('value', 'zoe')
+  expect(screen.getByLabelText('보도팀')).toHaveProperty('checked', true)
 })

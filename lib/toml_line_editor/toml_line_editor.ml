@@ -1336,7 +1336,7 @@ let remove_implicit_parents lines doc ~path ~declaration =
    A table the document does not have gets a section of its own, at the end.
    One that only dotted keys declare cannot have a section: it is extended
    from its nearest parent section. *)
-let rewrite_nested lines ~doc ~path ~key ~value =
+let rewrite_nested lines ~doc ~path ~key ~value ~keep_list_comments =
   let insert ancestor =
     match value with
     | None -> Error Unreachable_table
@@ -1392,8 +1392,9 @@ let rewrite_nested lines ~doc ~path ~key ~value =
               let replacement = match value with
                 | None -> []
                 | Some text ->
-                  [ render_path target ^ " = " ^ text
-                    ^ trailing_comment_of_span ~opening:line ~extra_lines:continuation ]
+                  let notes = if keep_list_comments then inside_list_comments line continuation else [] in
+                  notes @ [ render_path target ^ " = " ^ text
+                            ^ trailing_comment_of_span ~opening:line ~extra_lines:continuation ]
               in
               replace source_key replacement
             | Some (_ :: _) ->
@@ -1496,7 +1497,11 @@ let edit_nested_fields content ~required edits =
         let* expected =
           update_result doc target change |> Result.map_error (fun _ -> Unreachable_table)
         in
-        let* source, declaration = rewrite_nested source ~doc ~path ~key ~value in
+        (* As for [String_list]: a note on a name outlives the line it was on. *)
+        let keep_list_comments = match change with
+          | Some (TomlArray items) -> List.for_all (fun item -> Option.is_some (get_opt (fun item -> get_string item) item)) items
+          | Some _ | None -> false in
+        let* source, declaration = rewrite_nested source ~doc ~path ~key ~value ~keep_list_comments in
         let* expected = match change with
           | None -> remove_implicit_parents source expected ~path ~declaration
           | Some _ -> Ok expected

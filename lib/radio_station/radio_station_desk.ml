@@ -10,6 +10,7 @@ type request =
   | Save of { revision : string; values : (string * Edit.value) list }
   | Programmes
   | Save_programmes of { revision : string; edits : Edit.edit list }
+  | Add_person of { revision : string; name : string; roles : Edit.role list; credit : string option }
 
 let value item =
   let* item = Table.table "a value" item in
@@ -91,11 +92,20 @@ let request asked =
     let* revision = Table.required Text.sha256 asked "revision" in
     let* edits = Result.bind (Table.items asked "programmes") (Masc_result_list.map programme_edit) in
     if edits = [] then Error "the request names no programme" else Ok (Save_programmes { revision; edits })
-  | _ -> Error "the action must be status, save, programmes or save_programmes"
+  | "add_person" ->
+    let* () = Table.only [ "action"; "revision"; "name"; "roles"; "credit" ] asked in
+    let* revision = Table.required Text.sha256 asked "revision" in
+    let* name = Table.required Text.handle asked "name" in
+    let role key = Option.to_result ~none:"must be host, panel or newsroom"
+        (List.find_opt (fun role -> String.equal (Edit.role_key role) key) Edit.roles) in
+    let* roles = Table.texts role asked "roles" in
+    let* credit = Table.given Result.ok asked "credit" in
+    if roles = [] then Error "the request gives the person no role" else Ok (Add_person { revision; name; roles; credit })
+  | _ -> Error "the action must be status, save, programmes, save_programmes or add_person"
 
 let edit = function
   | Status | Programmes -> Radio_worker_laws.No_edit
-  | Save _ | Save_programmes _ -> Radio_worker_laws.Save
+  | Save _ | Save_programmes _ | Add_person _ -> Radio_worker_laws.Save
 let reads_only request = Radio_worker_laws.after_edit (edit request) = Radio_worker_laws.Reads_only
 
 let stale = "The station's settings changed meanwhile. Read them again before you save."
@@ -118,11 +128,15 @@ let status text =
   `Assoc [ "revision", `String (revision text); "settings", `List (List.map shown settings) ]
 
 let people (station : Config.t) =
-  let hosts = Config.all_hosts station and panel = Config.all_panelists station in
+  let named : Edit.role -> string list = function
+    | Presenter -> Config.all_hosts station
+    | Guest -> Config.all_panelists station
+    | Reporter -> station.newsroom in
+  let lists = List.map (fun role -> Edit.role_key role, named role) Edit.roles in
   let person name =
-    `Assoc [ "name", `String name; "credit", `String (Option.value ~default:name (List.assoc_opt name station.credits));
-             "host", `Bool (List.mem name hosts); "panel", `Bool (List.mem name panel) ] in
-  List.map person (List.sort_uniq String.compare (hosts @ panel))
+    `Assoc ([ "name", `String name; "credit", `String (Config.credit station name) ]
+            @ List.map (fun (key, names) -> key, `Bool (List.mem name names)) lists) in
+  List.map person (List.sort_uniq String.compare (List.concat_map snd lists))
 
 let programme position (entry : Table.table) =
   let index = Option.value ~default:position (Option.bind (Table.find entry "index") Table.whole_of) in
@@ -185,6 +199,8 @@ let perform ?(on_air = Result.ok) ~fits writes path request =
   | Programmes -> show programmes
   | Save { revision = seen; values } -> save ~seen (fun text -> Edit.change text values) status
   | Save_programmes { revision = seen; edits } -> save ~seen (fun text -> Edit.programmes text edits) programmes
+  | Add_person { revision = seen; name; roles; credit } ->
+    save ~seen (fun text -> Edit.add_person text name roles ~credit) programmes
 
 let answer ?(fits = Fun.const true) writes path request =
   Result.map_error diagnostic (perform ~fits writes path request)

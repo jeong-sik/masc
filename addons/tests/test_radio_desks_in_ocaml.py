@@ -488,9 +488,9 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         self.path.write_text(TIMETABLE)
         page = await self.invoke("programmes")
         self.assertEqual(page["people"], [
-            {"name": "ann", "credit": "앤", "host": False, "panel": True},
-            {"name": "ben", "credit": "ben", "host": True, "panel": True},
-            {"name": "radio.dj", "credit": "radio.dj", "host": True, "panel": False}])
+            {"name": "ann", "credit": "앤", "host": False, "panel": True, "newsroom": False},
+            {"name": "ben", "credit": "ben", "host": True, "panel": True, "newsroom": False},
+            {"name": "radio.dj", "credit": "radio.dj", "host": True, "panel": False, "newsroom": False}])
         morning = page["channels"][0]["programmes"][0]
         self.assertEqual((morning["start_hour"], morning["host"], morning["panelists"]), (8, "", ["ann", "ben"]))
         asked = [{"channel": "main", "start_hour": 8, "values": [
@@ -522,6 +522,25 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
                                   programmes=programmes)
         self.assertEqual(self.path.read_bytes(), written)
 
+    async def test_a_new_person_joins_the_station_and_then_a_programme(self):
+        self.path.write_text(TIMETABLE)
+        page = await self.invoke("programmes")
+        added = await self.invoke("add_person", revision=page["revision"], name="cho", roles=["panel", "newsroom"],
+                                  credit="초")
+        self.assertEqual([person for person in added["people"] if person not in page["people"]], [
+            {"name": "cho", "credit": "초", "host": False, "panel": True, "newsroom": True}])
+        self.assertEqual(self.config.station.panelists, ("ann", "ben", "cho"))
+        self.assertEqual(self.config.station.newsroom, ("cho",))
+        await self.invoke("save_programmes", revision=added["revision"], programmes=[
+            {"channel": "main", "start_hour": 8, "values": [{"key": "panelists", "names": ["cho"]}]}])
+        self.assertEqual(self.config.station.channel("main").shows[0].panelists, ("cho",))
+        written = self.path.read_bytes()
+        person = {"revision": hashlib.sha256(written).hexdigest(), "name": "dan", "roles": ["host"]}
+        for wrong in ({"revision": page["revision"]}, {"name": "two..dots"}, {"name": None}, {"roles": []},
+                      {"roles": ["director"]}, {"roles": "host"}, {"credit": "x" * 41}, {"credit": 5}, {"voice": "warm"}):
+            with self.subTest(wrong=wrong):
+                await self.invoke("add_person", expected="failed_before_effect", **{**person, **wrong})
+        self.assertEqual(self.path.read_bytes(), written)
 
     async def test_native_desk_refuses_wrong_authority_and_an_unsettled_controller(self):
         revision = (await self.invoke("status"))["revision"]

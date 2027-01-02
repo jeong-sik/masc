@@ -3014,6 +3014,26 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                     self._assert_security_headers(reply)
                     self.assertIn("error", await reply.json())
 
+    async def test_private_catalog_damage_does_not_hide_either_song_on_the_public_page(self):
+        other = self.store.upsert_track(
+            track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="New artist",
+            title="Second song", seconds=60, tags=["studio only"], added_by="host-b",
+        )
+        for row, at in ((self.track, self.now - 200), (other, self.now - 100)):
+            song = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK,
+                                               track_id=row["id"], duration=60, now=at)
+            self.store.start_segment(song["id"], at)
+            self.store.finish_segment(song["id"], now=at + 60)
+        for invalid in ("", "not JSON"):
+            with self.subTest(tags=invalid):
+                self.store.db.execute("UPDATE tracks SET tags_json=? WHERE id=?", (invalid, other["id"]))
+                page = await self._history_page("/playlist", ch="main")
+                songs = [item["track"] for item in page["items"]]
+                self.assertEqual([(song["id"], song["artist"], song["title"]) for song in songs],
+                                 [(row["id"], row["artist"], row["title"]) for row in (other, self.track)])
+                for song in songs:
+                    self.assertFalse(song.keys() & {"tags", "tags_json", "local_path", "added_by", "added_at"})
+
     async def test_playlist_uses_only_the_broadcast_title_when_the_credit_is_missing(self):
         early, late = self.now - 100.5, self.now - 50.25
         for sid, start in (("first", early), ("second", late)):

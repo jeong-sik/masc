@@ -21,7 +21,7 @@ let elsewhere (song : Song.t) =
 let offered song (provider, store, name) : Yojson.Safe.t =
   `Assoc (Song.fields song @ [ "provider", text provider; "store", text store; "ref", text name ])
 
-let public kept = `Assoc (Song.fields (Song.from_catalog kept))
+let public song = `Assoc (Song.fields song)
 
 let offer : Public.offer -> Yojson.Safe.t = function
   | Known kept ->

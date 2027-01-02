@@ -1,6 +1,6 @@
 (** Songs, as the station's page reads them. *)
 
-val public : Radio_store.Tracks.kept -> Yojson.Safe.t
+val public : Radio_store.Song.t -> Yojson.Safe.t
 (** Public metadata and listening links. A playlist carries no search context. *)
 
 val offer : Radio_search.Public.offer -> Yojson.Safe.t

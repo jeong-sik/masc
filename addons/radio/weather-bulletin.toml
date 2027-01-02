@@ -1,0 +1,16 @@
+# Korea Meteorological Administration hourly city observations.
+source = "https://www.weather.go.kr/w/weather/land/city-obs.do"
+
+# Allow 15 minutes after the hour for the next table to appear.
+valid_seconds = 4500
+
+# Read areas in order. The first reporting point in each area represents it.
+# Each station number refers to weather-points.toml.
+areas = [
+  [108, 112, 119], # Capital region
+  [105, 101, 114], # Gangwon
+  [133, 131, 239], # Central inland
+  [156, 146, 165], # Honam
+  [159, 143, 152], # Yeongnam
+  [184, 189, 188], # Jeju
+]

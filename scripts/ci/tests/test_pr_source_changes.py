@@ -125,6 +125,7 @@ class BuildInputs(unittest.TestCase):
             "addons/radio/queue-order.sql",
             "addons/radio/queue-songs.sql",
             "addons/radio/site-routes.toml",
+            "addons/radio/weather-bulletin.toml",
             "addons/radio/weather-points.toml",
             "addons/design-studio/lane.toml",
             "tools/alphatex/package.json",

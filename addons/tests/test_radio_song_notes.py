@@ -658,6 +658,7 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((cover.status, await cover.read()), (200, JPEG.body))
 
     async def test_picture_cache_ends_at_expiry_even_without_a_sweep(self):
+        self.shelf.path.parent.chmod(0o755)
         await self.keep()
         address = PHOTO_PATH
         fresh = await self.client.head(address)
@@ -668,6 +669,19 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                          (200, JPEG.body, "public, max-age=1"))
         self.now += 1.5
         self.assertEqual((await self.client.head(address)).status, 404)
+
+    async def test_shared_write_access_denies_both_reading_and_refreshing_artwork(self):
+        await self.keep()
+        for directory, database in ((0o775, 0o600), (0o755, 0o664)):
+            self.shelf.path.parent.chmod(directory)
+            self.shelf.path.chmod(database)
+            self.assertEqual((await self.client.get(PHOTO_PATH)).status, 500)
+            result = await asyncio.to_thread(collect, self.shelf, self.now + KEEP_SECONDS)
+            self.assertIn("unanswered", result)
+        self.shelf.path.parent.chmod(0o750)
+        self.shelf.path.chmod(0o644)
+        response = await self.client.get(PHOTO_PATH)
+        self.assertEqual((response.status, await response.read()), (200, JPEG.body))
         self.assertEqual((await self.client.get(address)).status, 404)
 
     async def test_picture_reads_refuse_wrong_media_and_oversize_data(self):

@@ -80,10 +80,18 @@ let folder_info path =
 
 let check_folder path = Result.map ignore (folder_info path)
 
-let folder path =
+let folder validate path =
   (match Unix.mkdir path only_for_us with
    | () | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  check_folder path
+  validate path
+
+(* The installer's data directory can already contain a public music
+   library. Only its owner may write it. This is not the state directory. *)
+let check_data path =
+  let info = Unix.lstat path in
+  if info.st_kind = Unix.S_DIR && info.st_uid = Unix.geteuid ()
+     && info.st_perm land 0o022 = 0 then Ok ()
+  else Error "The song data directory must be owned by the station and writable only by its owner"
 
 let station_file = "radio.sqlite3"
 let broadcast_file = "broadcast.sqlite3"
@@ -120,17 +128,25 @@ let file_info path =
 
 let check_file path = Result.map (Fun.const path) (file_info path)
 
-let private_file state name =
+let check_notes path =
+  let* info = file_info path in
+  if info.st_perm land 0o022 <> 0 || info.st_nlink <> 1 then
+    Error "The song notes need a single link and only the station may write them"
+  else Ok path
+
+type location = State | Data
+
+let private_file location state name =
+  let* () = folder (match location with State -> check_folder | Data -> check_data) state in
   let path = Filename.concat state name in
   (match Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ] file_only_for_us with
    | fd -> Unix.close fd
    | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  check_file path
+  match location with State -> check_file path | Data -> check_notes path
 
-let open_file ~state ~name ~schema ~initialize ~durable =
+let open_file location ~state ~name ~schema ~initialize ~durable =
   Db.caught (fun () ->
-    let* () = folder state in
-    let* path = private_file state name in
+    let* path = private_file location state name in
     let db = Sqlite3.db_open ~mode:`NO_CREATE path in
     let close () = ignore (Sqlite3.db_close db : bool) in
     match Db.caught (fun () -> prepare db ~name ~schema ~initialize ~durable) with
@@ -139,7 +155,7 @@ let open_file ~state ~name ~schema ~initialize ~durable =
     | exception exn -> close (); raise exn)
 
 let station ~state ~durable =
-  open_file ~state ~name:station_file ~schema:Radio_store_ddl.text ~durable
+  open_file State ~state ~name:station_file ~schema:Radio_store_ddl.text ~durable
     ~initialize:(fun db ->
       let* existing = columns db in
       let* () =
@@ -168,19 +184,19 @@ let archive ~state =
     live_reader path ~name:station_file ~schema:Radio_store_ddl.text)
 
 let broadcast ~state =
-  open_file ~state ~name:broadcast_file ~schema:Radio_store_ddl.broadcast ~durable:true
+  open_file State ~state ~name:broadcast_file ~schema:Radio_store_ddl.broadcast ~durable:true
     ~initialize:(fun _ -> Ok ())
 
 let notes ~directory =
-  open_file ~state:directory ~name:notes_file ~schema:Radio_store_ddl.notes ~durable:false
+  open_file Data ~state:directory ~name:notes_file ~schema:Radio_store_ddl.notes ~durable:false
     ~initialize:(fun _ -> Ok ())
 
 let notes_archive ~directory =
   Db.caught (fun () ->
-    let* () = check_folder directory in
+    let* () = check_data directory in
     (* Only a missing directory entry is optional. A failure after the
        ownership check must reach the caller, even if the file vanished. *)
-    match check_file (Filename.concat directory notes_file) with
+    match check_notes (Filename.concat directory notes_file) with
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
     | checked ->
       let* path = checked in

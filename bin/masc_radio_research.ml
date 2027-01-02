@@ -23,7 +23,7 @@ let serve env ~sw ~state ~directory ~language =
   | Ok db ->
     Eio.Switch.on_release sw (fun () -> Database.close db);
     match Notes.open_ ~directory with
-    | Error _ -> prerr_endline "Cannot open the song notes"; 1
+    | Error reason -> prerr_endline ("Cannot open the song notes: " ^ reason); 1
     | Ok shelf ->
       Eio.Switch.on_release sw (fun () -> Notes.close shelf);
       let send = Web.metadata (Web.send clock) in

@@ -551,7 +551,9 @@ id = "cinema"''')
         track = records.upsert_track(track_id="DEFGHIJKLMN", source=TrackSource.YOUTUBE,
                                      artist="새벽", title="처음 듣는 노래", seconds=221, isrc=ISRC)
         directory = self.home / "empty-notes"
-        for _ in range(2):
+        for mode in (0o755, 0o750):
+            directory.mkdir(exist_ok=True)
+            directory.chmod(mode)
             cards = SongCards("masc-addon-worker", records.state_dir, directory, "ko-KR")
             try:
                 cards.start()
@@ -561,7 +563,8 @@ id = "cinema"''')
                 })
                 self.assertEqual(await cards.recent("main"), [])
                 self.assertIsNone(await cards.card("ZZZZZZZZZZZ"))
-                self.assertTrue((directory / "song-notes.sqlite3").is_file())
+                self.assertEqual((directory / "song-notes.sqlite3").stat().st_mode & 0o777, 0o600)
+                self.assertEqual(directory.stat().st_mode & 0o777, mode)
             finally:
                 await cards.close()
 

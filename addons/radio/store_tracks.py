@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+import tomllib
 from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
 from typing import overload
 
 from models import (
@@ -26,6 +28,25 @@ from models import (
     video_id,
 )
 from store_session import StoreSession
+
+
+def _catalogue_rules(path: Path) -> tuple[frozenset[str], int, int]:
+    with path.open("rb") as stream:
+        values = tomllib.load(stream)
+    if values.keys() != {"ignore_with_other_terms", "minimum_ascii_length", "whole_ascii_through"}:
+        raise ValueError(f"{path.name} must specify the three catalogue matching rules")
+    ignored = values["ignore_with_other_terms"]
+    if not isinstance(ignored, list) or not all(
+            isinstance(word, str) and word and word == normalize_text(word) for word in ignored):
+        raise ValueError(f"{path.name} needs a list of normalized words in ignore_with_other_terms")
+    minimum, whole = values["minimum_ascii_length"], values["whole_ascii_through"]
+    if any(type(n) is not int or n < 0 for n in (minimum, whole)):
+        raise ValueError(f"{path.name} requires nonnegative integer word lengths")
+    return frozenset(ignored), minimum, whole
+
+
+IGNORE_WITH_OTHER_TERMS, MINIMUM_ASCII_LENGTH, WHOLE_ASCII_THROUGH = _catalogue_rules(
+    Path(__file__).with_name("catalogue-search.toml"))
 
 
 class TracksStoreMixin(StoreSession):
@@ -474,36 +495,32 @@ class TracksStoreMixin(StoreSession):
         tracks = [self._row_to_track(r) for r in rows]
         if not needle:
             return tracks
-        raw_tokens = [normalize_text(tok) for tok in query.split() if normalize_text(tok)]
-        fillers = {
-            "the", "and", "for", "with", "from", "of", "in", "on", "to", "at", "by",
-            "ost", "mv", "official", "audio", "video", "lyrics", "live", "version",
-        }
+        raw_tokens = [word for tok in query.split() if (word := normalize_text(tok))]
         tokens = [
             tok for tok in raw_tokens
-            if tok not in fillers and (len(tok) >= 2 or not tok.isascii())
+            if tok not in IGNORE_WITH_OTHER_TERMS and (len(tok) >= MINIMUM_ASCII_LENGTH or not tok.isascii())
         ] or raw_tokens
+        exact, partial = [], []
+        for tok in tokens:
+            if tok.isascii() and len(tok) <= WHOLE_ASCII_THROUGH:
+                exact.append(tok)
+            else:
+                partial.append(tok)
         min_hits = max(1, (len(tokens) + 1) // 2)
         # The whole query first, then every word, then the more words the better.
         scored: list[tuple[tuple[int, int], dict]] = []
         for tr in tracks:
             raw_hay = f"{tr['artist']} {tr['title']} {tr['channel']} {' '.join(tr['tags'])}"
             hay = normalize_text(raw_hay)
-            hay_words = {normalize_text(w) for w in raw_hay.split() if normalize_text(w)}
             if needle in hay:
                 scored.append(((2, 0), tr))
-            elif tokens and all(
-                (tok in hay_words) if (tok.isascii() and len(tok) <= 3) else (tok in hay)
-                for tok in tokens
-            ):
+                continue
+            hay_words = {normalize_text(w) for w in raw_hay.split()} if exact else set()
+            hits = sum(tok in hay_words for tok in exact) + sum(tok in hay for tok in partial)
+            if tokens and hits == len(tokens):
                 scored.append(((1, 0), tr))
-            elif tokens:
-                hits = sum(
-                    1 for tok in tokens
-                    if ((tok in hay_words) if (tok.isascii() and len(tok) <= 3) else (tok in hay))
-                )
-                if hits >= min_hits:
-                    scored.append(((0, hits), tr))
+            elif hits >= min_hits:
+                scored.append(((0, hits), tr))
         scored.sort(key=lambda pair: (pair[0], pair[1]["added_at"]), reverse=True)
         return [tr for _, tr in scored]
 

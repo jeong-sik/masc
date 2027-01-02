@@ -30,22 +30,48 @@ let words text =
 
 let is_ascii = String.for_all (fun c -> Char.code c < 128)
 
-(* What many titles have and nobody looks for. *)
-let fillers =
-  [ "the"; "and"; "for"; "with"; "from"; "of"; "in"; "on"; "to"; "at"; "by"; "ost"; "mv"; "official"; "audio";
-    "video"; "lyrics"; "live"; "version" ]
+module Terms = Set.Make (String)
 
-let says word = not (List.mem word fillers) && not (is_ascii word && String.length word < 2)
+type matching = {
+  ignore_with_other_terms : Terms.t;
+  minimum_ascii_length : int;
+  whole_ascii_through : int;
+}
 
-(* -- Songs. A short Latin word is looked for alone: many others hold it. -- *)
+let read_matching document =
+  let module Table = Radio_station.Table in
+  let* document = Otoml.Parser.from_string_result document in
+  let* fields = Table.table "catalogue-search.toml" document in
+  let* () = Table.only [ "minimum_ascii_length"; "whole_ascii_through"; "ignore_with_other_terms" ] fields in
+  let count name =
+    match Option.bind (Table.find fields name) Table.whole_of with
+    | Some n when n >= 0 -> Ok n
+    | None | Some _ -> Table.error "%s must be a nonnegative integer" name in
+  let* minimum_ascii_length = count "minimum_ascii_length" in
+  let* whole_ascii_through = count "whole_ascii_through" in
+  let term word =
+    if word <> "" && String.equal (normal word) word then Ok word
+    else Error "expected a nonempty, folded word of letters and digits" in
+  let* () = match Table.find fields "ignore_with_other_terms" with
+    | Some _ -> Ok ()
+    | None -> Error "missing ignore_with_other_terms" in
+  let+ ignored = Table.texts term fields "ignore_with_other_terms" in
+  { ignore_with_other_terms = Terms.of_list ignored; minimum_ascii_length; whole_ascii_through }
 
-let short = 3
+let matching =
+  match read_matching Radio_data.Catalogue_search.text with
+  | Ok rules -> rules
+  | Error why -> invalid_arg ("catalogue-search.toml: " ^ why)
+
+let says word =
+  not (Terms.mem word matching.ignore_with_other_terms) &&
+  (not (is_ascii word) || String.length word >= matching.minimum_ascii_length)
 
 let rank ~needle ~asked text =
   let all = normal text in
   let apart = lazy (words text) in
   let has word =
-    if is_ascii word && String.length word <= short then List.mem word (Lazy.force apart)
+    if is_ascii word && String.length word <= matching.whole_ascii_through then List.mem word (Lazy.force apart)
     else Json.contains all ~sub:word in
   Laws.rank_of (Json.contains all ~sub:needle) (List.map has asked)
 

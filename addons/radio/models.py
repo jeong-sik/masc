@@ -137,7 +137,7 @@ LIVE_QUEUE = PanelQueue()
 
 
 class ReportUse(Enum):
-    """Only playout requests new reporting. The shadow observes without reconciling desk state."""
+    """Only playout requests new reporting. Observation leaves desk state unchanged."""
     PLAYOUT = auto()
     HINT = auto()
     OBSERVE = auto()

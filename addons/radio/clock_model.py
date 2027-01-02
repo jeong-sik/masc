@@ -1,6 +1,6 @@
 """What the broadcast clock asks masc-radio-decide, and what it answers.
 
-Stage 1 of the radio core RFC (#60381). The types mirror
+The types mirror
 lib/radio_clock_wire: each enum lists the OCaml constructors in order, and
 each dataclass field is a key of the JSON line. `names()` is built from these
 types, so it equals the decider's first line only while both sides agree.
@@ -64,39 +64,6 @@ class Action(StrEnum):
     SONG = "song"
     NEWS = "news"
     READ = "read"
-
-
-def action_of(started: Air) -> Action:
-    match started:
-        case Air.NOTHING:
-            return Action.SILENCE
-        case Air.AMBIENCE:
-            return Action.AMBIENCE
-        case Air.OPENING:
-            return Action.OPENING
-        case Air.QUEUE:
-            return Action.QUEUE
-        case Air.PANEL:
-            return Action.PANEL
-        case Air.SONG:
-            return Action.SONG
-        case Air.TIMED:
-            return Action.TIMED
-        case Air.NEWS:
-            return Action.NEWS
-        case Air.READING:
-            return Action.READ
-        case Air.REPORT:
-            return Action.REPORT
-
-
-class Deadline(StrEnum):
-    """Which end set `left` (RFC #60381 §3.1). Not sent to the model; the shadow log records it."""
-
-    DAY_END = "day_end"
-    SLOT_END = "slot_end"
-    TIMED_MINUTE = "timed_minute"
-    ANSWER_WINDOW = "answer_window"
 
 
 def _seconds(value: int | None, name: str) -> None:
@@ -206,54 +173,6 @@ class Unanswered(StrEnum):
     NOT_RUNNABLE = "not_runnable"
 
 
-@dataclass(frozen=True, slots=True)
-class Start:
-    id: str
-    kind: str
-    title: str | None
-    air: Air
-    station: str | None
-
-    def as_json(self) -> dict[str, object]:
-        return {"id": self.id, "kind": self.kind, "title": self.title, "air": self.air.value,
-                "station": self.station}
-
-
-@dataclass(frozen=True, slots=True)
-class Observation:
-    """What the station did on a single model request."""
-    choice: Action
-    bound: Deadline
-    started: Start | None
-    cut: str | None
-    asked_ahead: bool
-    turn_held: bool
-
-    def record(self, request: Request, model: Action | Refusal | Unanswered, *,
-               at: float, channel: str) -> dict[str, object]:
-        if isinstance(model, Refusal):
-            answer = {"refused": model.reason}
-        elif isinstance(model, Unanswered):
-            answer = {"unanswered": model.value}
-        else:
-            answer = model.value
-        row = {**request.as_json(), "at": at, "channel": channel, "model": answer,
-               "bound": self.bound.value, "python": self.choice.value}
-        if self.started is not None:
-            row["started"] = self.started.as_json()
-        if self.cut is not None:
-            row["cut"] = self.cut
-        if self.asked_ahead:
-            row["asked_ahead"] = True
-        if self.turn_held:
-            row["turn_held"] = True
-        return row
-
-
-def log_line(event: dict[str, object]) -> bytes:
-    return (json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
-
-
 def names() -> dict[str, list[str]]:
     return {
         "request": [f.name for f in fields(Request)],
@@ -290,7 +209,7 @@ def _invalid_number(name: str) -> None:
 
 
 def decode(line: str) -> object:
-    """Use the same unambiguous JSON for the greeting, the answer and the log."""
+    """Use the same unambiguous JSON for the greeting and each answer."""
     return json.loads(line, object_pairs_hook=_unique, parse_constant=_invalid_number)
 
 

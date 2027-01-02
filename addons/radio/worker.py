@@ -31,7 +31,6 @@ if not (HERE / "protocol.py").is_file():
 from air import AirEngine, LocalPlayback
 import airplay
 from clock_decider import Decider
-from clock_shadow import ClockShadow
 from daily_studio import daily_loop
 from host_priority import hold_clock_priority
 from hub import BroadcastHub
@@ -1230,7 +1229,6 @@ async def run_station(args, sock):
         reading_revision = await reload_readings(air, args.data_dir, None)
         if decide := getattr(args, "decide", None):
             air.decider = Decider(decide)
-            air.shadow = ClockShadow(air.decider, args.state_dir)
         # A public receiver reports its page and code with each schedule poll.
         receiver = ReceiverWatch(HERE) if args.web_port else None
         notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
@@ -1356,7 +1354,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=("live", "rehearsal", "off"), default=None)
     parser.add_argument("--ffmpeg", type=str)
     parser.add_argument("--decide", type=str,
-                        help="masc-radio-decide. The clock records the model's choice beside its own (RFC #60381 stage 1)")
+                        help="Path to masc-radio-decide for timing presenter songs around booked clips")
     parser.add_argument("--recording", type=str,
                         help="Path to masc-radio-recording. The worker delegates recording search planning and selection to it")
     parser.add_argument("--elevenlabs-key-file", type=Path)

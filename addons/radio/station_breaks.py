@@ -72,7 +72,7 @@ class StationTiming:
 class StationService:
     """Read each piece of station history at most once per selection.
 
-    The shadow, a preview and the actual start each make their own selection.
+    A preview and the actual start each make their own selection.
     A start must see any play recorded since the preview.
     """
 

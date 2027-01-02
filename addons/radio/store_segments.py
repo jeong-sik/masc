@@ -201,19 +201,6 @@ class SegmentsStoreMixin(StoreSession):
             args += (json.dumps(excluding),)
         return where, args
 
-    @contextmanager
-    def observe_queue(self, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
-        """Read membership and the inspected prefix in one SQLite snapshot, without catalog hydration."""
-        cid = slug(channel, "channel")
-        with self.transaction(snapshot=True):
-            where, args = self._queued(cid)
-            ids = frozenset(row[0] for row in self.db.execute("SELECT id FROM segments " + where, args))
-            if not ids:
-                yield ids, iter(())
-                return
-            with self.playout_queue(cid) as segments:
-                yield ids, segments
-
     def first_yielding_intro(self, channel: str) -> str | None:
         """The insertion point for a new request outside a conversation."""
         row = self.db.execute(

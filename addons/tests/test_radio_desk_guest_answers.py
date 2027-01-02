@@ -5,9 +5,6 @@ from unittest.mock import patch
 
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from radio_script_desk_case import EDITOR, REVISION, STATION, ScriptDeskCase
-from clock_decider import Decider
-from clock_model import Action, Deadline
-from clock_shadow import ClockShadow
 from models import (AskState, PlaybackMode, PresenterReview,
                     RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id
@@ -957,19 +954,23 @@ class GuestAnswers(ScriptDeskCase):
         ask = await self.review_invitation()
         self.review_window(review=190)
         answer = await self.answer_draft(ask)
-        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        deadline = self.store.get_panel_ask(ask["ask_id"])["created_at"] + 190
+        notice = await self.next_daily_item()
+        self.assertEqual(notice["audio_file"], "station-notice.mp3")
         await self.review(EDITOR, **answer, decision="revise", feedback="왜 그랬어요?")
         await self.call("guest-c", "radio_script_revise", **answer, text="야근한 날이었어요.", consent=True)
-        shadow = ClockShadow(Decider("unused"), self.root / "state")
-        self.air.shadow = shadow
-        with patch.object(shadow.decider, "ask", return_value=Action.SILENCE):
-            self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
-        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
-        observations = [json.loads(raw) for raw in shadow.path.read_bytes().splitlines()]
-        pair, = (row for row in observations if "model" in row and row["channel"] == "main")
-        self.assertNotEqual(pair["bound"], Deadline.ANSWER_WINDOW.value)
-        self.assertFalse(pair.get("asked_ahead", False))
-        self.assertGreaterEqual(pair["world"]["left"], pair["world"]["song"])
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertEqual(view["channel"]["panel_preparation"],
+                         {"thread_id": ask["thread_id"], "hold_limit_at": deadline})
+        # The song and notice spent 189 seconds. Another notice cannot fit.
+        self.assertEqual(deadline - notice["ends_at"], 1)
+        theme = await self.next_daily_item()
+        self.assertEqual((theme["audio_file"], theme["started_at"], theme["ends_at"]),
+                         ("station-theme.mp3", notice["ends_at"], notice["ends_at"] + 37))
+        closed = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(closed["state"], AskState.WITHDRAWN)
+        self.assertEqual(self.store.get_segment(closed["ask_segment_id"])["status"], SegmentStatus.CANCELLED)
+        self.assertIsNone(self.store.next_queued("main"))
 
     async def test_review_window_waits_while_a_patch_judges_the_answer_and_no_longer(self):
         ask = await self.review_invitation()
@@ -1107,26 +1108,31 @@ class GuestAnswers(ScriptDeskCase):
         self.assertEqual((await self.next_daily_item())["text"], question)
         self.assertEqual((await self.next_daily_item())["text"], "옆집 형이요.")
 
-    async def test_clock_observes_the_followup_window_after_the_old_programme_retires(self):
+    async def test_retiring_the_old_programme_preserves_the_followup_review_deadline(self):
         speech, _, _ = await self.aired_panel_pair()
         self.review_window(opening=0, followup=10, review=60)
         follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"],
                                   text="계단에서 누가 올라오길 기다렸을까요?")
         await self.review(EDITOR, **follow, decision="approve", feedback="누구를 기다리는지 묻습니다.")
         ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
-        await self.answer_draft(ask, text="저녁마다 우유를 배달하던 친구요.")
+        answer = await self.answer_draft(ask, text="저녁마다 우유를 배달하던 친구요.")
         stale = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-b", duration=5,
                                            programme_key="prior", now=self.now)
-        shadow = ClockShadow(Decider("unused"), self.root / "state")
-        self.air.shadow = shadow
-        with patch.object(shadow.decider, "ask", return_value=Action.SILENCE):
-            self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        notice = await self.next_daily_item()
+        self.assertEqual(notice["audio_file"], "station-notice.mp3")
         self.assertEqual(self.store.get_segment(stale["id"])["status"], SegmentStatus.CANCELLED)
-        observations = [json.loads(raw) for raw in shadow.path.read_bytes().splitlines()]
-        pair, = (row for row in observations if "model" in row and row["channel"] == "main")
-        self.assertIs(pair["asked_ahead"], True)
-        self.assertEqual(pair["bound"], Deadline.ANSWER_WINDOW.value)
-        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], AskState.OPEN)
+        pending = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(pending["state"], AskState.OPEN)
+        self.assertEqual(self.store.next_queued("main")["id"], pending["ask_segment_id"])
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertEqual(view["channel"]["panel_preparation"],
+                         {"thread_id": ask["thread_id"], "hold_limit_at": pending["created_at"] + 60})
+        # Accept the answer after the ordinary invitation would have ended.
+        self.now = notice["ends_at"] - 1
+        self.assertGreater(self.now, pending["created_at"] + 10)
+        approved = await self.review(EDITOR, **answer, decision="approve", feedback="친구를 기다리는 장면입니다.")
+        self.assertEqual((await self.next_daily_item())["id"], pending["ask_segment_id"])
+        self.assertEqual((await self.next_daily_item())["id"], approved["voice_segment_id"])
 
     async def test_comment_followup_waits_for_the_reviewed_answer_before_acknowledging_the_listener(self):
         speech, _, _ = await self.aired_panel_pair()

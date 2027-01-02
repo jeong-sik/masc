@@ -2580,29 +2580,22 @@ airs only its IDs until the library or the list changes. After it airs, a
 timed advert or campaign rests on that channel for `timed_rest_seconds`
 (default 14,400, from 0 to 86,400).
 
-### Comparing the clock with its model
+### Timing songs and reading archived clock comparisons
 
-The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
-with `--decide <path to masc-radio-decide>` to compare the two first. The
-installer [puts a copy into the package](#recording-search-and-selection-binary).
-What airs does not change. In each channel's tick, once what had to end has ended and before
-anything new starts, the worker reads the channel's state. After the tick it
-asks `masc-radio-decide` about that state, and appends one JSON line to
-`clock-shadow.jsonl` in the state folder whenever the clock's choice or the
-model's choice changes. Consecutive `timed` matches retain the occurrence and
-the start that actually aired. Each channel's decisions, cuts and errors keep
-the order of its ticks. A segment that changed between two ticks, such as a
-`radio_control` stop, gets its own line.
+Publish with `--decide <path to masc-radio-decide>`. The
+[installer](#recording-search-and-selection-binary) puts the program in the
+package. Live playout prepares it in the background. When a song starts,
+the station asks how the next booking affects that song's end (RFC #60381,
+section 3.6). It waits up to `decide_timeout_seconds` (default and maximum
+0.2 seconds). If the process is still starting, the song keeps its usual end.
+An incompatible greeting prevents requests. A late answer or an unexpected
+line causes the worker to replace the process before another exchange.
+If a process exits before its first answer, only a question can start
+another one. A process that has answered and exits between songs is
+replaced on the next live tick.
 
-The worker waits at most `decide_timeout_seconds` (default 0.2, above 0 and at
-most 0.2) for each answer. The rest of the station waits with it, the next
-channel's tick included. A missing answer is therefore the program's own delay,
-however long the tick takes. The stage that airs the model's choice will wait
-the same way before each start. A program that answers late, stops answering or
-writes a line nobody asked for is replaced, because its next line would answer
-another question. While a program starts, the worker records the answer as
-missing without waiting. A program that names other keys on its first line is
-never asked.
+Live ticks no longer send a second request to compare decisions or append
+to `clock-shadow.jsonl`. Keep any existing file for the offline report.
 
 Set `PACKAGE` to the installed package's folder, which holds the `manifest_path`
 of its declaration, and `STATE` to the station's state folder. The report reads
@@ -2641,7 +2634,7 @@ It exits 2 for a usage or file error. The change log alone cannot establish
 continuous service or identify channels that never appeared.
 
 The package's `clock-material.toml` maps station play categories and segment
-kinds to the material on air. The observer and report use the same table.
+kinds to the material on air. The report uses this table during replay.
 Run a report from the same package revision when judging a recorded run.
 
 ### Recording search and selection binary

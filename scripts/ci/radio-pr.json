@@ -46,6 +46,7 @@
     "addons/tests/radio_replay.test.cjs",
     "addons/tests/radio_notes.test.cjs",
     "addons/tests/radio_broadcast_case.py",
+    "addons/tests/clock_state.py",
     "addons/tests/radio_ci_requirements.txt",
     "addons/tests/radio_fixture.py",
     "addons/tests/radio_traffic_fixture.py",

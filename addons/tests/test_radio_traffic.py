@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 ADDONS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
+sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS / "tests"), str(ADDONS)]
 
 from air import AirEngine
 from fed_program import BulletinError, read_bulletin, run_fed

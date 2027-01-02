@@ -1,4 +1,4 @@
-"""The channel state the broadcast clock decides on, read from the station without writing.
+"""Independent reference for archive decisions and isolated broadcast tests.
 
 Stage 1 of the radio core RFC (#60381 §3.5). Scheduled occurrences are
 independent of Python's before_panel setting (§6.1). The queue head reflects
@@ -6,8 +6,10 @@ the presenter's current private wait and the items _next_air would discard.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 from functools import cache
 import math
 from pathlib import Path
@@ -16,7 +18,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
 import panel_fill
-from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
+from clock_model import Action, Air, Head, Occurrence, Panel, Regime, Slot, World
 from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import original_history
 from station_breaks import StationService
@@ -26,6 +28,16 @@ if TYPE_CHECKING:
     from air import AirEngine
     from models import ChannelConfig, StationConfig, ShowSlot
     from station_breaks import Booking, StationBreaks, StationRoom
+    from store import RadioStore
+
+
+@contextmanager
+def observe_queue(store: RadioStore, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
+    """Read the reference queue and membership from one cut, before the real tick."""
+    with store.transaction(snapshot=True):
+        ids = frozenset(row["id"] for row in store.queued_ownership(channel))
+        with store.playout_queue(channel) as segments:
+            yield ids, segments
 
 
 def whole(length: float, until: float) -> int:
@@ -53,9 +65,8 @@ class Classification:
 
 @cache
 def _station_material() -> Classification:
-    # Shipped with the worker. Load only if the shadow actually observes a
-    # station segment. A malformed category is a recorded observation fault.
-    with Path(__file__).with_name("clock-material.toml").open("rb") as source:
+    # Compare the same material table that the native reader embeds.
+    with (Path(__file__).resolve().parents[1] / "radio" / "clock-material.toml").open("rb") as source:
         entries = tomllib.load(source)
     if entries.keys() != {"station", "unlabelled"}:
         raise ValueError("invalid clock material tables")
@@ -122,6 +133,30 @@ def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpo
         # start_segment records the source when the segment acquires the channel.
         return Air.TIMED
     return Air.QUEUE
+
+
+def action_of(started: Air) -> Action:
+    match started:
+        case Air.NOTHING:
+            return Action.SILENCE
+        case Air.AMBIENCE:
+            return Action.AMBIENCE
+        case Air.OPENING:
+            return Action.OPENING
+        case Air.QUEUE:
+            return Action.QUEUE
+        case Air.PANEL:
+            return Action.PANEL
+        case Air.SONG:
+            return Action.SONG
+        case Air.TIMED:
+            return Action.TIMED
+        case Air.NEWS:
+            return Action.NEWS
+        case Air.READING:
+            return Action.READ
+        case Air.REPORT:
+            return Action.REPORT
 
 
 class Choice(NamedTuple):
@@ -291,6 +326,15 @@ def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot, host: str, slot_
     return cue.seconds if cue else None
 
 
+class Deadline(StrEnum):
+    """Which end set `left` (RFC #60381 §3.1), for archive comparisons."""
+
+    DAY_END = "day_end"
+    SLOT_END = "slot_end"
+    TIMED_MINUTE = "timed_minute"
+    ANSWER_WINDOW = "answer_window"
+
+
 @dataclass(frozen=True, slots=True)
 class Reading:
     """The state the model is asked about, with what the analysis needs to name a difference."""
@@ -336,7 +380,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     # would discard before its first playable item reserve no airtime.
     skipped = []
     withdrawn = set()
-    with air.store.observe_queue(ch.id) as (queued, segments):
+    with observe_queue(air.store, ch.id) as (queued, segments):
         service = StationService(air.store, ch.id, st, now)
         slot = service.slot
         bookings = (tuple(service.bookings(air.breaks))

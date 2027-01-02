@@ -1,7 +1,6 @@
 """Exercise the broadcast clock, not just the playlist reader."""
 import asyncio
 import hashlib
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -11,9 +10,6 @@ from unittest.mock import AsyncMock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
-from clock_decider import Decider
-from clock_model import Action, Request
-from clock_shadow import LOG_NAME, ClockShadow
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
 from search import TrackSearcher
@@ -261,10 +257,17 @@ tracks = ["vault:{self.first_master}", "ABCDEFGHIJK"]
         self.now = t + 1
         ch = self.config.station.channel("cinema")
         self.assertEqual(self.air.reserve._cut(self.air, ch, self.now), t + 4)
-        await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
+        turn = await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
         self.assertEqual(self.store.current_segment("cinema")["ends_at"], t + 4)
-        self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
-        self.assertTrue(self.store.count_open_panel_asks("cinema"))
+        self.assertEqual(self.store.next_queued("cinema")["id"], turn["voice_segment"]["id"])
+        line = await self.at(t + 4)
+        self.assertEqual((line["id"], line["speaker"], line["started_at"]),
+                         (turn["voice_segment"]["id"], "host-b", t + 4))
+        ask, = self.store.open_panel_asks(channel="cinema")
+        self.assertEqual((ask["id"], ask["ask_segment_id"]), (turn["panel_ask"]["ask_id"], line["id"]))
+        played, = self.store.playlist("cinema", now=self.now)
+        self.assertEqual((played["id"], played["started_at"], played["duration"], played["status"]),
+                         (song["id"], t + 3.5, .5, SegmentStatus.FINISHED))
 
     async def test_gap_does_not_separate_an_open_question_and_answer(self):
         t = await self.gap_reel()
@@ -495,45 +498,6 @@ sha256 = "{self.master(500)}"
         self.assertEqual(guest["speaker"], "guest-c")
         self.assertTrue(guest["is_panel"])
 
-    def shadow(self) -> None:
-        class Continues(Decider):
-            def ask(self, request: Request, timeout: float):
-                return Action.CONTINUE
-
-        self.air.shadow = ClockShadow(Continues("unused"), self.home / "state")
-
-    def last_shadow_line(self) -> dict:
-        rows = [json.loads(text) for text in (self.home / "state" / LOG_NAME).read_text().splitlines()]
-        return [row for row in rows if row.get("channel") == "cinema" and "python" in row][-1]
-
-    async def test_the_clock_shadow_lets_a_signal_keep_its_beat_exit(self):
-        self.shadow()
-        opened = await self.at(self.now)
-        await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")
-        await self.at(self.now + 1)
-        line = await self.at(opened["started_at"] + 3.5)
-        await self.at(line["ends_at"])
-        ask = self.store.open_panel_asks(channel="cinema")[0]
-        self.now += 2.09
-        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
-                                   consent=True, text="나무 문이 열렸어요.")
-        guest = await self.at(self.store.current_segment("cinema")["ends_at"])
-        self.assertTrue(guest["is_panel"])
-        # The opening and the signal end at a beat under the model too (RFC #60381 §3.5).
-        last = self.last_shadow_line()
-        self.assertEqual((last["python"], last["world"]["air"], "cut" in last), ("panel", "nothing", False))
-
-    async def test_the_clock_shadow_keeps_a_gap_song_cut_for_a_line_on_air_for_the_model(self):
-        self.shadow()
-        t = await self.gap_reel()
-        song = await self.at(t)
-        self.now = t + 1
-        await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
-        self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
-        # The model plays a station song to its end (RFC #60381 §6.1, B6).
-        last = self.last_shadow_line()
-        self.assertEqual((last["python"], last["world"]["air"], last["cut"]), ("queue", "song", song["id"]))
-
     async def test_panel_gets_the_next_beat_without_waiting_for_the_signal_to_end(self):
         opened = await self.at(self.now)
         await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")
@@ -545,16 +509,18 @@ sha256 = "{self.master(500)}"
         updates = []
         self.air.add_change_listener(lambda *e: updates.append(e))
         self.now += 2.09
-        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
-                                   consent=True, text="나무 문이 열렸어요.")
+        reply = await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="나무 문이 열렸어요.")
         cut = self.store.current_segment("cinema")
         self.assertEqual(cut["ends_at"], signal["started_at"] + 2.25)
         self.assertIn(("cinema", "music_exit", "playback",
                        {"music_id": signal["id"], "ends_at": cut["ends_at"]}), updates)
         guest = await self.at(cut["ends_at"])
+        self.assertEqual((guest["id"], guest["started_at"]), (reply["segment"]["id"], cut["ends_at"]))
         self.assertEqual(guest["speaker"], "guest-c")
         self.assertTrue(guest["is_panel"])
-        self.assertEqual(self.store.get_segment(signal["id"])["status"], SegmentStatus.FINISHED)
+        played = self.store.get_segment(signal["id"])
+        self.assertEqual((played["status"], played["ends_at"]), (SegmentStatus.FINISHED, guest["started_at"]))
 
     async def test_panel_holds_declared_recordings_including_local_master_pins(self):
         master, local = "a" * 64, "local:" + "b" * 64

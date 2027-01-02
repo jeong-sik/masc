@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
-from clock_model import Deadline, Head
-from clock_state import world
+from clock_model import Head
+from clock_state import Deadline, world
 from models import AskState, RequestStatus, SegmentKind, SegmentStatus, TrackSource
 from script_desk import State, Verdict
 from song_rotation import original_history

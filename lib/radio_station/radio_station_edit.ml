@@ -64,6 +64,9 @@ let fields (before : Config.speech) (speech : Config.speech) =
 
 let nothing_said : Config.speech = { dialect = None; direction = None; models = []; backchannel_models = [] }
 
+let speaker_section text name =
+  Lines.has_table text ~path:(Lines.render_path [ "participants"; "speech"; name ])
+
 let speaker text name speech =
   let* station = Config.of_toml text in
   let before = Option.value (List.assoc_opt name station.speech) ~default:nothing_said in

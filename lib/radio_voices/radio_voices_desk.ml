@@ -300,6 +300,12 @@ let save source equipment writes ~fits ~revision ~speaker profile =
   let* now = for_speaker source ~revision ~speaker in
   let* speech = Station.input (Config.speech now.station.local_voices "the profile" profile) in
   let* () = Station.input (Masc_result_list.iter (numbered now speaker) (speech.models @ speech.backchannel_models)) in
+  (* Keep the operator's promise to leave inline and dotted definitions
+     alone. A new speaker gets a separate table from the editor. *)
+  let* () = match List.assoc_opt speaker now.station.speech with
+    | Some old when old <> speech && not (Radio_station.Edit.speaker_section now.text speaker) ->
+      Error (Station.Invalid "Use a separate participants.speech table for this speaker before editing")
+    | Some _ | None -> Ok () in
   let* text = Station.internal (Radio_station.Edit.speaker now.text speaker speech) in
   let* after = with_text source now.numbers text in
   (* An answer that is too large is refused before anything is written. *)

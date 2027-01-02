@@ -19,6 +19,9 @@ val change : string -> (string * value) list -> (string, string) result
 val speaker : string -> string -> Radio_station_config.speech -> (string, string) result
 (** How somebody speaks, by their name. *)
 
+val speaker_section : string -> string -> bool
+(** Whether the speaker has a separate table header in the original file. *)
+
 (** {1 The timetable} *)
 
 type said =

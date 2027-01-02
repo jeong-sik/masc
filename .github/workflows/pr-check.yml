@@ -121,6 +121,20 @@ jobs:
             [[ "$(git ls-tree --format='%(objectmode)' HEAD -- "$file")" =~ ^100(644|755)$ ]] ||
               { echo "$file must be a tracked regular test file" >&2; exit 1; }
           done
+      - name: Validate the station program list
+        if: inputs.radio-programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/radio-programs.tsv"
+          jq -er '
+            .executables |
+            if type == "object" and length > 0 and
+               all(to_entries[]; (.key | test("^[a-z0-9][a-z0-9_-]*\\z")) and
+                                 (.value | test("^([a-z0-9_]+/)+[a-z0-9_]+\\.exe\\z")))
+            then to_entries[] | [.key, .value] | @tsv
+            else error("Invalid station executable manifest") end
+          ' scripts/ci/radio-pr.json > "$manifest"
       # Opt in only for standalone files that exercise the native host.
       # Keep the requested SHA even when the latest cached main differs.
       - name: Locate the radio build cache
@@ -153,14 +167,6 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           manifest="$RUNNER_TEMP/radio-programs.tsv"
-          jq -er '
-            .executables |
-            if type == "object" and length > 0 and
-               all(to_entries[]; (.key | test("^[a-z0-9][a-z0-9_-]*\\z")) and
-                                 (.value | test("^([a-z0-9_]+/)+[a-z0-9_]+\\.exe\\z")))
-            then to_entries[] | [.key, .value] | @tsv
-            else error("Invalid station executable manifest") end
-          ' scripts/ci/radio-pr.json > "$manifest"
           targets=()
           while IFS=$'\t' read -r name target; do
             targets+=("$target")

@@ -108,36 +108,61 @@ class ManualRadioTests(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 self.assertEqual(ran.read_text().splitlines() if ran.exists() else [], expected)
 
-        # Use the same build step as the job. A missing or unsafe program
-        # must fail before the selected tests can pick one up from PATH.
-        build = command("Build the selected station's programs")
+        # The stand-in accepts every target, and records even a rejected
+        # invocation. Only the actual workflow may reject a bad manifest.
+        steps = [command("Validate the station program list"), command("Build the selected station's programs")]
         opam = root / "opam"
         opam.write_text(textwrap.dedent("""\
             #!/bin/bash
             set -eu
-            test "$*" = "exec -- dune build --root . bin/host.exe lib/test/reader.exe"
-            for target in bin/host.exe lib/test/reader.exe; do
+            printf '%s\\n' "$@" > "$RUNNER_TEMP/invocation"
+            shift 6
+            for target in "$@"; do
+              if [[ "$target" == bin/missing.exe ]]; then continue; fi
               out="_build/default/$target"
               mkdir -p "$(dirname "$out")"
               printf '#!/bin/sh\\necho "%s"\\n' "$target" > "$out"
-              chmod +x "$out"
+              if [[ "$target" != bin/data.exe ]]; then chmod +x "$out"; fi
             done
         """))
         opam.chmod(0o700)
         programs = {"radio-host": "bin/host.exe", "reader": "lib/test/reader.exe"}
-        options = {**env, "PATH": f"{root}{os.pathsep}{env['PATH']}", "RUNNER_TEMP": str(root), "SOURCE_SHA": head}
-        for entries in ({}, {"../bin": "bin/host.exe"}, {"test": "../other.exe"}, programs):
-            with self.subTest(programs=entries):
+        for entries, sha, builds, success in (
+            ({}, head, False, False),
+            ({"../bin": "bin/host.exe"}, head, False, False),
+            ({"test": "../other.exe"}, head, False, False),
+            (programs, "f" * 40, False, False),
+            ({"first": "bin/one.exe", "reader": "bin/missing.exe"}, head, True, False),
+            ({"reader": "bin/data.exe"}, head, True, False),
+            (programs, head, True, True),
+        ):
+            with self.subTest(programs=entries, sha=sha), tempfile.TemporaryDirectory() as tmp:
                 manifest.write_text(json.dumps({"executables": entries}))
-                result = subprocess.run(["bash", "-euc", build], cwd=root, capture_output=True, text=True, env=options)
-                if entries != programs:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse((root / "_build").exists())
+                options = {**env, "PATH": f"{root}{os.pathsep}{env['PATH']}", "RUNNER_TEMP": tmp, "SOURCE_SHA": sha}
+                result = subprocess.run(["bash", "-euc", "\n".join(steps)], cwd=root, capture_output=True,
+                                        text=True, env=options)
+                invocation = Path(tmp) / "invocation"
+                self.assertEqual(invocation.exists(), builds, result.stderr)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                if not success:
                     continue
-                self.assertEqual(result.returncode, 0, result.stderr)
-                for tool, target in programs.items():
-                    actual = subprocess.check_output([str(root / "radio-programs" / tool)], text=True)
-                    self.assertEqual(actual.strip(), target)
+                self.assertEqual(invocation.read_text().splitlines(),
+                                 ["exec", "--", "dune", "build", "--root", ".", *programs.values()])
+                # Exercise the job's test PATH in a new process, including the
+                # difference between the manifest name and Dune's file name.
+                (tests / name).write_text(textwrap.dedent('''
+                    import subprocess
+                    import unittest
+                    class Commands(unittest.TestCase):
+                        def test_tools(self):
+                            for tool, target in (("radio-host", "bin/host.exe"), ("reader", "lib/test/reader.exe")):
+                                self.assertEqual(subprocess.check_output([tool], text=True).strip(), target)
+                '''))
+                (Path(tmp) / "radio-venv").symlink_to(python.parent.parent)
+                selected = subprocess.run(["bash", "-euc", command("Run the selected radio tests without skips")],
+                                          cwd=root, capture_output=True, text=True,
+                                          env={**options, "RADIO_PROGRAMS": "true", "RADIO_TEST": name})
+                self.assertEqual(selected.returncode, 0, selected.stderr)
 
 
 class RunnerTests(unittest.TestCase):

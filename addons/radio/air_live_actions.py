@@ -1575,7 +1575,7 @@ class AirLiveActionsMixin:
             else:
                 eligible()
             audio_file, dur = await self.voice.synthesize_spot(
-                speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright", **options,
+                speaker, words, key=audio_key, language=st.language, kind="promo", **options,
             )
         else:
             personal = self.speaker_voice(speaker) if kind == NewsroomKind.BULLETIN else None

@@ -1,0 +1,19 @@
+# The ID of a spot only identifies it. A missing kind uses this profile.
+default_kind = "bumper"
+warm_moods = ["jazz", "soul", "folk", "ambient"]
+bright_moods = ["funk"]
+
+[ad]
+aliases = ["cm", "commercial"]
+mood = "funk"
+voice = { stability = 0.22, similarity_boost = 0.78, style = 0.90, use_speaker_boost = true }
+
+[promo]
+aliases = ["teaser"]
+mood = "jazz"
+voice = { stability = 0.30, similarity_boost = 0.80, style = 0.72, use_speaker_boost = true }
+
+[bumper]
+aliases = ["timecheck", "id"]
+mood = "soul"
+voice = { stability = 0.40, similarity_boost = 0.78, style = 0.45, use_speaker_boost = true }

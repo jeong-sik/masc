@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from fed_program import distinct_fields, run_fed
-from spot_mix import infer_spot_kind, normalize_spot_mood
+from spot_mix import DEFAULT_KIND, spot_settings
 
 LOG = logging.getLogger("radio.models")
 
@@ -897,8 +897,8 @@ class Spot:
     id: str
     title: str
     words: str
-    kind: str = "bumper"
-    mood: str = "soul"
+    kind: str = DEFAULT_KIND
+    mood: str = spot_settings(DEFAULT_KIND)[1]
     voice: str = "station"
 
 
@@ -1670,10 +1670,9 @@ def load_spots(path: Path | None) -> list[Spot]:
         if sid in seen:
             continue
         seen.add(sid)
-        raw_kind = row.get("kind") if isinstance(row.get("kind"), str) else None
-        kind = infer_spot_kind(sid, raw_kind)
-        raw_mood = row.get("mood") if isinstance(row.get("mood"), str) else None
-        mood = normalize_spot_mood(raw_mood, kind)
+        if "mood" in row and not isinstance(row["mood"], str):
+            raise ValueError("A spot mood must be a name")
+        kind, mood = spot_settings(row.get("kind", DEFAULT_KIND), row.get("mood"))
         raw_voice = row.get("voice") if isinstance(row.get("voice"), str) else None
         voice = plain(raw_voice, 40) if raw_voice and raw_voice.strip() else "station"
         result.append(Spot(

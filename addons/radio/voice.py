@@ -51,8 +51,8 @@ from models import (
     read_private_file,
 )
 from voice_health import Engine, Reason, VoiceHealth, refusal, runtime_refusal
-from spot_mix import (elevenlabs_spot_voice_settings, handover_expression, infer_spot_kind, mix_spot_sync,
-                      normalize_spot_mood, station_chime_expression)
+from spot_mix import (DEFAULT_KIND, WARM_MOODS, elevenlabs_spot_voice_settings, handover_expression,
+                      mix_spot_sync, spot_settings, station_chime_expression)
 
 LOG = logging.getLogger("radio.voice")
 
@@ -612,8 +612,7 @@ class VoiceSynthesizer:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         if spot_kind:
-            resolved_kind = infer_spot_kind(None, spot_kind)
-            resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+            resolved_kind, resolved_mood = spot_settings(spot_kind, spot_mood)
             try:
                 return mix_spot_sync(
                     self.ffmpeg,
@@ -1017,8 +1016,7 @@ class VoiceSynthesizer:
                 return False
             if spot_kind:
                 try:
-                    resolved_kind = infer_spot_kind(None, spot_kind)
-                    resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+                    resolved_kind, resolved_mood = spot_settings(spot_kind, spot_mood)
                     mixed = mix_spot_sync(
                         self.ffmpeg,
                         proc.stdout,
@@ -1091,8 +1089,7 @@ class VoiceSynthesizer:
                     return False
                 if spot_kind:
                     try:
-                        resolved_kind = infer_spot_kind(None, spot_kind)
-                        resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+                        resolved_kind, resolved_mood = spot_settings(spot_kind, spot_mood)
                         mixed = mix_spot_sync(
                             self.ffmpeg,
                             aiff_path.read_bytes(),
@@ -1140,9 +1137,11 @@ class VoiceSynthesizer:
         """Yield control between providers so the owner can revalidate a spoken turn."""
         selected_id = None
         if spot_kind:
-            resolved_kind = infer_spot_kind(None, spot_kind)
-            resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
-            filename = f"{identity('radio-spot-v2', speaker, key, language, words, resolved_kind, resolved_mood)}.mp3"
+            resolved_kind, resolved_mood = spot_settings(spot_kind, spot_mood)
+            tuning = elevenlabs_spot_voice_settings(resolved_kind)
+            digest = identity("radio-spot-v3", speaker, key, language, words, resolved_kind, resolved_mood,
+                              resolved_mood in WARM_MOODS, tuning)
+            filename = f"{digest}.mp3"
         elif self.dialogue_model is not None:
             resolved_kind = None
             resolved_mood = None
@@ -1284,8 +1283,8 @@ class VoiceSynthesizer:
         *,
         key: str = "",
         language: str = "ko",
-        kind: str = "ad",
-        mood: str = "funk",
+        kind: str = DEFAULT_KIND,
+        mood: str | None = None,
         eligible: Callable[[], bool] | None = None,
     ) -> tuple[str | None, float]:
         if type(self).synthesize is not VoiceSynthesizer.synthesize:

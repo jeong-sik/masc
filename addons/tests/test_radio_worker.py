@@ -16,6 +16,7 @@ from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, publication_companion
 from radio_broadcast_case import BroadcastCase
 from air import LocalPlayback
 from models import (
+    LiveConfig,
     SignalKind,
     TrackSource,
 )
@@ -129,6 +130,152 @@ class Worker(BroadcastCase):
         # READ_TOOLS must exclude mutating radio_search and operator-only tools
         self.assertNotIn("radio_search", READ_TOOLS)
         self.assertIn("radio_configure", OPERATOR_ONLY_TOOLS)
+
+    async def _schedule_host(self):
+        from worker import StationHost
+
+        if self.worker.station_host is not None:
+            await self.worker.station_host.close()
+        host = StationHost("masc-addon-worker", self.store.state_dir, self.data_dir, self.worker.max_reply_bytes)
+        self.worker.station_host = host
+        self.addAsyncCleanup(host.close)
+        return host
+
+    def _schedule_changes(self):
+        changes = []
+
+        def observed(channel, reason, category, _data):
+            # The broadcast connection must already see the commit at notification time.
+            changes.append((channel, reason, category, self.store.list_dynamic_channels(),
+                            self.store.list_channel_slots()))
+
+        self.air.add_change_listener(observed)
+        self.addCleanup(self.air.remove_change_listener, observed)
+        return changes
+
+    async def test_a_schedule_write_requires_an_idle_operator_on_the_private_port(self):
+        host = await self._schedule_host()
+        changes = self._schedule_changes()
+        call = {"tool": "radio_configure", "arguments": {
+            "action": "open_channel", "channel_id": "pop", "name": "Pop FM", "host": "guest-c"}}
+        keeper = {**call, "caller": {"kind": "keeper", "name": "operator"}}
+        refused = await self.worker.call("lane_call", keeper)
+        # The private port must enforce the same rule even if a caller bypasses the worker.
+        direct = await host._exchange(["lane_call", False, keeper])
+        self.assertFalse(direct.settings_changed or direct.signals_ready)
+        for reply in (refused, direct.reply):
+            self.assertTrue(reply["isError"])
+            self.assertEqual(reply["structuredContent"]["code"], "operator_only")
+            self.assertEqual(reply["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+        busy = await self.worker.call("lane_operator", call, previous_pending=True)
+        self.assertIsInstance(busy, radio_mcp.HostResult)
+        self.assertEqual(busy["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(busy["structuredContent"]["result"]["code"], "controller_busy")
+        self.assertEqual(self.store.list_dynamic_channels(), [])
+        self.assertEqual(changes, [])
+
+    async def test_schedule_announcements_follow_commits_and_clearing_rechecks_the_restored_host(self):
+        await self._schedule_host()
+        changes = self._schedule_changes()
+        live = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels,
+                          schedule_provider=self.store.list_channel_slots)
+
+        def presenters():
+            station = live.station
+            return tuple(station.channel(cid).active_host(self.now, station.tz()) for cid in ("pop", "cinema"))
+
+        async def edit(arguments):
+            reply = await self._call_op("radio_configure", arguments)
+            self.assertIsInstance(reply, radio_mcp.HostResult)
+            self.assertEqual(reply["structuredContent"]["status"], "confirmed", reply)
+            self.assertEqual(changes, [(None, "channel_config", "config", self.store.list_dynamic_channels(),
+                                        self.store.list_channel_slots())])
+            changes.clear()
+            return reply["structuredContent"]["result"]
+
+        opened = await edit({"action": "open_channel", "channel_id": "pop", "name": "Pop FM",
+                             "host": "guest-c", "start_hour": 16, "end_hour": 18})
+        self.assertEqual(self.store.list_dynamic_channels(), [opened["opened"]])
+        self.assertEqual((opened["opened"]["id"], opened["opened"]["host"]), ("pop", "guest-c"))
+        # A substitute frees guest-c for Cinema. Removing the substitute
+        # would put guest-c on both channels at the same time.
+        cover = {"index": 7, "start_hour": 16, "end_hour": 18, "title": "Pop", "host": "guest-d", "panelists": []}
+        cinema = {**cover, "title": "Cinema", "host": "guest-c"}
+        for channel, slot in (("pop", cover), ("cinema", cinema)):
+            result = await edit({"action": "set_schedule", "channel_id": channel, "slots": [slot]})
+            self.assertEqual(result, {"channel_id": channel, "slots": [slot]})
+
+        both = {"pop": [cover], "cinema": [cinema]}
+        self.assertEqual(self.store.list_channel_slots(), both)
+        self.assertEqual(presenters(), ("guest-d", "guest-c"))
+        restore = {"action": "clear_schedule", "channel_id": "pop"}
+        conflict = await self._call_op("radio_configure", restore)
+        self.assertIsInstance(conflict, radio_mcp.HostResult)
+        self.assertEqual(conflict["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(conflict["structuredContent"]["result"]["code"], "invalid_input")
+        self.assertEqual(self.store.list_channel_slots(), both)
+        self.assertEqual(presenters(), ("guest-d", "guest-c"))
+        self.assertEqual(changes, [])
+
+        for channel in ("cinema", "pop"):
+            result = await edit({**restore, "channel_id": channel})
+            self.assertEqual(result, {"channel_id": channel, "cleared_slots": 1})
+        self.assertEqual(self.store.list_channel_slots(), {})
+        self.assertEqual(presenters(), ("guest-c", "host-b"))
+
+    async def test_schedule_replacement_must_fit_the_confirmed_operator_frame_before_commit(self):
+        slots = [{"index": 4, "start_hour": 9, "end_hour": 12, "title": "아침 극장", "host": "host-b", "panelists": []},
+                 {"index": 6, "start_hour": 17, "end_hour": 19, "title": "영화 속 음악", "host": "guest-c", "panelists": []}]
+        schedule = {"action": "set_schedule", "channel_id": "cinema", "slots": slots}
+        # Measure the actual reply with the widest integer ID reserved by the host.
+        request = {"jsonrpc": "2.0", "id": -2**62, "method": "tools/call", "params": {
+            "name": "lane_operator", "arguments": {"tool": "radio_configure", "arguments": schedule}}}
+        line = json.dumps(request, ensure_ascii=False).encode()
+
+        async def send():
+            reply = await radio_mcp.response(self.worker, line, "radio", "test", limit=self.worker.max_reply_bytes)
+            return reply["result"]["structuredContent"], len(radio_mcp.frame_bytes(reply))
+
+        reference, size = await send()
+        self.assertEqual(reference["status"], "confirmed")
+        prior = await self._call_op("radio_configure", {**schedule, "slots": slots[:1]})
+        self.assertEqual(prior["structuredContent"]["status"], "confirmed")
+        self.assertEqual(self.store.list_channel_slots(), {"cinema": slots[:1]})
+        changes = self._schedule_changes()
+        self.worker.max_reply_bytes = size - 1
+        await self._schedule_host()
+        refused, used = await send()
+        self.assertLessEqual(used, size - 1)
+        self.assertEqual(refused["status"], "failed_before_effect")
+        self.assertEqual(refused["result"]["code"], "response_too_large")
+        self.assertEqual(self.store.list_channel_slots(), {"cinema": slots[:1]})
+        self.assertEqual(changes, [])
+
+        self.worker.max_reply_bytes = size
+        await self._schedule_host()
+        self.assertEqual(await send(), (reference, size))
+        self.assertEqual(self.store.list_channel_slots(), {"cinema": slots})
+        self.assertEqual(changes, [(None, "channel_config", "config", [], {"cinema": slots})])
+
+    async def test_lost_schedule_receipt_does_not_announce_or_resend_a_committed_edit(self):
+        from stdio_decider import ExchangeFailure
+
+        host = await self._schedule_host()
+        changes = self._schedule_changes()
+        exchange = host.request_until
+
+        async def lose_receipt(line, deadline):
+            self.assertIsInstance(await exchange(line, deadline), bytes)
+            return ExchangeFailure.EXITED
+
+        slot = {"index": 1, "start_hour": 8, "end_hour": 10, "title": "Morning", "host": "host-b", "panelists": []}
+        with patch.object(host, "request_until", side_effect=lose_receipt) as transport:
+            reply = await self._call_op("radio_configure", {
+                "action": "set_schedule", "channel_id": "cinema", "slots": [slot]})
+        transport.assert_awaited_once()
+        self.assertEqual(reply["structuredContent"]["status"], "outcome_unknown")
+        self.assertEqual(self.store.list_channel_slots(), {"cinema": [slot]})
+        self.assertEqual(changes, [])
 
     async def test_cross_channel_request_auth_control_limits_and_discover_redaction(self):
         # Discover public must NEVER expose local_path or added_by on local tracks

@@ -1691,7 +1691,45 @@ let test_repo_change_jump_to_causal_waterfall_and_esc_return () =
         "turn:alpha:tr-old#7" loaded.root_id
   | None -> Alcotest.fail "expected pinned waterfall to land");
 
-  (* Esc pops return frame back to Infra > Repos & Changes *)
+  (* Pinned Trace_causal renders clear pinned indicator & [< >] unpin hint (KO + EN) *)
+  let theme = Theme.of_preset m_loaded.theme_preset in
+  let pinned_grid_ko = Cell_grid.create ~cols:120 ~rows:24 in
+  Keeper_trace_view.render_trace_tab pinned_grid_ko
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:120 ~h:24) ~theme ~model:m_loaded
+    ~name:"alpha";
+  let pinned_txt_ko = grid_all_text pinned_grid_ko in
+  Alcotest.(check bool) "pinned KO Trace_causal shows [고정] indicator" true
+    (contains_substring ~needle:"[고정]" pinned_txt_ko);
+  Alcotest.(check bool) "pinned KO Trace_causal shows [< >] 해제 hint" true
+    (contains_substring ~needle:"[< >] 해제" pinned_txt_ko);
+  let m_loaded_en = { m_loaded with lang = Say.Lang_en } in
+  let pinned_grid_en = Cell_grid.create ~cols:120 ~rows:24 in
+  Keeper_trace_view.render_trace_tab pinned_grid_en
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:120 ~h:24) ~theme ~model:m_loaded_en
+    ~name:"alpha";
+  let pinned_txt_en = grid_all_text pinned_grid_en in
+  Alcotest.(check bool) "pinned EN Trace_causal shows [pinned] indicator" true
+    (contains_substring ~needle:"[pinned]" pinned_txt_en);
+  Alcotest.(check bool) "pinned EN Trace_causal shows [< >] Unpin hint" true
+    (contains_substring ~needle:"[< >] Unpin" pinned_txt_en);
+  let card_ko =
+    Keeper_card_frame.spec ~embedded:false ~tab:Nav.Keeper_trace ~activity:None
+      ~model:m_loaded ~name:"alpha" None
+  in
+  Alcotest.(check bool) "pinned KO card hotkey shows 고정 해제" true
+    (match card_ko.hotkey with
+    | Some h -> contains_substring ~needle:"고정 해제" h
+    | None -> false);
+  let card_en =
+    Keeper_card_frame.spec ~embedded:false ~tab:Nav.Keeper_trace ~activity:None
+      ~model:m_loaded_en ~name:"alpha" None
+  in
+  Alcotest.(check bool) "pinned EN card hotkey shows Unpin" true
+    (match card_en.hotkey with
+    | Some h -> contains_substring ~needle:"Unpin" h
+    | None -> false);
+
+  (* Esc pops return frame back to Infra > Repos & Changes and clears pin *)
   let m_back, _ =
     Update.step ~now:t3 m_loaded (Msg.Key_event (mk_key Keymap.Input.Escape))
   in
@@ -1706,6 +1744,10 @@ let test_repo_change_jump_to_causal_waterfall_and_esc_return () =
   Alcotest.(check bool) "Esc restores Infra_repos_changes tab" true
     (Nav.equal_infra_tab m_back.infra.active_tab Nav.Infra_repos_changes);
   Alcotest.(check int) "Esc restores pane 1" 1 m_back.nav.pane_index;
+  Alcotest.(check (option string))
+    "Esc return clears pinned_causal_turn_ref" None
+    (Keeper_context_store.get_keeper ~keeper:"alpha" m_back.keeper_context)
+      .pinned_causal_turn_ref;
 
   (* Change 1 has turn_ref = None -> Enter is a no-op *)
   let m_ch1, _ =
@@ -1788,13 +1830,27 @@ let test_pinned_causal_turn_ref_lifecycle_and_rbac () =
        m_clamped_step.keeper_context)
       .pinned_causal_turn_ref;
 
-  (* 4. clear_causal_waterfalls, RBAC purge, account switch, leave_old_epoch all clear pin *)
-  let check_cleared label m_after =
+  (* 4. clear_causal_waterfalls, RBAC purge, account switch, leave_old_epoch,
+     normal jump_to_keeper, switch_workspace & roster switch all clear pin *)
+  let check_cleared label (m_after : Model.t) =
     Alcotest.(check (option string)) (label ^ " clears pinned_causal_turn_ref")
       None
       (Keeper_context_store.get_keeper ~keeper:"alpha" m_after.keeper_context)
         .pinned_causal_turn_ref
   in
+  let m_normal_jump, _ = Nav_jump.jump_to_keeper m_pinned_old "alpha" in
+  check_cleared "normal jump_to_keeper (no causal_turn_ref)" m_normal_jump;
+  let m_ws_switched, _ = Nav_jump.switch_workspace m_pinned_old Nav.Pulse in
+  check_cleared "switch_workspace leaving Keepers" m_ws_switched;
+  let m_roster_focus =
+    { m_pinned_old with nav = { m_pinned_old.nav with pane_index = 0 } }
+  in
+  let m_roster_next, _ =
+    Update.step ~now:t2 m_roster_focus (Msg.Key_event (mk_key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string)) "roster Down moves to beta" (Some "beta")
+    (Model.selected_keeper_name m_roster_next);
+  check_cleared "roster keeper switch" m_roster_next;
   check_cleared "RBAC demotion to worker"
     (Update_session.purge_disallowed_state ~session:Rbac.worker_session
        m_pinned_old);

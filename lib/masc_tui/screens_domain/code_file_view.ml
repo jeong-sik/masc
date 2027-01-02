@@ -67,7 +67,7 @@ let draw_unopened ({ model; theme; _ } as pane : Code_pane.t) =
 
 (* In a card just under the line, or over it when the view ends first, so that
    the line stays in sight while a name is picked. *)
-let picker_rect ~(body : Rect.t) ~code_x ~cursor_y names =
+let picker_rect ~(body : Rect.t) ~code_x ~cursor_y ~min_w names =
   let h = Int.min (List.length names + 2) (Int.max 3 (body.h / 2)) in
   let y =
     if cursor_y + 1 + h <= Rect.bottom body then cursor_y + 1
@@ -76,25 +76,46 @@ let picker_rect ~(body : Rect.t) ~code_x ~cursor_y names =
   let longest =
     List.fold_left
       (fun longest (pick : Infra_store.name_pick) ->
-        Int.max longest (String.length pick.name))
+        Int.max longest (Grapheme.display_width pick.name))
       0 names
   in
-  let w = Int.min body.w (Int.max 52 (longest + 6)) in
+  let w = Int.min body.w (Int.max min_w (longest + 6)) in
   Rect.make ~x:(Int.min code_x (Rect.right body - w)) ~y ~w ~h
 
 let draw_picker ~cache ({ grid; theme; body; _ } as pane : Code_pane.t) ~code_x
     ~cursor_y (picker : Infra_store.name_picker) =
+  let title =
+    Code_pane.say pane
+      ~ko:(Printf.sprintf "%d행의 이름" picker.line)
+      ~en:(Printf.sprintf "Names on line %d" picker.line)
+  in
+  let hotkey = Code_pane.say pane ~ko:"[Esc] 닫기" ~en:"[Esc] Close" in
+  let full_footer =
+    Code_pane.say pane
+      ~ko:"[d] 정의 · [h] 설명 · [r] 참조 · [l] 심볼(rg+ctags)"
+      ~en:"[d] Def · [h] Hover · [r] Refs · [l] Lookup(rg+ctags)"
+  in
+  let compact_footer =
+    Code_pane.say pane
+      ~ko:"[d]정의 [h]설명 [r]참조 [l]심볼"
+      ~en:"[d]Def [h]Hov [r]Ref [l]Lookup"
+  in
+  let top_min_w =
+    Grapheme.display_width title + Grapheme.display_width hotkey + 10
+  in
+  let footer_min_w = Grapheme.display_width full_footer + 6 in
+  let min_w = Int.max 52 (Int.max top_min_w footer_min_w) in
+  let rect = picker_rect ~body ~code_x ~cursor_y ~min_w picker.names in
+  let footer_budget = Int.max 0 (rect.w - 6) in
+  let footer_hint =
+    if Grapheme.display_width full_footer <= footer_budget then full_footer
+    else if Grapheme.display_width compact_footer <= footer_budget then
+      compact_footer
+    else "[d][h][r][l]"
+  in
   let inner =
-    Card.draw ~cache grid ~theme
-      ~rect:(picker_rect ~body ~code_x ~cursor_y picker.names)
-      (H.card_spec ~focused:true ~elevated:true
-         ~hotkey:
-           (Code_pane.say pane
-              ~ko:"[d] 정의 · [h] 설명 · [r] 참조 · [l] 심볼(rg+ctags) · [Esc]"
-              ~en:"[d] Def · [h] Hover · [r] Refs · [l] Lookup(rg+ctags) · [Esc]")
-         (Code_pane.say pane
-            ~ko:(Printf.sprintf "%d행의 이름" picker.line)
-            ~en:(Printf.sprintf "Names on line %d" picker.line)))
+    Card.draw ~cache grid ~theme ~rect
+      (H.card_spec ~focused:true ~elevated:true ~hotkey ~footer_hint title)
   in
   H.draw_selectable_rows ~grid ~rect:inner ~theme ~focused:true
     ~bg:theme.surface_2 ~scroll:0 ~selected:picker.selected picker.names

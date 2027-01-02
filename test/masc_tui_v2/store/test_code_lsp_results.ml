@@ -431,10 +431,17 @@ let test_q_then_l_dispatches_symbol_lookup_and_reserves_loading () =
     (Rbac_policy.can_fetch_get Rbac.worker_session (Cmd.Get_lsp_question attempt));
   Alcotest.(check bool) "Admin_only denies player" false
     (Rbac_policy.can_fetch_get Rbac.player_session (Cmd.Get_lsp_question attempt));
-  (* Epoch change clears Loading so pane never hangs waiting on dropped reply *)
+  (* Epoch change clears Loading, lsp_asked & exits Code_lsp_results so pane never hangs *)
   let m_epoch, _ = Update.step ~now:t0 m (Msg.Server_start_result (Ok ())) in
   Alcotest.(check bool) "leave_old_epoch clears loading lsp_answer" false
     (Observed.is_loading m_epoch.infra.code.lsp_answer);
+  Alcotest.(check bool) "leave_old_epoch clears lsp_asked" true
+    (Option.is_none m_epoch.infra.code.lsp_asked);
+  Alcotest.(check bool) "leave_old_epoch exits Code_lsp_results" true
+    (Infra_store.equal_code_right_mode m_epoch.infra.code.right_mode
+       Infra_store.Code_file);
+  Alcotest.(check bool) "leave_old_epoch invalidates old attempt" false
+    (Infra_store.lsp_attempt_is_current attempt m_epoch.infra);
   let m_late, _ =
     Update.step ~now:t0 m_epoch
       (Msg.Http_reply
@@ -539,6 +546,92 @@ let test_q_then_l_outside_keeper_tree_asks_nothing () =
   Alcotest.(check int) "no symbol lookup outside keeper tree" 0
     (List.length (lsp_questions cmds))
 
+let test_admin_switch_and_epoch_clear_completed_lsp_and_repo_activity () =
+  let repo : Wire_infra.repository =
+    {
+      id = "repo-masc";
+      name = "masc";
+      url = "https://example.com/masc.git";
+      resolved_local_path = "/srv/repos/masc";
+      default_branch = Some "main";
+      status = Wire_infra.Repo_active;
+      keepers = [ "alpha" ];
+      auto_sync = false;
+      pulls = Wire_infra.Pulls_not_read;
+    }
+  in
+  let m = file_model (Wire_infra.Ws_keeper "alpha") in
+  let m =
+    {
+      m with
+      infra =
+        m.infra
+        |> Infra_store.apply_repositories ~observed_at:t0
+             {
+               repositories = [ repo ];
+               reader_problem = None;
+               repositories_error = None;
+             }
+        |> Infra_store.apply_repo_activity ~repo_id:"repo-masc" ~observed_at:t0
+             {
+               window_hours = 24.0;
+               changes = [];
+               incomplete = 0;
+               unattributed = 0;
+             };
+    }
+  in
+  let m, _ = step m (char_key "q") in
+  let m, cmds = step m (char_key "l") in
+  let attempt =
+    match lsp_attempts cmds with
+    | [ a ] -> a
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected symbol lookup attempt"
+  in
+  let m_done, _ = reply m (looked_up attempt sample_lookup_result) in
+  Alcotest.(check bool) "completed symbol lookup is populated" true
+    (Observed.is_value m_done.infra.code.lsp_answer);
+  Alcotest.(check bool) "repo_activity is populated" true
+    (Option.is_some m_done.infra.repo_activity);
+  (* Admin A -> Admin B session switch purges both LSP results and repo_activity *)
+  let other_admin =
+    Rbac.Signed_in
+      {
+        principal = { Rbac.kind = Rbac.Human; id = "other-admin" };
+        role = Rbac.Admin;
+        binding = { Rbac.kind = Rbac.Session; id = "sess-other" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let m_other, _ =
+    Update_session.apply_auth_session_transition ~now:t0
+      ~next_session:other_admin m_done
+  in
+  Alcotest.(check bool) "Admin B does not see Admin A symbol lookup" false
+    (Observed.is_value m_other.infra.code.lsp_answer);
+  Alcotest.(check bool) "Admin B clears lsp_asked" true
+    (Option.is_none m_other.infra.code.lsp_asked);
+  Alcotest.(check bool) "Admin B exits Code_lsp_results" true
+    (Infra_store.equal_code_right_mode m_other.infra.code.right_mode
+       Infra_store.Code_file);
+  Alcotest.(check bool) "Admin B clears repo_activity" true
+    (Option.is_none m_other.infra.repo_activity);
+  Alcotest.(check bool) "Admin A attempt is invalidated" false
+    (Infra_store.lsp_attempt_is_current attempt m_other.infra);
+  (* Epoch change also clears completed symbol lookup results cleanly *)
+  let m_epoch, _ =
+    Update.step ~now:t0 m_done (Msg.Server_start_result (Ok ()))
+  in
+  Alcotest.(check bool) "leave_old_epoch clears completed lsp_answer" false
+    (Observed.is_value m_epoch.infra.code.lsp_answer);
+  Alcotest.(check bool) "leave_old_epoch clears completed lsp_asked" true
+    (Option.is_none m_epoch.infra.code.lsp_asked);
+  Alcotest.(check bool) "leave_old_epoch exits Code_lsp_results" true
+    (Infra_store.equal_code_right_mode m_epoch.infra.code.right_mode
+       Infra_store.Code_file);
+  Alcotest.(check bool) "leave_old_epoch invalidates completed attempt" false
+    (Infra_store.lsp_attempt_is_current attempt m_epoch.infra)
+
 let () =
   Alcotest.run "code_lsp_results"
     [
@@ -601,5 +694,9 @@ let () =
             `Quick test_symbol_lookup_503_sandbox_not_running;
           Alcotest.test_case "q then l outside Keeper tree asks nothing" `Quick
             test_q_then_l_outside_keeper_tree_asks_nothing;
+          Alcotest.test_case
+            "Admin-to-Admin switch & leave_old_epoch clear completed LSP and repo_activity"
+            `Quick
+            test_admin_switch_and_epoch_clear_completed_lsp_and_repo_activity;
         ] );
     ]

@@ -3869,9 +3869,62 @@ let test_infra_changes_turn_ref_and_symbol_lookup_render () =
     in
     { m_code0 with infra = { m_code0.infra with code } }
   in
+  let txt_503 = render_code ~cols:140 ~rows:40 m_503 in
+  Alcotest.(check bool) "503 sandbox refusal shows [Esc] return hint" true
+    (contains_sub ~needle:"[Esc]" ~haystack:txt_503);
+  Alcotest.(check bool) "503 sandbox refusal shows no-boot notice" true
+    (contains_sub ~needle:"자동 부팅하지 않음" ~haystack:txt_503);
   List.iter
     (fun (cols, rows) -> ignore (render_code ~cols ~rows m_503))
-    [ (140, 40); (80, 24); (40, 12) ]
+    [ (80, 24); (40, 12) ];
+
+  (* [q] name picker never clips [l] symbol lookup hotkey in KO or EN *)
+  let mk_picker_model ~cols ~rows lang =
+    let m0 =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang ()
+    in
+    let scope = Wire_infra.Ws_keeper "alpha" in
+    let infra0 =
+      m0.infra
+      |> Infra_store.set_tab Nav.Infra_code
+      |> Infra_store.set_code_scope scope
+      |> Infra_store.set_code_active_file (Some "lib/a.ml")
+      |> Infra_store.apply_workspace_file ~observed_at:now_mono ~scope
+           ~path:"lib/a.ml"
+           {
+             path = "lib/a.ml";
+             content = "let run () =\n  let task = ask x in\n  task\n";
+             revision = "r1";
+           }
+    in
+    let infra =
+      match Infra_store.open_name_picker infra0 with
+      | Ok opened -> opened
+      | Error
+          ( Infra_store.Picker_not_a_keeper_tree
+          | Infra_store.Picker_no_open_file
+          | Infra_store.Picker_no_name_on_line ) ->
+          Alcotest.fail "expected name picker to open on Keeper file"
+    in
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Infra; pane_index = 1 };
+      infra;
+    }
+  in
+  List.iter
+    (fun (label, lang, cols, rows) ->
+      let txt = render_code ~cols ~rows (mk_picker_model ~cols ~rows lang) in
+      Alcotest.(check bool)
+        (label ^ " keeps [l] symbol lookup hotkey visible in [q] picker")
+        true
+        (contains_sub ~needle:"[l]" ~haystack:txt))
+    [
+      ("KO 140x40", Say.Lang_ko, 140, 40);
+      ("EN 140x40", Say.Lang_en, 140, 40);
+      ("KO 80x24", Say.Lang_ko, 80, 24);
+      ("EN 80x24", Say.Lang_en, 80, 24);
+    ]
 
 let () =
   Alcotest.run "masc_tui_screens_domain"

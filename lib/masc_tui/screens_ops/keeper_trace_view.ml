@@ -171,11 +171,16 @@ let render_causal_waterfall_section grid ~(rect : Rect.t) ~(theme : Theme.t)
             | None -> "-"
           in
           if !y < bot then begin
+            let pinned_tag =
+              if Option.is_some ks.pinned_causal_turn_ref then
+                " " ^ Ops_common.say model ~ko:"[고정]" ~en:"[pinned]"
+              else ""
+            in
             let summary =
-              Printf.sprintf "%s @%s%s%s%s%d nodes / %d edges"
+              Printf.sprintf "%s @%s%s%s%s%s%d nodes / %d edges"
                 (Ops_common.say model ~ko:"인과 트리" ~en:"Causal Tree")
                 (Text_util.sanitize_single_line name)
-                Typography.sep_dot turn_s Typography.sep_dot
+                Typography.sep_dot turn_s pinned_tag Typography.sep_dot
                 (List.length wf.Masc_tui_protocol.Wire_causal_waterfall.nodes)
                 (List.length wf.Masc_tui_protocol.Wire_causal_waterfall.edges)
             in
@@ -216,12 +221,18 @@ let render_causal_waterfall_section grid ~(rect : Rect.t) ~(theme : Theme.t)
             incr y
           end;
           if !y < bot then begin
-            Card.draw_hairline ~pad_x:0 ~bg
-              ~label:
-                (Ops_common.say model
-                   ~ko:"인과 체인 ([< >] 턴 · [↑↓] 스크롤)"
-                   ~en:"Causal Chain ([< >] Turn · [↑↓] Scroll)")
-              grid ~rect:content ~y:!y ~theme;
+            let chain_label =
+              if Option.is_some ks.pinned_causal_turn_ref then
+                Ops_common.say model
+                  ~ko:"인과 체인 (고정됨 · [< >] 해제 · [↑↓] 스크롤)"
+                  ~en:"Causal Chain (pinned · [< >] Unpin · [↑↓] Scroll)"
+              else
+                Ops_common.say model
+                  ~ko:"인과 체인 ([< >] 턴 · [↑↓] 스크롤)"
+                  ~en:"Causal Chain ([< >] Turn · [↑↓] Scroll)"
+            in
+            Card.draw_hairline ~pad_x:0 ~bg ~label:chain_label grid
+              ~rect:content ~y:!y ~theme;
             incr y
           end;
           let tree_h = Int.max 0 (bot - !y) in

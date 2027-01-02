@@ -107,6 +107,9 @@ let switch_workspace (m : Model.t) ws =
     | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra ->
         m.attention
   in
+  let keeper_context =
+    Keeper_context_store.clear_pinned_causal_turn_refs m.keeper_context
+  in
   let next =
     {
       m with
@@ -115,6 +118,7 @@ let switch_workspace (m : Model.t) ws =
       config;
       knowledge;
       attention;
+      keeper_context;
       account = Account_store.disarm_clear_token m.account;
       personal_keepers = Personal_keepers_store.disarm_delete m.personal_keepers;
       infra = { m.infra with show_raw_json = false };
@@ -214,14 +218,18 @@ let jump_to_keeper ?tab ?trace_section ?causal_turn_ref ?zoomed ?pane_index
   in
   let keeper_context =
     let kc0 =
-      match effective_trace_section with
-      | Some sec ->
-          Keeper_context_store.set_trace_section ~keeper:name sec m.keeper_context
-      | None -> m.keeper_context
+      match causal_turn_ref with
+      | Some tr ->
+          m.keeper_context
+          |> Keeper_context_store.clear_pinned_causal_turn_refs
+               ~except_keeper:name
+          |> Keeper_context_store.pin_causal_turn_ref ~keeper:name (Some tr)
+      | None ->
+          Keeper_context_store.clear_pinned_causal_turn_refs m.keeper_context
     in
-    match causal_turn_ref with
-    | Some tr ->
-        Keeper_context_store.pin_causal_turn_ref ~keeper:name (Some tr) kc0
+    match effective_trace_section with
+    | Some sec ->
+        Keeper_context_store.set_trace_section ~keeper:name sec kc0
     | None -> kc0
   in
   let should_push_return =
@@ -899,6 +907,11 @@ let pop_workspace_return (m : Model.t) =
         | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra ->
             m.attention
       in
+      let keeper_context =
+        if Nav.equal_workspace m.nav.workspace Nav.Keepers then
+          Keeper_context_store.clear_pinned_causal_turn_refs m.keeper_context
+        else m.keeper_context
+      in
       let next0 =
         {
           m with
@@ -923,6 +936,7 @@ let pop_workspace_return (m : Model.t) =
           drafts;
           config;
           attention;
+          keeper_context;
           work;
           knowledge;
           runtime;

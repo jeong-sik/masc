@@ -2402,7 +2402,7 @@ let clear_lsp t =
     { code with right_mode; lsp_asked = None; lsp_answer = Observed.absent;
       lsp_selected_index = 0; name_picker = None }
   in
-  { t with code }
+  { t with lsp_generation = t.lsp_generation + 1; code }
 
 let apply_lsp_answer ~observed_at ~attempt answer t =
   if not (lsp_attempt_is_current attempt t) then t

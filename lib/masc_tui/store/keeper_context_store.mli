@@ -120,7 +120,8 @@ type keeper_state = {
   pinned_causal_turn_ref : string option;
       (** Explicit [turn_ref] pinned for [Trace_causal] (for example, jumped to
           from [Infra > Repos & Changes]). Overrides [selected_turn_ref] until
-          cleared on turn step ([< >]), account switch, RBAC purge,
+          cleared on turn step ([< >]), leaving [Keepers] / switching Keeper /
+          normal Keeper jump, account switch, RBAC purge,
           {!clear_causal_waterfalls}, or {!clear_epoch_logins}. *)
   turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
@@ -232,6 +233,11 @@ val pin_causal_turn_ref : keeper:string -> string option -> t -> t
     When [Some tr] is present in loaded [turn_records], syncs
     [selected_turn_idx] to that entry; otherwise keeps the pin so
     [Trace_causal] fetches [tr] directly without waiting on [turn_records]. *)
+val clear_pinned_causal_turn_refs : ?except_keeper:string -> t -> t
+(** Clear [pinned_causal_turn_ref] across all Keepers (except [except_keeper]
+    when given). When unpinning changes {!active_causal_turn_ref} and the
+    cached [causal_waterfall] does not match the restored selection, resets the
+    slot and advances its generation so late replies are discarded. *)
 val causal_waterfall_for_selected_turn :
   keeper_state -> Wire_causal_waterfall.waterfall option
 val next_causal_waterfall_generation : keeper_state -> int

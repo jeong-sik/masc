@@ -201,15 +201,13 @@ let draw_symbol_lookup (pane : Code_pane.t) ~asked
         ^ String.concat ", " parts
   in
   Code_pane.headline pane
-    (Printf.sprintf "%s · %s%s" asked
+    (Printf.sprintf "%s · %s%s · %s" asked
        (Code_pane.say pane
-          ~ko:
-            (Printf.sprintf "정의 %d · 기타 %d · [Enter] 열기 · [Esc] 파일"
-               def_count other_count)
-          ~en:
-            (Printf.sprintf "%d defs · %d other · [Enter] open · [Esc] file"
-               def_count other_count))
-       flag_suffix);
+          ~ko:(Printf.sprintf "정의 %d · 기타 %d" def_count other_count)
+          ~en:(Printf.sprintf "%d defs · %d other" def_count other_count))
+       flag_suffix
+       (Code_pane.say pane ~ko:"[Enter] 열기 · [Esc] 파일"
+          ~en:"[Enter] open · [Esc] file"));
   let body = pane.body in
   let y = ref body.y and bot = Rect.bottom body in
   let warn_banner =
@@ -231,19 +229,6 @@ let draw_symbol_lookup (pane : Code_pane.t) ~asked
              ~en:"Definitions incomplete · unrecognized definitions may remain in other places")
     | false, true -> None
   in
-  (match warn_banner with
-   | Some text when !y < bot && (rows = [] || bot - !y >= 2) ->
-       let line_rect = Rect.make ~x:body.x ~y:!y ~w:body.w ~h:1 in
-       ignore
-         (H.put_clipped ~grid:pane.grid ~clip:line_rect ~x:(body.x + 2) ~y:!y
-            ~max_w:(Int.max 0 (body.w - 2))
-            ~style:
-              (H.status_style ~theme:pane.theme ~attrs:Attr.bold
-                 Theme.Status_attention)
-            (Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ text)
-           : int);
-       incr y
-   | Some _ | None -> ());
   let clean_notes =
     List.filter_map
       (fun note ->
@@ -251,18 +236,42 @@ let draw_symbol_lookup (pane : Code_pane.t) ~asked
         if String.equal s "" then None else Some s)
       res.notes
   in
-  (match clean_notes with
-   | _ :: _ when !y < bot && (rows = [] || bot - !y >= 2) ->
-       let line_rect = Rect.make ~x:body.x ~y:!y ~w:body.w ~h:1 in
-       ignore
-         (H.put_clipped ~grid:pane.grid ~clip:line_rect ~x:(body.x + 2) ~y:!y
-            ~max_w:(Int.max 0 (body.w - 2))
-            ~style:(H.whisper_style ~theme:pane.theme ())
-            (Glyph.to_utf8 Glyph.Separator_dot ^ " "
-            ^ String.concat " · " clean_notes)
-           : int);
-       incr y
-   | _ :: _ | [] -> ());
+  let put_banner ~style text =
+    let line_rect = Rect.make ~x:body.x ~y:!y ~w:body.w ~h:1 in
+    ignore
+      (H.put_clipped ~grid:pane.grid ~clip:line_rect ~x:(body.x + 2) ~y:!y
+         ~max_w:(Int.max 0 (body.w - 2)) ~style text
+        : int);
+    incr y
+  in
+  let warn_style =
+    H.status_style ~theme:pane.theme ~attrs:Attr.bold Theme.Status_attention
+  in
+  let notes_text = String.concat " · " clean_notes in
+  let avail = bot - !y in
+  let has_rows = match rows with [] -> false | _ :: _ -> true in
+  let reserve = if has_rows then 1 else 0 in
+  (match (warn_banner, clean_notes) with
+   | Some warn, _ :: _ ->
+       if avail >= 2 + reserve then begin
+         put_banner ~style:warn_style
+           (Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ warn);
+         put_banner ~style:(H.whisper_style ~theme:pane.theme ())
+           (Glyph.to_utf8 Glyph.Separator_dot ^ " " ^ notes_text)
+       end
+       else if avail >= 1 + reserve then
+         put_banner ~style:warn_style
+           (Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ warn ^ " · "
+          ^ notes_text)
+   | Some warn, [] ->
+       if avail >= 1 + reserve then
+         put_banner ~style:warn_style
+           (Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ warn)
+   | None, _ :: _ ->
+       if avail >= 1 + reserve then
+         put_banner ~style:(H.whisper_style ~theme:pane.theme ())
+           (Glyph.to_utf8 Glyph.Separator_dot ^ " " ^ notes_text)
+   | None, [] -> ());
   let list_body =
     Rect.make ~x:body.x ~y:!y ~w:body.w ~h:(Int.max 0 (bot - !y))
   in
@@ -316,5 +325,7 @@ let draw_language_server (pane : Code_pane.t) =
       | Some (Wire_infra.Lsp_symbol_lookup_result res) ->
           draw_symbol_lookup pane ~asked res
       | None ->
-          Code_pane.headline pane asked;
+          Code_pane.headline pane
+            (Printf.sprintf "%s · %s" asked
+               (Code_pane.say pane ~ko:"[Esc] 파일" ~en:"[Esc] file"));
           Code_pane.unanswered pane code.lsp_answer)

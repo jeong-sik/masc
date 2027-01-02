@@ -3069,6 +3069,43 @@ let pin_causal_turn_ref ~keeper turn_ref_opt t =
         })
     t
 
+let clear_pinned_causal_turn_refs ?except_keeper t =
+  {
+    t with
+    by_keeper =
+      String_map.mapi
+        (fun keeper ks ->
+          let skip =
+            Option.is_none ks.pinned_causal_turn_ref
+            || Option.equal String.equal except_keeper (Some keeper)
+          in
+          if skip then ks
+          else
+            let prev_causal_ref = active_causal_turn_ref ks in
+            let ks1 = { ks with pinned_causal_turn_ref = None } in
+            let next_causal_ref = active_causal_turn_ref ks1 in
+            if Option.equal String.equal prev_causal_ref next_causal_ref then
+              ks1
+            else
+              let matches_slot =
+                slot_matches_turn_ref next_causal_ref ks1.causal_waterfall
+              in
+              {
+                ks1 with
+                causal_waterfall =
+                  (if matches_slot then ks1.causal_waterfall
+                   else Observed.unreported);
+                causal_waterfall_generation =
+                  (if matches_slot then ks1.causal_waterfall_generation
+                   else ks1.causal_waterfall_generation + 1);
+                causal_waterfall_auth_denied = false;
+                causal_waterfall_scroll_offset =
+                  (if matches_slot then ks1.causal_waterfall_scroll_offset
+                   else 0);
+              })
+        t.by_keeper;
+  }
+
 let causal_waterfall_for_selected_turn ks =
   match (active_causal_turn_ref ks, Observed.to_option ks.causal_waterfall) with
   | Some tr, Some (stored_tr, wf) when String.equal tr stored_tr -> Some wf

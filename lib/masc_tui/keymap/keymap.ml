@@ -1089,7 +1089,7 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Ask_code_name ~key_display:"q"
         ~hint_label:(Say.make ~ko:"이름 묻기" ~en:"Ask name")
-        ~help_desc:(Say.make ~ko:"[코드] 커서 줄의 이름을 골라 Keeper 언어 서버에 정의·설명·참조 묻기" ~en:"[Code] Pick a name on the cursor's line and ask the Keeper's language server for its definition, hover or references")
+        ~help_desc:(Say.make ~ko:"[코드] 커서 줄의 이름을 골라 Keeper 언어 서버(정의·설명·참조) 또는 rg+ctags 심볼 조회 묻기" ~en:"[Code] Pick a name on the cursor's line for Keeper LSP (definition, hover, references) or rg+ctags symbol lookup")
         ~footer_priority:0 (bare_char 'q');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Ask_code_outline ~key_display:"o"

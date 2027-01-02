@@ -1052,12 +1052,20 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         }
       else code
     in
-    let code =
-      if Observed.is_loading code.lsp_answer then
-        { code with lsp_answer = Observed.unreported }
-      else code
-    in
     let infra = if code == infra.code then infra else { infra with code } in
+    let infra =
+      let c = infra.code in
+      if
+        Option.is_some c.lsp_asked
+        || Infra_store.equal_code_right_mode c.right_mode
+             Infra_store.Code_lsp_results
+        || Option.is_some c.name_picker
+        || Observed.is_loading c.lsp_answer
+        || Observed.is_value c.lsp_answer
+        || Observed.is_failed c.lsp_answer
+      then Infra_store.clear_lsp infra
+      else infra
+    in
     let pk = after.personal_keepers in
     let outcome_unknown =
       Option.is_some pk.turn_in_flight || Option.is_some pk.delete_in_flight

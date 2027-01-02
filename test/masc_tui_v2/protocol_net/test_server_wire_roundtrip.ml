@@ -2981,6 +2981,87 @@ let test_repository_activity_roundtrip () =
            (Wire_infra.decode_repository_activity ~repo_id:"masc"
               (activity_body ~repo_id:"masc" [ bundle_row ])))
 
+let test_symbol_lookup_roundtrip () =
+  let module Answer = Masc.Keeper_code_lookup in
+  let server_result : Answer.by_name_result =
+    {
+      symbol = "run_turn";
+      place = "lib";
+      definitions =
+        [
+          {
+            path = "lib/def.ml";
+            line = 14;
+            declaration = Some "let run_turn () = ()";
+            comment = Some "(* Main turn entrypoint *)";
+          };
+          {
+            path = "repo/.env";
+            line = 1;
+            declaration = Some "SECRET=1";
+            comment = None;
+          };
+        ];
+      other_places =
+        [
+          { path = "lib/use.ml"; lines = [ 9; 22 ] };
+          { path = "config/db_credentials.json"; lines = [ 2 ] };
+        ];
+      search_truncated = true;
+      definitions_complete = false;
+      truncated = true;
+      notes = [ "ctags capped at 32 files" ];
+    }
+  in
+  let decode_with ~path =
+    let body =
+      `Assoc
+        [
+          ("ok", `Bool true);
+          ( "data",
+            Server_lsp_symbol_lookup.result_to_json ~path server_result );
+        ]
+    in
+    match Wire_infra.decode_symbol_lookup_answer body with
+    | Error e -> Alcotest.fail ("symbol-lookup decode failed: " ^ e)
+    | Ok (Wire_infra.Lsp_symbol_lookup_result decoded) -> decoded
+    | Ok
+        ( Wire_infra.Lsp_locations _
+        | Wire_infra.Lsp_hover_text _
+        | Wire_infra.Lsp_symbols _ ) ->
+        Alcotest.fail "expected Lsp_symbol_lookup_result"
+  in
+  let decoded_scoped = decode_with ~path:(Some "lib") in
+  Alcotest.(check string) "symbol" "run_turn" decoded_scoped.symbol;
+  Alcotest.(check (option string)) "scoped path" (Some "lib")
+    decoded_scoped.path;
+  Alcotest.(check bool) "truncated" true decoded_scoped.truncated;
+  Alcotest.(check bool) "definitions_complete" false
+    decoded_scoped.definitions_complete;
+  Alcotest.(check (list string)) "notes" [ "ctags capped at 32 files" ]
+    decoded_scoped.notes;
+  (match decoded_scoped.definitions with
+  | [ def ] ->
+      Alcotest.(check string) "def path (confidential filtered)" "lib/def.ml"
+        def.path;
+      Alcotest.(check int) "def line" 14 def.line;
+      Alcotest.(check (option string)) "def declaration"
+        (Some "let run_turn () = ()") def.declaration;
+      Alcotest.(check (option string)) "def comment"
+        (Some "(* Main turn entrypoint *)") def.comment
+  | [] | _ :: _ :: _ ->
+      Alcotest.fail "expected exactly 1 non-confidential definition");
+  (match decoded_scoped.other_places with
+  | [ other ] ->
+      Alcotest.(check string) "other path (confidential filtered)" "lib/use.ml"
+        other.path;
+      Alcotest.(check (list int)) "other lines" [ 9; 22 ] other.lines
+  | [] | _ :: _ :: _ ->
+      Alcotest.fail "expected exactly 1 non-confidential other_place");
+  let decoded_root = decode_with ~path:None in
+  Alcotest.(check (option string)) "root path decodes as None" None
+    decoded_root.path
+
 (* The context projection reads the keeper's turn-record store, so the
    roster cases run against a throwaway workspace. *)
 let with_temp_workspace f =
@@ -4427,6 +4508,9 @@ let () =
           Alcotest.test_case
             "file change to_json -> decode_repository_activity" `Quick
             test_repository_activity_roundtrip;
+          Alcotest.test_case
+            "Server_lsp_symbol_lookup.result_to_json -> decode_symbol_lookup_answer"
+            `Quick test_symbol_lookup_roundtrip;
           Alcotest.test_case "served image path prefixes = server routes"
             `Quick test_served_path_prefixes_match_server_routes;
         ] );

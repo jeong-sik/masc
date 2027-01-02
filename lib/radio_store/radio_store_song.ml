@@ -22,7 +22,12 @@ let where song =
   | Track.Video _ -> []
   | Track.Apple_song number -> [ "apple_song", text number ]
   | Track.Spotify_song id -> [ "spotify_uri", text (Track.to_string song.id); "spotify_id", text id ]
-  | Track.Soundcloud_song _ -> [ "soundcloud_url", text song.address ]
+  | Track.Soundcloud_song _ ->
+    (* A catalogue imported before URL normalization may contain a mobile
+       link. Recover its canonical player address without rewriting the row. *)
+    (match Track.of_link song.address with
+     | Some { id = Track.Soundcloud_song _; address } -> [ "soundcloud_url", text address ]
+     | Some _ | None -> [])
   | Track.Local_file _ -> [ "audio_url", text ("/track/" ^ Track.to_string song.id) ]
   | Track.Vault_file file -> [ "audio_url", text ("/media/" ^ file); "vault_asset", text file ]
 
@@ -46,12 +51,12 @@ let described id ~address (about : Tracks.details) =
 
 let from_catalog (kept : Tracks.kept) = described kept.id ~address:kept.address kept.about
 
-(* No tags, local path, uploader or import clock on public history reads.
+(* No tags, local path, uploader or import clock in the public song fields.
    A private catalog edit cannot hide an unrelated broadcast. *)
-let history_columns =
+let public_columns =
   "t.id,t.source,t.artist,t.title,t.seconds,t.channel,t.url,t.isrc,t.album,t.release_year"
 
-let for_history row first =
+let public_at row first =
   let module Db = Addon_database in
   let open Result.Syntax in
   let label offset =

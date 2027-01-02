@@ -16,9 +16,9 @@ type t = {
 val described : Radio_station.Track.t -> address:string -> Radio_store_tracks.details -> t
 val from_catalog : Radio_store_tracks.kept -> t
 
-val history_columns : string
-val for_history : Addon_database.row -> int -> (t option, string) result
-(** Read only the public [tracks t] fields of a historical left join.
+val public_columns : string
+val public_at : Addon_database.row -> int -> (t option, string) result
+(** Read the public [tracks t] fields of a catalogue entry or historical left join.
     An unknown or mismatched identity supplies no recording. Optional
     catalog codes and years that no longer parse are omitted. *)
 

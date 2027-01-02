@@ -80,8 +80,8 @@ let songs db ?source query =
 
 let public_link db id =
   let+ rows = Database.rows db
-      ("SELECT " ^ Song.history_columns ^ " FROM tracks t WHERE t.id = ?")
-      [ Db.text (Track.to_string id) ] (fun row -> Song.for_history row 0) in
+      ("SELECT " ^ Song.public_columns ^ " FROM tracks t WHERE t.id = ?")
+      [ Db.text (Track.to_string id) ] (fun row -> Song.public_at row 0) in
   List.find_map Fun.id rows
 
 (* One read captures the searchable words and their public credits. Tags
@@ -89,7 +89,7 @@ let public_link db id =
    have unreadable tags, in which case only the public names are indexed. *)
 let public_matches db ~most query =
   let read row =
-    let+ song = Song.for_history row 1 in
+    let+ song = Song.public_at row 1 in
     Option.map (fun (item : Song.t) ->
         let names = [item.artist; item.title; Option.value item.channel ~default:""] in
         let words = match Radio_store_column.texts_at row 0 with
@@ -97,7 +97,7 @@ let public_matches db ~most query =
           | Error _ -> names in
         item, String.concat " " words) song in
   let+ rows = Database.rows db
-      ("SELECT t.tags_json," ^ Song.history_columns ^ " FROM tracks t ORDER BY t.added_at DESC") [] read in
+      ("SELECT t.tags_json," ^ Song.public_columns ^ " FROM tracks t ORDER BY t.added_at DESC") [] read in
   let rows = List.filter_map Fun.id rows in
   let matches = match normal query with
     | "" -> List.map fst rows

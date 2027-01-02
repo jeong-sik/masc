@@ -2645,6 +2645,20 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(song["id"], expected["id"])
             self.assertNotIn("tags", song)
 
+    async def test_discovery_of_an_older_soundcloud_link_keeps_the_player_address_canonical(self):
+        canonical = "https://soundcloud.com/daybreak/first-light"
+        song = self.store.upsert_track(track_id=canonical, source=TrackSource.SOUNDCLOUD,
+                                       artist="Daybreak", title="First Light", seconds=141)
+        imported = "https://m.soundcloud.com/Daybreak/First-Light?share=1"
+        with self.store.transaction():
+            self.store.db.execute("UPDATE tracks SET url=? WHERE id=?", (imported, song["id"]))
+        for query in (canonical, "Daybreak"):
+            reply = await self.client.get("/discover", params={"q": query})
+            self.assertEqual(reply.status, 200)
+            item, = (await reply.json())["items"]
+            self.assertEqual((item["id"], item["url"], item["soundcloud_url"]), (song["id"], imported, canonical))
+        self.assertEqual(self.store.get_track(song["id"])["url"], imported)
+
     async def test_delayed_and_damaged_search_replies_do_not_block_the_next_reader(self):
         waiting, release = asyncio.Event(), asyncio.Event()
         create = radio_web._discovery_reader

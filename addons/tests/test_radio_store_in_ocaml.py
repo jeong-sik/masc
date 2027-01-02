@@ -1,14 +1,14 @@
-"""The OCaml station keeps its records as the Python station does.
+"""Compare the native station with independently populated station records.
 
-radio-store-driver (lib/radio_store/test/radio_store_driver.ml) and store.py do
-the same random work, each in a folder of its own. Every answer must be the same,
-and at the end the two files must hold the same tables and rows.
+The driver and reference station have separate folders. Compare every answer
+and the contents of every table after the same sequence of requests.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unicodedata import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -140,21 +141,40 @@ def timetable(rng: random.Random) -> Request:
     return ["set timetable", rng.choice(CHANNELS), programmes, float(rng.randint(1, 5))]
 
 
+def fixture_row(store: RadioStore, table: str, fields: dict, at: float) -> None:
+    """Use fixture columns and SQLite defaults. Keep the driver out of the reference database."""
+    row = {**fields, "updated_at": at}
+    row["panelists_json"] = json.dumps(row.pop("panelists", []), ensure_ascii=False)
+    columns, values = ", ".join(row), ", ".join("?" for _ in row)
+    store.db.execute(f"INSERT OR REPLACE INTO {table} ({columns}) VALUES ({values})", tuple(row.values()))
+
+
 def answer(store: RadioStore, request: Request) -> dict[str, object]:
-    """What the Python station does and says."""
+    """Interpret generated records with the station's independent configuration reader."""
     try:
         match request:
             case ["open channel", dict() as entry, float() as at]:
-                store.upsert_dynamic_channel(channel_id=entry["id"], now=at,
-                                             **{key: value for key, value in entry.items() if key != "id"})
+                # The writer trims and composes labels. The stored-row reader
+                # preserves them, including an explicitly supplied frequency.
+                fields = {key: normalize("NFC", value.strip()) if isinstance(value, str) else value
+                          for key, value in entry.items()}
+                one, = StationConfig(channels=()).with_dynamic_channels([fields]).channels
+                fixture_row(store, "dynamic_channels", {**fields, "frequency": one.frequency}, at)
                 return {"ok": None}
             case ["close channel", str() as channel_id]:
                 return {"ok": store.delete_dynamic_channel(channel_id)}
             case ["set timetable", str() as channel_id, list() as programmes, float() as at]:
-                store.replace_channel_slots(channel_id, programmes, now=at)
+                parsed = StationConfig.parse_show_slots(programmes)
+                store.db.execute("DELETE FROM channel_slots WHERE channel_id=?", (channel_id,))
+                for show in parsed:
+                    fields = {key: value for key, value in asdict(show).items() if key not in NOT_KEPT}
+                    fields["slot_index"] = fields.pop("index")
+                    fixture_row(store, "channel_slots", {**fields, "channel_id": channel_id}, at)
                 return {"ok": None}
             case ["clear timetable", str() as channel_id]:
-                return {"ok": store.clear_channel_slots(channel_id)}
+                before = store.list_channel_slots(channel_id)
+                store.db.execute("DELETE FROM channel_slots WHERE channel_id=?", (channel_id,))
+                return {"ok": len(before.get(channel_id, []))}
             case ["station", str() as file, list() as instants]:
                 config = StationConfig.load(Path(file)).with_dynamic_channels(store.list_dynamic_channels())
                 config = config.with_channel_slots(store.list_channel_slots(), strict_unknown=False)
@@ -317,6 +337,20 @@ class StoreInOcaml(unittest.TestCase):
                 requests.extend([asked] * rng.randint(1, 2))
         return requests
 
+    def test_opening_normalizes_the_frequency_only_at_write_time(self) -> None:
+        ours, theirs = self.folder / "native", self.folder / "fixture"
+        requests = [
+            ["open channel", {"id": "pop", "name": "Pop", "frequency": " Cafe\u0301 "}, 1.0],
+            ["open channel", {"id": "jazz", "name": "Music"}, 2.0],
+        ]
+        with closing(RadioStore(theirs)) as store:
+            self.assertEqual([answer(store, request) for request in requests], [{"ok": None}] * 2)
+        self.assertEqual(ask(ours, requests), [{"ok": None}] * 2)
+        for folder in (ours, theirs):
+            with closing(RadioStore(folder)) as store:
+                self.assertEqual(dict(store.db.execute("SELECT id, frequency FROM dynamic_channels")),
+                                 {"pop": "Café", "jazz": "JAZZ"})
+
     def test_the_same_work_leaves_the_same_records(self) -> None:
         rng = random.Random(62_100)
         done: dict[str, int] = {}
@@ -325,9 +359,8 @@ class StoreInOcaml(unittest.TestCase):
         for number in range(FOLDERS):
             requests = self.scenario(rng, number)
             ours, theirs = self.folder / f"ocaml-{number}", self.folder / f"python-{number}"
-            store = RadioStore(theirs)
-            expected = [answer(store, request) for request in requests]
-            store.close()
+            with closing(RadioStore(theirs)) as store:
+                expected = [answer(store, request) for request in requests]
             for request, wanted, said in zip(requests, expected, ask(ours, requests), strict=True):
                 if request[0] == "station" and "ok" in wanted:
                     revisions.add((named(wanted), named(said)))

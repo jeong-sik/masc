@@ -337,6 +337,19 @@ def plain(value: str, maximum: int = 240) -> str:
     return unicodedata.normalize("NFC", value.strip())
 
 
+def programme_label(value: str, maximum: int) -> str:
+    """Keep the exact label approved and normalized by the programme desk.
+
+    The reader may have an older Unicode database. Its Cn (unassigned)
+    category cannot revoke a character accepted by the writer. Still reject
+    malformed rows and known controls, format, surrogate and private codes.
+    """
+    if (not isinstance(value, str) or not value.strip() or len(value) > maximum
+            or any(unicodedata.category(c) in {"Cc", "Cf", "Cs", "Co"} for c in value)):
+        raise ValueError("Invalid stored programme label")
+    return value
+
+
 def spoken(value: str, maximum: int = 600) -> str:
     if isinstance(value, str):
         value = re.sub(r"[\r\n ]+", " ", value).strip()
@@ -1321,7 +1334,7 @@ class StationConfig:
         return StationConfig._parse_shows(shows_raw, default_host)
 
     @staticmethod
-    def _parse_shows(shows_raw, default_host: str | None) -> tuple[ShowSlot, ...]:
+    def _parse_shows(shows_raw, default_host: str | None, *, label=plain) -> tuple[ShowSlot, ...]:
         if not isinstance(shows_raw, list):
             raise ValueError("shows must be an array of tables")
         allowed_show_keys = {
@@ -1362,7 +1375,7 @@ class StationConfig:
             else:
                 host = handle(entry["host"]) if entry.get("host") else default_host
             # A programme needs its title. An empty text counts as one left out.
-            texts = {key: plain(entry[key], most) for key, most in SHOW_TEXT_LIMITS.items()
+            texts = {key: label(entry[key], most) for key, most in SHOW_TEXT_LIMITS.items()
                      if key == "title" or entry.get(key)}
             raw_panels = entry.get("panelists", [])
             if not isinstance(raw_panels, list):
@@ -1422,7 +1435,7 @@ class StationConfig:
             cid = slug(row["id"], "channel")
             if cid in static_ids:
                 raise ValueError(f"Dynamic channel '{cid}' conflicts with static channel in station.toml")
-            ch_name = plain(row["name"], 80)
+            ch_name = programme_label(row["name"], 80)
             dhost = handle(row["host"]) if row.get("host") else None
             sh = _strict_int(row.get("start_hour", 0), "start_hour", minimum=0, maximum=23)
             eh = _strict_int(row.get("end_hour", 24), "end_hour", minimum=1, maximum=24)
@@ -1437,18 +1450,18 @@ class StationConfig:
             if has_show_fields:
                 show = (ShowSlot(
                     index=0, start_hour=sh, end_hour=eh,
-                    title=plain(row["title"], 120) if row.get("title") else ch_name,
+                    title=programme_label(row["title"], 120) if row.get("title") else ch_name,
                     host=dhost,
-                    concept=plain(row["concept"], 160) if row.get("concept") else "",
-                    topic=plain(row["topic"], 240) if row.get("topic") else "",
-                    sound=plain(row["sound"], 120) if row.get("sound") else "",
+                    concept=programme_label(row["concept"], 160) if row.get("concept") else "",
+                    topic=programme_label(row["topic"], 240) if row.get("topic") else "",
+                    sound=programme_label(row["sound"], 120) if row.get("sound") else "",
                     panelists=panels,
                 ),)
             ch = ChannelConfig(
                 id=cid,
                 name=ch_name,
-                frequency=plain(row.get("frequency") or cid.upper(), 24),
-                description=plain(row["description"], 180) if row.get("description") else "",
+                frequency=programme_label(row.get("frequency") or cid.upper(), 24),
+                description=programme_label(row["description"], 180) if row.get("description") else "",
                 default_host=dhost if not show else None,
                 enabled=bool(row.get("enabled", True)),
                 dynamic=True,
@@ -1477,7 +1490,7 @@ class StationConfig:
         for ch in self.channels:
             raw_slots = slots_by_channel.get(ch.id)
             if raw_slots:
-                parsed_shows = self._parse_shows(raw_slots, ch.default_host)
+                parsed_shows = self._parse_shows(raw_slots, ch.default_host, label=programme_label)
                 updated_channels.append(replace(ch, shows=parsed_shows))
                 changed = True
             else:

@@ -1631,19 +1631,31 @@ class PanelTurns(ScriptDeskCase):
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertTrue(await self.panel_song_cue())
 
-    async def test_panel_song_intro_requires_explicit_consent_and_a_verified_recording(self):
+    async def test_panel_song_intro_requires_consent_and_checks_an_explicit_recording(self):
         self.music_review_show()
         await self.aired_panel_pair()
         args = dict((await self.panel_song_cue())["suggested_call"])
         tool = args.pop("tool")
         rendered = len(self.voice.calls)
         for details in ({"track_id": self.track["id"], "consent": False},
-                        {"track_id": "unlisted", "consent": True}, {"consent": True}):
+                        {"track_id": "unlisted", "consent": True}, {"consent": False}):
             await self.call("host-a", tool, **args, **details, text=REVISION, break_note="이어서 들어 봅니다.",
                             rejected=True)
         self.assertEqual(len(self.voice.calls), rendered)
         self.assertFalse(self.store.queued_segments())
         self.assertTrue(await self.panel_song_cue())
+
+        # The suggestion carries no track. With consent a presenter can
+        # submit words for review without selecting a recording.
+        note = "이어서 들어 봅니다."
+        draft = await self.call("host-a", tool, **args, consent=True, text=REVISION, break_note=note)
+        self.assertEqual(draft["state"], "in_review")
+        self.assertIsNone(draft["track_id"])
+        self.assertIsNone(draft["track_segment_id"])
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(review["history"][0]["copy"]["break_note"], note)
+        self.assertEqual(len(self.voice.calls), rendered)
+        self.assertFalse(self.store.queued_segments())
 
     async def test_review_pairs_the_intro_with_on_air_words_and_never_private_prompts(self):
         self.music_review_show()
@@ -2081,14 +2093,14 @@ class PanelTurns(ScriptDeskCase):
 
     async def test_panel_break_survives_an_operator_schedule_edit_and_restart(self):
         slot = {"start_hour": 0, "end_hour": 24, "title": "저녁 대담", "panelists": ["guest-c"], "host": "host-a"}
-        self.store.replace_channel_slots("main", [slot])
+        config = {"action": "set_schedule", "channel_id": "main"}
+        await self.call(None, "radio_configure", **config, slots=[slot])
         self.store.db.execute("ALTER TABLE channel_slots DROP COLUMN review_music_breaks")
         self.store.db.commit()
         await self.air.shutdown()
         self.store.close()
         self.open_worker()
         self.assertFalse(self.cfg_live.station.channel("main").shows[0].review_music_breaks)
-        config = {"action": "set_schedule", "channel_id": "main"}
         await self.call(None, "radio_configure", **config, slots=[dict(slot, review_music_breaks="false")], rejected=True)
         result = await self.call(None, "radio_configure", **config, slots=[dict(slot, review_music_breaks=True)])
         self.assertTrue(result["slots"][0]["review_music_breaks"])

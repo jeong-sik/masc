@@ -50,7 +50,7 @@ from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, valid
 from radio_mcp import HostResult, after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
     CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
-    RECIPIENT_TOOLS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
+    RECIPIENT_TOOLS, SCHEDULE_EDITS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
 )
 from receiver_version import ReceiverWatch
 import reserve_desk
@@ -351,49 +351,6 @@ class RadioWorker:
                 "spotify_web_api": sp_ready,
             }
 
-        if action == "open_channel":
-            cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")
-            name = plain(require_str(args.get("name"), "name", max_len=80), 80)
-            freq = plain(require_str(args["frequency"], "frequency", max_len=24), 24) if "frequency" in args else cid.upper()
-            desc = plain(require_str(args["description"], "description", max_len=180), 180) if "description" in args else ""
-            host = handle(require_str(args["host"], "host", max_len=63)) if "host" in args else None
-            title = plain(require_str(args["title"], "title", max_len=120), 120) if "title" in args else ""
-            sh = require_int(args.get("start_hour", 0), "start_hour", minimum=0, maximum=23)
-            eh = require_int(args.get("end_hour", 24), "end_hour", minimum=1, maximum=24)
-            if sh >= eh:
-                raise Refusal("invalid_hours", "start_hour must be < end_hour")
-            concept = plain(require_str(args["concept"], "concept", max_len=160), 160) if "concept" in args else ""
-            topic = plain(require_str(args["topic"], "topic", max_len=240), 240) if "topic" in args else ""
-            sound = plain(require_str(args["sound"], "sound", max_len=120), 120) if "sound" in args else ""
-            raw_panels = args.get("panelists", [])
-            if not isinstance(raw_panels, list) or len(raw_panels) > 16:
-                raise Refusal("invalid_input", "panelists must be a list of at most 16 handles")
-            panels = [handle(require_str(p, "panelist", max_len=63)) for p in raw_panels]
-
-            # Refresh config from disk first, then pre-validate against static & cross-channel conflicts
-            _ = self.config.station
-            candidate = {
-                "id": cid, "name": name, "frequency": freq, "description": desc,
-                "host": host, "title": title, "start_hour": sh, "end_hour": eh,
-                "concept": concept, "topic": topic, "sound": sound,
-                "panelists": panels, "enabled": True,
-            }
-            existing_dyn = [d for d in self.store.list_dynamic_channels() if d["id"] != cid]
-            merged_dyn = self.config._station.with_dynamic_channels([*existing_dyn, candidate])
-            sched_map = self.store.list_channel_slots()
-            if sched_map:
-                merged_dyn.with_channel_slots(sched_map, strict_unknown=False)
-
-            mark_effect()
-            saved = self.store.upsert_dynamic_channel(
-                channel_id=cid, name=name, frequency=freq, description=desc,
-                host=host, title=title, start_hour=sh, end_hour=eh,
-                concept=concept, topic=topic, sound=sound, panelists=panels,
-                enabled=True, now=float(self.air.clock()),
-            )
-            self.air.notify_change(None, "channel_config", category="config")
-            return {"opened": saved}
-
         if action == "close_channel":
             cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")
             dyn_ids = {d["id"] for d in self.store.list_dynamic_channels()}
@@ -404,43 +361,6 @@ class RadioWorker:
             cleared_cues = self.hub.stage.clear_channel(cid, now=float(self.air.clock()))
             self.store.delete_dynamic_channel(cid)
             return {"closed": cid, **runtime_info, "cleared_cues": cleared_cues}
-
-        if action == "set_schedule":
-            cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")
-            raw_slots = args.get("slots")
-            if not isinstance(raw_slots, list) or not raw_slots:
-                raise Refusal("invalid_input", "set_schedule requires a non-empty slots list")
-            st_cur = self.config.station
-            st_cur.channel(cid)  # Must reference an existing static or dynamic channel
-            # Pre-validate slots and cross-channel host constraints fail-closed before writing SQLite
-            candidate_map = dict(self.store.list_channel_slots())
-            candidate_map[cid] = raw_slots
-            dyn_rows = self.store.list_dynamic_channels()
-            base_merged = self.config._station.with_dynamic_channels(dyn_rows) if dyn_rows else self.config._station
-            proposed = base_merged.with_channel_slots(candidate_map, strict_unknown=False)
-            if any(s.music_editor and not proposed.is_newsroom(s.music_editor) for s in proposed.channel(cid).shows):
-                raise Refusal("invalid_input", "Choose a music_editor in participants.newsroom")
-            mark_effect()
-            saved = self.store.replace_channel_slots(cid, raw_slots, now=float(self.air.clock()))
-            self.air.notify_change(None, "channel_config", category="config")
-            return {"channel_id": cid, "slots": saved}
-
-        if action == "clear_schedule":
-            cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")
-            st_cur = self.config.station
-            cur_slots = self.store.list_channel_slots()
-            if cid not in cur_slots:
-                st_cur.channel(cid)  # Validate channel exists if no orphaned rows present
-            # Pre-validate that reverting cid to its static/dynamic default does not conflict with other channels
-            remaining_map = {k: v for k, v in cur_slots.items() if k != cid}
-            dyn_rows = self.store.list_dynamic_channels()
-            base_merged = self.config._station.with_dynamic_channels(dyn_rows) if dyn_rows else self.config._station
-            if remaining_map:
-                base_merged.with_channel_slots(remaining_map, strict_unknown=False)
-            mark_effect()
-            removed = self.store.clear_channel_slots(cid)
-            self.air.notify_change(None, "channel_config", category="config")
-            return {"channel_id": cid, "cleared_slots": removed}
 
         raise Refusal("invalid_action", f"Unsupported configure action: {action}")
 
@@ -886,9 +806,10 @@ class RadioWorker:
                 return await self.station_host.call(name, args)
             if operator:
                 fields(args, OPERATOR["required"])
-                profile = (args["tool"] == "radio_voices" and isinstance(args["arguments"], dict)
-                           and args["arguments"].get("action") in ("status", "save"))
-                if args["tool"] == "radio_settings" or profile:
+                action = args["arguments"].get("action") if isinstance(args["arguments"], dict) else None
+                profile = args["tool"] == "radio_voices" and action in ("status", "save")
+                schedule = args["tool"] == "radio_configure" and action in SCHEDULE_EDITS
+                if args["tool"] == "radio_settings" or profile or schedule:
                     if self.station_host is None:
                         raise Refusal("unavailable", "The radio host is unavailable")
                     equipment = self._rendering().equipment() if profile and not previous_pending else None

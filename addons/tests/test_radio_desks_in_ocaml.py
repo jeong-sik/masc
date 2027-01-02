@@ -418,9 +418,9 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store, allow_youtube=False),
                                   self.air, station_host=self.host)
 
-    async def invoke(self, action, *, expected="confirmed", **kwargs):
+    async def invoke(self, action, *, expected="confirmed", tool="radio_settings", **kwargs):
         result = await self.worker.call("lane_operator", {
-            "tool": "radio_settings", "arguments": {"action": action, **kwargs},
+            "tool": tool, "arguments": {"action": action, **kwargs},
         })
         data = result["structuredContent"]
         self.assertEqual(data["status"], expected, data.get("result", {}).get("message"))
@@ -457,9 +457,10 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_live_conflicts_leave_the_station_file_and_editor_usable(self):
         self.path.write_text(TIMETABLE)
-        self.store.upsert_dynamic_channel(channel_id="extra", name="임시", host="guest.dj", start_hour=8, end_hour=10)
-        self.store.replace_channel_slots("cinema", [
-            {"start_hour": 14, "end_hour": 16, "title": "영화", "host": "radio.dj"}])
+        await self.invoke("open_channel", tool="radio_configure", channel_id="extra",
+                          name="임시", host="guest.dj", start_hour=8, end_hour=10)
+        await self.invoke("set_schedule", tool="radio_configure", channel_id="cinema",
+                          slots=[{"start_hour": 14, "end_hour": 16, "title": "영화", "host": "radio.dj"}])
         page = await self.invoke("programmes")
         for edit in [
             {"channel": "main", "start_hour": 8, "values": [{"key": "host", "text": "guest.dj"}]},
@@ -478,7 +479,10 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cannot_offer_an_invalid_live_lineup_as_an_editable_page(self):
         self.path.write_text(TIMETABLE)
-        self.store.upsert_dynamic_channel(channel_id="extra", name="임시", host="radio.dj", start_hour=8, end_hour=10)
+        # Seed a conflict with the morning host that the operator desk would refuse to create.
+        self.store.db.execute(
+            """INSERT INTO dynamic_channels(id, name, frequency, host, start_hour, end_hour, updated_at)
+               VALUES ('extra', '임시', 'EXTRA', 'radio.dj', 8, 10, ?)""", (self.air.clock(),))
         for action in ("status", "programmes"):
             refused = await self.invoke(action, expected="failed_before_effect")
             self.assertEqual(refused["code"], "refused")
@@ -553,7 +557,15 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(keeper.reply["structuredContent"]["code"], "operator_only")
         confused, changed = await self.host.operator({**update, "tool": "radio_configure"}, previous_pending=False)
         self.assertFalse(changed)
-        self.assertEqual(confused["structuredContent"]["result"]["code"], "unknown_tool")
+        self.assertEqual(confused["structuredContent"]["result"]["code"], "invalid_input")
+        for action in ("status", "reload"):
+            wrong_port, changed = await self.host.operator(
+                {"tool": "radio_configure", "arguments": {"action": action}}, previous_pending=False)
+            self.assertFalse(changed)
+            self.assertEqual(wrong_port["structuredContent"]["result"]["code"], "invalid_action")
+        unknown, changed = await self.host.operator({**update, "tool": "unknown_desk"}, previous_pending=False)
+        self.assertFalse(changed)
+        self.assertEqual(unknown["structuredContent"]["result"]["code"], "unknown_tool")
         busy = await self.worker.call("lane_operator", update, previous_pending=True)
         self.assertEqual(busy["structuredContent"]["status"], "failed_before_effect")
         self.assertEqual(busy["structuredContent"]["result"]["code"], "controller_busy")

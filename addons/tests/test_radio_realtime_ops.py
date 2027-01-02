@@ -2831,9 +2831,9 @@ id = "lounge"''',
         self.assertIsNone(self.config.last_error)
 
         # P1-3 regression: orphaned channel_slots for a removed static channel must not deadlock reload_strict or clear_schedule
-        self.store.replace_channel_slots("ghost", [
-            {"index": 0, "start_hour": 6, "end_hour": 8, "title": "Ghost Slot", "host": "relief-e"},
-        ], now=self.clock())
+        self.store.db.execute(
+            """INSERT INTO channel_slots(channel_id, slot_index, start_hour, end_hour, title, host, updated_at)
+               VALUES ('ghost', 0, 6, 8, 'Ghost Slot', 'relief-e', ?)""", (self.clock(),))
         reloaded = self.config.reload_strict()
         self.assertIn("main", reloaded["channels"])
         self.assertIsNone(self.config.last_error)
@@ -2842,6 +2842,7 @@ id = "lounge"''',
         })
         self.assertEqual(clr_ghost["structuredContent"]["status"], "confirmed")
         self.assertEqual(clr_ghost["structuredContent"]["result"]["cleared_slots"], 1)
+        self.assertEqual(self.store.list_channel_slots("ghost"), {})
 
     async def test_stage_only_displaces_automatic_notices_and_keeps_an_editor_spot(self):
         cue = await self._keeper("host-a", "radio_cue", {

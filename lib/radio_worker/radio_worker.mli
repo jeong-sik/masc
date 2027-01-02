@@ -43,12 +43,13 @@ val exchange :
   string -> Yojson.Safe.t
 (** Read one frame from the station. The two host question tools use
     [question]. An operator can read and update station settings and
-    voice profiles. Both authenticated ports handle shifts and replies to
+    voice profiles, open a pop-up and replace or clear a channel timetable.
+    Both authenticated ports handle shifts and replies to
     listener requests. A listener reply takes neither a webhook grant nor
     a station attachment. Only the station can supply voice equipment or
     the installed output names. Check admission and parse the request before
     opening records. Read the current roster and clock under the writer
-    lock before changing a shift or a listener request. Only a station
+    lock before changing a timetable, a shift or a listener request. Only a station
     started without settings uses [standalone_roster]. That roster cannot
     be edited through this connection.
 
@@ -57,6 +58,7 @@ val exchange :
     the marker leaves the outcome unknown.
 
     The reply reports two independent facts. [settings_changed] means
-    the editor reached replacement. [signals_ready] means this request
+    the file editor reached replacement or the timetable transaction
+    committed. [signals_ready] means this request
     committed a signal that wakes the sender. A lost reply authorizes no
     second attempt. Neither flag is supplied by the caller. *)

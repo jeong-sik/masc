@@ -18,6 +18,7 @@ from models import (
     handle,
     identity,
     plain,
+    programme_label,
     slug,
 )
 from reading_clock import ReadingRole
@@ -77,7 +78,7 @@ class ShiftsStoreMixin(StoreSession):
         clean_host = handle(host)
         if not isinstance(slot_start, int) or not isinstance(slot_end, int) or slot_end <= slot_start:
             raise ValueError("Shift requires valid slot_start < slot_end")
-        clean_title = plain(show_title, 120) if show_title else cid
+        clean_title = programme_label(show_title, 120) if show_title else cid
         clean_note = plain(note, 200) if note else ""
         ts = time.time() if now is None else now
         with self.transaction():

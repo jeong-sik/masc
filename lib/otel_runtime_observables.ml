@@ -383,6 +383,7 @@ let store_writer_interval_s = 30.0
 let start_store_writer ~sw ~clock ~masc_root () =
   if Atomic.compare_and_set source_registered false true
   then Otel_metrics.register_source store_metrics;
+  ignore (write_samples_to_store ~masc_root () : int);
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       (* An exception that left this fiber would fail the server's switch. *)

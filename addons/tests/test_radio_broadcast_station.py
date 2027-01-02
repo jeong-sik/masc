@@ -4335,8 +4335,9 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(shutil.which("masc-addon-worker"), "masc-addon-worker is not built")
-class StationShiftDeskTests(unittest.IsolatedAsyncioTestCase):
-    """The private shift desk shares the live station's records across the process boundary."""
+class StationDeskCase(unittest.IsolatedAsyncioTestCase):
+    """Use the actual private host and inspect its commits from the broadcast connection."""
+    tool: str
 
     def make_worker(self, config):
         from worker import StationHost
@@ -4347,54 +4348,26 @@ class StationShiftDeskTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(host.close)
         return RadioWorker(self.store, config, TrackSearcher(self.store, allow_youtube=False), air, station_host=host)
 
-    def setUp(self):
-        from datetime import timedelta
-        from models import binding_id
-
+    def open_station(self, document):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         station = root / "station.toml"
-        station.write_text("""
-[station]
-timezone = "Asia/Seoul"
-[participants]
-hosts = ["host-a", "cover.fm"]
-panelists = ["guest"]
-[[channels]]
-id = "main"
-name = "Requests"
-[[channels.shows]]
-title = "The morning hour"
-start_hour = 9
-end_hour = 10
-host = "host-a"
-""", encoding="utf-8")
+        station.write_text(document, encoding="utf-8")
         station.chmod(0o600)
         self.store = RadioStore(root / "state")
         self.addCleanup(self.store.close)
-        config = LiveConfig(root)
-        self.worker = self.make_worker(config)
+        self.worker = self.make_worker(LiveConfig(root))
         self.host = self.worker.station_host
         self.air = self.worker.air
-        self.mic = binding_id("mic", "cover.fm")
-        self.back = binding_id("return", "cover.fm")
-        self.slot = (datetime.now(config.station.tz()) + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
-        self.book = dict(action="book", channel="main", date=self.slot.date().isoformat(), slot_index=0, host="cover.fm")
-        self.wakes = []
-        self.store.register_signal_listener(self.observe_invitations)
-        self.addCleanup(self.store.unregister_signal_listener, self.observe_invitations)
 
-    def observe_invitations(self):
-        # Read from the playout connection at wake time, before the caller gets its reply.
-        self.wakes.append([
-            (signal, self.store.get_shift_by_id(json.loads(signal["payload_json"])["shift_id"]))
-            for signal in self.store.due_signals(self.air.clock()) if signal["kind"] == SignalKind.SHIFT_INVITE
-        ])
-
-    async def request(self, who, arguments, *, previous=False, **context):
+    def envelope(self, who, arguments):
         name = "lane_operator" if who is None else "lane_call"
-        call = {"tool": "radio_shifts", "arguments": arguments}
+        call = {"tool": self.tool, "arguments": arguments}
         if who is not None:
             call["caller"] = {"kind": "keeper", "name": who}
+        return name, call
+
+    async def request(self, who, arguments, *, previous=False, **context):
+        name, call = self.envelope(who, arguments)
         return await self.worker.call(name, call | context, previous_pending=previous)
 
     async def ask(self, who, arguments, *, refusal=None, **context):
@@ -4420,6 +4393,75 @@ host = "host-a"
             self.assertEqual(result["code"], refusal)
         return result
 
+    def check_unknown(self, reply, *, operator):
+        self.assertIs(reply["isError"], not operator)
+        result = reply["structuredContent"]
+        if operator:
+            self.assertEqual(result["status"], "outcome_unknown")
+            result = result["result"]
+        else:
+            failure = reply["_meta"]["io.github.jeong-sik/masc.lane.failure"]
+            self.assertEqual(failure["effect"], "effect_outcome_unknown")
+        self.assertEqual(result["code"], "unavailable")
+
+    async def lose_acknowledgement(self, who, arguments):
+        from stdio_decider import ExchangeFailure
+
+        exchange = self.host.request_until
+        frames = []
+
+        async def lose_reply(line, deadline):
+            received = await exchange(line, deadline)
+            self.assertIsInstance(received, bytes)
+            frames.append((json.loads(line), json.loads(received)))
+            return ExchangeFailure.EXITED
+
+        with patch.object(self.host, "request_until", side_effect=lose_reply) as transport:
+            lost = await self.request(who, arguments)
+            transport.assert_awaited_once()
+        self.check_unknown(lost, operator=who is None)
+        frame, = frames
+        return frame
+
+
+class StationShiftDeskTests(StationDeskCase):
+    tool = "radio_shifts"
+
+    def setUp(self):
+        from datetime import timedelta
+        from models import binding_id
+
+        self.open_station("""
+[station]
+timezone = "Asia/Seoul"
+[participants]
+hosts = ["host-a", "cover.fm"]
+panelists = ["guest"]
+[[channels]]
+id = "main"
+name = "Requests"
+[[channels.shows]]
+title = "The morning hour"
+start_hour = 9
+end_hour = 10
+host = "host-a"
+""")
+        config = self.worker.config
+        self.mic = binding_id("mic", "cover.fm")
+        self.back = binding_id("return", "cover.fm")
+        self.slot = (datetime.now(config.station.tz()) + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+        self.book = dict(action="book", channel="main", date=self.slot.date().isoformat(), slot_index=0, host="cover.fm")
+        self.wakes = []
+        self.store.register_signal_listener(self.observe_invitations)
+        self.addCleanup(self.store.unregister_signal_listener, self.observe_invitations)
+
+    def observe_invitations(self):
+        # Read from the playout connection at wake time, before the caller gets its reply.
+        self.wakes.append([
+            (signal, self.store.get_shift_by_id(json.loads(signal["payload_json"])["shift_id"]))
+            for signal in self.store.due_signals(self.air.clock()) if signal["kind"] == SignalKind.SHIFT_INVITE
+        ])
+
     async def test_only_the_authenticated_port_authorizes_a_booking(self):
         # The worker rejects these before sending them. The private port must also refuse them.
         for lane, caller, pending, code in (
@@ -4429,7 +4471,7 @@ host = "host-a"
             call = {"tool": "radio_shifts", "arguments": self.book}
             if caller is not None:
                 call["caller"] = caller
-            reply, wake = await self.host.shifts(lane, call, previous_pending=pending, outputs=self.air.wired_outputs)
+            reply, wake = await self.host.operation(lane, call, previous_pending=pending, outputs=self.air.wired_outputs)
             self.assertFalse(wake)
             self.checked_reply(reply, operator=caller is None, refusal=code)
         await self.ask("operator", self.book, refusal="unauthorized_participant")
@@ -4493,21 +4535,7 @@ host = "host-a"
                 self.assertEqual(self.wakes, [])
 
     async def test_a_lost_acknowledgement_cannot_repeat_a_committed_invitation(self):
-        from stdio_decider import ExchangeFailure
-
-        exchange = self.host.request_until
-
-        async def lose_reply(line, deadline):
-            received = await exchange(line, deadline)
-            self.assertIsInstance(received, bytes)
-            return ExchangeFailure.EXITED
-
-        with patch.object(self.host, "request_until", side_effect=lose_reply) as transport:
-            lost = await self.request("host-a", self.book)
-            transport.assert_awaited_once()
-        self.assertTrue(lost["isError"])
-        self.assertEqual(lost["structuredContent"]["code"], "unavailable")
-        self.assertEqual(lost["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "effect_outcome_unknown")
+        await self.lose_acknowledgement("host-a", self.book)
         signal, = self.store.due_signals(self.slot.timestamp())
         page = await self.ask("host-a", {"action": "list", "date": self.book["date"]})
         row, = page["shifts"]
@@ -4518,12 +4546,7 @@ host = "host-a"
         invitations = self.store.db.execute("SELECT id FROM signals WHERE kind=?", (SignalKind.SHIFT_INVITE,))
         self.assertEqual([item["id"] for item in invitations], [signal["id"]])
         self.assertEqual(self.wakes, [])
-        with patch.object(self.host, "request_until", side_effect=lose_reply) as transport:
-            lost = await self.request(None, {"action": "accept", "shift_id": row["shift_id"]})
-            transport.assert_awaited_once()
-        self.assertFalse(lost["isError"])
-        self.assertEqual(lost["structuredContent"]["status"], "outcome_unknown")
-        self.assertEqual(lost["structuredContent"]["result"]["code"], "unavailable")
+        await self.lose_acknowledgement(None, {"action": "accept", "shift_id": row["shift_id"]})
         self.assertEqual(self.store.get_shift_by_id(row["shift_id"])["status"], "committed")
         # A closed connection can prove that the following release was never sent.
         await self.host.close()
@@ -4602,6 +4625,151 @@ host = "host-a"
             # The transaction commits before the group waits for the desk's reply.
         self.assertEqual(self.store.get_shift("main", self.slot.timestamp()), winner)
         self.assertFalse(self.store.due_signals(self.slot.timestamp()))
+
+
+class StationRequestReplyTests(StationDeskCase):
+    tool = "radio_request_reply"
+
+    @staticmethod
+    def roster(host):
+        # A single presenter has this channel at every instant of the real clock.
+        return f"""
+[station]
+allow_open_hosting = false
+[participants]
+hosts = ["{host}"]
+panelists = ["guest"]
+[[channels]]
+id = "main"
+name = "Requests"
+default_host = "{host}"
+"""
+
+    def setUp(self):
+        self.open_station(self.roster("host-a"))
+        self.air.wired_outputs = {"cue", "requests"}
+
+    def mail(self, *, track_id=None):
+        return self.store.add_listener_request(
+            listener_name="Private listener", query_text="My request", note="Not for the host response",
+            track_id=track_id, now=self.air.clock())
+
+    async def test_only_an_authorized_bare_call_may_answer(self):
+        original = self.mail()
+        answer = {"request_id": original["id"], "status": "replied"}
+        for who in ("host-a", None):
+            with self.subTest(who=who):
+                lane, call = self.envelope(who, answer)
+                await self.ask(who, answer, previous=True, refusal="controller_busy")
+                reply, wake = await self.host.operation(lane, call, previous_pending=True)
+                self.assertFalse(wake)
+                self.checked_reply(reply, operator=who is None, refusal="controller_busy")
+                # A real station attachment belongs to another desk. Neither
+                # port may reinterpret it as part of a listener's answer.
+                for attachment in ({"station_outputs": ["requests"]}, {"voice_equipment": {}}):
+                    result = await self.host._exchange([lane, False, call, attachment])
+                    self.assertFalse(result.settings_changed or result.signals_ready)
+                    self.checked_reply(result.reply, operator=who is None, refusal="invalid_input")
+                await self.ask(who, answer | {"handled_by": "operator"}, refusal="invalid_fields")
+                await self.ask(who, answer | {"status": "pending"}, refusal="invalid_input")
+        await self.ask("operator", answer, refusal="unauthorized_participant")
+        await self.ask("guest", answer, refusal="refused")
+        await self.ask("host-a", answer, webhook_event_id="webhook:" + "a" * 64, refusal="unexpected_delivery")
+        await self.ask(None, answer | {"request_id": "f" * 64}, refusal="not_found")
+        self.assertEqual(self.store.get_listener_request(original["id"]), original)
+
+    async def test_only_a_real_start_can_confirm_a_requested_play(self):
+        song = self.store.upsert_track(track_id="0123456789a", source=TrackSource.YOUTUBE,
+                                       title="One song", artist="One artist", seconds=90)
+        rid = self.mail(track_id=song["id"])["id"]
+        played = {"request_id": rid, "status": "played"}
+        await self.ask(None, played, refusal="not_played")
+        segment = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=song["id"], duration=90,
+                                             speaker="host-a", now=self.air.clock())
+        self.store.attach_listener_request(rid, segment)
+        reserved = self.store.get_listener_request(rid)
+        await self.ask("host-a", played, refusal="not_played")
+        await self.ask(None, played | {"status": "dismissed"}, refusal="already_handled")
+        self.assertEqual(self.store.get_listener_request(rid), reserved)
+
+        when = self.air.clock()
+        self.store.start_segment(segment["id"], when)
+        aired = self.store.get_listener_request(rid)
+        self.assertEqual((aired["status"], aired["handled_by"], aired["updated_at"]), ("played", "host-a", when))
+        self.assertEqual(await self.ask(None, played), played | {"channel": "main"})
+        await self.ask("host-a", played | {"status": "replied"}, refusal="already_handled")
+        self.assertEqual(self.store.get_listener_request(rid), aired)
+
+    async def test_a_lost_reply_never_resends_or_takes_credit_for_an_earlier_answer(self):
+        wake = Mock()
+        self.store.register_signal_listener(wake)
+        self.addCleanup(self.store.unregister_signal_listener, wake)
+        for who, status, other in (("host-a", "replied", None), (None, "dismissed", "host-a")):
+            with self.subTest(who=who):
+                original = self.mail()
+                rid = original["id"]
+                answer = {"request_id": rid, "status": status}
+                lane, call = self.envelope(who, answer)
+                sent, received = await self.lose_acknowledgement(who, answer)
+                self.assertEqual(sent, [lane, False, call])
+                self.assertFalse(received["signals_ready"] or received["settings_changed"])
+                self.assertFalse(received["reply"]["isError"])
+                page = answer | {"channel": "main"}
+                expected = {"status": "confirmed", "result": page} if who is None else page
+                self.assertEqual(received["reply"]["structuredContent"], expected)
+                for private in ("listener_name", "query_text", "note"):
+                    self.assertNotIn(original[private], json.dumps(received))
+                saved = self.store.get_listener_request(rid)
+                self.assertEqual((saved["status"], saved["handled_by"]), (status, who or "operator"))
+                # A deliberate acknowledgement by the other port must not
+                # replace the original presenter's name or the resolution time.
+                self.assertEqual(await self.ask(other, answer), page)
+                await self.ask(other, answer | {"status": "played"}, refusal="not_played")
+                self.assertEqual(self.store.get_listener_request(rid), saved)
+        wake.assert_not_called()
+
+    async def test_the_roster_at_the_write_decides_who_can_reply(self):
+        from models import HOST_PIPE_TIMEOUT_SECONDS
+
+        original = self.mail()
+        answer = {"request_id": original["id"], "status": "replied"}
+        await self.ask("host-a", answer | {"status": "played"}, refusal="not_played")
+        writer = self.host._process.stdin
+        drain, sent = writer.drain, asyncio.Event()
+
+        async def flushed():
+            await drain()
+            sent.set()
+
+        async with asyncio.TaskGroup() as group:
+            with self.store.transaction(), patch.object(writer, "drain", new=flushed):
+                pending = group.create_task(self.ask("host-a", answer, refusal="unauthorized_participant"))
+                await asyncio.wait_for(sent.wait(), HOST_PIPE_TIMEOUT_SECONDS)
+                station = self.worker.config.station_path
+                replacement = station.with_suffix(".next")
+                replacement.write_text(self.roster("cover.fm"), encoding="utf-8")
+                replacement.chmod(0o600)
+                replacement.replace(station)
+                self.assertFalse(pending.done())
+        self.assertEqual(self.store.get_listener_request(original["id"]), original)
+        self.assertEqual(await self.ask("cover.fm", answer), answer | {"channel": "main"})
+        self.assertEqual(self.store.get_listener_request(original["id"])["handled_by"], "cover.fm")
+
+    async def test_a_database_abort_preserves_the_listener_request_without_leaking_the_cause(self):
+        original = self.mail()
+        answer = {"request_id": original["id"], "status": "dismissed"}
+        self.store.db.execute("""CREATE TRIGGER reject_reply AFTER UPDATE OF status ON listener_requests
+                              BEGIN SELECT RAISE(ABORT, 'private database detail'); END""")
+        for who in (None, "host-a"):
+            with self.subTest(who=who):
+                reply = await self.request(who, answer)
+                self.check_unknown(reply, operator=who is None)
+                self.assertNotIn("private database detail", json.dumps(reply))
+                self.assertEqual(self.store.get_listener_request(original["id"]), original)
+        self.store.db.execute("DROP TRIGGER reject_reply")
+        self.assertEqual(await self.ask(None, answer), answer | {"channel": "main"})
+        saved = self.store.get_listener_request(original["id"])
+        self.assertEqual((saved["status"], saved["handled_by"]), ("dismissed", "operator"))
 
 
 if __name__ == "__main__":

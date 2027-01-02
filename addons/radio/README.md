@@ -1983,6 +1983,13 @@ listener's name and words stay at the station. A Keeper on the station's
 staff reads them with `radio_requests`; `status="all"` includes the
 answered ones.
 
+The presenter responsible for that channel can use `radio_request_reply`
+to mark a reply or dismiss a request. The station checks the roster, shift,
+request and acknowledgement size under the same writer lock. A queued reply
+keeps the request reserved. Only playout can mark a request `played`.
+If a connection breaks before an acknowledgement, read the request again
+before deciding what to do. The worker never resends a lost reply.
+
 ### Following a listener request
 
 Open **My requests** on the receiver that sent the request. Each channel

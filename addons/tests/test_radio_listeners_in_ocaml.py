@@ -95,7 +95,7 @@ class Station(signals.Station):
                 return super().request(request)
 
     def settled(self, name: str, how: RequestStatus, by: str, at: float) -> bool:
-        """As radio_request_reply in worker.py."""
+        """Independent transition for the listener request comparison."""
         row = self.store.get_listener_request(name)
         if row is None:
             raise ValueError("Listener request not found")

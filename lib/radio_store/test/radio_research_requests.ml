@@ -70,13 +70,22 @@ let collect shelf { now; language; song } =
   Eio_mock.Backend.run_full (fun env ->
     let mono = env#mono_clock in
     let send = send mono (Mono.now mono) in
-    let reader = Research.create shelf ~mono ~language:(fun () -> language) ~send in
+    let fetch_picture ~most:_ url =
+      Result.map_error (fun _ -> Research.No_reply) (send (Services.get url [])) in
+    let reader = Research.create shelf ~mono ~language:(fun () -> language) ~send ~fetch_picture in
     try Research.collect reader shelf ~now song
     with Invalid_frame reason -> Lookups.Malformed reason)
 
 let with_notes ~directory run =
   let+ shelf = Notes.open_ ~directory in
   Fun.protect ~finally:(fun () -> Notes.close shelf) (fun () -> run shelf)
+
+let result outcome =
+  let field = match outcome with
+    | Lookups.Valid_until at -> "valid_until", `Float at
+    | Lookups.Unanswered reason -> "unanswered", `String reason
+    | Lookups.Malformed reason -> "malformed", `String reason in
+  `Assoc [ field ]
 
 let run ~directory =
   let outcome = match Result.bind (read ()) question with
@@ -85,11 +94,7 @@ let run ~directory =
       match with_notes ~directory (fun shelf -> collect shelf request) with
       | Error reason -> Lookups.Unanswered reason
       | Ok outcome -> outcome in
-  let result = match outcome with
-    | Lookups.Valid_until at -> "valid_until", `Float at
-    | Lookups.Unanswered reason -> "unanswered", `String reason
-    | Lookups.Malformed reason -> "malformed", `String reason in
-  write (`Assoc [ result ])
+  write (result outcome)
 
 (* Keep the same pending searches for every question on a connection.
    There is no service transport or background collector in desk mode. *)

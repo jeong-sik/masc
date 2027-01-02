@@ -18,10 +18,14 @@ let bytes body =
 
 (* [here] takes the place of "https:/" in an address. To find out what happens when
    nobody answers, the test waits less long than the station. *)
-let instead ~here ~patience (send : Web.send) ~seconds ~most (request : Radio_search.Services.request) =
-  match Radio_station.Text.after "https:/" request.url with
+let local ~here url =
+  match Radio_station.Text.after "https:/" url with
   | None -> Error "not an address of the web"
-  | Some there -> send ~seconds:(seconds *. patience) ~most { request with url = here ^ there }
+  | Some there -> Ok (here ^ there)
+
+let instead ~here ~patience (send : Web.send) ~seconds ~most (request : Radio_search.Services.request) =
+  let* url = local ~here request.url in
+  send ~seconds:(seconds *. patience) ~most { request with url }
 
 let header = function name, `String value -> Ok (name, value) | _ -> Error "not a header"
 
@@ -47,9 +51,29 @@ let reply = function
   | Ok value -> `Assoc [ "ok", value ]
   | Error reason -> `Assoc [ "refused", words reason ]
 
-let step clock = function
+let cover env send ~here ~directory ~now video =
+  let module Research = Radio_search.Research in
+  let* song = Radio_store.Cards.song ~video:(Some video) ~code:None in
+  let fetch_picture ~most url =
+    let* url = Result.map_error (fun _ -> Research.No_reply) (local ~here url) in
+    Web.picture (Eio.Stdenv.clock env) ~most url in
+  let+ outcome = Radio_research_requests.with_notes ~directory (fun shelf ->
+    let reader = Research.create shelf ~mono:(Eio.Stdenv.mono_clock env) ~language:(fun () -> "en")
+        ~send:(Web.metadata send) ~fetch_picture in
+    Research.collect reader shelf ~now song) in
+  Radio_research_requests.result outcome
+
+let step env = function
   | `List [ `String here; `Float patience; question ] ->
-    Ok (reply (answer (instead ~here ~patience (Web.send clock)) question))
+    let send = instead ~here ~patience (Web.send (Eio.Stdenv.clock env)) in
+    let result = match question with
+      | `List [ `String "cover"; `String directory; `Float now; `String video ] ->
+        cover env send ~here ~directory ~now video
+      | `List [ `String "metadata"; `String url ] ->
+        let+ response = Web.metadata send (Radio_search.Services.get url []) in
+        `List [ `Int response.status; `Int (String.length response.body) ]
+      | _ -> answer send question in
+    Ok (reply result)
   | _ -> Error "not a step"
 
 (* Simulate the resolver, which may finish after the HTTP timeout even
@@ -88,7 +112,7 @@ let act db = function
     Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-          Result.map (fun said -> `List said) (Masc_result_list.map (step (Eio.Stdenv.clock env)) steps))))
+          Result.map (fun said -> `List said) (Masc_result_list.map (step env) steps))))
   | `List [ `String "run"; `String program; `List arguments; `Float seconds ] ->
     let* arguments = Masc_result_list.map (function `String text -> Ok text | _ -> Error "not a text") arguments in
     Result.map words (Eio_main.run (fun env -> Radio_outside.Program.run env program arguments ~seconds))

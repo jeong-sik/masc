@@ -34,6 +34,7 @@ import tomllib  # noqa: E402
 import voice  # noqa: E402
 from voice_desk import VoiceDesk  # noqa: E402
 from air import AirEngine, LocalPlayback  # noqa: E402
+from radio_mcp import frame_bytes, response  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from stdio_decider import ExchangeFailure  # noqa: E402
 from test_radio_station_in_ocaml import SOURCE, TIMETABLE  # noqa: E402
@@ -543,6 +544,54 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
             transport.assert_awaited_once()
         self.assertEqual(self.config.station.song_cooldown_hours, 22)
         self.assertNotEqual((await self.invoke("status"))["revision"], original)
+
+    async def test_refused_or_closed_pipe_proves_a_request_was_never_sent(self):
+        for failure in (ExchangeFailure.CLOSED, ExchangeFailure.REFUSED):
+            with self.subTest(failure=failure), mock.patch.object(self.host, "request_until", return_value=failure):
+                reason = await self.invoke("status", expected="failed_before_effect")
+                self.assertEqual(reason["code"], "unavailable")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_no_records_then_recovery_on_the_same_operator_connection(self):
+        late = self.root / "late"
+        late.mkdir(mode=0o700)
+        host = StationHost("masc-addon-worker", late, self.root, self.worker.max_reply_bytes)
+        self.addAsyncCleanup(host.close)
+        self.worker.station_host = host
+        reason = await self.invoke("status", expected="failed_before_effect")
+        self.assertEqual(reason["code"], "unavailable")
+        self.assertFalse((late / "radio.sqlite3").exists())
+        self.assertTrue(host.running)
+        RadioStore(late).close()
+        self.path.write_text("[station\n")
+        reason = await self.invoke("status", expected="failed_before_effect")
+        self.assertEqual(reason, {"code": "refused", "message": "Fix the station configuration before editing settings"})
+        self.path.write_text(SOURCE)
+        page = await self.invoke("status")
+        self.assertEqual(page["revision"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+
+    async def test_saved_reply_fits_the_native_budget_at_the_actual_wire(self):
+        async def send(revision, value, limit):
+            request = {"jsonrpc": "2.0", "id": -2**62, "method": "tools/call",
+                       "params": {"name": "lane_operator", "arguments": {"tool": "radio_settings",
+                                  "arguments": {"action": "save", "revision": revision,
+                                                "values": [{"key": "song_cooldown_hours", "integer": value}]}}}}
+            reply = await response(self.worker, json.dumps(request).encode(), "radio", "test", limit=limit)
+            return frame_bytes(reply)
+
+        previous = (await self.invoke("status"))["revision"]
+        reference = await send(previous, 22, self.worker.max_reply_bytes)
+        size = len(json.dumps(json.loads(reference), ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        revision = json.loads(reference)["result"]["structuredContent"]["result"]["revision"]
+        for limit, status in ((size - 1, "failed_before_effect"), (size, "confirmed")):
+            with self.subTest(limit=limit):
+                host = StationHost("masc-addon-worker", self.root / "state", self.root, limit)
+                self.addAsyncCleanup(host.close)
+                self.worker.station_host = host
+                frame = await send(revision, 32, limit)
+                self.assertLessEqual(len(frame), limit)
+                self.assertEqual(json.loads(frame)["result"]["structuredContent"]["status"], status)
+                self.assertEqual(self.config.station.song_cooldown_hours, 32 if status == "confirmed" else 22)
 
     async def test_no_directory_or_no_room_for_the_updated_page_leaves_the_file_alone(self):
         revision = (await self.invoke("status"))["revision"]

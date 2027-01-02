@@ -48,7 +48,7 @@ from newsroom import handle_newsroom
 from panel_inbox import inbox_payload, panel_delivery
 from patchbay_signal import compatible, decode_reply
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
-from radio_mcp import after_send, closed, requests, tool_description, tool_result
+from radio_mcp import HostResult, after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
     CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
     RECIPIENT_TOOLS, SCRIPT_SOURCE, SCRIPT_SOURCES_MAX, SELF_REVIEW, TOOL_SPECS, export_tool,
@@ -122,6 +122,8 @@ class StationHost(StdioLineProcess[str]):
     async def _exchange(self, frame: list) -> tuple[dict, bool]:
         line = json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
+        if reply in (ExchangeFailure.REFUSED, ExchangeFailure.CLOSED):
+            raise Refusal("unavailable", "Republish the station with its matching host program.")
         if isinstance(reply, ExchangeFailure):
             raise OSError("The station lost its host connection")
         try:
@@ -133,7 +135,7 @@ class StationHost(StdioLineProcess[str]):
                 or type(envelope["settings_changed"]) is not bool or not isinstance(envelope["reply"], dict)
                 or type(envelope["reply"].get("isError")) is not bool):
             raise OSError("Invalid station host envelope")
-        return envelope["reply"], envelope["settings_changed"]
+        return HostResult(envelope["reply"]), envelope["settings_changed"]
 
     async def call(self, name: str, args: dict) -> dict:
         reply, changed = await self._exchange([name, args])
@@ -142,7 +144,12 @@ class StationHost(StdioLineProcess[str]):
         return reply
 
     async def operator(self, args: dict, *, previous_pending: bool) -> tuple[dict, bool]:
-        return await self._exchange(["lane_operator", previous_pending, args])
+        reply, changed = await self._exchange(["lane_operator", previous_pending, args])
+        status = reply.get("structuredContent")
+        if (reply["isError"] or not isinstance(status, dict) or not isinstance(status.get("result"), dict)
+                or status.get("status") not in ("confirmed", "failed_before_effect", "outcome_unknown")):
+            raise OSError("Invalid station operator result")
+        return reply, changed
 
 
 class RadioWorker:
@@ -874,9 +881,9 @@ class RadioWorker:
                 if args["tool"] == "radio_settings":
                     if self.station_host is None:
                         raise Refusal("unavailable", "The radio host is unavailable")
-                    mark_effect()
                     reply, changed = await self.station_host.operator(args, previous_pending=previous_pending)
                     if changed:
+                        mark_effect()
                         self.air.notify_change(None, "channel_config", category="config")
                     return reply
                 actor = None

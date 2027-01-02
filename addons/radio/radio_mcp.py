@@ -59,8 +59,12 @@ def tool_result(result, *, error=False, effect="proven_pre_effect",
     return reply
 
 
+class HostResult(dict):
+    """The native host already measured this result as compact UTF-8 JSON."""
+
+
 class _HostFrame(dict):
-    """The native questions desk measures the compact UTF-8 JSON-RPC envelope."""
+    """Use the same encoding as the host's check before a write."""
 
 
 def frame_bytes(reply) -> bytes:
@@ -147,7 +151,7 @@ async def response(worker, raw, name, version, *, limit=None):
                 tool, args = params.get("name"), params.get("arguments", {})
                 called = worker.call(tool, args)
                 result = await called if asyncio.iscoroutine(called) else called
-                if tool in ("lane_host_requests", "lane_host_result"):
+                if isinstance(result, HostResult) or tool in ("lane_host_requests", "lane_host_result"):
                     return _HostFrame(envelope, result=result)
                 if (limit is not None and tool in ("lane_call", "lane_operator")
                         and isinstance(args, dict)

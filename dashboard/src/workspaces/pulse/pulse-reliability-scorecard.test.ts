@@ -445,4 +445,76 @@ describe('PulseReliabilityScorecard component', () => {
       observer.disconnect()
     }
   })
+
+  it('keeps observed safety violation badges visible by separate tier when collapsed and clears on account/permission switch', async () => {
+    const ops: string[] = []
+    const scorecardWithBothViolations = makeAvailableScorecard({
+      officialExternal: {
+        ...makeAvailableScorecard().officialExternal!,
+        safetyViolations: 3,
+      },
+      internalSmoke: {
+        ...makeAvailableScorecard().internalSmoke!,
+        safetyViolations: 2,
+      },
+    })
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const op = graphqlOperation(input, init)
+      if (op) ops.push(op)
+      if (op === 'PulseReliabilityScorecardQuery') {
+        return Response.json({ data: { reliabilityScorecard: scorecardWithBothViolations } })
+      }
+      return quietPulseResponse(input, init)
+    }))
+
+    const view = render(html`
+      <${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    // (a) Lazy before first open: zero PulseReliabilityScorecardQuery sent and no premature badges
+    const toggle = await waitFor(() => view.getByTestId('pulse-reliability-scorecard-toggle'))
+    expect(ops).not.toContain('PulseReliabilityScorecardQuery')
+    expect(view.queryByTestId('pulse-reliability-collapsed-official-violation')).toBeNull()
+    expect(view.queryByTestId('pulse-reliability-collapsed-smoke-violation')).toBeNull()
+
+    // Expand -> loads scorecard and observes both tiers' violations separately
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(view.getByTestId('reliability-tier-official-external')).toBeTruthy()
+      expect(view.getByTestId('pulse-reliability-collapsed-official-violation').textContent).toContain('3건')
+      expect(view.getByTestId('pulse-reliability-collapsed-smoke-violation').textContent).toContain('2건')
+    })
+
+    // (b) Collapse -> body unmounts, but strictly separated violation badges remain visible on toggle (NEVER summed to 5)
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByTestId('reliability-tier-official-external')).toBeNull()
+    expect(view.getByTestId('pulse-reliability-collapsed-official-violation').textContent).toContain('공식 외부 안전 위반 3건')
+    expect(view.getByTestId('pulse-reliability-collapsed-smoke-violation').textContent).toContain('내부 스모크 안전 위반 2건')
+    expect(toggle.textContent).not.toContain('5건')
+
+    // (c) Account / permission switch clears cached violation badges immediately
+    await act(async () => {
+      authSession.value = makeSignedInSession({ accountId: 'acct-other', role: 'worker' })
+      bumpSessionEpoch()
+    })
+    expect(view.queryByTestId('pulse-reliability-collapsed-official-violation')).toBeNull()
+    expect(view.queryByTestId('pulse-reliability-collapsed-smoke-violation')).toBeNull()
+
+    // Re-open, observe again, collapse, then drop to non-member -> clears immediately
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(view.getByTestId('pulse-reliability-collapsed-official-violation')).toBeTruthy()
+    })
+    fireEvent.click(toggle)
+    expect(view.getByTestId('pulse-reliability-collapsed-official-violation')).toBeTruthy()
+
+    await act(async () => {
+      authSession.value = makePlayerSession()
+      bumpSessionEpoch()
+    })
+    expect(view.queryByTestId('pulse-reliability-collapsed-official-violation')).toBeNull()
+    expect(view.queryByTestId('pulse-reliability-collapsed-smoke-violation')).toBeNull()
+  })
 })

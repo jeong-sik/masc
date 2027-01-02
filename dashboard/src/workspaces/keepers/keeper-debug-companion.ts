@@ -359,9 +359,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         setTurnsLoadedForKeeper(keeperName)
         setCausalTurnsLoading(false)
         setCausalTurnsError(null)
+        setTurns(tr.value)
+      } else {
+        loadedTurnsKeeperRef.current = null
+        setTurnsLoadedForKeeper(null)
+        setTurns(null)
+        errs.push(`턴 기록: ${tr.error.message}`)
       }
-      setTurns(tr.ok ? tr.value : null)
-      if (!tr.ok) errs.push(`턴 기록: ${tr.error.message}`)
     }
     if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       if (tc) {
@@ -452,6 +456,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         setTurns(tr.value)
         latestRecordRef = tr.value.entries[0]?.record.turn_ref ?? null
       } else {
+        loadedTurnsKeeperRef.current = null
+        setTurnsLoadedForKeeper(null)
         setTurns(null)
         errs.push(`턴 기록: ${tr.error.message}`)
       }
@@ -543,6 +549,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       setCausalTurnsError(null)
       setTurns(tr.value)
     } else {
+      loadedTurnsKeeperRef.current = null
+      setTurnsLoadedForKeeper(null)
       setCausalTurnsError(tr.error)
     }
   }, [keeperName, ownershipKey])

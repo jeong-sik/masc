@@ -243,6 +243,14 @@ function rosterUnavailable(payload: unknown): boolean {
     && isRecord(failure.extensions) && failure.extensions.code === 'KEEPER_ROSTER_UNAVAILABLE'
 }
 
+function graphqlUnavailable(payload: unknown): boolean {
+  if (!isRecord(payload) || payload.data !== null || !Array.isArray(payload.errors)
+    || payload.errors.length !== 1) return false
+  const failure: unknown = payload.errors[0]
+  return isRecord(failure) && typeof failure.message === 'string'
+    && isRecord(failure.extensions) && failure.extensions.code === 'UNAVAILABLE'
+}
+
 function validateGraphqlResponseEnvelope(payload: unknown): ApiError | null {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     return {
@@ -267,12 +275,13 @@ function validateGraphqlResponseEnvelope(payload: unknown): ApiError | null {
   }
   const errMsg = firstGraphqlErrorMessage(payload)
   if (errMsg !== null) {
+    const unavailable = graphqlUnavailable(payload)
     return {
       kind: 'server',
       status: 200,
-      code: 'graphql_error',
+      code: unavailable ? 'graphql_unavailable' : 'graphql_error',
       message: errMsg,
-      retryable: rosterUnavailable(payload),
+      retryable: unavailable || rosterUnavailable(payload),
       body: payload,
     }
   }

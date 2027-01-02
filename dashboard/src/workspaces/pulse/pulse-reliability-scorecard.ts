@@ -40,6 +40,15 @@ import {
   type ReliabilityTierData,
 } from './pulse-reliability-scorecard-relay'
 
+export interface ReliabilitySafetyObservation {
+  readonly officialExternalViolations: number | null
+  readonly internalSmokeViolations: number | null
+}
+
+export interface PulseReliabilityScorecardProps {
+  readonly onSafetyObserved?: (observation: ReliabilitySafetyObservation | null) => void
+}
+
 function sessionIdentityKey(session: AuthSession, epoch: number): string {
   if (session.kind === 'signed_in') {
     return `${epoch}:signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}`
@@ -189,7 +198,8 @@ function ReliabilityTierSection(props: {
   `
 }
 
-export function PulseReliabilityScorecard() {
+export function PulseReliabilityScorecard(props: PulseReliabilityScorecardProps = {}) {
+  const { onSafetyObserved } = props
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canRead = canAccessMemberWorkspace(session)
@@ -204,6 +214,8 @@ export function PulseReliabilityScorecard() {
   const mountedRef = useRef(true)
   const activeSessionKeyRef = useRef(sessionKey)
   activeSessionKeyRef.current = sessionKey
+  const onSafetyObservedRef = useRef(onSafetyObserved)
+  onSafetyObservedRef.current = onSafetyObserved
 
   useEffect(() => {
     mountedRef.current = true
@@ -261,6 +273,14 @@ export function PulseReliabilityScorecard() {
 
     setError(null)
     setRecord({ sessionKey: requestSessionKey, data: res.value })
+    if (res.value.status === 'AVAILABLE') {
+      onSafetyObservedRef.current?.({
+        officialExternalViolations: res.value.officialExternal?.safetyViolations ?? null,
+        internalSmokeViolations: res.value.internalSmoke?.safetyViolations ?? null,
+      })
+    } else {
+      onSafetyObservedRef.current?.(null)
+    }
   }, [canRead, sessionKey])
 
   useEffect(() => {

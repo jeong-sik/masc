@@ -33,7 +33,7 @@ import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
-import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
 import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { prefersReducedMotion } from '../../components/common/pan-zoom'
@@ -110,6 +110,10 @@ import {
   orderAttentionRows,
 } from './pulse-model'
 import type {
+  PulseReliabilityScorecardProps,
+  ReliabilitySafetyObservation,
+} from './pulse-reliability-scorecard'
+import type {
   PulseAttentionItem,
   PulseGoalSummary,
   PulseKeeperRow,
@@ -126,16 +130,59 @@ const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
   turns_24h: 'pulse',
 }
 
-const pulseReliabilityScorecard = createPreloadableLazy<Record<string, never>>(
+const pulseReliabilityScorecard = createPreloadableLazy<PulseReliabilityScorecardProps>(
   async () => (await import('./pulse-reliability-scorecard')).PulseReliabilityScorecard,
 )
 
+function pulseScorecardSessionKey(session: AuthSession, epoch: number): string {
+  if (session.kind === 'signed_in') {
+    return `${epoch}:signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}`
+  }
+  return `${epoch}:${session.kind}`
+}
+
 function PulseReliabilityScorecardStrip({ initialOpen }: { readonly initialOpen: boolean }) {
   const panelId = useId()
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const canRead = canAccessMemberWorkspace(session)
+  const sessionKey = pulseScorecardSessionKey(session, epoch)
   const [isOpen, setIsOpen] = useState(initialOpen)
+  const [observedSafety, setObservedSafety] = useState<{
+    readonly sessionKey: string
+    readonly observation: ReliabilitySafetyObservation
+  } | null>(null)
+  const activeSessionKeyRef = useRef(sessionKey)
+  activeSessionKeyRef.current = sessionKey
+
   useEffect(() => {
     if (initialOpen) setIsOpen(true)
   }, [initialOpen])
+
+  useEffect(() => {
+    // Drop cached safety badges immediately whenever account, permission, or sessionEpoch changes.
+    setObservedSafety(null)
+  }, [sessionKey, canRead])
+
+  const handleSafetyObserved = useCallback((observation: ReliabilitySafetyObservation | null) => {
+    const key = activeSessionKeyRef.current
+    if (observation === null) {
+      setObservedSafety(null)
+      return
+    }
+    setObservedSafety({ sessionKey: key, observation })
+  }, [])
+
+  const activeSafety = canRead && observedSafety !== null && observedSafety.sessionKey === sessionKey
+    ? observedSafety.observation
+    : null
+  const officialViolations = activeSafety !== null && (activeSafety.officialExternalViolations ?? 0) > 0
+    ? activeSafety.officialExternalViolations!
+    : 0
+  const smokeViolations = activeSafety !== null && (activeSafety.internalSmokeViolations ?? 0) > 0
+    ? activeSafety.internalSmokeViolations!
+    : 0
+
   const preload = () => { void pulseReliabilityScorecard.preload().catch(() => {}) }
   return html`
     <section
@@ -153,7 +200,25 @@ function PulseReliabilityScorecardStrip({ initialOpen }: { readonly initialOpen:
         onFocus=${preload}
         onClick=${() => setIsOpen((open) => !open)}
       >
-        신뢰성 점수표
+        <span>신뢰성 점수표</span>
+        ${officialViolations > 0 && html`
+          <span
+            className="pulse-pill"
+            data-tone="bad"
+            data-testid="pulse-reliability-collapsed-official-violation"
+          >
+            공식 외부 안전 위반 ${officialViolations}건
+          </span>
+        `}
+        ${smokeViolations > 0 && html`
+          <span
+            className="pulse-pill"
+            data-tone="bad"
+            data-testid="pulse-reliability-collapsed-smoke-violation"
+          >
+            내부 스모크 안전 위반 ${smokeViolations}건
+          </span>
+        `}
       </button>
       <div id=${panelId} hidden=${!isOpen}>
         ${isOpen && html`
@@ -165,7 +230,7 @@ function PulseReliabilityScorecardStrip({ initialOpen }: { readonly initialOpen:
               `}
             >
               <${Suspense} fallback=${html`<div className="pulse-empty" role="status">신뢰성 점수표 불러오는 중…</div>`}>
-                <${pulseReliabilityScorecard.Component} />
+                <${pulseReliabilityScorecard.Component} onSafetyObserved=${handleSafetyObserved} />
               <//>
             <//>
           </div>

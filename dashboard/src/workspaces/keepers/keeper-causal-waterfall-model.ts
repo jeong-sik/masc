@@ -340,29 +340,87 @@ export function formatCausalLatency(latencyMs: number | null): string | null {
   return formatMs(latencyMs)
 }
 
+export type CausalWaterfallErrorKind =
+  | 'forbidden'
+  | 'invalid_turn_ref'
+  | 'storage_unavailable'
+  | 'transient'
+  | 'other'
+
+export interface CausalWaterfallErrorPresentation {
+  readonly kind: CausalWaterfallErrorKind
+  readonly message: string
+}
+
 /**
- * Sanitizes transport / GraphQL errors so raw stack traces, file paths, or
- * server internals are never echoed to the user.
+ * Classifies and sanitizes `Query.causalWaterfall` transport / GraphQL errors
+ * so raw stack traces, file paths, or server internals are never echoed to the
+ * user while distinguishing transient storage unavailability (`UNAVAILABLE`)
+ * from invalid/noncanonical `turnRef` (`graphql_error`, non-retryable).
  */
-export function formatCausalWaterfallError(error: ApiError): string {
+export function presentCausalWaterfallError(error: ApiError): CausalWaterfallErrorPresentation {
   if (error.code === SERVER_BOOTING_CODE) {
-    return '서버가 준비되는 중입니다. 잠시 후 다시 시도하세요.'
+    return { kind: 'transient', message: '서버가 준비되는 중입니다. 잠시 후 다시 시도하세요.' }
   }
   switch (error.kind) {
     case 'unauthorized':
     case 'forbidden':
-      return '현재 권한으로는 이 턴의 인과 흐름을 조회할 수 없습니다.'
+      return { kind: 'forbidden', message: '현재 권한으로는 이 턴의 인과 흐름을 조회할 수 없습니다.' }
     case 'not_found':
-      return '선택한 턴의 인과 흐름 기록을 찾을 수 없습니다.'
+      return { kind: 'other', message: '선택한 턴의 인과 흐름 기록을 찾을 수 없습니다.' }
     case 'timeout':
-      return '인과 흐름 조회 시간이 초과되었습니다. 잠시 후 다시 시도하세요.'
+      return { kind: 'transient', message: '인과 흐름 조회 시간이 초과되었습니다. 잠시 후 다시 시도하세요.' }
     case 'network':
-      return '서버에 연결하지 못해 인과 흐름을 불러오지 못했습니다.'
+      return { kind: 'transient', message: '서버에 연결하지 못해 인과 흐름을 불러오지 못했습니다.' }
     case 'decode':
-      return '인과 흐름 응답을 해석하지 못했습니다.'
+      return { kind: 'other', message: '인과 흐름 응답을 해석하지 못했습니다.' }
     case 'validation':
-      return '선택한 턴 참조 형식이 올바르지 않습니다.'
+      return {
+        kind: 'invalid_turn_ref',
+        message: '선택한 턴 참조 형식이 올바르지 않습니다. 다른 턴을 선택해 주세요.',
+      }
+    case 'server':
+      if (error.code === 'graphql_unavailable') {
+        return {
+          kind: 'storage_unavailable',
+          message: '인과 기록 저장소를 일시적으로 읽을 수 없습니다. 새로고침으로 같은 턴을 다시 시도하세요.',
+        }
+      }
+      if (error.code === 'graphql_error' && !error.retryable) {
+        return {
+          kind: 'invalid_turn_ref',
+          message: '선택한 턴 참조가 올바르지 않아 인과 흐름을 조회할 수 없습니다. 다른 턴을 선택해 주세요.',
+        }
+      }
+      return { kind: 'other', message: '인과 흐름을 불러오지 못했습니다. 잠시 후 다시 시도하세요.' }
     default:
-      return '인과 흐름을 불러오지 못했습니다. 잠시 후 다시 시도하세요.'
+      return { kind: 'other', message: '인과 흐름을 불러오지 못했습니다. 잠시 후 다시 시도하세요.' }
+  }
+}
+
+export function formatCausalWaterfallError(error: ApiError): string {
+  return presentCausalWaterfallError(error).message
+}
+
+/**
+ * Sanitizes `/turn-records` lookup failures when populating the turn picker on
+ * the Causal Waterfall tab (never misclassified as an invalid `turnRef`).
+ */
+export function presentCausalTurnListError(error: ApiError): CausalWaterfallErrorPresentation {
+  if (error.code === SERVER_BOOTING_CODE) {
+    return { kind: 'transient', message: '서버가 준비되는 중입니다. 잠시 후 다시 시도하세요.' }
+  }
+  switch (error.kind) {
+    case 'unauthorized':
+    case 'forbidden':
+      return { kind: 'forbidden', message: '현재 권한으로는 이 Keeper의 턴 목록을 조회할 수 없습니다.' }
+    case 'timeout':
+      return { kind: 'transient', message: '턴 목록 조회 시간이 초과되었습니다. 새로고침으로 다시 시도하세요.' }
+    case 'network':
+      return { kind: 'transient', message: '서버에 연결하지 못해 턴 목록을 불러오지 못했습니다.' }
+    case 'decode':
+      return { kind: 'other', message: '턴 목록 응답을 해석하지 못했습니다.' }
+    default:
+      return { kind: 'storage_unavailable', message: '턴 목록을 일시적으로 불러오지 못했습니다. 새로고침으로 다시 시도하세요.' }
   }
 }

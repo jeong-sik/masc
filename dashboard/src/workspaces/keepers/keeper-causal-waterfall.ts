@@ -24,9 +24,11 @@ import {
   NODE_KIND_META,
   formatCausalLatency,
   formatCausalRecordedAt,
-  formatCausalWaterfallError,
   layoutCausalWaterfall,
+  presentCausalTurnListError,
+  presentCausalWaterfallError,
   resolveCausalJumpAction,
+  type CausalWaterfallErrorPresentation,
 } from './keeper-causal-waterfall-model'
 import {
   DEFAULT_CAUSAL_SCOPE_NOTICE,
@@ -68,7 +70,7 @@ interface WaterfallSnapshotState {
 
 interface WaterfallErrorState {
   readonly targetKey: string
-  readonly message: string
+  readonly error: CausalWaterfallErrorPresentation
 }
 
 export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
@@ -98,6 +100,8 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
   const reqSeqRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
+  const rootRef = useRef<HTMLElement | null>(null)
+  const turnPickerRef = useRef<HTMLSelectElement | null>(null)
   const activeTargetKeyRef = useRef(targetKey)
   activeTargetKeyRef.current = targetKey
 
@@ -154,7 +158,7 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
 
     if (!res.ok) {
       setSnapshot(null)
-      setError({ targetKey: requestTargetKey, message: formatCausalWaterfallError(res.error) })
+      setError({ targetKey: requestTargetKey, error: presentCausalWaterfallError(res.error) })
       return
     }
 
@@ -175,7 +179,8 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
   }, [load])
 
   const activeSnapshot = snapshot !== null && snapshot.targetKey === targetKey ? snapshot.data : null
-  const activeError = error !== null && error.targetKey === targetKey ? error.message : null
+  const activeError = error !== null && error.targetKey === targetKey ? error.error : null
+  const turnListErrorView = turnListError !== null ? presentCausalTurnListError(turnListError) : null
   const isWaterfallPending = trimmedTurnRef !== null && (loading || (activeSnapshot === null && activeError === null))
   const refreshDisabled = trimmedTurnRef !== null
     ? isWaterfallPending
@@ -201,7 +206,7 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
   const scopeNotice = activeSnapshot?.scopeNotice ?? DEFAULT_CAUSAL_SCOPE_NOTICE
 
   return html`
-    <section className="kcw-root" aria-label="인과 흐름" data-testid="causal-waterfall-root">
+    <section ref=${rootRef} tabIndex=${-1} className="kcw-root" aria-label="인과 흐름" data-testid="causal-waterfall-root">
       <div className="kcw-scope-banner" role="note" data-testid="causal-waterfall-scope-notice">
         ${scopeNotice}
       </div>
@@ -209,6 +214,7 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
       <div className="kcw-toolbar">
         ${(showPlaceholderOption || selectableTurns.length > 0) && onSelectTurn && html`
           <select
+            ref=${turnPickerRef}
             className="kp-input kcw-turn-picker"
             data-testid="causal-waterfall-turn-select"
             aria-label="인과 흐름 기준 턴 선택"
@@ -232,13 +238,28 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
           data-testid="causal-waterfall-refresh"
           disabled=${refreshDisabled}
           onClick=${() => {
-            if (trimmedTurnRef !== null) void load()
-            else onRetryTurnList?.()
+            if (trimmedTurnRef !== null) {
+              void load()
+              onRetryTurnList?.()
+            } else {
+              onRetryTurnList?.()
+            }
           }}
         >
           새로고침
         </button>
       </div>
+
+      ${trimmedTurnRef !== null && turnListErrorView !== null && html`
+        <div
+          className="ap-error"
+          role="alert"
+          data-testid="causal-waterfall-turn-list-error"
+          data-error-kind=${turnListErrorView.kind}
+        >
+          ${turnListErrorView.message}
+        </div>
+      `}
 
       ${trimmedTurnRef === null
         ? turnListLoading
@@ -248,10 +269,15 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
                 <span>인과 흐름을 불러오는 중…</span>
               </div>
             `
-          : turnListError !== null
+          : turnListErrorView !== null
             ? html`
-                <div className="ap-error" role="alert" data-testid="causal-waterfall-error">
-                  ${formatCausalWaterfallError(turnListError)}
+                <div
+                  className="ap-error"
+                  role="alert"
+                  data-testid="causal-waterfall-error"
+                  data-error-kind=${turnListErrorView.kind}
+                >
+                  ${turnListErrorView.message}
                 </div>
               `
             : html`
@@ -261,8 +287,13 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
               `
         : activeSnapshot === null && activeError !== null
           ? html`
-              <div className="ap-error" role="alert" data-testid="causal-waterfall-error">
-                ${activeError}
+              <div
+                className="ap-error"
+                role="alert"
+                data-testid="causal-waterfall-error"
+                data-error-kind=${activeError.kind}
+              >
+                ${activeError.message}
               </div>
             `
           : activeSnapshot === null
@@ -398,7 +429,11 @@ export function KeeperCausalWaterfall(props: KeeperCausalWaterfallProps) {
                                     type="button"
                                     className="btn-ghost kcw-jump-btn"
                                     data-testid="causal-waterfall-jump-turn"
-                                    onClick=${() => onSelectTurn(jump.turnRef)}
+                                    onClick=${() => {
+                                      // Preserve keyboard focus inside the panel before the row unmounts during reload.
+                                      (turnPickerRef.current ?? rootRef.current)?.focus({ preventScroll: true })
+                                      onSelectTurn(jump.turnRef)
+                                    }}
                                   >
                                     이 턴 기준으로 보기
                                   </button>

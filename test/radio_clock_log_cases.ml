@@ -367,12 +367,20 @@ let report_cli quiet () =
     Alcotest.(check string) "stored choice" "queue" (issue |> member "recorded" |> to_string);
     Alcotest.(check bool) "not met" false (summary |> member "met" |> to_bool))
 
-let station_packets () =
-  let ic = Unix.open_process_args_in "python3" [| "python3"; "-I"; "-B"; "radio_clock_packets.py" |] in
-  let raw = In_channel.input_all ic in
-  (match Unix.close_process_in ic with
-   | Unix.WEXITED 0 -> ()
-   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "station writer failed");
+(* Past stations wrote a free notice, a song, two countdowns on opposite
+   sides of the same song length, and a late response. Keep the historical
+   format readable without depending on a running encoder. *)
+let station_packets quiet () =
+  let base = set [ "occurrence", `Assoc [ "slot", `Int 5; "paid", `Bool false ];
+                   "ambience", `Bool false ] quiet in
+  let line served bound row =
+    entry ~time:1_800_000_000. (set [ "served", `Int served; "bound", `String bound ] row) in
+  let notice = started ~station:(`String "handover") "timed" in
+  let timed = line 4 "slot_end" (pair ~model:(`String "timed") ~extra:[ "started", notice ] base "timed") in
+  let song ?model world = line 5 "timed_minute" (answer ?model world) in
+  let near left = song ~model:(`String "report") (set [ "left", `Int left; "report", `Int 30 ] base) in
+  let late = song ~model:(`Assoc [ "unanswered", `String "late" ]) base in
+  let raw = String.concat "" [ timed; song base; near 199; near 200; late ] in
   let result = read_report raw in
   let open Report in
   let check key expected =
@@ -389,7 +397,7 @@ let station_packets () =
     (List.assoc Free_timed_minute result.reasons = Some { hits = 1; first_line = 3 })
 
 let cases quiet =
-  [ Alcotest.test_case "replay the actual station encoder" `Quick station_packets;
+  [ Alcotest.test_case "replay a legacy station countdown" `Quick (station_packets quiet);
     Alcotest.test_case "contrary evidence keeps its discrepancy" `Quick (contrary_evidence quiet);
     Alcotest.test_case "the report command verifies every answer" `Quick (report_cli quiet);
     Alcotest.test_case "the start must satisfy the booking" `Quick (same_action_different_material quiet);

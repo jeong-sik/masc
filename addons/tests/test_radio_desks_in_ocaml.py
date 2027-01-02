@@ -380,7 +380,7 @@ def revision(answer: Json) -> Json:
 @unittest.skipUnless(shutil.which("masc-addon-worker"), "masc-addon-worker is not built")
 class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.path = self.root / "station.toml"
         self.path.write_text(SOURCE)
         self.store = RadioStore(self.root / "state")
@@ -452,6 +452,14 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         saved = await self.invoke("save_programmes", revision=page["revision"], programmes=[
             {"channel": "main", "start_hour": 8, "values": [{"key": "title", "text": "새 아침"}]}])
         self.assertEqual(saved["channels"][0]["programmes"][0]["title"], "새 아침")
+
+    async def test_cannot_offer_an_invalid_live_lineup_as_an_editable_page(self):
+        self.path.write_text(TIMETABLE)
+        self.store.upsert_dynamic_channel(channel_id="extra", name="임시", host="radio.dj", start_hour=8, end_hour=10)
+        for action in ("status", "programmes"):
+            refused = await self.invoke(action, expected="failed_before_effect")
+            self.assertEqual(refused["code"], "refused")
+        self.assertEqual(self.path.read_text(), TIMETABLE)
 
     async def test_a_saved_programme_is_on_the_live_timetable(self):
         self.path.write_text(TIMETABLE)

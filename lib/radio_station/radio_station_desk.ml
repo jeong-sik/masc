@@ -114,7 +114,6 @@ let shown (key, (value : Edit.value)) =
   `Assoc [ "key", `String key; "kind", `String kind; "value", value ]
 
 let status text =
-  let* (_ : Config.t) = Config.of_toml text in
   let+ settings = Edit.settings text in
   `Assoc [ "revision", `String (revision text); "settings", `List (List.map shown settings) ]
 
@@ -158,12 +157,18 @@ let internal result = Result.map_error (fun why -> Private why) result
 let diagnostic = function Invalid why | Private why -> why
 
 let perform ?(on_air = Result.ok) ~fits writes path request =
-  let show page = internal (Result.bind (read path) page) in
+  let current () =
+    let* text = internal (read path) in
+    let* station = internal (Config.of_toml text) in
+    let+ (_ : Config.t) = on_air station in
+    text in
+  let show page =
+    let* text = current () in
+    internal (page text) in
   let save ~seen change page =
-    let* was = internal (read path) in
+    let* was = current () in
     if not (String.equal (revision was) seen) then Error (Invalid stale)
     else
-      let* (_ : Config.t) = internal (Config.of_toml was) in
       let* text = input (change was) in
       let* candidate = input (Config.of_toml text) in
       let* (_ : Config.t) = on_air candidate in

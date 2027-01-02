@@ -1793,86 +1793,53 @@ esac
                          [[], [("youtube", 36000)], [("spotify", None)], [("spotify", None)], []])
         self.assertEqual(given["track"]["seconds"], 231)
 
-    async def test_a_stored_three_thirty_song_is_measured_again_by_its_link(self):
-        calls = self.root / "yt-dlp.calls"
-        yt_dlp = self.root / "yt-dlp"
-        yt_dlp.write_text(f"""#!/bin/sh
-echo "$*" >> "{calls}"
-case "$*" in
-  *soundcloud.com/artist/tape*) echo '{{"title": "Tape", "duration": 254}}' ;;
-  *soundcloud.com/artist/silent*) exit 1 ;;
-  *{YT_ID}*) echo '{{"title": "Video", "duration": 300}}' ;;
-  *) exit 1 ;;
-esac
-""", encoding="utf-8")
-        yt_dlp.chmod(0o700)
-        self.search.yt_dlp = str(yt_dlp)
-
-        sc_url = "https://soundcloud.com/artist/tape"
-        sc_silent_url = "https://soundcloud.com/artist/silent"
-        yt_url = f"https://www.youtube.com/watch?v={YT_ID}"
-        sc_track = self.store.upsert_track(
-            track_id=sc_url, source=TrackSource.SOUNDCLOUD,
-            artist="Artist", title="Tape", seconds=210, url=sc_url, tags=["soundcloud"],
+    async def test_a_direct_link_preserves_every_saved_duration_without_contacting_a_provider(self):
+        sc = "https://soundcloud.com/artist/tape"
+        links = (
+            (TrackSource.SOUNDCLOUD, sc, sc),
+            (TrackSource.YOUTUBE, YT_ID, f"https://www.youtube.com/watch?v={YT_ID}"),
+            (TrackSource.SPOTIFY, SPOTIFY_TRACK, "https://open.spotify.com/track/" + SPOTIFY_TRACK.split(":")[-1]),
+            (TrackSource.APPLE_MUSIC, APPLE_TRACK, f"https://music.apple.com/kr/song/{APPLE_ID}"),
         )
-        sc_silent = self.store.upsert_track(
-            track_id=sc_silent_url, source=TrackSource.SOUNDCLOUD,
-            artist="Artist", title="Silent", seconds=210, url=sc_silent_url, tags=["soundcloud"],
-        )
-        yt_track = self.store.upsert_track(
-            track_id=YT_ID, source=TrackSource.YOUTUBE,
-            artist="Artist", title="Video", seconds=210,
-        )
+        with (
+            patch.object(self.search, "_read_page_sync", side_effect=AssertionError("unexpected page request")),
+            patch.object(self.search, "_verify_spotify_api_sync", side_effect=AssertionError("unexpected Spotify request")),
+            patch.object(self.search, "_verify_apple_lookup_sync", side_effect=AssertionError("unexpected Apple request")),
+        ):
+            for seconds in (209, 210, 211):
+                for source, reference, link in links:
+                    with self.subTest(service=source, seconds=seconds):
+                        saved = self.store.upsert_track(
+                            track_id=reference, source=source, url=link, artist="Artist", title="Song", seconds=seconds,
+                        )
+                        for choice in ("all", source.value):
+                            result, = await self.search.search(link, source=choice)
+                            self.assertEqual((result["id"], result["seconds"]), (saved["id"], seconds))
+                        self.assertEqual(self.store.get_track(saved["id"]), saved)
 
-        # Stored 210s SoundCloud & YouTube links re-probe and update to the real duration.
-        sc_found = await self.search.search(sc_url)
-        self.assertEqual([t["seconds"] for t in sc_found], [254])
-        self.assertEqual(self.store.get_track(sc_track["id"])["seconds"], 254)
+    async def test_an_explicit_catalogue_correction_preserves_a_queued_song(self):
+        current = self.store.upsert_track(track_id=YT_ID, source=TrackSource.YOUTUBE,
+                                          artist="Artist", title="Song", seconds=210)
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=YT_ID, duration=210, now=self.now)
+        path = self.root / "library.json"
+        path.write_text(json.dumps([{"source": "youtube", "video": YT_ID, "artist": "Artist",
+                                     "title": "Song", "seconds": 254}]))
+        path.chmod(0o600)
 
-        yt_found = await self.search.search(yt_url)
-        self.assertEqual([t["seconds"] for t in yt_found], [300])
-        self.assertEqual(self.store.get_track(yt_track["id"])["seconds"], 300)
+        async def reload():
+            answer = await self.worker.call("lane_operator", {
+                "tool": "radio_configure", "arguments": {"action": "reload"},
+            })
+            self.assertEqual(answer["structuredContent"]["status"], "confirmed", answer)
+            self.assertEqual(answer["structuredContent"]["result"]["seeded_tracks"], 1)
 
-        # Once updated away from 210s, searching again does not invoke yt-dlp.
-        calls_before = len(calls.read_text(encoding="utf-8").splitlines())
-        again = await self.search.search(sc_url)
-        self.assertEqual([t["seconds"] for t in again], [254])
-        self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), calls_before)
-
-        # If yt-dlp cannot read the length, keep returning the existing 210s track.
-        silent_found = await self.search.search(sc_silent_url)
-        self.assertEqual([t["seconds"] for t in silent_found], [210])
-        self.assertEqual(self.store.get_track(sc_silent["id"])["seconds"], 210)
-
-        # Stored 210s Spotify & Apple Music links also re-probe and fall back when unreadable.
-        sp_url = "https://open.spotify.com/track/4444444444444444444444"
-        sp_track = self.store.upsert_track(
-            track_id="spotify:track:4444444444444444444444", source=TrackSource.SPOTIFY,
-            artist="Spotify", title="Song", seconds=210, url=sp_url, tags=["spotify"],
-        )
-        ap_url = "https://music.apple.com/kr/song/1220001234"
-        ap_track = self.store.upsert_track(
-            track_id="apple:1220001234", source=TrackSource.APPLE_MUSIC,
-            artist="Artist", title="Song", seconds=210, url=ap_url, tags=["apple-music"],
-        )
-        with patch.object(self.search, "_verify_spotify_api_sync", return_value=None):
-            sp_fallback = await self.search.search(sp_url)
-        self.assertEqual([t["seconds"] for t in sp_fallback], [210])
-        with patch.object(self.search, "_verify_spotify_api_sync", return_value={
-            "id": sp_track["id"], "artist": "Real Artist", "title": "Song", "seconds": 231,
-            "album": "", "release_year": None, "isrc": None, "url": sp_url,
-        }):
-            sp_updated = await self.search.search(sp_url)
-        self.assertEqual([t["seconds"] for t in sp_updated], [231])
-        self.assertEqual(self.store.get_track(sp_track["id"])["seconds"], 231)
-        with patch.object(self.search, "_verify_apple_lookup_sync", return_value={
-            "id": ap_track["id"], "apple_song": "1220001234", "source": "apple_music",
-            "artist": "Artist", "title": "Song", "seconds": 217, "album": "",
-            "release_year": None, "isrc": None, "url": ap_url,
-        }):
-            ap_updated = await self.search.search(ap_url)
-        self.assertEqual([t["seconds"] for t in ap_updated], [217])
-        self.assertEqual(self.store.get_track(ap_track["id"])["seconds"], 217)
+        await reload()
+        self.assertEqual(self.store.get_track(YT_ID), current)
+        self.store.cancel_queued("main")
+        await reload()
+        self.assertEqual(self.store.get_track(YT_ID)["seconds"], 254)
+        result, = await self.search.search(YT_ID)
+        self.assertEqual(result["seconds"], 254)
 
     async def test_health_says_whether_the_program_runs(self):
         program = self.root / "matcher"

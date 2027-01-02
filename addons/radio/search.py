@@ -353,7 +353,6 @@ def _youtube_row(vid: str, upload: Upload, credit: tuple[str, str], seconds: int
         return None
 
 
-_LEGACY_UNMEASURED_SECONDS = 210
 _MAX_PAGE_SECONDS = 86_400 * 365
 
 
@@ -1992,29 +1991,6 @@ class TrackSearcher:
                 break
         return kept
 
-    def _refresh_track_seconds(
-        self, existing: dict, seconds: int | None, actor: str | None, *, url: str = ""
-    ) -> dict:
-        if seconds is None or seconds == existing["seconds"]:
-            return existing
-        with self.store.transaction():
-            updated = self.store.upsert_track(
-                track_id=existing["id"],
-                source=TrackSource(existing["source"]),
-                artist=existing["artist"],
-                title=existing["title"],
-                seconds=seconds,
-                channel=existing.get("channel") or "",
-                url=existing.get("url") or url,
-                local_path=existing.get("local_path"),
-                tags=existing.get("tags") or [],
-                added_by=existing.get("added_by") or actor,
-                isrc=existing.get("isrc"),
-                album=existing.get("album") or "",
-                release_year=existing.get("release_year"),
-            )
-        return updated or existing
-
     async def search(
         self,
         query: str,
@@ -2056,9 +2032,6 @@ class TrackSearcher:
         if direct_vid and source in ("all", "youtube"):
             existing = self.store.get_track(direct_vid)
             if existing:
-                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and allow_live_youtube and self.allow_youtube and self.yt_dlp:
-                    item = await asyncio.to_thread(self._read_page_sync, f"https://www.youtube.com/watch?v={direct_vid}")
-                    existing = self._refresh_track_seconds(existing, _playable_seconds(item.get("duration")), actor)
                 return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
                 found = await self._look_up_youtube(direct_vid, measure=True)
@@ -2080,12 +2053,6 @@ class TrackSearcher:
         if direct_sp and source in ("all", "spotify"):
             existing = self.store.get_track(direct_sp)
             if existing:
-                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and self.allow_live_network and self.has_spotify_credentials():
-                    meta = await asyncio.to_thread(self._verify_spotify_api_sync, direct_sp)
-                    if meta:
-                        committed = self._commit_spotify_candidates([meta], actor)
-                        if committed:
-                            return annotate(committed)
                 return annotate([existing])
             if self.allow_live_network:
                 meta = None
@@ -2112,12 +2079,6 @@ class TrackSearcher:
         if direct_apple and source in ("all", "apple_music"):
             existing = self.store.get_track(f"apple:{direct_apple}")
             if existing:
-                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and self.allow_live_network:
-                    meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
-                    if meta:
-                        committed = self._commit_apple_candidates([meta], actor)
-                        if committed:
-                            return annotate(committed)
                 return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
@@ -2134,11 +2095,6 @@ class TrackSearcher:
             sc_id = f"sc:{identity('radio-sc-v1', direct_sc)[:32]}"
             existing = self.store.get_track(sc_id)
             if existing:
-                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and self.allow_live_network and self.yt_dlp:
-                    item = await asyncio.to_thread(self._read_page_sync, direct_sc)
-                    existing = self._refresh_track_seconds(
-                        existing, _playable_seconds(item.get("duration")), actor, url=direct_sc,
-                    )
                 return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc, measure=True)

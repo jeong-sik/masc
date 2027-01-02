@@ -52,6 +52,12 @@ participating Keepers through Patchbay cables.
   Spotify link with a `duration`, and answers with `unregistered` when nobody
   knows it.
 
+  A direct link to a catalog song uses the saved length, including 3:30.
+  Older stations also used 3:30 for some unmeasured links. The number
+  alone cannot tell these apart. To correct a known recording, supply
+  its service ID, credits and measured `seconds` in `library.json` and
+  reload the station when the recording is neither playing nor queued.
+
   Supply a second public artist and title in `compare_with` to run two lookups
   concurrently. Compare `tracks` and `comparison.tracks` under the same channel,
   source and per-query limit. Mixed searches reconsider playback options after

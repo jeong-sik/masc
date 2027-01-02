@@ -20,6 +20,8 @@ export interface MascChartData {
   readonly categoryHeader: string
   readonly categories: readonly string[]
   readonly series: readonly MascChartSeries[]
+  /** What the page says happened at each category, '' to show its value alone, or null. */
+  readonly notes: readonly (string | null)[]
 }
 
 
@@ -162,6 +164,7 @@ export function parseMascChartTable(
   }
 
   const categories: string[] = []
+  const notes: Array<string | null> = []
   const columns: Array<Array<number | null>> = seriesNames.map(() => [])
   const decimals: number[][] = seriesNames.map(() => [])
   let nonNullCount = 0
@@ -174,6 +177,7 @@ export function parseMascChartTable(
     const category = cells[0]!.textContent?.trim() ?? ''
     if (!category) return null
     categories.push(category)
+    notes.push(rows[r]!.getAttribute('data-masc-note')?.trim() ?? null)
 
     for (let s = 0; s < seriesCount; s += 1) {
       const raw = cells[s + 1]!.textContent?.trim() ?? ''
@@ -198,6 +202,7 @@ export function parseMascChartTable(
     kind,
     categoryHeader,
     categories,
+    notes,
     series: seriesNames.map((name, idx) => ({
       name,
       values: columns[idx]!,
@@ -381,6 +386,13 @@ function formatDataValueNumber(value: number, written: number, step?: number): s
 
   const decimals = Math.min(6, Math.max(2, stepDecimals))
   return `${sign}${toDecimals(abs, decimals, written)}`
+}
+
+/** Every digit that the table wrote, for a value that the page points at. */
+function formatWholeNumber(value: number, written: number): string {
+  return normalizeFormattedNumber(
+    `${value < 0 ? '-' : ''}${addThousandsCommas(Math.abs(value).toFixed(written))}`,
+  )
 }
 
 function isWideCodePoint(cp: number): boolean {
@@ -1036,6 +1048,166 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
   return height
 }
 
+const NOTE_SIZE = 11.5
+const NOTE_LANE_HEIGHT = 17
+const NOTE_GAP = 5
+const NOTED_VALUE_SIZE = 12.5
+const NOTED_VALUE_RISE = 10
+const NOTED_VALUE_DROP = 19
+const DRAWING_EDGE = 4
+/** From the bottom of the drawing to the names under a line. */
+const CATEGORY_NAMES_RISE = 18
+
+interface NotedValue {
+  readonly x: number
+  readonly y: number
+  /** Half of its width. */
+  readonly half: number
+}
+
+interface PlacedNote {
+  readonly category: number
+  readonly x: number
+  readonly text: string
+  readonly start: number
+  readonly end: number
+  /** 0 stands right above the plot. */
+  readonly lane: number
+}
+
+/** Keeps letters apart from a line that runs behind them. */
+const HALO = {
+  stroke: 'var(--bg-1)',
+  'stroke-width': 4,
+  'stroke-linejoin': 'round',
+  'paint-order': 'stroke',
+} as const
+
+/**
+ * Each note beside the top of its rule, like a flag: to the right where it fits,
+ * else to the left. A rule that would run through a flag on the left turns its
+ * own flag left too. Of two flags that touch, the one with the free rule stands
+ * higher, so its rule passes beside the other.
+ */
+function placeNotes(
+  notes: readonly (string | null)[],
+  xOf: (category: number) => number,
+  width: number,
+): readonly PlacedNote[] {
+  const left: Omit<PlacedNote, 'lane'>[] = []
+  const right: Omit<PlacedNote, 'lane'>[] = []
+  let leftFlagsFrom = width
+  for (let category = notes.length - 1; category >= 0; category -= 1) {
+    const note = notes[category]
+    if (!note) continue
+    const x = xOf(category)
+    const roomRight = width - DRAWING_EDGE - (x + NOTE_GAP)
+    const roomLeft = x - NOTE_GAP - DRAWING_EDGE
+    const whole = estimateTextWidthPx(note, NOTE_SIZE)
+    const fitsLeft = whole <= roomLeft
+    const toLeft = whole <= roomRight ? fitsLeft && x > leftFlagsFrom : fitsLeft || roomLeft > roomRight
+    const text = fitToWidth(note, NOTE_SIZE, toLeft ? roomLeft : roomRight)
+    const length = estimateTextWidthPx(text, NOTE_SIZE)
+    if (toLeft) {
+      leftFlagsFrom = Math.min(leftFlagsFrom, x - NOTE_GAP - length)
+      left.unshift({ category, x, text, start: x - NOTE_GAP - length, end: x - NOTE_GAP })
+    } else {
+      right.push({ category, x, text, start: x + NOTE_GAP, end: x + NOTE_GAP + length })
+    }
+  }
+  const placed: PlacedNote[] = []
+  for (const flag of [...left, ...right]) {
+    const touching = placed.filter(
+      (other) => flag.start < other.end + NOTE_GAP * 2 && other.start < flag.end + NOTE_GAP * 2,
+    )
+    placed.push({ ...flag, lane: Math.max(0, ...touching.map((other) => other.lane + 1)) })
+  }
+  return placed
+}
+
+/** Which neighbours the line of these values comes down from, or goes down to. */
+function neighbours(values: readonly (number | null)[], index: number, higher: boolean): { before: boolean; after: boolean } {
+  const value = values[index]!
+  const reaches = (beside: number | null | undefined) =>
+    beside !== null && beside !== undefined && (higher ? beside > value : beside < value)
+  return { before: reaches(values[index - 1]), after: reaches(values[index + 1]) }
+}
+
+/** The values of the noted categories. With three lines or more, they would stand on each other. */
+function appendNotedValues(
+  doc: Document,
+  svg: SVGElement,
+  data: MascChartData,
+  place: {
+    readonly xOf: (category: number) => number
+    readonly yOf: (value: number) => number
+    readonly left: number
+    /** As low as a value may stand without touching the names under the plot. */
+    readonly lowest: number
+    readonly width: number
+  },
+): void {
+  if (data.series.length > 2) return
+  const placed: NotedValue[] = []
+  data.notes.forEach((note, category) => {
+    if (note === null) return
+    const shown = data.series.flatMap((series) => {
+      const value = series.values[category]
+      return value === null || value === undefined ? [] : [{ series, value }]
+    })
+    const highest = Math.max(...shown.map((point) => point.value))
+    const upper = shown.findIndex((point) => point.value === highest)
+    shown.forEach(({ series, value }, index) => {
+      const text = formatWholeNumber(value, series.decimals[category]!)
+      const half = estimateTextWidthPx(text, NOTED_VALUE_SIZE) / 2
+      const spot = (isAbove: boolean) => {
+        // A line that runs through this side on one hand leaves the other hand free.
+        const line = neighbours(series.values, category, isAbove)
+        const shift = line.before === line.after ? 0 : (half + NOTE_GAP) * (line.before ? 1 : -1)
+        return {
+          x: Math.min(
+            place.width - DRAWING_EDGE - half,
+            Math.max(place.left + DRAWING_EDGE + half, place.xOf(category) + shift),
+          ),
+          y: place.yOf(value) + (isAbove ? -NOTED_VALUE_RISE : NOTED_VALUE_DROP),
+          half,
+        }
+      }
+      const around = neighbours(series.values, category, true)
+      const inValley =
+        (around.before && (around.after || category === series.values.length - 1)) ||
+        (around.after && category === 0)
+      const goesBelow = shown.length === 1 ? inValley : index !== upper
+      const spots = [spot(!goesBelow), spot(goesBelow)].filter((at) => at.y <= place.lowest)
+      const isFree = (at: NotedValue) =>
+        placed.every(
+          (other) =>
+            Math.abs(other.x - at.x) >= other.half + half || Math.abs(other.y - at.y) >= NOTED_VALUE_SIZE,
+        )
+      const { x, y } = spots.find(isFree) ?? spots[0] ?? spot(true)
+      placed.push({ x, y, half })
+      svg.appendChild(
+        createSvgEl(
+          doc,
+          'text',
+          {
+            class: 'masc-chart-noted-value',
+            x: x.toFixed(1),
+            y: y.toFixed(1),
+            'text-anchor': 'middle',
+            fill: 'var(--fg-1)',
+            ...HALO,
+            'font-size': NOTED_VALUE_SIZE,
+            'font-weight': 600,
+            style: 'font-variant-numeric: tabular-nums;',
+          },
+          text,
+        ),
+      )
+    })
+  })
+}
+
 function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const allVals = collectFiniteValues(data.series)
   const rawMin = Math.min(...allVals)
@@ -1054,10 +1226,20 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, wi
   const marginRight = 24
   const marginBottom = 46
   const legendLayout = layoutSeriesLegend(data.series, marginLeft, width - marginRight)
-  const marginTop = legendLayout.rowCount > 0 ? legendLayout.height + 6 : 18
+  const plotW = width - marginLeft - marginRight
+  const catCount = data.categories.length
+  const xOfIndex = (idx: number) =>
+    catCount === 1
+      ? marginLeft + plotW / 2
+      : marginLeft + (idx / (catCount - 1)) * plotW
+
+  const flags = placeNotes(data.notes, xOfIndex, width)
+  const lanes = flags.reduce((most, flag) => Math.max(most, flag.lane + 1), 0)
+  const roomForValues = data.notes.some((note) => note !== null) ? NOTED_VALUE_RISE + NOTED_VALUE_SIZE : 0
+  const aboveNotes = legendLayout.rowCount > 0 ? legendLayout.height + 6 : 18
+  const marginTop = aboveNotes + lanes * NOTE_LANE_HEIGHT + roomForValues
   const plotH = legendLayout.rowCount > 0 ? 220 : 212
   const height = marginTop + plotH + marginBottom
-  const plotW = width - marginLeft - marginRight
 
   const yOf = (v: number) => marginTop + ((scale.max - v) / (scale.max - scale.min)) * plotH
 
@@ -1065,13 +1247,22 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, wi
 
   appendValueAxis(doc, svg, scale, tickLabels, yOf, marginLeft, width - marginRight)
 
-  const catCount = data.categories.length
-  const xOfIndex = (idx: number) =>
-    catCount === 1
-      ? marginLeft + plotW / 2
-      : marginLeft + (idx / (catCount - 1)) * plotW
+  const laneBottom = (lane: number) => aboveNotes + (lanes - lane) * NOTE_LANE_HEIGHT
+  for (const flag of flags) {
+    svg.appendChild(
+      createSvgEl(doc, 'line', {
+        class: 'masc-chart-note-rule',
+        x1: flag.x.toFixed(1),
+        y1: laneBottom(flag.lane + 1).toFixed(1),
+        x2: flag.x.toFixed(1),
+        y2: (marginTop + plotH).toFixed(1),
+        stroke: 'var(--fg-3)',
+        'stroke-width': 1,
+      }),
+    )
+  }
 
-  appendCategoryNames(doc, svg, () => height - 18, {
+  appendCategoryNames(doc, svg, () => height - CATEGORY_NAMES_RISE, {
     names: data.categories,
     centerOf: xOfIndex,
     step: plotW / catCount,
@@ -1142,6 +1333,26 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, wi
       svg.appendChild(pt)
     }
   }
+
+  for (const flag of flags) {
+    const el = createSvgEl(
+      doc,
+      'text',
+      {
+        class: 'masc-chart-note',
+        x: flag.start.toFixed(1),
+        y: (laneBottom(flag.lane) - 5).toFixed(1),
+        fill: 'var(--fg-1)',
+        ...HALO,
+        'font-size': NOTE_SIZE,
+      },
+      flag.text,
+    )
+    appendTitle(doc, el, `${data.categories[flag.category]!} · ${data.notes[flag.category]!}`)
+    svg.appendChild(el)
+  }
+  const lowest = height - CATEGORY_NAMES_RISE - CATEGORY_NAME_SIZE - 3
+  appendNotedValues(doc, svg, data, { xOf: xOfIndex, yOf, left: marginLeft, lowest, width })
 
   return height
 }
@@ -1512,12 +1723,18 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
   return height
 }
 
+/** What a screen reader hears of the notes, which are on the drawing and not in the table. */
+function spokenNotes(data: MascChartData): readonly string[] {
+  if (data.kind !== 'line' && data.kind !== 'area') return []
+  return data.notes.flatMap((note, category) => (note ? [`${data.categories[category]!}: ${note}`] : []))
+}
+
 function buildMascChartSvg(doc: Document, data: MascChartData, caption: string, width: number): SVGElement {
   const svg = createSvgEl(doc, 'svg', {
     class: 'masc-chart-svg',
     [width === NARROW ? 'data-masc-chart-narrow' : 'data-masc-chart-preview']: data.kind,
     role: 'img',
-    'aria-label': caption || '차트',
+    'aria-label': [caption || '차트', ...spokenNotes(data)].join('. '),
   })
 
   let height = 280

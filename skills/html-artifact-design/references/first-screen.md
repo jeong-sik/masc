@@ -27,7 +27,7 @@
 
 첫 그림은 **휴대폰 폭에 통째로 들어오고, 넓은 화면에서는 글이 쓰는 폭을 채운다.** 옆으로 밀어야 나머지가 보이면 답의 절반만 보인 것이고, 그림 옆이 비면 작게 그린 것이다. 그리는 방법은 셋이다.
 
-- **날짜나 달마다의 값**: `<figure data-masc-chart="line">` 안에 표로 쓴다. 선과 축은 저절로 그려진다. 표 쓰는 법은 `references/charts.md` 에 있다.
+- **날짜나 달마다의 값**: `<figure data-masc-chart="line">` 안에 표로 쓴다. 선과 축은 저절로 그려진다. 달라진 때의 `<tr>` 에 `data-masc-note="필터를 켬"` 을, 견줄 앞뒤 줄에 `data-masc-note=""` 를 적으면 세로선과 값이 나온다. 표 쓰는 법은 `references/charts.md` 에 있다.
 - **직접 그리는 선, 띠, 시간 줄**: `<svg viewBox="0 0 100 100" preserveAspectRatio="none">` 에 선만 그리고, 점과 이름은 그 위에 HTML 로 얹는다. 둘을 감싼 상자에 `role="img" aria-label` 을 적는다. 그림은 폭에 맞춰 늘어나고 글자 크기는 그대로다. `references/stories.md` 완성 예시의 첫 그림이 이렇게 되어 있다.
 - **글자까지 `<svg>` 에 넣는 그림**: `viewBox` 폭을 360 안팎으로 잡고 글자는 12 이상으로 쓴다. `min-width` 를 주지 않는다. 넓은 화면에서는 `max-width` 를 두고 남는 자리에 설명을 나란히 놓는다.
 

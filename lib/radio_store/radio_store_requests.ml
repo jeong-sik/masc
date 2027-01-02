@@ -398,7 +398,7 @@ let reply value =
     | Some Pending | None -> Command.refused "invalid_input" "status must be played, replied or dismissed" in
   { request_id; claim }
 
-let invoke db ~load ~by ~now ~mark_effect { request_id; claim } =
+let invoke db ~load ~by ~now ~fits ~mark_effect { request_id; claim } =
   Command.in_one_piece db ~now (fun writing ~now ->
     let reading = Database.reading writing in
     let* station = Presenters.for_participant reading ~load ~by in
@@ -412,11 +412,15 @@ let invoke db ~load ~by ~now ~mark_effect { request_id; claim } =
         | None -> Command.refused "refused" ("Unknown channel: " ^ id) in
       let* () = Presenters.require_authority reading station channel ~by ~at:now in
       let by = Option.value by ~default:"operator" in
-      let+ _changed = resolve writing kept claim ~by ~at:now ~mark_effect in
-      `Assoc [ "request_id", `String request_id; "channel", `String id;
-               "status", `String (state_to_string (Laws.claimed claim)) ])
+      let page = `Assoc [ "request_id", `String request_id; "channel", `String id;
+                          "status", `String (state_to_string (Laws.claimed claim)) ] in
+      if not (fits page) then
+        Command.refused "response_too_large" "The listener reply would not fit in one message"
+      else
+        let+ _changed = resolve writing kept claim ~by ~at:now ~mark_effect in
+        page)
 
-let answer db station = invoke db ~load:(fun () -> Ok station)
+let answer db station = invoke db ~load:(fun () -> Ok station) ~fits:(Fun.const true)
 
 let plays_a_song (piece : Piece.kept) =
   match piece.piece.pc_sort with

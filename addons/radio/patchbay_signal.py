@@ -41,7 +41,7 @@ def has_protocol(line: str, name: str, expected: int) -> bool:
 
 
 def compatible(line: str) -> bool:
-    return has_protocol(line, "radio_patchbay", 5)
+    return has_protocol(line, "radio_patchbay", 6)
 
 
 async def deliver(

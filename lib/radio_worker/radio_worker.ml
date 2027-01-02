@@ -173,6 +173,14 @@ let profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes sen
     edit ~settings_changed ~desk:"voices" change (fun writes ->
       Voices.perform_page ~station ~on_air ~numbers ~most_bytes ~fits writes page))
 
+let request_reply ~connect ~roster ~by ~now send fields =
+  let* request = Requests.reply fields in
+  let* file, db = records ~connect ~station:roster in
+  let load () = Config.load file in
+  send Laws.No_edit (fun _ ~fits ->
+    changing (fun ~mark_effect ->
+      Requests.invoke db ~load ~by ~now ~fits ~mark_effect request))
+
 let respond worker ?id port target ~by fields =
   let send = send ~max_reply_bytes:worker.max_reply_bytes ?id port target in
   match target with
@@ -212,10 +220,7 @@ let respond worker ?id port target ~by fields =
         Rota.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mic:worker.mic
           ~returns:worker.returns ~fits ~mark_effect request))
   | Request_reply ->
-    let* request = Requests.reply fields in
-    send No_edit (fun _ ~fits:_ ->
-      changing (fun ~mark_effect ->
-        Requests.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mark_effect request))
+    request_reply ~connect:(fun () -> Ok worker.db) ~roster:(Some worker.station) ~by ~now:worker.now send fields
 
 let at_a_desk respond ~previous_pending name args =
   let port = if String.equal name Call.operator_tool then Reply.Operator else Reply.Keeper in
@@ -247,7 +252,7 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 5 ]
+let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 6 ]
 
 (* The caller supplies only [arguments]. The station adds the controller's
    previous-operation flag and the equipment or output ports after that
@@ -267,6 +272,9 @@ let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~questio
   let changed = ref false and ready = ref false in
   let settings_changed () = changed := true in
   let signal_ready () = ready := true in
+  (* A configured file stays authoritative when a reload fails.
+     The editor never receives a path to the standalone template. *)
+  let roster = match station with Some _ -> station | None -> standalone_roster in
   let serve attachment name previous_pending arguments =
     let respond (port : Reply.port) (target : Laws.desk) ~by fields =
       let send = send ~max_reply_bytes port target in
@@ -275,12 +283,11 @@ let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~questio
         settings ~connect ~station ~settings_changed send fields
       | Operator, Voices, Equipment equipment ->
         profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields
+      | (Keeper | Operator), Request_reply, Bare ->
+        request_reply ~connect ~roster ~by ~now send fields
       | (Keeper | Operator), Shifts, Outputs names ->
         let* outputs = invalid (ports names) in
         let* request = Rota.request fields in
-        (* A configured file stays authoritative when a reload fails.
-           The editor never receives a path to the standalone template. *)
-        let roster = match station with Some _ -> station | None -> standalone_roster in
         let* file, db = records ~connect ~station:roster in
         let load () = Config.load file in
         send No_edit (fun _ ~fits ->
@@ -288,10 +295,11 @@ let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~questio
             Rota.invoke_wired db ~load ~by ~outputs ~now ~fits ~mark_effect ~signal_ready request))
       | Operator, Settings, (Equipment _ | Outputs _)
       | Operator, Voices, (Bare | Outputs _)
+      | (Keeper | Operator), Request_reply, (Equipment _ | Outputs _)
       | (Keeper | Operator), Shifts, (Bare | Equipment _) ->
         Command.refused "invalid_input" "Unexpected or missing station attachment"
       | Keeper, (Settings | Voices), (Bare | Equipment _ | Outputs _)
-      | (Keeper | Operator), (Configure | Listeners | Request_reply | Newsroom), (Bare | Equipment _ | Outputs _) ->
+      | (Keeper | Operator), (Configure | Listeners | Newsroom), (Bare | Equipment _ | Outputs _) ->
         unknown_tool () in
     answer ~max_reply_bytes (Some arguments) (at_a_desk respond ~previous_pending name) in
   let malformed () = Lane_worker_reply.text ~is_error:true "Expected a radio host tool and its arguments" in

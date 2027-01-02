@@ -167,14 +167,18 @@ class StationHost(StdioLineProcess[str]):
         self._operator_result(result.reply)
         return result.reply, result.settings_changed
 
-    async def shifts(self, name: str, args: dict, *, previous_pending: bool, outputs: set[str]) -> tuple[HostResult, bool]:
-        result = await self._exchange([name, previous_pending, args, {"station_outputs": sorted(outputs)}])
-        if result.settings_changed:
-            raise OSError("Unexpected settings change from the shift desk")
+    async def operation(self, name: str, args: dict, *, previous_pending: bool,
+                        outputs: set[str] | None = None) -> tuple[HostResult, bool]:
+        frame = [name, previous_pending, args]
+        if outputs is not None:
+            frame.append({"station_outputs": sorted(outputs)})
+        result = await self._exchange(frame)
+        if result.settings_changed or (result.signals_ready and args["tool"] != "radio_shifts"):
+            raise OSError("Unexpected side effect in the station reply")
         if name == "lane_operator":
             self._operator_result(result.reply)
         elif name != "lane_call" or not isinstance(result.reply.get("structuredContent"), dict):
-            raise OSError("Invalid station shift result")
+            raise OSError("Invalid station operation result")
         return result.reply, result.signals_ready
 
 
@@ -775,31 +779,6 @@ class RadioWorker:
                     ],
                 }
 
-            case "radio_request_reply":
-                req_id = token(require_str(args["request_id"], "request_id", max_len=64))
-                new_status = RequestStatus(
-                    require_enum(args["status"], "status", {"played", "replied", "dismissed"})
-                )
-                existing = self.store.get_listener_request(req_id)
-                if existing is None:
-                    raise Refusal("not_found", "Listener request not found")
-                now = float(self.air.clock())
-                self.air._check_host_authority(st, st.channel(existing["channel"]), actor, now)
-                if existing["status"] == new_status:
-                    return {"request_id": req_id, "channel": existing["channel"], "status": new_status.value}
-                if new_status == RequestStatus.PLAYED:
-                    raise Refusal("not_played", "Pass request_id with the track. Playback confirms the request.")
-                linked = existing.get("reply_segment_id")
-                if existing["status"] != RequestStatus.PENDING or (
-                    linked and (self.store.get_segment(linked) or {}).get("status") == "queued"
-                ):
-                    raise Refusal("already_handled", "This request is already queued or handled")
-                mark_effect()
-                self.store.update_listener_request(
-                    req_id, status=new_status, handled_by=actor or "operator", now=now,
-                )
-                return {"request_id": req_id, "channel": existing["channel"], "status": new_status.value}
-
             case "radio_control":
                 cmd = ControlCommand(require_enum(args["command"], "command", {"pause", "resume", "skip", "stop"}))
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
@@ -921,11 +900,12 @@ class RadioWorker:
 
             if previous_pending and args["tool"] != "radio_status":
                 raise Refusal("controller_busy", "Check radio_status again after the previous operation settles.")
-            if args["tool"] == "radio_shifts":
+            if args["tool"] in ("radio_shifts", "radio_request_reply"):
                 if self.station_host is None:
                     raise Refusal("unavailable", "The radio host is unavailable")
-                reply, signals_ready = await self.station_host.shifts(
-                    name, args, previous_pending=previous_pending, outputs=self.air.wired_outputs)
+                outputs = self.air.wired_outputs if args["tool"] == "radio_shifts" else None
+                reply, signals_ready = await self.station_host.operation(
+                    name, args, previous_pending=previous_pending, outputs=outputs)
                 if signals_ready:
                     self.store.notify_signal_listeners()
                 return reply

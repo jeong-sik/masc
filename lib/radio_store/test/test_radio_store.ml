@@ -435,10 +435,10 @@ let test_listener_reply ~state ~file:_ =
       | None -> Alcotest.fail "the request disappeared"
     in
     let effects = ref 0 in
-    let answer id ~by ~at =
+    let answer ?(fits = Fun.const true) id ~by ~at =
       let args = `Assoc [ "request_id", `String id; "status", `String "replied" ] in
       match Requests.reply args with
-      | Ok reply -> Requests.answer db station ~by ~now:(fun () -> at)
+      | Ok reply -> Requests.invoke db ~load:(fun () -> Ok station) ~by ~now:(fun () -> at) ~fits
           ~mark_effect:(fun () -> incr effects) reply
       | Error _ -> Alcotest.fail "the reply input was rejected"
     in
@@ -457,6 +457,15 @@ let test_listener_reply ~state ~file:_ =
       (answer id ~by:(Some "stranger") ~at:3600.);
     refused "the default host is off air" "refused" (answer id ~by:(Some "rin") ~at:3600.);
     Alcotest.(check int) "neither refusal marks an effect" 0 !effects;
+    let fits page =
+      Alcotest.(check string) "the reply names the actual channel" "main"
+        Yojson.Safe.Util.(page |> member "channel" |> to_string);
+      false in
+    refused "the complete acknowledgement must fit" "response_too_large"
+      (answer ~fits id ~by:None ~at:3600.);
+    Alcotest.(check int) "an unreportable change never begins" 0 !effects;
+    Alcotest.(check string) "the request is still pending" "pending"
+      (Requests.state_to_string (read id).request.rq_state);
     Alcotest.(check (option string)) "nobody handled the refused request" None (read id).handled_by;
     accepted (answer id ~by:(Some "sangsu") ~at:3600.);
     accepted (answer id ~by:None ~at:3601.);

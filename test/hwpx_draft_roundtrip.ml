@@ -463,11 +463,23 @@ let run base_path =
   look_at_pages ~base_path ~picture:(picture_id "first.png") ~save;
   export_long_page ~base_path ~save
 
+(* The converter runs as another user than the one who builds its image, whose
+   umask may keep every new file to themselves. *)
+let set_up_under_a_private_umask runtime =
+  let before = Unix.umask 0o077 in
+  Fun.protect
+    ~finally:(fun () ->
+      let _private_umask = Unix.umask before in
+      ())
+    (fun () -> Image.setup ~runtime ())
+;;
+
 let () =
   match Sys.argv, Sys.getenv_opt "RUNNER_ENVIRONMENT" with
   | [| _; base_path |], Some "github-hosted" ->
     let runtime = Image.configured_runtime () |> or_fail Fun.id in
-    Image.setup ~runtime () |> or_fail Image.setup_error_to_string |> Image.setup_outcome_to_string
+    set_up_under_a_private_umask runtime
+    |> or_fail Image.setup_error_to_string |> Image.setup_outcome_to_string
     |> Printf.printf "Document renderer %s\n%!";
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);

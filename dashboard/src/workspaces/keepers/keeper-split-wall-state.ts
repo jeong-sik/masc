@@ -24,13 +24,14 @@ export const WORKBENCH_GRID_PRESETS: readonly SplitWallLayout[] = Object.freeze(
   '2x2',
 ])
 
-export type WorkbenchPaneKind = 'chat' | 'code_diff' | 'patchbay_monitor' | 'collab_graph'
+export type WorkbenchPaneKind = 'chat' | 'code_diff' | 'patchbay_monitor' | 'collab_graph' | 'sandbox_pty'
 
 export const WORKBENCH_PANE_KINDS: readonly WorkbenchPaneKind[] = Object.freeze([
   'chat',
   'code_diff',
   'patchbay_monitor',
   'collab_graph',
+  'sandbox_pty',
 ])
 
 export const WORKBENCH_PRESET_PANES: Readonly<Record<SplitWallLayout, readonly WorkbenchPaneKind[]>> = {

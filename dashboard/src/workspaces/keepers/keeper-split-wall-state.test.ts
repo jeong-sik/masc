@@ -47,9 +47,9 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
     sessionStorage.clear()
   })
 
-  it('exposes exactly the 4 fixed-grid presets and only implemented Stage-3 PaneKinds (zero stubs)', () => {
+  it('exposes exactly the 4 fixed-grid presets and all implemented Workbench PaneKinds (including sandbox_pty)', () => {
     expect(WORKBENCH_GRID_PRESETS).toEqual(['1+1', '2-col', '1+2', '2x2'])
-    expect(WORKBENCH_PANE_KINDS).toEqual(['chat', 'code_diff', 'patchbay_monitor', 'collab_graph'])
+    expect(WORKBENCH_PANE_KINDS).toEqual(['chat', 'code_diff', 'patchbay_monitor', 'collab_graph', 'sandbox_pty'])
 
     for (const preset of WORKBENCH_GRID_PRESETS) {
       expect(parseSplitWallLayout(preset)).toBe(preset)
@@ -65,7 +65,7 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
     for (const kind of WORKBENCH_PANE_KINDS) {
       expect(parseWorkbenchPaneKind(kind)).toBe(kind)
     }
-    expect(parseWorkbenchPaneKind('sandbox_pty')).toBeNull()
+    expect(parseWorkbenchPaneKind('sandbox_pty')).toBe('sandbox_pty')
     expect(parseWorkbenchPaneKind('unknown')).toBeNull()
   })
 
@@ -241,20 +241,20 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
       pinned: ['a', 'b'],
       active: true,
       layout: '2-col',
-      paneKinds: { a: 'sandbox_pty' },
+      paneKinds: { a: 'unknown_pane' },
     }))).toEqual(EMPTY_SPLIT_WALL_STATE)
 
-    // Deduplicates and caps at 4; retains valid paneKinds for pinned Keepers; forces active=false when < 2 pins
+    // Deduplicates and caps at 4; retains valid paneKinds (including sandbox_pty) for pinned Keepers; forces active=false when < 2 pins
     expect(parseSplitWallState(JSON.stringify({
       pinned: ['a', 'b', 'a', 'c', 'd', 'e'],
       active: true,
       layout: '1+2',
-      paneKinds: { b: 'code_diff', c: 'patchbay_monitor', e: 'code_diff', a: 'chat' },
+      paneKinds: { b: 'code_diff', c: 'patchbay_monitor', d: 'sandbox_pty', e: 'code_diff', a: 'chat' },
     }))).toEqual({
       pinned: ['a', 'b', 'c', 'd'],
       active: true,
       layout: '1+2',
-      paneKinds: { b: 'code_diff', c: 'patchbay_monitor' },
+      paneKinds: { b: 'code_diff', c: 'patchbay_monitor', d: 'sandbox_pty' },
     })
 
     expect(parseSplitWallState(JSON.stringify({
@@ -263,12 +263,12 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
       layout: '1+1',
     }))).toEqual({ pinned: ['only-one'], active: false, layout: '1+1', paneKinds: {} })
 
-    // Round-trip write & read, then removal on empty
+    // Round-trip write & read (including sandbox_pty), then removal on empty
     const saved = {
       pinned: ['alpha', 'beta'],
       active: true,
       layout: '1+1' as const,
-      paneKinds: { beta: 'code_diff' as const },
+      paneKinds: { beta: 'sandbox_pty' as const },
     }
     writeSplitWallState(key, saved)
     expect(readSplitWallState(key)).toEqual(saved)

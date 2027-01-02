@@ -397,7 +397,8 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <svg viewBox="0 0 200 50" width="200" height="50" fill="none" stroke="#767676"><rect width="200" height="50" fill="#ffffff" stroke="none"/>
 <text x="10" y="30" font-size="13" fill="#767676">테두리와 색이 같은 글</text></svg></section>
 <section class="dark-only"><p style="background: #777777; color: #888888">어두운 화면에만 있는 글</p></section><footer></footer></body></html>|};
-  (* No browser reads the first pattern, and a field of numbers has none. *)
+  (* No browser reads the first pattern, and a field of numbers and a textarea have
+     none. The last one takes many answers, and not every one. *)
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -405,7 +406,10 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <label>명령 <input type="text" pattern="git reset \-\-soft" required></label>
 <label>합계 <input type="number" pattern="12" required> 원</label>
 <label>중앙값 <input type="text" pattern="\s*2,?40\s*" required> 만 원</label>
-<label>수식 <input type="text" pattern="=B2\*\$B\$1" required></label></div></body></html>|}
+<label>수식 <input type="text" pattern="=B2\*\$B\$1" required></label>
+<label>까닭 <textarea pattern="12" required></textarea></label>
+<label>부호 <input type="text" pattern="[+\-]?5" required></label>
+<label>낱말 <input type="text" pattern="\D+" required></label></div></body></html>|}
 
 let run base_path =
   let path = Filename.concat base_path in

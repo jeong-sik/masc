@@ -140,10 +140,12 @@ describe('UnifiedDiffView', () => {
       />
     `)
 
-    // Single-line quick steer on added row
+    // Single-line quick steer on added row gives immediate inline ✓ feedback
     const quickBtns = view.getAllByTestId('diff-line-steer-btn')
     expect(quickBtns).toHaveLength(4)
     fireEvent.click(quickBtns[2]!)
+    expect(quickBtns[2]!.getAttribute('data-added')).toBe('true')
+    expect(quickBtns[2]!.textContent).toBe('✓')
     expect(onLineSteer).toHaveBeenCalledWith({
       rowIndex: 3,
       diffKind: 'add',

@@ -143,6 +143,12 @@
   white-space: nowrap;
 }
 
+.kp-code-panel-drawer-slot {
+  flex: none;
+  padding: var(--sp-2) var(--sp-2) 0;
+  min-width: 0;
+}
+
 .kp-code-panel-body {
   gap: var(--sp-2);
   padding: var(--sp-2);

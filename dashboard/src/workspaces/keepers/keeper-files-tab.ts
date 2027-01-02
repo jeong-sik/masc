@@ -739,6 +739,52 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
   return html`
     <div className="kp-scroll-pane kp-files" data-keeper-tab="files">
+      ${draftAdded !== null && canSteerMemo && html`
+        <div className="kp-files-sticky-bar" data-testid="files-draft-sticky-bar">
+          <div className="kp-files-draft-confirm" role="status" data-testid="files-draft-added-notice">
+            <span>채팅 초안에 담았습니다 · <strong className="mono">${draftAdded.label}</strong></span>
+            <div className="kp-files-draft-confirm-actions">
+              <button
+                type="button"
+                className="rich-code-btn is-primary"
+                data-testid="files-draft-go-chat"
+                onClick=${() => navigate(keeperTabAddress(keeperName, currentRoute.peek().query, 'chat'))}
+              >채팅으로 이동</button>
+              <button
+                type="button"
+                className="rich-code-btn"
+                data-testid="files-draft-dismiss"
+                onClick=${() => setDraftAdded(null)}
+              >닫기</button>
+            </div>
+          </div>
+        </div>
+      `}
+      ${searchOpen && html`
+        <div className="kp-files-drawer-slot" data-testid="files-symbol-grep-slot">
+          <${ErrorBoundary}
+            label="심볼 · 검색"
+            severity="recoverable"
+            resetKey=${keeperName}
+            fallback=${(_error: Error, reset: () => void) => html`
+              <div className="kp-files-note" role="alert">
+                <span>심볼 · 검색 드로어를 불러오지 못했습니다.</span>
+                <button type="button" className="rich-code-btn" onClick=${reset}>다시 시도</button>
+              </div>
+            `}
+          >
+            <${Suspense} fallback=${html`<p className="kp-files-note" role="status">심볼 · 검색 불러오는 중…</p>`}>
+              <${symbolGrepDrawer.Component}
+                keeperName=${keeperName}
+                currentPath=${openPath}
+                initialQuery=${pickedName?.name ?? null}
+                onOpenLocation=${(path: string, line: number) => openFile(path, line)}
+                onClose=${() => setSearchOpen(false)}
+              />
+            <//>
+          <//>
+        </div>
+      `}
       <div className="kp-files-left">
         <div className="kp-files-left-tools">
           <button
@@ -786,50 +832,6 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
         aria-label="열린 파일"
         data-reading-change=${readingChange ? 'true' : undefined}
       >
-        ${draftAdded !== null && canSteerMemo && html`
-          <div className="kp-files-draft-confirm" role="status" data-testid="files-draft-added-notice">
-            <span>채팅 초안에 담았습니다 · <strong className="mono">${draftAdded.label}</strong></span>
-            <div className="kp-files-draft-confirm-actions">
-              <button
-                type="button"
-                className="rich-code-btn is-primary"
-                data-testid="files-draft-go-chat"
-                onClick=${() => navigate(keeperTabAddress(keeperName, currentRoute.peek().query, 'chat'))}
-              >채팅으로 이동</button>
-              <button
-                type="button"
-                className="rich-code-btn"
-                data-testid="files-draft-dismiss"
-                onClick=${() => setDraftAdded(null)}
-              >닫기</button>
-            </div>
-          </div>
-        `}
-        ${searchOpen && html`
-          <div className="kp-files-search-wrap">
-            <${ErrorBoundary}
-              label="심볼 · 검색"
-              severity="recoverable"
-              resetKey=${keeperName}
-              fallback=${(_error: Error, reset: () => void) => html`
-                <div className="kp-files-note" role="alert">
-                  <span>심볼 · 검색 드로어를 불러오지 못했습니다.</span>
-                  <button type="button" className="rich-code-btn" onClick=${reset}>다시 시도</button>
-                </div>
-              `}
-            >
-              <${Suspense} fallback=${html`<p className="kp-files-note" role="status">심볼 · 검색 불러오는 중…</p>`}>
-                <${symbolGrepDrawer.Component}
-                  keeperName=${keeperName}
-                  currentPath=${openPath}
-                  initialQuery=${pickedName?.name ?? null}
-                  onOpenLocation=${(path: string, line: number) => openFile(path, line)}
-                  onClose=${() => setSearchOpen(false)}
-                />
-              <//>
-            <//>
-          </div>
-        `}
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
           : openShared !== null && openSharedRevoked

@@ -550,6 +550,13 @@ describe('KeeperFilesTab', () => {
 
     fireEvent.click(view.getByTestId('files-symbol-grep-toggle'))
     const queryInput = await view.findByTestId('symgrep-query-input')
+    // Drawer mounts outside the scrolling file pane and ahead of .kp-files-left (stays visible on scroll & mobile)
+    const drawerSlot = view.getByTestId('files-symbol-grep-slot')
+    const filePaneEl = view.container.querySelector('.kp-files-file-pane')!
+    const leftColEl = view.container.querySelector('.kp-files-left')!
+    expect(filePaneEl.contains(drawerSlot)).toBe(false)
+    expect(drawerSlot.compareDocumentPosition(leftColEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(document.activeElement).toBe(queryInput)
     fireEvent.change(queryInput, { target: { value: 'line2' } })
     fireEvent.submit(view.getByTestId('symgrep-form'))
     const hit = await view.findByTestId('symbol-def-item')

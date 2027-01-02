@@ -16,7 +16,8 @@
   border-radius: var(--radius-lg);
   background: var(--bg-2);
   padding: var(--sp-3);
-  overflow: hidden;
+  /* Use clip instead of hidden so position:sticky batch bars stick inside outer scroll panes. */
+  overflow: clip;
 }
 
 .rich-code-card.is-error {
@@ -898,7 +899,7 @@
 
 /* Enhanced Syntax-Highlighted Code Blocks & Unified Diff View */
 .rich-code-block {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .rich-code-line-count {
@@ -1058,7 +1059,8 @@
   border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-0);
-  overflow: hidden;
+  /* Use clip instead of hidden so position:sticky batch bars stick inside outer scroll panes. */
+  overflow: clip;
 }
 
 .udiff-toolbar {
@@ -1557,6 +1559,17 @@
   color: var(--bg-0);
 }
 
+.ide-line-steer-btn.is-added {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.rich-code-row:has(.ide-line-steer-btn.is-added) > .ide-line-actions,
+.udiff-row:has(.ide-line-steer-btn.is-added) > .ide-line-actions {
+  opacity: 1;
+}
+
 .ide-line-select-btn:focus-visible,
 .ide-line-steer-btn:focus-visible {
   outline: 2px solid var(--focus);
@@ -1564,6 +1577,9 @@
 }
 
 .ide-line-batch-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1571,7 +1587,8 @@
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-2);
   border-bottom: 1px solid var(--brass-border);
-  background: color-mix(in oklch, var(--brass-1) 12%, var(--bg-1));
+  background: color-mix(in oklch, var(--brass-1) 14%, var(--bg-1));
+  box-shadow: var(--shadow-1);
   font-family: var(--font-sans);
 }
 

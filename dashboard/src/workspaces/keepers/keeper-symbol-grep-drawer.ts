@@ -278,6 +278,8 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
   const queryInputId = useId()
   const scopeInputId = useId()
 
+  const drawerRef = useRef<HTMLElement>(null)
+  const queryInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
   const controllerRef = useRef<AbortController | null>(null)
   const requestSeqRef = useRef(0)
@@ -292,6 +294,16 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
 
   useEffect(() => {
     mountedRef.current = true
+    const drawer = drawerRef.current
+    if (drawer && typeof drawer.scrollIntoView === 'function') {
+      drawer.scrollIntoView({ block: 'nearest' })
+    }
+    const input = queryInputRef.current
+    if (input) {
+      input.focus({ preventScroll: true })
+    } else {
+      drawer?.focus({ preventScroll: true })
+    }
     return () => {
       mountedRef.current = false
       cancelInflight()
@@ -460,6 +472,8 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
 
   return html`
     <section
+      ref=${drawerRef}
+      tabIndex=${-1}
       className="kp-symgrep-drawer"
       aria-label="심볼 조회 및 텍스트 검색"
       data-testid="keeper-symbol-grep-drawer"
@@ -511,6 +525,7 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
                   ${mode === 'symbol' ? '심볼 이름' : '검색어'}
                 </label>
                 <input
+                  ref=${queryInputRef}
                   id=${queryInputId}
                   type="search"
                   className="kp-symgrep-input mono"
@@ -613,36 +628,46 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
           </div>
         `}
 
-        ${state.kind === 'symbol' && html`
+        ${state.kind === 'symbol' && (() => {
+          const { data } = state
+          const hasAnyHits = data.definitions.length > 0 || data.other_places.length > 0
+          // Server sets `truncated = search_truncated || not definitions_complete`,
+          // so only report result-cap truncation when definitions were otherwise complete.
+          const capTruncated = data.truncated && data.definitions_complete
+          return html`
           <div className="kp-symgrep-results" data-testid="symgrep-symbol-results">
-            ${!state.data.definitions_complete && html`
+            ${!data.definitions_complete && html`
               <p className="kp-symgrep-warn" role="status" data-testid="symgrep-defs-incomplete">
-                정의 목록이 완전히 수집되지 않았습니다 (일부 파일 미확인).
+                정의 목록이 완전히 수집되지 않았습니다 (일부 파일 미확인 또는 조회 시간 초과). 경로 범위를 좁혀 다시 검색하세요.
               </p>
             `}
-            ${state.data.truncated && html`
+            ${capTruncated && html`
               <p className="kp-symgrep-warn" role="status" data-testid="symgrep-truncated">
-                결과가 상한에 도달해 일부만 표시됩니다. 경로 범위를 좁혀 다시 검색하세요.
+                ${hasAnyHits
+                  ? '검색 결과가 상한에 도달해 일부만 표시됩니다. 경로 범위를 좁혀 다시 검색하세요.'
+                  : '검색 대상이 상한에 도달해 전체 범위를 끝까지 확인하지 못했습니다. 경로 범위를 좁혀 다시 검색하세요.'}
               </p>
             `}
-            ${state.data.notes.length > 0 && html`
+            ${data.notes.length > 0 && html`
               <ul className="kp-symgrep-notes" data-testid="symgrep-notes">
-                ${state.data.notes.map((note, idx) => html`<li key=${idx}>${note}</li>`)}
+                ${data.notes.map((note, idx) => html`<li key=${idx}>${note}</li>`)}
               </ul>
             `}
 
-            ${state.data.definitions.length === 0 && state.data.other_places.length === 0
+            ${!hasAnyHits
               ? html`
                   <p className="kp-symgrep-empty" data-testid="symgrep-empty">
-                    "${state.data.symbol}" 심볼을 찾지 못했습니다.
+                    ${data.truncated || !data.definitions_complete
+                      ? `"${data.symbol}" 심볼을 확인된 범위에서 찾지 못했습니다.`
+                      : `"${data.symbol}" 심볼을 찾지 못했습니다.`}
                   </p>
                 `
               : html`
-                  ${state.data.definitions.length > 0 && html`
+                  ${data.definitions.length > 0 && html`
                     <div className="kp-symgrep-group">
-                      <h4 className="kp-symgrep-group-title">정의 ${state.data.definitions.length}</h4>
+                      <h4 className="kp-symgrep-group-title">정의 ${data.definitions.length}</h4>
                       <ul className="kp-symgrep-list">
-                        ${state.data.definitions.map((def, idx) => html`
+                        ${data.definitions.map((def, idx) => html`
                           <li key=${`${def.path}:${def.line}:${idx}`} className="kp-symgrep-item">
                             <button
                               type="button"
@@ -662,11 +687,11 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
                     </div>
                   `}
 
-                  ${state.data.other_places.length > 0 && html`
+                  ${data.other_places.length > 0 && html`
                     <div className="kp-symgrep-group">
-                      <h4 className="kp-symgrep-group-title">다른 위치 ${state.data.other_places.length}개 파일</h4>
+                      <h4 className="kp-symgrep-group-title">다른 위치 ${data.other_places.length}개 파일</h4>
                       <ul className="kp-symgrep-list">
-                        ${state.data.other_places.map((place) => html`
+                        ${data.other_places.map((place) => html`
                           <li key=${place.path} className="kp-symgrep-place">
                             <span className="kp-symgrep-place-path mono" title=${place.path}>${place.path}</span>
                             <div className="kp-symgrep-place-lines">
@@ -687,7 +712,8 @@ function KeeperSymbolGrepDrawerView(props: KeeperSymbolGrepDrawerProps) {
                   `}
                 `}
           </div>
-        `}
+        `
+        })()}
 
         ${state.kind === 'grep' && html`
           <div className="kp-symgrep-results" data-testid="symgrep-grep-results">

@@ -720,14 +720,25 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     })
     expect(view.container.querySelector('.rich-code-row[data-ide-memo-kind="question"]')).not.toBeNull()
 
-    // Non-jumping add-to-draft: stays on Files tab and shows inline confirmation
+    // Non-jumping add-to-draft: stays on Files tab and shows confirmation OUTSIDE scrolling file pane (ahead of sidebar)
     fireEvent.click(view.getByTestId('ide-memo-steer-btn'))
     expect(draft.text.peek()).toBe(
       '기존 파일 메모\n\n[lib/run.ml:2] (question · ocaml-dev): should this guard abort?\n→ ',
     )
     expect(draft.focusOnOpen).toBe(true)
     expect(currentRoute.peek().path).toBe('/keepers/ocaml-dev/files')
-    expect(view.getByTestId('files-draft-added-notice').textContent).toContain('lib/run.ml:2')
+    const confirmNotice = view.getByTestId('files-draft-added-notice')
+    expect(confirmNotice.textContent).toContain('lib/run.ml:2')
+    const filePaneEl = view.container.querySelector('.kp-files-file-pane')!
+    const leftColEl = view.container.querySelector('.kp-files-left')!
+    expect(filePaneEl.contains(confirmNotice)).toBe(false)
+    expect(confirmNotice.compareDocumentPosition(leftColEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Single-line quick add (+) gives immediate inline ✓ feedback without jumping
+    const quickBtns = view.getAllByTestId('code-line-steer-btn')
+    fireEvent.click(quickBtns[0]!)
+    expect(quickBtns[0]!.getAttribute('data-added')).toBe('true')
+    expect(quickBtns[0]!.textContent).toBe('✓')
 
     // Multi-line batch add from arbitrary code lines ALSO stays on Files tab and preserves draft
     const lineSelectBtns = view.getAllByTestId('code-line-select-btn')
@@ -845,9 +856,12 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     ].join('\n'))
     expect(onFocusComposer).toHaveBeenCalledTimes(1)
 
-    // Lazy Symbol/Grep drawer opens and jumps straight to target file & line
+    // Lazy Symbol/Grep drawer renders outside scrolling panel body, focuses input, and jumps to target file & line
     fireEvent.click(view.getByTestId('code-panel-symbol-grep-toggle'))
     const queryInput = await view.findByTestId('symgrep-query-input')
+    const drawerSlot = view.getByTestId('code-panel-symbol-grep-slot')
+    expect(view.container.querySelector('.kp-code-panel-body')!.contains(drawerSlot)).toBe(false)
+    expect(document.activeElement).toBe(queryInput)
     fireEvent.change(queryInput, { target: { value: 'targetSymbol' } })
     fireEvent.submit(view.getByTestId('symgrep-form'))
     const defHit = await view.findByTestId('symbol-def-item')

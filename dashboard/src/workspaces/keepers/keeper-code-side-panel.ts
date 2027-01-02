@@ -516,8 +516,8 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
         </div>
       </div>
 
-      <div className="kp-companion-body kp-code-panel-body" data-file-open=${selected === null ? 'false' : 'true'}>
-        ${searchOpen && html`
+      ${searchOpen && html`
+        <div className="kp-code-panel-drawer-slot" data-testid="code-panel-symbol-grep-slot">
           <${ErrorBoundary}
             label="심볼 · 검색"
             severity="recoverable"
@@ -538,7 +538,10 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
               />
             <//>
           <//>
-        `}
+        </div>
+      `}
+
+      <div className="kp-companion-body kp-code-panel-body" data-file-open=${selected === null ? 'false' : 'true'}>
         <div className="kp-code-panel-changes">
           ${changesRetainedError && html`
             <div className="kp-code-retained-banner" role="status" data-testid="code-panel-changes-retained-note">

@@ -535,6 +535,31 @@ export function HighlightedCodeBlock({
   const foldable = fold && (plainLines.length > foldLineLimit || bytes > foldByteLimit)
   const [expanded, setExpanded] = useState(false)
   const canLineSteer = firstLine !== null && (onLineSteer !== undefined || onBatchLinesSteer !== undefined)
+  const [recentAddedLine, setRecentAddedLine] = useState<{
+    readonly source: string
+    readonly line: number
+  } | null>(null)
+  const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (addedTimerRef.current !== null) {
+        clearTimeout(addedTimerRef.current)
+        addedTimerRef.current = null
+      }
+    }
+  }, [])
+  const activeAddedLine = recentAddedLine !== null && recentAddedLine.source === normalized ? recentAddedLine.line : null
+  const markLineAdded = (lineNumber: number) => {
+    setRecentAddedLine({ source: normalized, line: lineNumber })
+    if (addedTimerRef.current !== null) clearTimeout(addedTimerRef.current)
+    addedTimerRef.current = setTimeout(() => {
+      addedTimerRef.current = null
+      if (mountedRef.current) setRecentAddedLine(null)
+    }, 1400)
+  }
   const [lineSelection, setLineSelection] = useState<{
     readonly source: string
     readonly firstLine: number | null
@@ -751,16 +776,18 @@ export function HighlightedCodeBlock({
                 ${onLineSteer && html`
                   <button
                     type="button"
-                    className="ide-line-steer-btn"
+                    className=${`ide-line-steer-btn${activeAddedLine === lineNumber ? ' is-added' : ''}`}
+                    data-added=${activeAddedLine === lineNumber ? 'true' : undefined}
                     aria-label=${`${lineNumber}줄 채팅 초안에 담기`}
-                    title=${`${lineNumber}줄을 채팅 초안에 담기`}
+                    title=${activeAddedLine === lineNumber ? `${lineNumber}줄을 채팅 초안에 담았습니다` : `${lineNumber}줄을 채팅 초안에 담기`}
                     data-testid="code-line-steer-btn"
                     data-line=${lineNumber}
                     onClick=${(event: ReactMouseEvent) => {
                       event.stopPropagation()
                       onLineSteer(lineNumber, line)
+                      markLineAdded(lineNumber)
                     }}
-                  >+</button>
+                  >${activeAddedLine === lineNumber ? '✓' : '+'}</button>
                 `}
               </span>
             `}

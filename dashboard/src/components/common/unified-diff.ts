@@ -178,7 +178,12 @@ export function UnifiedDiffView(props: {
     readonly rows: ReadonlySet<number>
     readonly anchorRow: number | null
   } | null>(null)
+  const [recentAddedRow, setRecentAddedRow] = useState<{
+    readonly diffText: string
+    readonly rowIndex: number
+  } | null>(null)
   const activeMemoJump = memoJump !== null && memoJump.diffText === props.diffText ? memoJump : null
+  const activeAddedRow = recentAddedRow !== null && recentAddedRow.diffText === props.diffText ? recentAddedRow.rowIndex : null
   const selectedRows: ReadonlySet<number> =
     rowSelection !== null && rowSelection.diffText === props.diffText
       ? rowSelection.rows
@@ -187,6 +192,7 @@ export function UnifiedDiffView(props: {
   const mountedRef = useRef(true)
   const preRef = useRef<HTMLPreElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -196,8 +202,21 @@ export function UnifiedDiffView(props: {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
       }
+      if (addedTimerRef.current !== null) {
+        clearTimeout(addedTimerRef.current)
+        addedTimerRef.current = null
+      }
     }
   }, [])
+
+  const markRowAdded = (rowIndex: number) => {
+    setRecentAddedRow({ diffText: props.diffText, rowIndex })
+    if (addedTimerRef.current !== null) clearTimeout(addedTimerRef.current)
+    addedTimerRef.current = setTimeout(() => {
+      addedTimerRef.current = null
+      if (mountedRef.current) setRecentAddedRow(null)
+    }, 1400)
+  }
 
   useEffect(() => {
     if (activeMemoJump === null) return
@@ -333,16 +352,18 @@ export function UnifiedDiffView(props: {
         ${props.onLineSteer && html`
           <button
             type="button"
-            className="ide-line-steer-btn"
+            className=${`ide-line-steer-btn${activeAddedRow === idx ? ' is-added' : ''}`}
+            data-added=${activeAddedRow === idx ? 'true' : undefined}
             aria-label=${`변경 ${label} 채팅 초안에 담기`}
-            title=${`${label} 줄을 채팅 초안에 담기`}
+            title=${activeAddedRow === idx ? `${label} 줄을 채팅 초안에 담았습니다` : `${label} 줄을 채팅 초안에 담기`}
             data-testid="diff-line-steer-btn"
             data-diff-steer-row=${idx}
             onClick=${(event: ReactMouseEvent) => {
               event.stopPropagation()
               props.onLineSteer!(selectionPayload())
+              markRowAdded(idx)
             }}
-          >+</button>
+          >${activeAddedRow === idx ? '✓' : '+'}</button>
         `}
       </span>
     `

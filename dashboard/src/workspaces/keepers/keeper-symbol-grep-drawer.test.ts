@@ -117,8 +117,9 @@ describe('KeeperSymbolGrepDrawer', () => {
     expect(requested).toEqual([
       '/api/v1/lsp/symbol-lookup?keeper=ocaml-dev&symbol=guard_check&path=repo%2Flib',
     ])
+    // When definitions_complete is false, show incomplete warning without redundant cap-truncation copy
     expect(view.getByTestId('symgrep-defs-incomplete')).toBeTruthy()
-    expect(view.getByTestId('symgrep-truncated')).toBeTruthy()
+    expect(view.queryByTestId('symgrep-truncated')).toBeNull()
     expect(view.getByTestId('symgrep-notes').textContent).toContain('ctags skipped generated files')
 
     fireEvent.click(view.getByTestId('symbol-def-item'))
@@ -225,6 +226,60 @@ describe('KeeperSymbolGrepDrawer', () => {
       view.unmount()
     }
     expect(seenMessages.size).toBe(cases.length)
+  })
+
+  it('distinguishes result-cap truncation with hits vs 0 hits, and scrolls into view + focuses query input on open', async () => {
+    const scrollIntoView = vi.fn()
+    const origScroll = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+
+    let responsePayload: unknown = {
+      symbol: 'capped_sym',
+      path: null,
+      definitions: [{ path: 'lib/a.ml', line: 10, declaration: 'let capped_sym = 1', comment: null }],
+      other_places: [],
+      truncated: true,
+      definitions_complete: true,
+      notes: [],
+    }
+    globalThis.fetch = vi.fn(async () => jsonResponse({ ok: true, data: responsePayload })) as typeof fetch
+
+    try {
+      const view = render(html`
+        <${KeeperSymbolGrepDrawer}
+          keeperName="ocaml-dev"
+          onOpenLocation=${vi.fn()}
+          onClose=${vi.fn()}
+        />
+      `)
+      const input = view.getByTestId('symgrep-query-input')
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(document.activeElement).toBe(input)
+
+      // 1. Cap truncation with hits
+      fireEvent.change(input, { target: { value: 'capped_sym' } })
+      fireEvent.submit(view.getByTestId('symgrep-form'))
+      await waitFor(() => expect(view.getByTestId('symgrep-truncated').textContent).toContain('일부만 표시됩니다'))
+      expect(view.queryByTestId('symgrep-defs-incomplete')).toBeNull()
+
+      // 2. Cap truncation with 0 visible hits must NOT say "일부만 표시됩니다" alongside "찾지 못했습니다"
+      responsePayload = {
+        symbol: 'filtered_sym',
+        path: null,
+        definitions: [],
+        other_places: [],
+        truncated: true,
+        definitions_complete: true,
+        notes: [],
+      }
+      fireEvent.change(input, { target: { value: 'filtered_sym' } })
+      fireEvent.submit(view.getByTestId('symgrep-form'))
+      await waitFor(() => expect(view.getByTestId('symgrep-empty').textContent).toContain('확인된 범위에서 찾지 못했습니다'))
+      expect(view.getByTestId('symgrep-truncated').textContent).not.toContain('일부만 표시됩니다')
+      view.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll
+    }
   })
 
   it('aborts superseded queries and resets cleanly on sessionEpoch bump, keeper change, or account switch', async () => {

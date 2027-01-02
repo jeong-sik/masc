@@ -127,6 +127,7 @@ class ReportTests(unittest.TestCase):
         for name, inputs in (("models", ("station-reader.toml",)),
                              ("traffic", ("traffic-bulletin.toml",)),
                              ("news_wire", ("news-sources.toml",)),
+                             ("spot_mix", ("spot-mix.toml",)),
                              ("store", ("station-schema.sql",)),
                              ("store_readings", ("playlist.sql",)),
                              ("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
@@ -349,7 +350,8 @@ class LiveReportTests(StationCase):
         # The receiver runs this checkout; the worker runs a newer web.py.
         newer = self.root / "package"
         newer.mkdir()
-        for source in (*RADIO.glob("*.py"), RADIO.parent / "protocol.py"):
+        for source in (*RADIO.glob("*.py"), *RADIO.glob("*.toml"), *RADIO.glob("*.sql"),
+                       RADIO.parent / "protocol.py"):
             shutil.copyfile(source, newer / source.name)
         (newer / "web.py").write_bytes((newer / "web.py").read_bytes() + b"\n# a newer line\n")
         await self.publish(newer)
@@ -572,6 +574,7 @@ class HandOverTests(StationCase):
             query.write(b"\n-- Revised ordering query\n")
         (self.package("3") / "queue-songs.sql").unlink()
         (self.package("4") / "station-reader.toml").unlink()
+        (self.package("5") / "spot-mix.toml").unlink()
         asked = []
 
         def command(script: Path) -> list[str]:
@@ -579,7 +582,7 @@ class HandOverTests(StationCase):
             return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
                     "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
 
-        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments", "models"])
+        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments", "models", "spot_mix"])
         for name, takes, tried, warns in (
             ("a", False, [], False),  # The same code.
             ("b", False, ["b"], True),  # Does not load.
@@ -591,6 +594,7 @@ class HandOverTests(StationCase):
             ("2", True, ["2"], False),    # A query-only publish still runs --check.
             ("3", False, ["3"], True),    # Its other required query must also load.
             ("4", False, ["4"], True),    # Loading models requires the reader settings.
+            ("5", False, ["5"], True),    # The receiver imports the spot mixer through the station models.
         ):
             with self.subTest(package=name):
                 asked.clear()

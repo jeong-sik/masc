@@ -449,6 +449,7 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(asset.header("content-type"), "application/javascript; charset=utf-8", path)
                 self.assertTrue(asset.body, path)
             for path in ("/site-routes.toml", "/weather-points.toml", "/receiver-inputs.toml", "/station-reader.toml",
+                         "/spot-mix.toml",
                          "/queue-order.sql", "/queue-songs.sql", "/playout-tail.sql", "/playlist.sql",
                          "/station-schema.sql", "/station-constraints.sql", "/media-assets.sql", "/stage-cues.sql",
                          "/studio_art.js", "/studio_frame.mjs"):

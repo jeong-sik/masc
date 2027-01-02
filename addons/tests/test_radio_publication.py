@@ -489,11 +489,12 @@ class PublishTests(PublicationFixture):
         result = self.install("--data-dir", str(cfg.parent))
         installed = Path(result["manifest_path"]).parent
         self.assertEqual(installed.name, result["digest"])
-        for name in ("listening.py", "site/listening.js", "site/mixer.js"):
+        for name in ("listening.py", "site/listening.js", "site/mixer.js", "spot-mix.toml"):
             with self.subTest(file=name):
                 asset = installed / name
                 self.assertTrue(asset.is_file())
                 self.assertFalse(asset.is_symlink())
+                self.assertEqual(asset.stat().st_mode & 0o077, 0)
                 self.assertEqual(asset.read_bytes(), (self.repo / "addons/radio" / name).read_bytes())
 
     def test_installer_wires_newsroom_desk_and_standby_outputs(self):
@@ -888,7 +889,7 @@ fi"""):
         omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",
                    "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml",
-                   "station-reader.toml")
+                   "station-reader.toml", "spot-mix.toml")
         moved = self.earlier_package(self.declaration, first, omitted)
         original = tomllib.loads(self.declaration.read_text())
         self.assertEqual(original["manifest_path"], str(moved))

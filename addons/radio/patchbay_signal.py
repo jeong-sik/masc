@@ -26,8 +26,8 @@ def decode_reply(line: str | bytes):
     return json.loads(line, object_pairs_hook=_distinct_fields)
 
 
-def compatible(line: str) -> bool:
-    """Read the version advertised by masc-addon-worker radio-patchbay --protocol."""
+def has_protocol(line: str, name: str, expected: int) -> bool:
+    """A private helper greets the station with one named integer version."""
     if not isinstance(line, str):
         return False
     try:
@@ -36,8 +36,12 @@ def compatible(line: str) -> bool:
         return False
     if not isinstance(value, dict) or len(value) != 1:
         return False
-    version = value.get("radio_patchbay")
-    return type(version) is int and version == 5
+    version = value.get(name)
+    return type(version) is int and version == expected
+
+
+def compatible(line: str) -> bool:
+    return has_protocol(line, "radio_patchbay", 5)
 
 
 async def deliver(

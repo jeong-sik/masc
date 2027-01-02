@@ -1261,6 +1261,7 @@ async def run_station(args, sock):
                 raise
             web_shutdown = await start_web_servers(
                 store, config, search, air,
+                companion=program,
                 port=args.web_port,
                 origin=args.origin or f"http://127.0.0.1:{args.web_port}",
                 local_port=args.local_port,

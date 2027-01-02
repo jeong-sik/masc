@@ -39,6 +39,8 @@ from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
 import live_voice
 from models import (
     APPLE_SONG_RE,
+    HOST_PIPE_TIMEOUT_SECONDS,
+    STATION_HANDSHAKE_TIMEOUT,
     LiveConfig,
     PlaybackMode,
     ReactionKind,
@@ -56,15 +58,16 @@ from models import (
     spotify_track_uri,
     video_id,
 )
+from patchbay_signal import decode_reply, has_protocol
 from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
 import replay
-import request_inbox
 import song_notes
 import studio
 from studio_output import Output, Permit
 from studio_sound import master as output_master
 from search import Gaps, TrackSearcher
 from snapshot_reads import PublicReads
+from stdio_decider import StdioLineProcess
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
@@ -335,6 +338,7 @@ def build_app(
     air: AirEngine,
     *,
     allowed_origin: str,
+    companion: str = "masc-addon-worker",
     local_only: bool = False,
     hub: BroadcastHub | None = None,
     apple_token_file: Path | None = None,
@@ -577,6 +581,15 @@ def build_app(
         broadcaster.close_all()
 
     app.on_shutdown.append(_shutdown_sse)
+    # Start lazily on the first POST. Each listener app owns one read-only
+    # connection, separate from the controller and the playout clock.
+    receipts = StdioLineProcess(
+        companion, name="radio-receipts", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
+        same_names=lambda line: has_protocol(line, "radio_receipts", 1),
+        not_runnable="unavailable", other_names="incompatible",
+        arguments=("radio-receipts", "--state", str(store.state_dir)), stream_limit=512 * 1024,
+    )
+    app.on_cleanup.append(lambda _: receipts.close())
     checks = interval_checks or IntervalChecks()
     if interval_checks is None:
         app.on_cleanup.append(lambda _: checks.close())
@@ -1846,12 +1859,20 @@ def build_app(
                 or not isinstance(submissions, list)):
             raise ValueError("Expected a channel and a list of submission IDs")
         cid = resolve_channel_id(channel, require_enabled=True)
-        keys = request_inbox.request_ids(submissions)
-        items = await asyncio.to_thread(
-            request_inbox.read, store.db_path, store.audio_dir, cid, keys, replay_since(),
-        )
+        line = json.dumps(["follow", float(air.clock()), body], allow_nan=False, separators=(",", ":"))
+        answer = await receipts.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
+        try:
+            reply = decode_reply(answer) if isinstance(answer, bytes) else None
+        except (ValueError, RecursionError):
+            reply = None
+        if isinstance(reply, dict) and reply.keys() == {"invalid"} and reply["invalid"] is True:
+            raise ValueError("Invalid request for submission status")
+        result = reply.get("ok") if isinstance(reply, dict) and reply.keys() == {"ok"} else None
+        if (not isinstance(result, dict) or result.keys() != {"channel", "items"} or result["channel"] != cid
+                or not isinstance(result["items"], list) or len(result["items"]) != len(submissions)):
+            return web.json_response({"error": "Request status unavailable"}, status=503)
         resolve_channel_id(cid, require_enabled=True)
-        return web.json_response({"channel": cid, "items": items})
+        return web.json_response(result)
 
     async def handle_react(request: web.Request) -> web.Response:
         check_write_origin(request)
@@ -2061,6 +2082,7 @@ async def start_web_servers(
     *,
     port: int,
     origin: str,
+    companion: str = "masc-addon-worker",
     local_port: int | None = None,
     hub: BroadcastHub | None = None,
     apple_token_file: Path | None = None,
@@ -2076,6 +2098,7 @@ async def start_web_servers(
         primary_app = build_app(
             store, config, search, air,
             allowed_origin=origin,
+            companion=companion,
             local_only=parsed_origin.hostname in (LOOPBACK, "localhost", "::1"),
             studio_enabled=not local_port or local_port == port,
             hub=hub,
@@ -2099,6 +2122,7 @@ async def start_web_servers(
             local_app = build_app(
                 store, config, search, air,
                 allowed_origin=local_origin,
+                companion=companion,
                 local_only=True,
                 hub=hub,
                 apple_token_file=apple_token_file,

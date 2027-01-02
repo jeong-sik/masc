@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-from models import ReactionKind, RequestStatus  # noqa: E402
+from models import ReactionKind, RequestStatus, SegmentKind, SegmentStatus  # noqa: E402
 
 FOLDERS = 16
 STEPS = 200
@@ -122,6 +122,47 @@ class ListenersInOcaml(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
+
+    def test_only_the_linked_reply_queued_on_this_channel_extends_airtime(self) -> None:
+        station = Station(self.folder)
+        store = station.store
+
+        def request(channel: str) -> str:
+            return store.add_listener_request(channel=channel, listener_name="Lee", query_text="Hello", now=DAWN)["id"]
+
+        def voice(channel: str) -> dict:
+            return store.enqueue_segment(channel=channel, kind=SegmentKind.VOICE, duration=3.0, now=DAWN)
+
+        later = DAWN + APART
+        cases = [("main", DAWN, True), ("main", later, False), ("pop", later, False),
+                 ("news", later, True), ("talk", later, False)]
+        try:
+            main = request("main")
+            foreign = voice("pop")
+            voice("main")
+            # A foreign key alone cannot enforce that the two channels match.
+            with store.transaction():
+                store.db.execute("UPDATE listener_requests SET reply_segment_id=? WHERE id=?", (foreign["id"], main))
+            store.attach_listener_request(request("news"), voice("news"))
+            cancelled = voice("talk")
+            store.attach_listener_request(request("talk"), cancelled)
+            store.finish_segment(cancelled["id"], SegmentStatus.CANCELLED, now=later)
+            voice("talk")
+
+            for channel, since, expected in cases:
+                self.assertIs(store.has_pending_listener_request(channel, since=since), expected, (channel, since))
+            # The broken link must not grant a presenter a second reservation.
+            claim: Request = ["check request", main, "main", None]
+            refusal = station.answer(claim)
+            self.assertIn("refused", refusal)
+        finally:
+            store.close()
+
+        questions: list[Request] = [["hold airtime", channel, since] for channel, since, _ in cases]
+        *replies, reservation = records.ask(self.folder, [*questions, claim])
+        for (channel, since, expected), reply in zip(cases, replies, strict=True):
+            self.assertEqual(reply, {"ok": expected}, (channel, since))
+        self.assertEqual(reservation, refusal)
 
     def test_the_same_work_leaves_the_same_requests(self) -> None:
         rng = random.Random(62_990)

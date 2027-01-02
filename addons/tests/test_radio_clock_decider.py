@@ -1070,20 +1070,133 @@ end_hour = 18
 review_panel_sources = {str(review).lower()}
 """
 
-    async def request_draft(self, air, host, at):
+    async def request_draft(self, air, host, at, *, channel="main"):
         from models import Delivery, TrackSource
 
         # Only the draft can hold the floor. Its original listener request is already too old.
         expired = at - air.config.station.request_hold_seconds
         song = air.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
                                       artist="Sky", title="Hills", seconds=140, now=expired - 2)
-        request = air.store.add_listener_request(channel="main", listener_name="listener", query_text="Hills",
+        request = air.store.add_listener_request(channel=channel, listener_name="listener", query_text="Hills",
                                                  track_id=song["id"], now=expired - 1)
-        draft = await air.speak(actor=host, channel="main", text="Here is {song}.", consent=True,
+        draft = await air.speak(actor=host, channel=channel, text="Here is {song}.", consent=True,
                                 request_id=request["id"], track_id=song["id"], delivery=Delivery.SCRIPTED)
-        self.assertFalse(air.store.has_pending_listener_request("main", since=expired))
-        self.assertTrue(air.store.has_pending_listener_request("main"))
+        self.assertFalse(air.store.has_pending_listener_request(channel, since=expired))
+        self.assertTrue(air.store.has_pending_listener_request(channel))
         return air.scripts._get(draft["script_id"])
+
+    async def test_a_request_sent_back_to_the_host_keeps_only_its_original_hold(self):
+        from radio_fixture import _kst_ts
+        from script_desk import State, Verdict
+
+        source, at = self.request_programme(), _kst_ts(16, 12)
+        cases = []
+        async with self.station_copy(source, at) as (archive, air):
+            draft = await self.request_draft(air, "host-a", at)
+            returned = at + 20
+            air.clock = lambda: returned
+            await air.scripts.review("editor", draft["script_id"], 1, Verdict.REVISE, "Name the artist first.",
+                                     None, draft["review_event_id"], lambda: None)
+            # Keep the archive between the editor's decision and the author's resubmission.
+            row = air.scripts._get(draft["script_id"])
+            self.assertEqual((row["state"], row["decision"], row["revision"]), (State.CHANGES, Verdict.REVISE, 1))
+            end = at + air.config.station.request_hold_seconds
+            for when, held in ((returned, True), (math.nextafter(end, -math.inf), True), (end, False)):
+                observed = self.reading(air, when)
+                self.assertIs(observed.world.listener, held)
+                cases.append((source, "main", when, self.devices(), observed))
+        await self.compare_observations(archive, cases)
+
+    async def test_only_a_reply_still_queued_on_the_request_channel_extends_the_hold(self):
+        from models import RequestStatus, SegmentKind, SegmentStatus
+        from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+
+        source = MULTI_CHANNEL_TOML + "".join(
+            f'[[channels]]\nid = "{name}"\nname = "{name}"\n' for name in ("other", "playing", "finished"))
+        at = _kst_ts(16, 12)
+        cases = []
+        async with self.station_copy(source, at) as (archive, air):
+            store = air.store
+            old = at - air.config.station.request_hold_seconds - 1
+            # Cinema has another ready reply of its own. Only the linked ID counts.
+            audio, seconds = await air.voice.synthesize("host-b", "For the listener")
+            store.enqueue_segment(channel="cinema", kind=SegmentKind.VOICE, speaker="host-b",
+                                  text="For the listener", audio_file=audio, duration=seconds, now=at)
+            for channel, reply_channel, status, held, sound in (
+                ("main", "main", SegmentStatus.QUEUED, True, Air.NOTHING),
+                ("cinema", "other", SegmentStatus.QUEUED, False, Air.NOTHING),
+                ("playing", "playing", SegmentStatus.PLAYING, False, Air.QUEUE),
+                ("finished", "finished", SegmentStatus.FINISHED, False, Air.NOTHING),
+            ):
+                request = store.add_listener_request(channel=channel, listener_name="listener",
+                                                     query_text="A dedication", now=old)
+                audio, seconds = await air.voice.synthesize("host-a", "For the listener")
+                reply = store.enqueue_segment(channel=reply_channel, kind=SegmentKind.VOICE, speaker="host-a",
+                                              text="For the listener", audio_file=audio, duration=seconds, now=old + 1)
+                if status is not SegmentStatus.QUEUED:
+                    start = at - seconds if status is SegmentStatus.FINISHED else at - 1
+                    self.assertIsNotNone(store.start_segment(reply["id"], start))
+                    if status is SegmentStatus.FINISHED:
+                        store.finish_segment(reply["id"], now=at)
+                # Save the reference after any starts, so every request is still
+                # pending. An already settled request would hide a bad queue check.
+                self.assertTrue(store.update_listener_request(request["id"], status=RequestStatus.PENDING,
+                                                              reply_segment_id=reply["id"], now=at))
+                self.assertEqual(store.get_segment(reply["id"])["status"], status)
+                self.assertTrue(store.has_pending_request(channel, reply["id"]))
+                observed = self.reading(air, at, channel)
+                self.assertIs(observed.world.listener, held, channel)
+                self.assertIs(observed.world.air, sound, channel)
+                queued = store.next_queued(channel)
+                first = None
+                if queued is not None:
+                    self.assertIs(observed.world.head, Head.READY)
+                    self.assertTrue(air._voice_ready(queued, observe=True))
+                    first = self.front(queued["id"], voice_ready=True)
+                cases.append((source, channel, at, self.devices(first=first), observed))
+        await self.compare_observations(archive, cases)
+
+    async def test_approved_pairs_archived_before_listener_links_were_saved_at_admission(self):
+        from models import RequestStatus, SegmentKind, SegmentStatus
+        from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+        from script_desk import Verdict
+
+        source = MULTI_CHANNEL_TOML + '[[channels]]\nid = "other"\nname = "Other"\n'
+        at = _kst_ts(16, 12)
+        cases = []
+        async with self.station_copy(source, at) as (archive, air):
+            store, station = air.store, air.config.station
+            hold = station.request_hold_seconds
+            for channel, host, song_channel, reserved in (
+                ("main", "host-a", "main", True), ("cinema", "host-b", "other", False),
+            ):
+                # Keep the introduction queued on the original channel in both cases.
+                current = store.enqueue_segment(channel=channel, kind=SegmentKind.TRACK, speaker=host,
+                                                programme_key=air._programme_key(station.channel(channel), at),
+                                                duration=hold + 2, now=at - 1)
+                self.assertIsNotNone(store.start_segment(current["id"], at - 1))
+                draft = await self.request_draft(air, host, at, channel=channel)
+                approved = await air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None,
+                                                    None, draft["review_event_id"], lambda: None)
+                voice, song = approved["voice_segment_id"], approved["track_segment_id"]
+                request, = store.list_listener_requests(channel=channel)
+                self.assertEqual((request["status"], request["reply_segment_id"]), (RequestStatus.PENDING, song))
+                self.assertEqual([row["id"] for row in store.queued_segments(channel)], [voice, song])
+
+                # Earlier archives first linked the listener when the song started.
+                # Only the script can identify the queued answer in that interval.
+                store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (request["id"],))
+                if song_channel != channel:
+                    store.db.execute("UPDATE segments SET channel=? WHERE id=?", (song_channel, song))
+                stored = store.get_segment(song)
+                self.assertEqual((stored["channel"], stored["status"]), (song_channel, SegmentStatus.QUEUED))
+                self.assertFalse(store.has_pending_listener_request(channel, since=at - hold))
+                end = at + hold
+                for when, held in ((math.nextafter(end, -math.inf), reserved), (end, False)):
+                    case = self.queue_case(source, air, channel, when, voice, Head.READY)
+                    self.assertIs(case[-1].world.listener, held, channel)
+                    cases.append(case)
+        await self.compare_observations(archive, cases)
 
     async def test_revising_a_listener_script_does_not_restart_its_hold(self):
         from models import binding_id

@@ -2,9 +2,9 @@
     piece plays for it or a presenter settles it. [Radio_requests_laws] says
     what may still be done to one.
 
-    A piece is the answer to a request only when the request names it. The
-    Python station also looks in the scripts for pieces that an old worker
-    queued without that; nothing here does. *)
+    A request names the piece reserved for it. A linked piece still in
+    the queue prevents a second reservation. Only a piece on the request's
+    own channel can extend its airtime. *)
 
 module Laws = Radio_requests_laws
 
@@ -41,14 +41,17 @@ val unanswered :
 (** Those that still need somebody, in the order in which they came. *)
 
 val hold_airtime : Radio_store_database.t -> channel:string -> ?since:float -> unit -> (bool, string) result
+(** A pending request made at or after [since], or one whose linked
+    reply is still queued on [channel]. Without [since] any pending
+    request on [channel] holds airtime. *)
 
 type priority = { pending : string list; recording : bool; holds : bool }
 
 val priority :
   Radio_store_database.t -> channel:string -> since:int -> recording:string option -> (priority, string) result
-(** One read for the channel clock. [since] is the inclusive lower bound
-    in {!Radio_store_instant.parts}. A reply in the queue can still keep an
-    older request. [recording] names the request being recorded right now. *)
+(** One read for the channel clock. [holds] follows {!hold_airtime} with
+    [since] in {!Radio_store_instant.parts}. [recording] names the request
+    being recorded right now. *)
 
 val songs : Radio_store_database.t -> channel:string -> (string list, string) result
 (** The songs that listeners still wait for, which nobody else should play. *)

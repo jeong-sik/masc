@@ -60,28 +60,37 @@ let read row =
            rq_created = Instant.parts created_at; rq_place };
        listener; query; note; handled_by; created_at; updated_at }
 
-let found db where values =
+(* A queued link prevents a second answer even if it points off channel.
+   It only occupies the request's airtime on that channel's own queue. *)
+type scope = Reservation | Airtime
+
+let found db ~scope where values =
+  let linked = "s.id = r.reply_segment_id AND s.status = 'queued'" in
+  let waiting = match scope with
+    | Reservation -> linked
+    | Airtime -> linked ^ " AND s.channel = r.channel" in
   Database.rows db
     (Printf.sprintf
        "SELECT r.id, r.channel, r.track_id, r.status, r.reply_segment_id, \
-        EXISTS (SELECT 1 FROM segments s WHERE s.id = r.reply_segment_id AND s.status = 'queued'), r.rowid, \
+        EXISTS (SELECT 1 FROM segments s WHERE %s), r.rowid, \
         r.listener_name, r.query_text, r.note, r.handled_by, r.created_at, r.updated_at \
-        FROM listener_requests r WHERE %s" where)
+        FROM listener_requests r WHERE %s" waiting where)
     values read
 
-let find db id = Result.map (fun requests -> List.nth_opt requests 0) (found db "r.id = ?" [ Db.text id ])
+let find db id =
+  Result.map (fun requests -> List.nth_opt requests 0) (found db ~scope:Reservation "r.id = ?" [ Db.text id ])
 
 (* Only what is asked stands in the query, so that the index on both serves it. *)
-let some_of db ?channel ?state () =
+let some_of db ~scope ?channel ?state () =
   let of_channel = Option.map (fun channel -> "r.channel = ?", Db.text channel) channel in
   let in_state = Option.map (fun state -> "r.status = ?", Db.text (state_to_string state)) state in
   let asked = List.filter_map Fun.id [ of_channel; in_state ] in
   let where = String.concat " AND " ("1" :: List.map fst asked) in
-  found db (where ^ " ORDER BY r.created_at, r.rowid") (List.map snd asked)
+  found db ~scope (where ^ " ORDER BY r.created_at, r.rowid") (List.map snd asked)
 
 (* -- Questions. -- *)
 
-let pending db ?channel () = some_of db ?channel ~state:Laws.Pending ()
+let pending db ?channel () = some_of db ~scope:Reservation ?channel ~state:Laws.Pending ()
 
 let pending_count db ~channel =
   let* rows = Database.rows db "SELECT count(*) FROM listener_requests WHERE channel=? AND status=?"
@@ -98,15 +107,16 @@ let unanswered db ?channel ?since () =
   let since = Option.map Instant.parts since in
   Result.map (List.filter (fun kept -> Laws.unanswered since kept.request)) (pending db ?channel ())
 
+let for_airtime db ~channel = some_of db ~scope:Airtime ~channel ~state:Laws.Pending ()
 let holding since kept = Laws.holds_airtime since kept.request
 
 let hold_airtime db ~channel ?since () =
-  Result.map (List.exists (holding (Option.map Instant.parts since))) (pending db ~channel ())
+  Result.map (List.exists (holding (Option.map Instant.parts since))) (for_airtime db ~channel)
 
 type priority = { pending : string list; recording : bool; holds : bool }
 
 let priority db ~channel ~since ~recording =
-  let+ rows = pending db ~channel () in
+  let+ rows = for_airtime db ~channel in
   let recorded kept = Option.equal String.equal (Some kept.id) recording in
   { pending = List.map (fun kept -> kept.id) rows; recording = List.exists recorded rows;
     holds = List.exists (holding (Some since)) rows }
@@ -115,14 +125,14 @@ let songs db ~channel =
   Result.map (fun there -> List.sort_uniq String.compare (List.filter_map (fun kept -> kept.request.rq_song) there))
     (pending db ~channel ())
 
-let answered_by db piece = found db "r.reply_segment_id = ?" [ Db.text piece ]
+let answered_by db piece = found db ~scope:Reservation "r.reply_segment_id = ?" [ Db.text piece ]
 
 let carried db ~channel ~piece ~songs_only =
   Result.map (List.exists (fun kept -> Laws.carries channel piece songs_only kept.request)) (answered_by db piece)
 
 let inbox db ?channel ?state ?since ~prepared ~most () =
   let since = Option.map Instant.parts since in
-  let* there = some_of db ?channel ?state () in
+  let* there = some_of db ~scope:Reservation ?channel ?state () in
   let marked kept = { kept.request with rq_prepared = List.exists (String.equal kept.id) prepared } in
   (* Each request has its own place, so no two are equal. *)
   let order (_, a) (_, b) = if Laws.before since a b then -1 else 1 in

@@ -143,8 +143,11 @@ class StationHost(StdioLineProcess[str]):
             raise OSError("Unexpected station edit on a host question")
         return reply
 
-    async def operator(self, args: dict, *, previous_pending: bool) -> tuple[dict, bool]:
-        reply, changed = await self._exchange(["lane_operator", previous_pending, args])
+    async def operator(self, args: dict, *, previous_pending: bool, equipment: dict | None = None) -> tuple[dict, bool]:
+        frame = ["lane_operator", previous_pending, args]
+        if equipment is not None:
+            frame.append({"voice_equipment": equipment})
+        reply, changed = await self._exchange(frame)
         status = reply.get("structuredContent")
         if (reply["isError"] or not isinstance(status, dict) or not isinstance(status.get("result"), dict)
                 or status.get("status") not in ("confirmed", "failed_before_effect", "outcome_unknown")):
@@ -415,6 +418,12 @@ class RadioWorker:
             return {"channel_id": cid, "cleared_slots": removed}
 
         raise Refusal("invalid_action", f"Unsupported configure action: {action}")
+
+    def _rendering(self) -> VoiceDesk:
+        if self._voice_desk is None:
+            self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice, self.max_reply_bytes)
+            self.store.register_close(self._voice_desk.close)
+        return self._voice_desk
 
     async def dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *, grant: str | None = None) -> dict:
         files = AutomaticFiles(self.search.music_dir, lambda: self.hub.vault)
@@ -840,13 +849,7 @@ class RadioWorker:
                 return handle_shifts(self.air, actor, args, mark_effect, self_review)
 
             case "radio_voices":
-                if self._voice_desk is None:
-                    self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice, self.max_reply_bytes)
-                    self.store.register_close(self._voice_desk.close)
-                result = await self._voice_desk.invoke(args, mark_effect)
-                if args["action"] == "save":
-                    self.air.notify_change(None, "channel_config", category="config")
-                return result
+                return await self._rendering().invoke(args, mark_effect)
 
             case "radio_configure":
                 return await self._handle_configure(args, mark_effect)
@@ -878,10 +881,14 @@ class RadioWorker:
                 return await self.station_host.call(name, args)
             if operator:
                 fields(args, OPERATOR["required"])
-                if args["tool"] == "radio_settings":
+                profile = (args["tool"] == "radio_voices" and isinstance(args["arguments"], dict)
+                           and args["arguments"].get("action") in ("status", "save"))
+                if args["tool"] == "radio_settings" or profile:
                     if self.station_host is None:
                         raise Refusal("unavailable", "The radio host is unavailable")
-                    reply, changed = await self.station_host.operator(args, previous_pending=previous_pending)
+                    equipment = self._rendering().equipment() if profile and not previous_pending else None
+                    reply, changed = await self.station_host.operator(
+                        args, previous_pending=previous_pending, equipment=equipment)
                     if changed:
                         mark_effect()
                         self.air.notify_change(None, "channel_config", category="config")
@@ -904,7 +911,7 @@ class RadioWorker:
             if operator:
                 result = {"status": "confirmed", "result": result}
                 if (args["tool"] in READ_TOOLS
-                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "health", "preview_result"))):
+                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("health", "preview_result"))):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
                 if args["tool"] == "radio_voices":
                     return tool_result(result, summary="Radio voice settings")

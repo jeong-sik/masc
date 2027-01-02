@@ -36,10 +36,12 @@ val call :
 val operator_settings :
   connect:(unit -> (Radio_store.Database.t, string) result) ->
   station:string option -> settings_changed:(unit -> unit) ->
-  max_reply_bytes:int -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->
+  max_reply_bytes:int -> previous_pending:bool -> ?equipment:Yojson.Safe.t -> ?id:Mcp_protocol.Jsonrpc.id ->
   string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
-(** Serve only [lane_operator] requests for [radio_settings] on a trusted
-    host connection. [station] names station.toml. With [None] the station
+(** Serve [lane_operator] requests for [radio_settings] or the [status]
+    and [save] actions of [radio_voices] on a trusted host connection.
+    Only the latter carry [equipment], reported by the station outside the
+    caller's arguments. [station] names station.toml. With [None] the station
     has no data directory and settings requests are refused before file access.
     Only an admitted operator request with valid arguments calls [connect].
     Uses the same admission, live lineup check, write reporting and reply limit

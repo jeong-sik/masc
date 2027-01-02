@@ -439,6 +439,11 @@ def worker_answer(expected: dict[str, object]) -> dict[str, object]:
             raise AssertionError("Missing seeded observation")
 
 
+def january_answer() -> dict[str, object]:
+    readings = {code: Observation(code, -0.3, "영하 영 점 삼 도", 51, "흐림") for code in POINTS}
+    return worker_answer(bulletin(datetime(2027, 1, 2, 9, tzinfo=KST), readings, []))
+
+
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
 class ReportsInOcaml(unittest.TestCase):
     def worker(self, frames: list[bytes], *, program: str = "radio-weather", private: str | None = None) -> list[dict]:
@@ -513,8 +518,7 @@ class ReportsInOcaml(unittest.TestCase):
         bad.extend(january("2027.1.2.9:00", ending=tail)
                    for tail in ("", "<!-- </table> -->", '<script>const end = "</table>";</script>'))
         replies = self.worker([frame("observe", stamp, text) for stamp, text in cases + bad])
-        readings = {code: Observation(code, -0.3, "영하 영 점 삼 도", 51, "흐림") for code in POINTS}
-        expected = worker_answer(bulletin(datetime(2027, 1, 2, 9, tzinfo=KST), readings, []))
+        expected = january_answer()
         for index, result in enumerate(replies):
             with self.subTest(case=index):
                 if index < len(cases):
@@ -563,14 +567,26 @@ class ReportsInOcaml(unittest.TestCase):
                                                   '<table id="weather_table"></table>'),
         }
         exact = frame("observe", stamp + 0.25, padded + "-->")
-        *refusals, full, boundary, recovered = self.worker(
-            [*bad.values(), exact, frame("observe", stamp, spaced), good], private=private)
+        # Exercise normal tag and text parsing all the way to a different
+        # observation at the end of the page, before returning to the noon feed.
+        morning, table = january("2027.01.02.09:00")
+        start = '<!DOCTYPE html><html lang="ko"><head><title>도시별 관측</title></head><body>'
+        end = table + "</body></html>"
+        paragraph = "<p class=a>text</p>"
+        count, extra = divmod(PAGE_BYTES - len((start + end).encode()), len(paragraph.encode()))
+        dense = start + paragraph * count + "x" * extra + end
+        self.assertEqual(len(dense.encode()), 1024 * 1024)
+        *refusals, full, boundary, tagged, over, recovered = self.worker(
+            [*bad.values(), exact, frame("observe", stamp, spaced), frame("observe", morning, dense),
+             frame("observe", morning, dense + " "), good], private=private)
         for name, refusal in zip(bad, refusals, strict=True):
             with self.subTest(frame=name):
                 self.assertEqual(set(refusal), {"refused"})
         self.assertIn("ok", full)
         self.assertEqual(full, recovered)
         self.assertEqual(boundary, recovered)
+        self.assertEqual(tagged, january_answer())
+        self.assertEqual(set(over), {"refused"})
         # The limit counts parser diagnostics. Literal text in a comment
         # cannot use up that allowance or introduce a second table.
         harmless = valid + "<!--" + "<p><b></p>" * 400 + "-->"
@@ -592,7 +608,7 @@ class ReportsInOcaml(unittest.TestCase):
 
         changed = [[189, 184], [119, 108, 112], [251]]
         other = "https://example.org/observations"
-        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas, 1024, 200, 3, 1024]),
+        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas, 1024, 200, 3, 2048]),
                  (document(changed, url=other, seconds=900, max_page_kib=512, max_html_errors=0,
                            max_parse_cpu_seconds=2, max_parse_allocated_mib=128),
                   [other, 900, changed, 512, 0, 2, 128])]

@@ -32,10 +32,12 @@ val files_to_send : (string * file) list -> sent_files
 type t = private { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
   webhook_event_id : string option;
-  files : (string * file) list }
+  files : (string * file) list;
+  model : string option }
 (** [files] holds what the marked arguments of this call name, and nothing
     else: the arguments keep the reference, and a worker finds the file under
-    it. It has no other way to a stored file. *)
+    it. It has no other way to a stored file. [model] comes only to a worker
+    that asks for it ({!asks_for_caller_model}). *)
 val webhook_input_schema : Yojson.Safe.t -> (Yojson.Safe.t option, string) result
 (** [Some schema] is the input contract without the single root recipient
     marker. An absent marker gives [None]. Malformed markers are refused. *)

@@ -967,6 +967,7 @@ let run_turn
                              ~checkpoint_owner:attempt.Keeper_turn_driver.checkpoint_owner;
                            Requests.begin_attempt requests attempt;
                            s.Keeper_run_tools_hooks.on_runtime_attempt attempt)
+                      ~on_model:(Keeper_tool_call_log_context.set_model ~cell:turn_ctx_cell)
                       ~on_runtime_attempt_error:
                         (fun ~runtime_id ~attempt ~dispatch error ->
                            Keeper_run_facts.candidate_failed run_facts ~runtime_id

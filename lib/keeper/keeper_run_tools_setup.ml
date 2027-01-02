@@ -350,7 +350,6 @@ let prepare_agent_setup
     active_checkpoint_owner := Some attempt.checkpoint_owner;
     active_tool_result_inline_ceiling_bytes := attempt.tool_result_inline_ceiling_bytes;
     Atomic.set active_runtime_id (Some attempt.runtime_id);
-    Keeper_tool_call_log_context.set_attempt_model ~cell:turn_ctx_cell attempt.model;
     Option.iter
       (fun observe ->
          observe

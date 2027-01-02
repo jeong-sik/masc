@@ -19,7 +19,6 @@ type named_run_result =
 type runtime_attempt =
   { routing_run_id : string
   ; runtime_id : string
-  ; model : string option
   ; lane_attempt_index : int
   ; checkpoint_owner : Runtime_execution.checkpoint_owner
   ; supports_request_only_context : bool
@@ -242,6 +241,7 @@ let run_named
     ?on_memory_capacity_refusal
     ?fork_history
     ?on_runtime_attempt
+    ?on_model
     ?on_request_observation
     ?on_request_execution_ready
     ?runtime_retry_deferral
@@ -686,7 +686,6 @@ let run_named
            observe
              { routing_run_id
              ; runtime_id = attempt_runtime_id
-             ; model = Runtime_execution.model_id runtime.Runtime_instance.execution
              ; lane_attempt_index = idx
              ; checkpoint_owner =
                  Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution
@@ -700,6 +699,10 @@ let run_named
              ; usage_report = Runtime_execution.usage_report runtime.Runtime_instance.execution
              })
         on_runtime_attempt;
+      let asks_model (runtime : Runtime_instance.t) =
+        Option.iter (fun note -> note (Runtime_execution.model_id runtime.execution)) on_model
+      in
+      asks_model runtime;
       let run_official run =
         let input = admit_input () in
         let argument_source =
@@ -753,7 +756,7 @@ let run_named
             ; eager_images = eager_request_images
             ; project_images
             ; request_runtime_id = active_id
-            ; on_retry_runtime
+            ; on_retry_runtime = (fun next -> asks_model next; on_retry_runtime next)
             ; on_request_evidence
             ; on_event = attempt_on_event
             ; effect_cell

@@ -21,7 +21,8 @@ let files_to_send files =
 type t = { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
   webhook_event_id : string option;
-  files : (string * file) list }
+  files : (string * file) list;
+  model : string option }
 let webhook_input_schema = function
   | `Assoc fields ->
       let marker = "x-io.github.jeong-sik/masc.webhook-recipient" in
@@ -64,7 +65,7 @@ let file_of_json (reference, value) =
   | _ -> Error "a Lane call file requires its kind and its data as text"
 let of_json json =
   let* fields = Json_decode_fields.object_fields ~context:"Lane call context"
-    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"; "files"] json in
+    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"; "files"; "model"] json in
   let* controller = match List.assoc_opt "controller" fields with
     | None -> Ok None
     | Some value -> Result.map Option.some (Machine_controller_contract.admission_of_json value) in
@@ -97,7 +98,11 @@ let of_json json =
     | None -> Ok []
     | Some (`Assoc given) -> Json_decode_fields.decode_list "files" file_of_json given
     | Some _ -> Error "Lane call files must be an object" in
-  Ok {tool;arguments;principal;controller;webhook_event_id;files}
+  let* model = match List.assoc_opt "model" fields with
+    | None -> Ok None
+    | Some (`String model) -> Ok (Some model)
+    | Some _ -> Error "the model of a Lane call must be text" in
+  Ok {tool;arguments;principal;controller;webhook_event_id;files;model}
 
 let input_schema = `Assoc [
   "type", `String "object"; "additionalProperties", `Bool false;
@@ -108,6 +113,7 @@ let input_schema = `Assoc [
     "caller", `Assoc ["type", `String "object"];
     "webhook_event_id", `Assoc ["type", `String "string"];
     "files", `Assoc ["type", `String "object"];
+    "model", `Assoc ["type", `String "string"];
     "controller", Machine_controller_contract.admission_schema]]
 
 let actor_label = function

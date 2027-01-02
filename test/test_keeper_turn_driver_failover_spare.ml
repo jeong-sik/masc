@@ -1092,10 +1092,10 @@ recommended_temperature = 1.0
       { keepers_dir = root; base_path = root; keeper_name = session_id
       ; session_dir = Filename.concat root "session"; session_id }
     in
-    let tool_calls = ref 0 in
+    let model = ref None and calling_models = ref [] in
     let tool = Core.Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
         (fun _ ->
-          incr tool_calls;
+          calling_models := !model :: !calling_models;
           Ok { Core.Types.content = "saved-tool-value"; content_blocks = None; _meta = None })
     in
     let result = Masc.Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:primary.id
@@ -1112,7 +1112,7 @@ recommended_temperature = 1.0
             ~keeper_name:session_id ~keeper_turn_ref:turn_ref ~runtime_id:"retry_lane"
             ~base_path:root ~media_store:(Core.History.Memory_store.create ())
             ~goal:"Read a value" ~system_prompt:"Use lookup to read values."
-            ~agent_core_tools:[tool] ~on_event:(fun _ -> ())
+            ~agent_core_tools:[tool] ~on_event:(fun _ -> ()) ~on_model:(fun asked -> model := asked)
             ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
               failed_owners := runtime_id :: !failed_owners)
             ~on_request_wire_observation:(fun ~runtime_id ~body_bytes:_ ~serialized:_ ~projected_messages:_ ->
@@ -1143,7 +1143,8 @@ recommended_temperature = 1.0
     if refuse_retry then (
       Alcotest.(check bool) "the final model refused the request" true (Result.is_error result);
       Alcotest.(check (list string)) "no other replay after the saved tool" sent models;
-      Alcotest.(check int) "saved tool ran once" 1 !tool_calls;
+      Alcotest.(check (list (option string))) "the saved tool ran once, for the first model"
+        [Some "test-model"] !calling_models;
       Alcotest.(check (list string)) "wire owners" owners (List.rev !wire_owners);
       Alcotest.(check (list string)) "refusal owner" [next.id] !failed_owners;
       let wait runtime_id =
@@ -1160,7 +1161,8 @@ recommended_temperature = 1.0
        | Ok selected ->
          Alcotest.(check string) "response attributed to the eligible runtime"
            next.id selected.selected_runtime_id);
-      Alcotest.(check int) "only the two distinct tool calls ran" 2 !tool_calls;
+      Alcotest.(check (list (option string))) "two distinct tool calls ran, each for the model that made it"
+        [Some "test-model"; Some "test-next"] (List.rev !calling_models);
       Alcotest.(check (option string)) "last response belongs to the alternate"
         (Some next.id) (List.nth_opt !response_owners 0);
       Alcotest.(check (list string)) "retry, eligible candidate, and next round"

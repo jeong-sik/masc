@@ -114,7 +114,7 @@ let set_turn_lineage ~(cell : cell) ~trace_id ~keeper_turn_id ~causal_origin =
      }
 ;;
 
-let set_attempt_model ~(cell : cell) model = cell := { !cell with model }
+let set_model ~(cell : cell) model = cell := { !cell with model }
 
 let get_turn_context_record ~(cell : cell) () = !cell
 

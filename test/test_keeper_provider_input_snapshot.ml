@@ -604,7 +604,7 @@ let test_native_response_capture () =
       |> Keeper_context_assembly.with_system_observations ~base_text:"base" ~observations:[]
     in
     let attempt : Keeper_turn_driver.runtime_attempt =
-      { routing_run_id = "route"; runtime_id; model = None; lane_attempt_index = 1
+      { routing_run_id = "route"; runtime_id; lane_attempt_index = 1
       ; checkpoint_owner = Masc_agent_core; supports_request_only_context = true
       ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
       ; tool_surface_enabled = false; usage_report = Each_agent_core_response }

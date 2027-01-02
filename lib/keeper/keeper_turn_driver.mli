@@ -26,7 +26,6 @@ type named_run_result =
 type runtime_attempt =
   { routing_run_id : string
   ; runtime_id : string
-  ; model : string option  (** {!Runtime_execution.model_id} of the candidate. *)
   ; lane_attempt_index : int
   ; checkpoint_owner : Runtime_execution.checkpoint_owner
   ; supports_request_only_context : bool
@@ -195,6 +194,7 @@ val run_named :
   ?on_memory_capacity_refusal:Keeper_memory_delivery_reprojection.t ->
   ?fork_history:Keeper_request_tool_access.fork_history ->
   ?on_runtime_attempt:(runtime_attempt -> unit) ->
+  ?on_model:(string option -> unit) ->
   ?on_request_observation:(Request_observation.t -> unit) ->
   ?on_request_execution_ready:(runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) ->
   ?runtime_retry_deferral:Keeper_walk_deferral.t ->
@@ -238,6 +238,11 @@ val run_named :
     resolves each candidate's model temperature before trying it with AGENT_CORE, and
     asks [Runtime_attempt_fsm.should_try_next] on failure.
     The runtime loop runs inside a capacity-managed queue permit.
+
+    [on_model] hears {!Runtime_execution.model_id} of the runtime that answers
+    from here on: when a candidate starts, and when its attempt goes on with
+    another model of the same account ({!Keeper_model_retry}), which starts no
+    new candidate. The tool calls that follow are that model's.
 
     [attempt_continuation] supplies the request owner's explicit disposition
     at the existing retry-admission point after each concrete attempt failure.

@@ -455,6 +455,14 @@ let caller_model ~mode ~asks () =
     check bool "and the next call names its own" true (told (Some "model-b") = named "model-b");
     check bool "an unknown one is not named" true (told None = None))
 
+let envelope_reader_takes_the_model () =
+  let read model =
+    Lane_addon_call_context.to_json_with_admission ~admission:None ~files:Lane_addon_call_context.no_files ~model
+      ~tool:"draw" ~arguments:(`Assoc []) ~principal:(Lane_addon_call_context.Keeper "designer")
+    |> Lane_addon_call_context.of_json |> Result.map (fun (call : Lane_addon_call_context.t) -> call.model) in
+  check (result (option string) string) "a worker in this repository reads it" (Ok (Some "model-a")) (read (Some "model-a"));
+  check (result (option string) string) "and reads an envelope without it" (Ok None) (read None)
+
 (* Nothing but the second call lets the first one end. *)
 let long_calls_let_others_in () =
   with_finalizer_fixture ~mode:"tickets" ~hooks:[] ~invocation:Lane_addon_types.Direct (fun protocol _ ->
@@ -793,6 +801,7 @@ let () = run "Addon engine-independent MCP admission"
     test_case "a worker that asks is told the model of the caller" `Quick (caller_model ~mode:"caller-model" ~asks:true);
     test_case "one that does not ask gets the envelope it knows" `Quick (caller_model ~mode:"context" ~asks:false);
     test_case "one that asks in a later version is not told" `Quick (caller_model ~mode:"caller-model-later" ~asks:false);
+    test_case "the envelope's own reader takes the model" `Quick envelope_reader_takes_the_model;
     test_case "a long call of a worker that gives tickets lets others in" `Quick long_calls_let_others_in;
     test_case "a worker exits with a ticket pending" `Quick worker_exits_with_a_ticket_pending;
     test_case "a reply that looks like a ticket is a reply without the marker" `Quick unannounced_tickets;

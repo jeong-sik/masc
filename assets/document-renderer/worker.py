@@ -57,6 +57,8 @@ LOSS_EXAMPLES = 5  # Enough to find the place in the workbook; the count says ho
 HWPUNIT_PER_PIXEL = 75  # 7,200 to the inch, and a CSS pixel is 1/96 inch.
 # The page's own containers say nothing that a document can hold.
 PAGE_READER = "html-native_divs-native_spans"
+# A workbook reads from a span which cell its number comes from.
+SHEET_READER = "html-native_divs"
 # word_reference.py made it while the image was built.
 WORD_STYLES = "--reference-doc=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference.docx")
 
@@ -746,7 +748,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
             out.write(page_export.page_with_pictures(files))
         return out_path
     page, pictures = page_export.readable_page(files, workdir)
-    tree = pandoc_tree(page, PAGE_READER, workdir)
+    tree = pandoc_tree(page, SHEET_READER if fmt == "xlsx" else PAGE_READER, workdir)
     if fmt == "markdown":
         inside = {name: page_export.data_uri(path) for name, path in pictures.items()}
         embedded = page_blocks.with_embedded_pictures(tree, inside)
@@ -790,7 +792,7 @@ def handle_page_export(fmt: str, payload: bytes) -> None:
 
 
 def told_formulas(files: dict[str, str], workdir: str, written: int) -> dict[str, object]:
-    """What the Excel file of the page makes of its formulas, read from the tables that go into it."""
+    """What the Excel file of the page makes of its formulas, read from what goes into it."""
     import page_blocks
     import page_export
     import workbook
@@ -799,8 +801,8 @@ def told_formulas(files: dict[str, str], workdir: str, written: int) -> dict[str
     apart = os.path.join(workdir, "tables")
     os.mkdir(apart)
     page, _ = page_export.readable_page(files, apart)
-    sheets, _ = page_blocks.tables(pandoc_tree(page, PAGE_READER, apart))
-    return workbook.told(sheets, written)
+    sheets, lines = page_blocks.tables(pandoc_tree(page, SHEET_READER, apart))
+    return workbook.told(sheets, written, lines)
 
 
 def handle_look(screen: str, first: str, payload: bytes) -> None:

@@ -22,6 +22,7 @@ class Face:
     bold: bool = False
     italic: bool = False
     link: int | None = None
+    formula: str | None = None  # the cell that the page takes this number from
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +68,10 @@ class Reader:
                     yield Text(opening, face)
                     yield from self.inlines(inner, face)
                     yield Text(closing, face)
-                case {"t": "Span" | "Cite", "c": [_, list(inner)]}:
+                case {"t": "Span", "c": [[_, _, list(attributes)], list(inner)]}:
+                    formula = dict(attributes).get("masc-formula", face.formula)
+                    yield from self.inlines(inner, replace(face, formula=formula))
+                case {"t": "Cite", "c": [_, list(inner)]}:
                     yield from self.inlines(inner, face)
                 case {"t": "Code" | "Math", "c": [_, str(text)]}:
                     if clean := UNPRINTABLE.sub("", text):
@@ -355,6 +359,28 @@ def one_line(blocks: list[dict[str, object]]) -> str:
     return " ".join(plain(Reader(lambda _: False).blocks(blocks)).split())
 
 
+def with_links(blocks: list[dict[str, object]], lead: str) -> tuple[str, tuple[workbook.Link, ...]]:
+    """The words of [blocks] behind [lead], and which of them the page takes from a table."""
+    text = ""
+    links: list[workbook.Link] = []
+    for piece in Reader(lambda _: False).blocks(blocks):
+        if isinstance(piece, Picture):
+            continue
+        start, text = len(text), text + piece.text
+        source = piece.face.formula
+        if source is None:
+            continue
+        if links and links[-1].stop == start and links[-1].source == source:
+            start = links.pop().start
+        links.append(workbook.Link(start, len(text), source))
+    margin = len(text) - len(text.lstrip())
+    text = lead + text.strip()
+    moved = len(lead) - margin
+    return text, tuple(
+        workbook.Link(max(len(lead), link.start + moved), min(len(text), link.stop + moved), link.source) for link in links
+    )
+
+
 def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[workbook.Line]]:
     """Each table, named by its caption or else by the heading above it, and the text that stood around them."""
     found: list[workbook.Sheet] = []
@@ -375,7 +401,8 @@ def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[work
                 case {"t": "Header", "c": [int(level), _, _]}:
                     heading = one_line([block])
                     if heading:
-                        lines.append(workbook.Heading(level, lead + heading))
+                        words, links = with_links([block], lead)
+                        lines.append(workbook.Heading(level, re.sub(r"\s", " ", words), links))
                 case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
                     grid = table_grid(block)
                     if grid.rows:
@@ -410,8 +437,9 @@ def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[work
                             visit(definition, figure, chart, depth, f"{lead}{name}: ")
                         lead = ""
                 case {"t": "Plain" | "Para" | "LineBlock" | "CodeBlock"}:
-                    if said := text([block]):
-                        lines.append(workbook.Words(lead + said, depth))
+                    words, links = with_links([block], lead)
+                    if words != lead:
+                        lines.append(workbook.Words(words, depth, links))
                 case {"t": "HorizontalRule"}:
                     pass
                 case _:

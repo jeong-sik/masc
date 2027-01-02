@@ -186,6 +186,19 @@ KEEP_TABLE_SHAPES = """(() => {
   }
 })()"""
 
+# The reader of the page forgets what most elements say beside their words, and
+# not what a span says.
+NAME_LINKED_WORDS = """(() => {
+  for (const name of ['data-masc-formula', 'masc-formula']) {
+    for (const element of document.querySelectorAll(`[${name}]:not(td, th, span)`)) {
+      const words = document.createElement('span')
+      words.setAttribute(name, element.getAttribute(name))
+      words.append(...element.childNodes)
+      element.append(words)
+    }
+  }
+})()"""
+
 # Number the drawings and open what hides them. A stored picture only notes its
 # file here: the browser cannot open that address, and a picture that is gone
 # would change the size of the others. A page that glides from one look to the
@@ -454,6 +467,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 case _:
                     raise page_browser.PageError("a drawing of the page could not be measured")
             browser.run(PUT_BACK)
+        browser.run(NAME_LINKED_WORDS)
         page = browser.run(PLACE_DRAWINGS % json.dumps(drawn))
     if not isinstance(page, str):
         raise page_browser.PageError("the page could not be read back")

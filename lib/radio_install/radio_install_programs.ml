@@ -143,8 +143,15 @@ let stage ~source ~staging ~options =
         | Recording -> decider ~source ~key ~path ~names:Radio_recording_wire.names_line run
         | Companion ->
           let* status, answer = run [ "radio-patchbay"; "--protocol" ] in
-          if status = Unix.WEXITED 0 && agrees protocol_value answer then Ok ()
-          else Error (Printf.sprintf "Use a %s with the radio Patchbay protocol: %s" key path) in
+          if status <> Unix.WEXITED 0 || not (agrees protocol_value answer) then
+            Error (Printf.sprintf "Use a %s with the radio Patchbay protocol: %s" key path)
+          else
+            match options.station_socket with
+            | None -> Ok ()
+            | Some _ ->
+              let* status, answer = run [ "radio-controller"; "--protocol" ] in
+              if status = Unix.WEXITED 0 && agrees Radio_install_link.protocol answer then Ok ()
+              else Error (Printf.sprintf "Use a %s with the separate radio controller protocol: %s" key path) in
       Ok (program, written)) in
   let* files = Masc_result_list.map carry wanted in
   let checked = { package = staging; files } in

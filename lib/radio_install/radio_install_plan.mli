@@ -30,7 +30,8 @@ val previous :
 val make :
   options:Radio_install_options.t -> staging:string -> source:string ->
   previous:previous option -> declaration:string option -> patch:string option ->
-  replacing:bool -> (t, string) result
+  replacing:bool -> (t * (string * string) option, string) result
+(** The checked MASC plan and, for a separate clock, its service document. *)
 
 val review_routes :
   options:Radio_install_options.t -> package:string -> replacing:bool ->

@@ -7,6 +7,7 @@ and what each channel has on at instants around clock changes must be the same.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -15,7 +16,9 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -513,6 +516,182 @@ class RadioRoutes(unittest.TestCase):
         self.patches.rename(self.root / "disabled")
         self.patches.write_text(PRIVATE)
         self.routes(refused=True)
+
+
+class PublishedController(unittest.IsolatedAsyncioTestCase):
+    """The process MASC starts owns a control connection only."""
+
+    async def spawn(self, cwd, command, *, env=None):
+        child = await asyncio.create_subprocess_exec(
+            *command, cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        async def stop():
+            if child.returncode is None:
+                try:
+                    child.terminate()
+                except ProcessLookupError:
+                    pass
+            try:
+                await asyncio.wait_for(child.communicate(), 10)
+            except TimeoutError:
+                child.kill()
+                await child.communicate()
+                raise
+
+        self.addAsyncCleanup(stop)
+        return child
+
+    async def test_a_published_controller_can_rejoin_but_cannot_start_or_replace_a_clock(self):
+        station = publication.publisher(self)
+        address = station.base / "방송.sock"
+        # As with a macOS framework launcher, argv[0] inside the interpreter
+        # differs from the path selected at publication.
+        launcher = station.base / "station python"
+        launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        launcher.chmod(0o700)
+        result = station.install("--station-socket", str(address), "--python", str(launcher), "--no-youtube")
+        path = Path(result["manifest_path"])
+        package = path.parent
+        manifest = tomllib.loads(path.read_text())
+        owner = json.dumps(['["configuration","radio"]', "radio"], separators=(",", ":")).encode()
+        folder = station.workspace / "lane-addons/native-state" / hashlib.sha256(b"native:" + owner).hexdigest()
+        state = folder / "state"
+        state.mkdir(parents=True, mode=0o700)
+        folder.chmod(0o700)
+        (folder / "owner").write_bytes(owner)
+        (folder / "owner").chmod(0o600)
+        limit = manifest["resources"]["max_reply_bytes"]
+
+        async def controller(size=limit):
+            values = {"{state_dir}": str(state), "{max_reply_bytes}": str(size)}
+            command = [values.get(arg, arg) for arg in manifest["command"]]
+            return await self.spawn(package, command, env={**station.env, "PATH": ""})
+
+        async def refused(process):
+            output, _ = await asyncio.wait_for(process.communicate(b"not a request\n"), 10)
+            self.assertNotEqual(process.returncode, 0)
+            self.assertEqual(output, b"")
+
+        address.write_bytes(b"keep this file")
+        await refused(await controller())
+        self.assertEqual(address.read_bytes(), b"keep this file")
+        self.assertEqual(list(state.iterdir()), [])
+        address.unlink()
+        with socket.socket(socket.AF_UNIX) as stale:
+            stale.bind(str(address))
+        address.chmod(0o600)
+        first = await controller()
+        first.stdin.write(b'{"jsonrpc":"2.0","id":11,"method":"initialize","params":{}}\n')
+        await first.stdin.drain()
+        service = await self.spawn(package, [sys.executable, "-B", "station_service.py", "--state-dir", str(state)],
+                                   env=station.env)
+        service.stdin.close()
+        response = await asyncio.wait_for(first.stdout.readline(), 15)
+        if not response:
+            if service.returncode is not None:
+                self.fail((await service.stderr.read()).decode()[-1200:])
+            self.fail((await first.stderr.read()).decode()[-1200:])
+        self.assertEqual(json.loads(response)["result"]["serverInfo"]["name"], "radio")
+        await refused(await controller())
+        ping = b'{"jsonrpc":"2.0","id":12,"method":"ping","params":{}}\n'
+        output, error = await asyncio.wait_for(first.communicate(ping), 10)
+        self.assertEqual(first.returncode, 0, error)
+        self.assertEqual(json.loads(output)["id"], 12)
+        await refused(await controller(limit + 1))
+        second = await controller()
+        output, error = await asyncio.wait_for(second.communicate(ping), 10)
+        self.assertEqual(second.returncode, 0, error)
+        self.assertEqual(json.loads(output)["result"], {})
+        self.assertIsNone(service.returncode)
+        self.assertTrue((state / "radio.sqlite3").is_file())
+
+    async def test_controller_waits_only_before_connect_and_preserves_both_byte_streams(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        address = root / "run" / "desk.sock"
+        state = root / "state"
+        command = [PROGRAM, "radio-controller", "--state-dir", str(state),
+                   "--max-reply-bytes", "524288", "--station-socket", str(address)]
+        invocation = ["/unused", "-B", "worker.py", *command[2:], "--published-service"]
+        (root / "radio-service.toml").write_text(document({"command": invocation}))
+        config = root / "station-link.toml"
+        config.write_text("handshake_seconds = 0.25\nconnect_retry_seconds = 0.01\n")
+        loop = asyncio.get_running_loop()
+        before = loop.time()
+        absent = await self.spawn(root, command)
+        output, error = await asyncio.wait_for(absent.communicate(b"early"), 5)
+        self.assertNotEqual(absent.returncode, 0, error)
+        self.assertEqual(output, b"")
+        self.assertFalse(state.exists())
+        self.assertFalse(address.parent.exists())
+        self.assertGreaterEqual(loop.time() - before, tomllib.loads(config.read_text())["handshake_seconds"])
+
+        # Drive the socket directly. Do not let the fixture consume or
+        # echo a single byte of stdio before a complete greeting.
+        address.parent.mkdir(mode=0o700)
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.setblocking(False)
+        server.bind(str(address))
+        address.chmod(0o600)
+        server.listen()
+        async def receive():
+            peer, _ = await loop.sock_accept(server)
+            reader, writer = await asyncio.open_unix_connection(sock=peer)
+            self.addCleanup(writer.close)
+            hello = await reader.readline()
+            self.assertTrue(hello)
+            return reader, writer, hello
+
+        async with asyncio.timeout(20):
+            silent = await self.spawn(root, command)
+            _, writer, _ = await receive()
+            self.assertNotEqual(await silent.wait(), 0)
+            writer.close()
+            config.write_text("handshake_seconds = 5.0\nconnect_retry_seconds = 0.05\n")
+            refused = await self.spawn(root, command)
+            refused.stdin.write(b"private\n")
+            reader, writer, hello = await receive()
+            writer.write(bytes([hello[0] ^ 1]) + hello[1:])
+            await writer.drain()
+            self.assertNotEqual(await asyncio.wait_for(refused.wait(), 3), 0)
+            self.assertEqual(await reader.read(), b"")
+            writer.close()
+
+            process = await self.spawn(root, command)
+            reader, writer, hello = await receive()
+            request = "다음".encode() * 40000
+            reply = bytes(range(256)) * 8192
+            writer.write(hello[:3])
+            await writer.drain()
+            writer.write(hello[3:] + reply)
+            # Hold stdout full. Input must still make progress.
+            async def send():
+                process.stdin.write(request)
+                await process.stdin.drain()
+                process.stdin.close()
+
+            _, received = await asyncio.gather(send(), reader.read())
+            self.assertEqual(received, request)
+            writer.write(b"tail")
+            writer.close()
+            self.assertEqual(await process.stdout.read(), reply + b"tail")
+            self.assertEqual(await process.wait(), 0)
+            self.assertFalse(state.exists())
+
+            # An authenticated connection cannot be retried even if its
+            # request stream breaks before the station sends a reply.
+            broken = await self.spawn(root, command)
+            reader, writer, hello = await receive()
+            writer.get_extra_info("socket").shutdown(socket.SHUT_RD)
+            writer.write(hello)
+            await writer.drain()
+            broken.stdin.write(b"pending\n")
+            self.assertNotEqual(await asyncio.wait_for(broken.wait(), 3), 0)
+            writer.close()
 
 
 class PublishedReview(unittest.TestCase):

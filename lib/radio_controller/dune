@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name radio_controller)
+ (package masc)
+ (libraries cstruct eio eio.unix masc.masc_core masc.monotonic_deadline unix))

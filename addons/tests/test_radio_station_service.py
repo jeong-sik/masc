@@ -21,7 +21,7 @@ from models import LiveConfig, SignalKind, TrackSource
 from search import TrackSearcher
 import station_service
 import radio_mcp
-from station_service import bind_socket, bridge, identity, relay, run_published
+from station_service import bind_socket, identity, run_published
 from store import RadioStore
 from voice import VoiceSynthesizer
 import signal_delivery
@@ -54,13 +54,16 @@ default_host = "host-a"
         self.args = ["--state-dir", str(self.state), "--data-dir", str(self.root), "--no-youtube"]
         self.serial = 0
 
+    def service_command(self):
+        return [sys.executable, "-B", str(RADIO / "worker.py"), *self.args,
+                "--station-socket", str(self.link), "--station-service"]
+
     async def start(self, *extra, embedded=False):
-        args = self.args[:]
-        if not embedded:
-            args += ["--station-socket", str(self.link)]
+        command = ([sys.executable, "-B", str(RADIO / "worker.py"), *self.args, *extra]
+                   if embedded else self.service_command())
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", str(RADIO / "worker.py"), *args, *extra, cwd=self.root,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            *command, cwd=self.root, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         self.addAsyncCleanup(self.stop, process)
         return process
@@ -81,11 +84,11 @@ default_host = "host-a"
     async def call(self, process, method, params):
         self.serial += 1
         frame = json.dumps(dict(jsonrpc="2.0", id=self.serial, method=method, params=params)).encode()
-        process.stdin.write(frame + b"\n")
-        await process.stdin.drain()
-        line = await asyncio.wait_for(process.stdout.readline(), 15)
-        if not line:
-            self.fail((await process.stderr.read()).decode()[-800:])
+        reader, writer = process
+        writer.write(frame + b"\n")
+        await writer.drain()
+        line = await asyncio.wait_for(reader.readline(), 15)
+        self.assertTrue(line, "The station closed before its reply")
         result = json.loads(line)
         self.assertEqual(result["id"], self.serial)
         return result["result"]
@@ -98,7 +101,7 @@ default_host = "host-a"
         return await self.call(process, "tools/call", call)
 
     async def launch(self):
-        service = await self.start("--station-service")
+        service = await self.start()
         service.stdin.close()
         async with asyncio.timeout(20):
             while True:
@@ -114,7 +117,10 @@ default_host = "host-a"
                     return service
 
     def service_args(self):
-        return build_parser().parse_args([*self.args, "--station-socket", str(self.link)])
+        command = self.service_command()
+        args = build_parser().parse_args(command[3:])
+        args.station_command = command
+        return args
 
     async def connect(self):
         hello = identity(self.service_args())
@@ -282,25 +288,8 @@ default_host = "host-a"
         await self.stop(service)
         self.assertEqual(service.returncode, 0)
         await self.launch()
-        new = await self.start()
+        new = await self.connect()
         self.assertEqual(await self.call(new, "ping", {}), {})
-
-    async def test_failed_sender_closes_the_relay_while_the_station_is_waiting(self):
-        pipe = Mock()
-        rx = asyncio.StreamReader()
-        tx = Mock()
-        tx.drain = AsyncMock(side_effect=BrokenPipeError)
-        loop = asyncio.get_running_loop()
-
-        async def connect(factory, _):
-            protocol = factory()
-            protocol.data_received(b"unfinished request")
-            return pipe, protocol
-
-        with patch.object(loop, "connect_read_pipe", side_effect=connect), patch("station_service.output_pipe", return_value=None):
-            with self.assertRaises(BrokenPipeError):
-                await asyncio.wait_for(relay(rx, tx), 3)
-        pipe.close.assert_called_once()
 
     @unittest.skipUnless(importlib.util.find_spec("aiohttp"), "Web listener needs aiohttp")
     async def test_clock_and_receiver_advance_without_a_controller_and_rejoin_once(self):
@@ -316,7 +305,7 @@ default_host = "host-a"
             port = listener.getsockname()[1]
         self.args.extend(["--web-port", str(port)])
         service = await self.launch()
-        first = await self.start()
+        first = await self.connect()
         init = await self.call(first, "initialize", {})
         self.assertEqual(init["serverInfo"]["name"], "radio")
         for tid in ("song0000000", "song0000001"):
@@ -328,8 +317,7 @@ default_host = "host-a"
             before = await (await web.get(url)).json()
             self.assertEqual(before["playing"]["title"], "Fixture - Song 0")
             queued = before["up_next"][0]["id"]
-            first.kill()
-            await first.wait()
+            first[1].transport.abort()
             async with asyncio.timeout(15):
                 while True:
                     on_air = await (await web.get(url)).json()
@@ -338,13 +326,13 @@ default_host = "host-a"
                     await asyncio.sleep(0.1)
             self.assertEqual(on_air["playing"]["title"], "Fixture - Song 1")
             self.assertIsNone(service.returncode)
-            second = await self.start()
+            second = await self.connect()
             fresh = (await self.radio(second, "radio_status"))["structuredContent"]
             self.assertEqual(fresh["channel"]["now_playing"]["id"], queued)
             self.assertEqual(fresh["channel"]["queued_count"], 0)
-            second.stdin.close()
-            self.assertEqual(await asyncio.wait_for(second.wait(), 10), 0)
-            third = await self.start()
+            second[1].write_eof()
+            self.assertEqual(await asyncio.wait_for(second[0].read(), 10), b"")
+            third = await self.connect()
             old = fresh["queue_revision"]
             stale = await self.radio(third, "radio_play", track_id="song0000002", queue_revision=old)
             self.assertEqual(stale["structuredContent"]["code"], "queue_changed")
@@ -359,84 +347,19 @@ default_host = "host-a"
             self.assertEqual(len(after["up_next"]), 1)
         await self.stop(service)
         self.assertFalse(self.link.exists())
-        self.assertEqual(await asyncio.wait_for(third.wait(), 10), 0)
+        self.assertEqual(await asyncio.wait_for(third[0].read(), 10), b"")
 
-    async def _attach_before_station(self, *, stale):
-        if stale:
-            with socket.socket(socket.AF_UNIX) as old:
-                old.bind(str(self.link))
-            self.link.chmod(0o600)
-
-        attempted = asyncio.Event()
-        info = station_service.socket_info
-        connect = asyncio.open_unix_connection
-
-        def inspect(path):
-            try:
-                return info(path)
-            except FileNotFoundError:
-                attempted.set()
-                raise
-
-        async def open_socket(path, **options):
-            try:
-                return await connect(path, **options)
-            except ConnectionRefusedError:
-                attempted.set()
-                raise
-
-        async def initialize(rx, tx):
-            tx.write(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n')
-            await tx.drain()
-            reply = json.loads(await asyncio.wait_for(rx.readline(), 5))
-            self.assertEqual(reply["id"], 1)
-            self.assertEqual(reply["result"]["serverInfo"]["name"], "radio")
-
-        with patch.object(station_service, "socket_info", inspect), \
-                patch.object(asyncio, "open_unix_connection", open_socket), \
-                patch.object(station_service, "relay", side_effect=initialize) as stdio:
-            controller = asyncio.create_task(bridge(self.service_args()))
-            await asyncio.wait_for(attempted.wait(), 5)
-            self.assertFalse(self.state.exists())
-            service = await self.launch()
-            await asyncio.wait_for(controller, 10)
-            stdio.assert_awaited_once()
-            self.assertIsNone(service.returncode)
-
-    async def test_controller_before_socket_keeps_first_initialize(self):
-        await self._attach_before_station(stale=False)
-
-    async def test_controller_before_stale_socket_replacement_keeps_first_initialize(self):
-        await self._attach_before_station(stale=True)
-
-    async def test_controller_never_retries_a_connected_session(self):
+    async def test_running_clock_rejects_another_owner_and_a_second_controller(self):
         service = await self.launch()
-        with patch.object(station_service, "relay", side_effect=ConnectionRefusedError) as relay_once:
-            with self.assertRaises(ConnectionRefusedError):
-                await bridge(self.service_args())
-            relay_once.assert_awaited_once()
-        self.assertIsNone(service.returncode)
-
-    async def test_controller_wait_does_not_replace_an_unrelated_file(self):
-        self.link.write_bytes(b"operator file")
-        with self.assertRaises(ValueError):
-            await bridge(self.service_args())
-        self.assertEqual(self.link.read_bytes(), b"operator file")
-        self.assertFalse(self.state.exists())
-
-    async def test_unavailable_station_never_falls_back_to_a_second_clock(self):
-        proxy = await self.start()
-        self.assertNotEqual(await asyncio.wait_for(proxy.wait(), 15), 0)
-        self.assertFalse(self.state.exists())
-        service = await self.launch()
-        wrong = await self.start("--installation", "unrelated")
-        self.assertNotEqual(await asyncio.wait_for(wrong.wait(), 15), 0)
         competing = await self.start("--mode", "off", embedded=True)
         self.assertNotEqual(await asyncio.wait_for(competing.wait(), 15), 0)
-        active = await self.start()
+        active = await self.connect()
         self.assertEqual((await self.radio(active, "radio_status"))["structuredContent"]["station"]["mode"], "live")
-        second = await self.start()
-        self.assertNotEqual(await asyncio.wait_for(second.wait(), 15), 0)
+        second, writer = await asyncio.open_unix_connection(self.link)
+        self.addCleanup(writer.close)
+        writer.write(identity(self.service_args()))
+        await writer.drain()
+        self.assertEqual(await asyncio.wait_for(second.read(), 3), b"")
         self.assertEqual(await self.call(active, "ping", {}), {})
         self.assertIsNone(service.returncode)
 
@@ -490,9 +413,7 @@ default_host = "host-a"
             await blocked.wait()
             return None
 
-        svc_args = build_parser().parse_args([
-            *self.args, "--station-socket", str(self.link), "--station-service",
-        ])
+        svc_args = self.service_args()
         with patch.object(radio_worker, "reload_station_breaks", side_effect=slow_breaks):
             task = asyncio.create_task(serve(svc_args))
             try:
@@ -587,16 +508,9 @@ default_host = "host-a"
         self.addAsyncCleanup(air.shutdown)
         worker = RadioWorker(db, config, TrackSearcher(db, allow_youtube=False), air)
 
-        # bridge() must time out when the peer accepts but never answers the handshake.
-        with bind_socket(self.link):
-            with patch.object(station_service, "HANDSHAKE_TIMEOUT", 0.05):
-                async with asyncio.timeout(2):
-                    with self.assertRaises(TimeoutError):
-                        await bridge(self.service_args())
-
         # station_link() must enforce MAX_CLIENTS and time out silent handshakes.
         with bind_socket(self.link) as sock, \
-                patch.object(station_service, "HANDSHAKE_TIMEOUT", 0.15), \
+                patch.object(station_service, "handshake_timeout", return_value=0.15), \
                 patch.object(station_service, "MAX_CLIENTS", 2):
             async with station_service.station_link(sock, self.service_args()) as ready:
                 ready.set_result((worker, "test"))
@@ -662,7 +576,11 @@ default_host = "host-a"
             "--max-reply-bytes", "{max_reply_bytes}",
             "--station-socket", str(self.link),
         ]
-        write_manifest(cmd)
+        write_manifest(["./masc-addon-worker", "radio-controller", "--state-dir", "{state_dir}",
+                        "--max-reply-bytes", "{max_reply_bytes}", "--station-socket", str(self.link)])
+        service = pkg / "radio-service.toml"
+        service.write_text("command = " + json.dumps([*cmd, "--published-service"]) + "\n", encoding="utf-8")
+        service.chmod(0o600)
         fake_file = str(pkg / "station_service.py")
 
         with patch.object(station_service, "__file__", fake_file), \
@@ -676,7 +594,7 @@ default_host = "host-a"
             "--state-dir", str(state_dir.resolve()),
             "--max-reply-bytes", "524288",
             "--station-socket", str(self.link),
-            "--station-service",
+            "--published-service",
         ]
         mock_execv.assert_called_once_with(sys.executable, expected_argv)
 

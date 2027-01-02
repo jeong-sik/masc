@@ -366,6 +366,10 @@ let replacement name previous next =
     Error (Printf.sprintf "The installed radio runs masc-radio-%s. Pass this build's with --%s." name name)
 
 let for_upgrade (upgrade : upgrade) ~installed =
+  let* socket = installed_socket installed in
+  let* () = match socket with
+    | None -> Ok ()
+    | Some _ -> Error "Its station runs as a separate service, which MASC cannot move to a new package with it." in
   let* python, args = station_arguments installed in
   let* parsed = evaluate ~installed:true ~name:"radio-install" worker args in
   let* settings = Option.to_result ~none:installed_error parsed in

@@ -2,6 +2,7 @@
     Preview and publication use the same source, installation and policy. *)
 
 module Programs = Radio_install_programs
+module Link = Radio_install_link
 module Publish = Radio_install_publish
 module Retention = Radio_install_retention
 

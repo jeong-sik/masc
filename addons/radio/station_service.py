@@ -7,18 +7,26 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import socket
 import stat
-import sys
+import tomllib
 
-from models import STATION_HANDSHAKE_TIMEOUT as HANDSHAKE_TIMEOUT, directory
-from radio_mcp import frame_limit, output_pipe, serve_frames, write_frame
+from models import directory, read_private_file, workspace_root
+from radio_mcp import frame_limit, serve_frames
 
 PROBE_TIMEOUT = 1.0
-CONNECT_RETRY_SECONDS = 0.05
 MAX_CLIENTS = 8
+
+
+def handshake_timeout():
+    with Path(__file__).with_name("station-link.toml").open("rb") as file:
+        seconds = tomllib.load(file)["handshake_seconds"]
+    if type(seconds) not in (float, int) or not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("Invalid station handshake timeout")
+    return seconds
 
 
 @contextlib.contextmanager
@@ -85,19 +93,38 @@ def bind_socket(path: Path):
                     path.unlink()
 
 
+def published_command():
+    service = Path(__file__).resolve().with_name("radio-service.toml")
+    command = tomllib.loads(read_private_file(service, secret=True).decode())["command"]
+    if (not isinstance(command, list) or not all(isinstance(arg, str) and arg for arg in command)
+            or command[1:3] != ["-B", "worker.py"] or not Path(command[0]).is_absolute()):
+        raise ValueError("Invalid separate station command")
+    return command
+
+
+def invocation(mode, actual):
+    if mode == "direct":
+        return actual
+    if mode == "published":
+        # macOS framework launchers and environment shims exec another
+        # interpreter. Its argv[0] can change. Bind the selected launcher
+        # from the same release as the controller and retain every argument.
+        return [published_command()[0], *actual[1:]]
+    raise ValueError("Unknown station launch mode")
+
+
 def identity(args) -> bytes:
     """Bind the link to the installed package, resolved state and full invocation.
 
     The owner-only directory is the access boundary. This digest prevents a
     controller for a different installation or package from driving the clock.
     """
-    options = dict(vars(args))
-    options.pop("station_service", None)
-    options["state_dir"] = str(args.state_dir.resolve())
-    options["package"] = str(Path(__file__).resolve().parent)
-    options["interpreter"] = sys.executable
-    encoded = json.dumps(options, default=str, sort_keys=True).encode()
-    return b"radio/1 " + hashlib.sha256(encoded).hexdigest().encode() + b"\n"
+    values = [Path(__file__).resolve().parent, args.state_dir.resolve(), args.max_reply_bytes,
+              args.station_socket, *args.station_command]
+    # The controller expands the published command without launching it.
+    # A Unix argument cannot contain the separator.
+    encoded = b"\0".join(os.fsencode(str(value)) for value in values)
+    return b"radio/2 " + hashlib.sha256(encoded).hexdigest().encode() + b"\n"
 
 
 class ControllerReader(asyncio.StreamReader):
@@ -128,6 +155,7 @@ class ControllerReader(asyncio.StreamReader):
 async def station_link(sock, args):
     """Answer the controller greeting while starting up. Dispatch only once ready."""
     expected = identity(args)
+    timeout = handshake_timeout()
     ready = asyncio.get_running_loop().create_future()
     clients = {}
     active = None
@@ -192,14 +220,14 @@ async def station_link(sock, args):
             await writer.drain()
 
         try:
-            if await asyncio.wait_for(reader.readexactly(len(expected)), timeout=HANDSHAKE_TIMEOUT) != expected:
+            if await asyncio.wait_for(reader.readexactly(len(expected)), timeout=timeout) != expected:
                 return
             if active is not None and not active.peer_eof and active.exception() is None:
                 return
             if active is not None and active.waiting is not None:
                 active.waiting.cancel()
             active = reader
-            await asyncio.wait_for(send(expected), timeout=HANDSHAKE_TIMEOUT)
+            await asyncio.wait_for(send(expected), timeout=timeout)
             if reader.at_eof() or reader.exception() is not None or active is not reader:
                 return
             # Cancelling a disconnected reader must not cancel startup for its replacement.
@@ -255,101 +283,36 @@ async def station_link(sock, args):
         await server.wait_closed()
 
 
-async def bridge(args):
-    """Relay one stdio lifetime, with independent backpressure in each direction."""
-    path = endpoint(args.station_socket)
-    tx = None
-    try:
-        async with asyncio.timeout(HANDSHAKE_TIMEOUT):
-            # The supervisor can launch us just before the station binds or
-            # replaces a stale socket. No bytes have crossed the link yet.
-            while True:
-                try:
-                    socket_info(path)
-                    rx, tx = await asyncio.open_unix_connection(path)
-                    break
-                except (FileNotFoundError, ConnectionRefusedError):
-                    await asyncio.sleep(CONNECT_RETRY_SECONDS)
-            expected = identity(args)
-            tx.write(expected)
-            await tx.drain()
-            if await rx.readexactly(len(expected)) != expected:
-                raise RuntimeError("This station does not match the installed radio controller")
-        await relay(rx, tx)
-    except BaseException:
-        if tx is not None:
-            tx.transport.abort()
-        raise
-    finally:
-        if tx is not None:
-            tx.close()
-            with contextlib.suppress(ConnectionError):
-                await tx.wait_closed()
-
-
-async def relay(rx, tx):
-    loop = asyncio.get_running_loop()
-    incoming = asyncio.StreamReader()
-    transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(incoming), sys.stdin.buffer)
-    fd = output_pipe()
-    blocking = fd is not None and os.get_blocking(fd)
-
-    async def forward():
-        while chunk := await incoming.read(65536):
-            tx.write(chunk)
-            await tx.drain()
-        tx.write_eof()
-
-    async def receive():
-        # Forward bytes unchanged even when a multibyte character spans reads.
-        while data := await rx.read(65536):
-            if fd is None:
-                sys.stdout.buffer.write(data)
-                sys.stdout.buffer.flush()
-            else:
-                await write_frame(fd, data, transport)
-
-    try:
-        if blocking:
-            os.set_blocking(fd, False)
-        sender, receiver = asyncio.create_task(forward()), asyncio.create_task(receive())
-        try:
-            done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
-            if sender in done:
-                # A normal stdin EOF half-closes the request side. Keep
-                # collecting pending replies. A failed send must fail the link.
-                await sender
-            await receiver
-        finally:
-            sender.cancel()
-            receiver.cancel()
-            await asyncio.gather(sender, receiver, return_exceptions=True)
-    finally:
-        transport.close()
-        if blocking:
-            os.set_blocking(fd, True)
-
-
 def run_published(argv=None):
     """Run the precise worker command installed for this station without stdio."""
     import argparse
-    import tomllib
-
-    from models import read_private_file, workspace_root
+    from worker import build_parser
 
     parser = argparse.ArgumentParser(description="Run this installed radio station independently of MASC")
     parser.add_argument("--state-dir", type=Path, required=True, help="Existing persistent state allocated by MASC")
     args = parser.parse_args(argv)
     package = Path(__file__).resolve().parent
     manifest = tomllib.loads(read_private_file(package / "lane.toml", secret=True).decode())
-    command = manifest["command"]
-    if (command[1:3] != ["-B", "worker.py"] or not Path(command[0]).is_absolute()
-            or "--station-socket" not in command or "--base-path" not in command
-            or "--station-service" in command):
-        parser.error("Publish the radio package with --station-socket first")
+    match manifest.get("command"):
+        case ["./masc-addon-worker", "radio-controller", "--state-dir", "{state_dir}",
+              "--max-reply-bytes", "{max_reply_bytes}", "--station-socket", str(address)]:
+            socket_path = Path(address)
+        case _:
+            parser.error("Publish the radio package with --station-socket first")
+    try:
+        command = published_command()
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(f"Invalid separate station command: {exc}")
     state = args.state_dir.resolve(strict=True)
-    base = Path(command[command.index("--base-path") + 1])
-    native = workspace_root(base) / "lane-addons" / "native-state"
+    limit = manifest["resources"]["max_reply_bytes"]
+    values = {"{state_dir}": str(state), "{max_reply_bytes}": str(limit)}
+    argv = [values.get(arg, arg) for arg in command]
+    station = build_parser().parse_args(argv[3:])
+    if (station.station_service != "published" or not socket_path.is_absolute() or station.station_socket != socket_path
+            or station.base_path is None or station.installation != manifest["id"]
+            or station.state_dir != state or station.max_reply_bytes != limit):
+        parser.error("The separate station command does not match the installed controller")
+    native = workspace_root(station.base_path) / "lane-addons" / "native-state"
     if state.name != "state" or state.parent.parent != native:
         parser.error("Use this workspace's persistent Lane state directory")
     # Match Lane_addon_worker_state.native_identity and ensure_native_directory.
@@ -358,8 +321,6 @@ def run_published(argv=None):
     if (state.parent.name != hashlib.sha256(b"native:" + owner).hexdigest()
             or read_private_file(state.parent / "owner", secret=True) != owner):
         parser.error("The persistent state belongs to a different installation")
-    values = {"{state_dir}": str(state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
-    argv = [values.get(arg, arg) for arg in command] + ["--station-service"]
     os.chdir(package)
     os.execv(argv[0], argv)
 

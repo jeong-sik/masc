@@ -80,12 +80,12 @@ let stage ~staging ~options ~root ~previous ~declaration:installed ~patch ~repla
       if included then Ok ()
       else Table.error "The installed radio has changes that this checkout lacks (%s)." (String.sub prior.commit 0 11) in
   let* programs = Programs.stage ~source:(Source.source source) ~staging ~options in
-  let* plan = Programs.with_checked programs (fun () ->
+  let* plan, service = Programs.with_checked programs (fun () ->
     Plan.make ~options ~staging ~source:(Source.manifest source) ~previous ~declaration:installed ~patch ~replacing) in
   let documents = [
     "lane.toml", plan.manifest;
     "radio-ports.toml", plan.ports;
-    Publish.retention_record ~declaration:(declaration options.location) ] in
+    Publish.retention_record ~declaration:(declaration options.location) ] @ Option.to_list service in
   let* () = Masc_result_list.iter (write staging) documents in
   let generated = Programs.names programs @ List.map fst documents in
   let+ digest = Source.stamp source ~generated in

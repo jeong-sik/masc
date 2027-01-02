@@ -2,33 +2,29 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import SAMPLE_STATION_TOML, TestClient, TestServer, radio_web, unused_port
 from air import AirEngine
-from listener_tally import (
-    PERIODS_BEFORE_GONE, Admission, Listening, ListenerReport, ReceiverSource, hour_spans, parse_report,
-    reports_per_address_minute,
-)
 from models import ListenerLimits, LiveConfig, StationConfig, TrackSource
+from patchbay_signal import Audience
 from search import TrackSearcher
+from stdio_decider import exchange_line
 from store import RadioStore
 from voice import VoiceSynthesizer
 from worker import RadioWorker
 
 PERIOD = 60
 LIMITS = ListenerLimits(period=PERIOD, tabs=8)
-TAB_A = "A" * 22
-TAB_B = "B" * 22
-TAB_C = "C" * 22
-TAB_D = "D" * 22
+TABS = tuple(letter * 22 for letter in "ABCD")
+TAB_A, TAB_B, TAB_C, TAB_D = TABS
 HOUR = 1_800_000_000 - 1_800_000_000 % 3600
 APP_JS = Path(__file__).resolve().parents[1] / "radio" / "site" / "app.js"
 NODE = shutil.which("node")
@@ -39,10 +35,6 @@ MIXED = (
     (TAB_C, {"hidden": True}),
     (TAB_D, {"channel": "cinema", "source": "station"}),
 )
-
-
-def heard(*, channel="main", hidden=False, apple=False, source=ReceiverSource.YOUTUBE) -> Listening:
-    return Listening(channel=channel, hidden=hidden, apple=apple, source=source)
 
 
 def body(**changes) -> dict:
@@ -74,154 +66,208 @@ class SettingTests(unittest.TestCase):
                 station(settings)
 
 
-class ReportTests(unittest.TestCase):
-    def test_every_catalog_source_is_a_receiver_source(self):
-        self.assertLessEqual({s.value for s in TrackSource}, {s.value for s in ReceiverSource})
-
-    def test_a_report_names_every_field_and_nothing_else(self):
-        report = parse_report(body(hidden=True, apple=True, source="station"), lambda raw: raw)
-        self.assertEqual(report, ListenerReport(TAB_A, heard(hidden=True, apple=True,
-                                                             source=ReceiverSource.STATION)))
-        bad = [
-            {k: v for k, v in body().items() if k != "apple"},
-            body(extra=1),
-            body(receiver="short"),
-            body(receiver="A" * 21 + "="),
-            body(hidden=1),
-            body(listening="yes"),
-            body(source="radio"),
-            body(channel=7),
-            body(channel=""),
-        ]
-        for report in bad:
-            with self.subTest(report=report), self.assertRaises(ValueError):
-                parse_report(report, lambda raw: raw)
-
-    def test_the_channel_check_decides_a_listening_channel_but_not_a_stop(self):
-        def disabled(raw: str) -> str:
-            raise ValueError(f"Channel '{raw}' is currently disabled")
-
-        with self.assertRaisesRegex(ValueError, "disabled"):
-            parse_report(body(), disabled)
-        self.assertEqual(parse_report(body(listening=False), disabled), ListenerReport(TAB_A, None))
-        self.assertEqual(parse_report(body(channel="Main"), str.lower).state.channel, "main")
-
-
-class TallyTests(unittest.TestCase):
+class ListenerStation(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.store = RadioStore(Path(tmp.name) / "state")
+        self.root = Path(tmp.name).resolve()
+        self.data_dir = self.root / "data"
+        self.data_dir.mkdir(mode=0o700)
+        self.station_path = self.data_dir / "station.toml"
+        self.now = float(HOUR)
+        self.store = RadioStore(self.root / "state")
         self.addCleanup(self.store.close)
-        self.tally = self.store.listeners
+        self.configure()
 
-    def report(self, key: str, state: Listening | None, at: float, limits: ListenerLimits = LIMITS) -> Admission:
-        return self.tally.report(ListenerReport(key, state), now=at, limits=limits)
+    def configure(self, *, tabs: int | None = LIMITS.tabs, period: int = PERIOD, document: str = SAMPLE_STATION_TOML):
+        limits = f"listener_report_seconds = {period}\nlistener_tab_limit = {tabs}\n" if tabs is not None else ""
+        self.station_path.write_text(document.replace("[station]\n", "[station]\n" + limits, 1), encoding="utf-8")
+        self.station_path.chmod(0o600)
+
+    def open_audience(self):
+        audience = Audience("masc-addon-worker", self.store.state_dir, self.station_path, lambda: self.now)
+        self.addAsyncCleanup(audience.close)
+        return audience
+
+    def make_worker(self):
+        config = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels)
+        air = AirEngine(self.store, config, VoiceSynthesizer(self.store.audio_dir), clock=lambda: self.now)
+        self.addAsyncCleanup(air.shutdown)
+        return RadioWorker(self.store, config, TrackSearcher(self.store, allow_youtube=False), air)
+
+    async def reading(self, worker: RadioWorker) -> dict:
+        snapshot = await worker.snapshot({"binding": {}, "sources": []})
+        return snapshot["rows"][0]["fields"]
+
+
+class TallyTests(ListenerStation):
+    async def asyncSetUp(self):
+        self.audience = self.open_audience()
+
+    async def report(self, receiver: str, at: float, *, expected="recorded", **state) -> None:
+        self.now = float(at)
+        report = body(receiver=receiver, **state)
+        self.assertEqual(await self.audience.report(report), expected, report)
 
     def hours(self) -> list[tuple]:
         return [tuple(row) for row in self.store.db.execute(
             "SELECT channel, hour_start, hidden, apple, source, seconds FROM listener_hours "
             "ORDER BY channel, hour_start, hidden, apple, source")]
 
-    def test_time_goes_to_the_state_the_previous_report_carried(self):
-        self.report(TAB_A, heard(), HOUR + 10)
-        self.report(TAB_A, heard(hidden=True, source=ReceiverSource.STATION), HOUR + 70)
-        self.report(TAB_A, heard(hidden=True, source=ReceiverSource.STATION), HOUR + 130)
-        self.report(TAB_A, None, HOUR + 150)
+    async def test_every_catalog_source_can_be_reported_by_a_receiver(self):
+        for source in (*TrackSource, "idle", "voice", "station"):
+            with self.subTest(source=source):
+                await self.report(TAB_A, HOUR, source=source)
+        self.assertEqual(self.hours(), [])
+
+    async def test_a_report_names_every_field_and_nothing_else(self):
+        accepted = body(hidden=True, apple=True, source="station")
+        self.assertEqual(await self.audience.report(accepted), "recorded")
+        before = await self.audience.observe()
+        self.assertEqual((before["listeners"], before["listeners_hidden"], before["listeners_apple"],
+                          before["listeners_station"]), (1, 1, 1, 1))
+        self.now += 10
+        for invalid in (
+            *({k: v for k, v in accepted.items() if k != field} for field in accepted),
+            body(extra=1), body(receiver="short"), body(receiver="A" * 21 + "="), body(receiver=None),
+            body(hidden=1), body(apple=0), body(listening="yes"), body(source="radio"), body(source=1),
+            body(channel=7), body(channel=""), body(channel="Main"), body(channel="missing"),
+        ):
+            with self.subTest(report=invalid):
+                self.assertEqual(await self.audience.report(invalid), "invalid")
+        self.assertEqual(await self.audience.observe(), before)
+        self.assertEqual(self.hours(), [])
+
+    async def test_a_channel_closed_since_the_last_report_still_accepts_a_stop(self):
+        await self.report(TAB_A, HOUR, channel="cinema")
+        self.configure(document=SAMPLE_STATION_TOML.replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
+        await self.report(TAB_A, HOUR + 10, channel="cinema", expected="invalid")
+        await self.report(TAB_A, HOUR + 20, channel="cinema", listening=False)
+        self.assertEqual((await self.audience.observe())["listeners"], 0)
+        self.assertEqual(self.hours(), [("cinema", HOUR, 0, 0, "youtube", 20.0)])
+
+    async def test_time_goes_to_the_state_the_previous_report_carried(self):
+        await self.report(TAB_A, HOUR + 10)
+        await self.report(TAB_A, HOUR + 70, hidden=True, source="station")
+        await self.report(TAB_A, HOUR + 130, hidden=True, source="station")
+        await self.report(TAB_A, HOUR + 150, listening=False)
         self.assertEqual(self.hours(), [
             ("main", HOUR, 0, 0, "youtube", 60.0),
             ("main", HOUR, 1, 0, "station", 80.0),
         ])
-        self.assertEqual(self.tally.counts(now=HOUR + 150, period=PERIOD).listening, 0)
+        self.assertEqual((await self.audience.observe())["listeners"], 0)
 
-    def test_a_stretch_across_the_hour_is_split_at_the_hour(self):
-        self.report(TAB_A, heard(), HOUR + 3590)
-        self.report(TAB_A, heard(), HOUR + 3650)
+    async def test_stretches_split_at_each_hour_without_counting_a_repeated_instant(self):
+        self.configure(period=600)
+        await self.report(TAB_A, HOUR - 5)
+        await self.report(TAB_A, HOUR - 5)
+        self.assertEqual(self.hours(), [])
+        # At the longest report period, a tab is still present exactly 1,800 seconds later.
+        for offset in (1795, 3595, 5395, 7195, 7205):
+            await self.report(TAB_A, HOUR + offset)
         self.assertEqual(self.hours(), [
-            ("main", HOUR, 0, 0, "youtube", 10.0),
-            ("main", HOUR + 3600, 0, 0, "youtube", 50.0),
+            ("main", HOUR - 3600, 0, 0, "youtube", 5.0),
+            ("main", HOUR, 0, 0, "youtube", 3600.0),
+            ("main", HOUR + 3600, 0, 0, "youtube", 3600.0),
+            ("main", HOUR + 7200, 0, 0, "youtube", 5.0),
         ])
-        self.assertEqual(list(hour_spans(HOUR + 10, HOUR + 10)), [])
-        self.assertEqual(list(hour_spans(HOUR - 5, HOUR + 7205)),
-                         [(HOUR - 3600, 5), (HOUR, 3600), (HOUR + 3600, 3600), (HOUR + 7200, 5)])
 
-    def test_a_channel_change_keeps_the_earlier_stretch_on_its_channel(self):
-        self.report(TAB_A, heard(), HOUR)
-        self.report(TAB_A, heard(channel="cinema"), HOUR + 30)
-        self.report(TAB_A, heard(channel="cinema"), HOUR + 90)
+    async def test_a_channel_change_keeps_the_earlier_stretch_on_its_channel(self):
+        await self.report(TAB_A, HOUR)
+        await self.report(TAB_A, HOUR + 30, channel="cinema")
+        await self.report(TAB_A, HOUR + 90, channel="cinema")
         self.assertEqual(self.hours(), [
             ("cinema", HOUR, 0, 0, "youtube", 60.0),
             ("main", HOUR, 0, 0, "youtube", 30.0),
         ])
 
-    def test_a_silent_tab_leaves_the_count_and_adds_no_guessed_time(self):
-        self.report(TAB_A, heard(), HOUR)
-        gone = HOUR + PERIOD * PERIODS_BEFORE_GONE + 1
-        self.assertEqual(self.tally.counts(now=gone - 2, period=PERIOD).listening, 1)
-        self.assertEqual(self.tally.counts(now=gone, period=PERIOD).listening, 0)
-        self.report(TAB_A, heard(), gone + 5)
+    async def test_a_silent_tab_leaves_the_count_and_adds_no_guessed_time(self):
+        await self.report(TAB_A, HOUR)
+        self.now += 3 * PERIOD
+        self.assertEqual((await self.audience.observe())["listeners"], 1)
+        self.now += 1
+        self.assertEqual((await self.audience.observe())["listeners"], 0)
+        await self.report(TAB_A, self.now + 5)
         self.assertEqual(self.hours(), [])
 
-    def test_counts_follow_the_tabs_listening_now(self):
+    async def test_counts_follow_the_tabs_listening_now(self):
         for key, changes in MIXED:
-            self.tally.report(parse_report(body(receiver=key, **changes), str), now=HOUR, limits=LIMITS)
-        counts = self.tally.counts(now=HOUR + 10, period=PERIOD)
-        self.assertEqual((counts.listening, counts.hidden, counts.apple, counts.station), (4, 3, 1, 2))
-        self.report(TAB_B, None, HOUR + 20)
-        counts = self.tally.counts(now=HOUR + 20, period=PERIOD)
-        self.assertEqual((counts.listening, counts.hidden, counts.apple, counts.station), (3, 2, 1, 1))
+            await self.report(key, HOUR, **changes)
+        self.now += 10
+        counts = await self.audience.observe()
+        self.assertEqual((counts["listeners"], counts["listeners_hidden"], counts["listeners_apple"],
+                          counts["listeners_station"]), (4, 3, 1, 2))
+        await self.report(TAB_B, HOUR + 20, listening=False)
+        counts = await self.audience.observe()
+        self.assertEqual((counts["listeners"], counts["listeners_hidden"], counts["listeners_apple"],
+                          counts["listeners_station"]), (3, 2, 1, 1))
 
-    def test_a_new_tab_beyond_the_limit_changes_nothing(self):
-        two = ListenerLimits(period=PERIOD, tabs=2)
-        self.assertIs(self.report(TAB_A, heard(), HOUR, two), Admission.COUNTED)
-        self.assertIs(self.report(TAB_B, heard(), HOUR, two), Admission.COUNTED)
-        self.assertIs(self.report(TAB_C, heard(), HOUR + 1, two), Admission.FULL)
-        self.assertEqual(self.tally.counts(now=HOUR + 1, period=PERIOD).listening, 2)
-        # A counted tab keeps reporting, and a stop frees its place.
-        self.assertIs(self.report(TAB_A, heard(), HOUR + 60, two), Admission.COUNTED)
-        self.assertIs(self.report(TAB_B, None, HOUR + 60, two), Admission.COUNTED)
-        self.assertIs(self.report(TAB_C, heard(), HOUR + 61, two), Admission.COUNTED)
-        self.assertEqual(self.tally.counts(now=HOUR + 61, period=PERIOD).listening, 2)
+    async def test_a_new_tab_beyond_the_limit_changes_nothing(self):
+        self.configure(tabs=2)
+        await self.report(TAB_A, HOUR)
+        await self.report(TAB_B, HOUR)
+        await self.report(TAB_C, HOUR + 1, expected="full")
+        self.assertEqual((await self.audience.observe())["listeners"], 2)
+        self.assertEqual(self.hours(), [])
+        await self.report(TAB_A, HOUR + 60)
+        await self.report(TAB_B, HOUR + 60, listening=False)
+        await self.report(TAB_C, HOUR + 61)
+        self.assertEqual((await self.audience.observe())["listeners"], 2)
+        self.assertEqual(self.hours(), [("main", HOUR, 0, 0, "youtube", 120.0)])
 
-    def test_a_clock_that_moved_back_adds_nothing(self):
-        self.report(TAB_A, heard(), HOUR + 100)
-        self.report(TAB_A, heard(), HOUR + 40)
+    async def test_a_clock_that_moved_back_adds_nothing(self):
+        await self.report(TAB_A, HOUR + 100)
+        await self.report(TAB_A, HOUR + 40, channel="cinema")
+        self.assertEqual(self.hours(), [])
+        await self.report(TAB_A, HOUR + 55, listening=False)
+        self.assertEqual(self.hours(), [("cinema", HOUR, 0, 0, "youtube", 15.0)])
+
+    async def test_a_lost_stop_receipt_is_not_replayed_after_committing_listening_time(self):
+        await self.report(TAB_A, HOUR)
+        self.now += 42
+
+        async def lose_receipt(process, line):
+            await exchange_line(process, line)
+            return b""
+
+        with patch("stdio_decider.exchange_line", side_effect=lose_receipt) as exchanged:
+            with self.assertRaises(OSError):
+                await self.audience.report(body(listening=False))
+            exchanged.assert_awaited_once()
+        self.assertEqual((await self.audience.observe())["listeners"], 0)
+        self.assertEqual(self.hours(), [("main", HOUR, 0, 0, "youtube", 42.0)])
+
+    async def test_the_reader_distinguishes_missing_or_invalid_settings_from_counting_off(self):
+        self.station_path.unlink()
+        with self.assertRaises(OSError):
+            await self.audience.observe()
+        self.assertFalse(self.station_path.exists())
+        for settings in ("listener_tab_limit = 8", "listener_report_seconds = 60",
+                         "listener_report_seconds = 60.0\nlistener_tab_limit = 8",
+                         "listener_report_seconds = 60\nlistener_tab_limit = 0"):
+            self.configure(tabs=None, document=SAMPLE_STATION_TOML.replace("[station]", f"[station]\n{settings}"))
+            with self.subTest(settings=settings), self.assertRaises(OSError):
+                await self.audience.report(body())
+        self.configure(tabs=None)
+        self.assertEqual(await self.audience.report(body()), "off")
+        self.assertEqual(await self.audience.observe(), {})
         self.assertEqual(self.hours(), [])
 
 
 @unittest.skipIf(TestClient is None, "aiohttp is not installed")
-class ReceiverRouteTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.data_dir = self.root / "data"
-        self.data_dir.mkdir(mode=0o700)
-        self.now = float(HOUR)
-        self.store = RadioStore(self.root / "state")
-        self.addCleanup(self.store.close)
-
+class ReceiverRouteTests(ListenerStation):
     async def serve(self, *, tabs: int | None):
-        cfg = self.data_dir / "station.toml"
-        setting = f"listener_report_seconds = {PERIOD}\nlistener_tab_limit = {tabs}\n" if tabs is not None else ""
-        cfg.write_text(SAMPLE_STATION_TOML.replace("[station]\n", "[station]\n" + setting, 1), encoding="utf-8")
-        os.chmod(cfg, 0o600)
-        config = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels)
-        air = AirEngine(self.store, config, VoiceSynthesizer(self.store.audio_dir), clock=lambda: self.now)
-        self.addAsyncCleanup(air.shutdown)
+        self.configure(tabs=tabs)
+        worker = self.make_worker()
         port = unused_port()
         self.origin = f"http://127.0.0.1:{port}"
-        search = TrackSearcher(self.store, allow_youtube=False)
-        app = radio_web.build_app(self.store, config, search, air, allowed_origin=self.origin, local_only=True)
+        app = radio_web.build_app(self.store, worker.config, worker.search, worker.air,
+                                  allowed_origin=self.origin, local_only=True)
         server = TestServer(app, port=port)
         await server.start_server(auto_decompress=False)
         client = TestClient(server)
         self.addAsyncCleanup(client.close)
-        worker = RadioWorker(self.store, config, search, air)
         return client, worker
-
-    def reading(self, worker: RadioWorker) -> dict:
-        return worker.snapshot({"binding": {}, "sources": []})["rows"][0]["fields"]
 
     async def post(self, client, report: dict, origin: str | None = None):
         return await client.post("/listening", headers={"Origin": origin or self.origin}, json=report)
@@ -231,7 +277,42 @@ class ReceiverRouteTests(unittest.IsolatedAsyncioTestCase):
         station = await (await client.get("/station")).json()
         self.assertIsNone(station["capabilities"]["listener_report_seconds"])
         self.assertEqual((await self.post(client, body())).status, 404)
-        self.assertNotIn("listeners", self.reading(worker))
+        self.assertNotIn("listeners", await self.reading(worker))
+
+    async def test_a_failed_count_preserves_the_rest_of_the_station_card(self):
+        client, worker = await self.serve(tabs=8)
+
+        async def observe():
+            frame = await worker.call("lane_observe", {"binding": {"sources": []}, "sources": []})
+            self.assertFalse(frame["isError"], frame)
+            return frame["structuredContent"]["rows"][0]["fields"]
+
+        empty = await observe()
+        self.assertEqual(empty["listeners"], 0)
+        self.assertNotIn("listeners_state", empty)
+        self.assertEqual((await self.post(client, body())).status, 204)
+        before = await observe()
+        self.assertEqual(before["listeners"], 1)
+        self.station_path.write_text("[station", encoding="utf-8")
+        for error in ("damaged", "missing", "wrong reply"):
+            with self.subTest(error=error):
+                if error == "missing":
+                    self.station_path.unlink()
+                if error == "wrong reply":
+                    with patch.object(worker.air.audience, "_ask", return_value={"mode": "off", "listeners": 0}):
+                        failed = await observe()
+                else:
+                    failed = await observe()
+                    self.assertEqual((await self.post(client, body())).status, 503)
+                self.assertEqual(failed.pop("listeners_state"), "unavailable")
+                for name in ("listeners", "listeners_hidden", "listeners_apple", "listeners_station"):
+                    self.assertNotIn(name, failed)
+                for name in ("mode", "channels_active", "playing_segments", "queued_segments", "pending_requests"):
+                    self.assertEqual(failed[name], before[name])
+        self.configure()
+        restored = await observe()
+        self.assertEqual(restored["listeners"], 1)
+        self.assertNotIn("listeners_state", restored)
 
     async def test_reports_reach_the_operator_reading_and_hourly_totals(self):
         client, worker = await self.serve(tabs=8)
@@ -239,12 +320,12 @@ class ReceiverRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(station["capabilities"]["listener_report_seconds"], PERIOD)
         for key, changes in MIXED:
             self.assertEqual((await self.post(client, body(receiver=key, **changes))).status, 204)
-        fields = self.reading(worker)
+        fields = await self.reading(worker)
         self.assertEqual((fields["listeners"], fields["listeners_hidden"], fields["listeners_apple"],
                           fields["listeners_station"]), (4, 3, 1, 2))
         self.now += 45
         self.assertEqual((await self.post(client, body(listening=False))).status, 204)
-        self.assertEqual(self.reading(worker)["listeners"], 3)
+        self.assertEqual((await self.reading(worker))["listeners"], 3)
         totals = self.store.db.execute(
             "SELECT channel, source, apple, seconds FROM listener_hours").fetchall()
         self.assertEqual([tuple(row) for row in totals], [("main", "apple_music", 1, 45.0)])
@@ -254,17 +335,16 @@ class ReceiverRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post(client, body())).status, 204)
         full = await self.post(client, body(receiver=TAB_B))
         self.assertEqual(full.status, 503)
-        self.assertEqual(self.reading(worker)["listeners"], 1)
-        per_minute = reports_per_address_minute(ListenerLimits(period=PERIOD, tabs=1))
-        statuses = [(await self.post(client, body())).status for _ in range(per_minute)]
-        self.assertEqual(statuses[-1], 429)
+        # One tab allows two reports per address in a minute, including the refused attempt.
+        self.assertEqual((await self.post(client, body())).status, 429)
+        self.assertEqual((await self.reading(worker))["listeners"], 1)
 
     async def test_a_report_from_another_origin_or_with_bad_fields_is_refused(self):
         client, worker = await self.serve(tabs=8)
         self.assertEqual((await self.post(client, body(), origin="https://elsewhere.example")).status, 403)
         self.assertEqual((await self.post(client, body(source="radio"))).status, 400)
         self.assertEqual((await self.post(client, body(channel="nowhere"))).status, 400)
-        self.assertEqual(self.reading(worker)["listeners"], 0)
+        self.assertEqual((await self.reading(worker))["listeners"], 0)
 
 
 # Runs the receiver page script with a stand-in player and records its reports.

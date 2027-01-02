@@ -188,7 +188,8 @@ class Python:
         self.store = RadioStore(folder)
         # The clock also counts the breaks that a presenter missed, which only Python does so far.
         self.store.record_shift_miss = lambda *_, **__: None
-        self.config = SimpleNamespace(station=station, data_dir=None, last_error=None, spots=[], file_error=None)
+        self.config = SimpleNamespace(station=station, data_dir=None, station_path=None,
+                                      last_error=None, spots=[], file_error=None)
         self.air = AirEngine(self.store, self.config, VoiceSynthesizer(self.store.audio_dir), clock=lambda: self.now)
         self.loop = asyncio.Runner()
 

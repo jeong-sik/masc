@@ -693,5 +693,8 @@ class AirSignalsMixin:
             await self.local.stop_async()
             await self.panel_mix.drain()
         finally:
-            if self.decider is not None:
-                await self.decider.close()
+            try:
+                await self.audience.close()
+            finally:
+                if self.decider is not None:
+                    await self.decider.close()

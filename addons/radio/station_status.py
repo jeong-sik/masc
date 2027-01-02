@@ -1,20 +1,16 @@
-"""Answer radio_status and radio_listeners."""
+"""Answer radio_status."""
 from __future__ import annotations
 
-from datetime import datetime
 from itertools import islice
 
 from air import THREAD_HISTORY_TURNS, AirEngine
 from editorial import desk_binding
 from hub import BroadcastHub
-from inputs import Refusal, require_int, require_str
-from listener_tally import SECONDS_PER_HOUR, HourRange, hour_start
 from models import (
     BreakState, ChannelConfig, Delivery, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat, StationConfig, keeper_segment,
 )
 from news_wire import active_sources, sources_for_channel
 from newsroom import editor_pick
-from radio_tools import LISTENER_HOURS_DEFAULT, LISTENER_HOURS_MAX
 from search import AutomaticFiles
 from shift_log import aired_dialogue, on_air_today, previous_shift_id
 from song_choices import song_choices
@@ -745,42 +741,3 @@ def status_payload(
     return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
             "my_speech": status["my_speech"],
             "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}
-
-
-def listeners_payload(air: AirEngine, args) -> dict:
-    st = air.config.station
-    limits = st.listener_counts
-    if limits is None:
-        raise Refusal("listener_counts_off", "This station does not count listeners")
-    hours = require_int(args.get("hours", LISTENER_HOURS_DEFAULT), "hours",
-                        minimum=1, maximum=LISTENER_HOURS_MAX)
-    channel = st.channel(require_str(args["channel"], "channel", max_len=64)).id if "channel" in args else None
-    now = float(air.clock())
-    current = hour_start(now)
-    first = current - (hours - 1) * SECONDS_PER_HOUR
-    station_hours = air.store.listeners.station_hours(first=first, last=current)
-    channel_hours = air.store.listeners.channel_hours(first=first, last=current)
-    heard = air.store.listeners.counts(now=now, period=limits.period)
-    tz = st.tz()
-
-    def summary(r: HourRange) -> dict:
-        return {"low": r.low, "high": r.high, "average": round(r.average, 1), "samples": r.samples}
-
-    rows: dict[int, dict] = {}
-    for r in station_hours:
-        rows[r.hour_start] = {"station": summary(r), "channels": {}}
-    for cid, ranges in channel_hours.items():
-        if channel is not None and cid != channel:
-            continue
-        for r in ranges:
-            rows.setdefault(r.hour_start, {"channels": {}})["channels"][cid] = summary(r)
-    return {
-        "sample_seconds": limits.period,
-        "now": {"listening": heard.listening, "hidden": heard.hidden, "apple_music": heard.apple,
-                "station_audio": heard.station},
-        "hours": [
-            {"hour": datetime.fromtimestamp(h, tz).isoformat(timespec="minutes"),
-             "complete": h + SECONDS_PER_HOUR <= now, **rows[h]}
-            for h in sorted(rows)
-        ],
-    }

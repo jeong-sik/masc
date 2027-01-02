@@ -35,7 +35,6 @@ from daily_studio import daily_loop
 from host_priority import hold_clock_priority
 from hub import BroadcastHub
 from inputs import GuestQuestionFields, Refusal, fields, require_bool, require_enum, require_int, require_str
-from listener_tally import SECONDS_PER_HOUR, ListenerSampler, hour_start
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
     AIR_TICK_SECONDS, HOST_PIPE_TIMEOUT_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX,
@@ -66,7 +65,7 @@ from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
 from station_files import reading_loop, reload_readings, reload_station_breaks, station_break_loop
 from stdio_decider import ExchangeFailure, StdioLineProcess, end_process
-from station_status import listeners_payload, status_payload
+from station_status import status_payload
 from store import MAX_SEED_BYTES, RadioStore
 from traffic import traffic_loop
 from voice import DialogueChime, DialogueModel, DialogueVoices, HandoverTone, VoiceSynthesizer
@@ -251,7 +250,7 @@ class RadioWorker:
             self.store.register_close(self._hub.close)
         return self._hub
 
-    def snapshot(self, args: dict) -> dict:
+    async def snapshot(self, args: dict) -> dict:
         fields(args, INPUT_SCHEMA["required"])
         now = float(self.air.clock())
         st = self.config.station
@@ -271,14 +270,12 @@ class RadioWorker:
         if isinstance(voices, DialogueVoices) and voices.last_unvoiced_at is not None:
             reading["last_unvoiced_line_at"] = int(voices.last_unvoiced_at)
         # Without a report period no tab reports, so the count is unknown, not zero.
-        if (limits := st.listener_counts) is not None:
-            heard = self.store.listeners.counts(now=now, period=limits.period)
-            reading.update(listeners=heard.listening, listeners_hidden=heard.hidden,
-                           listeners_apple=heard.apple, listeners_station=heard.station)
-            last = hour_start(now) - SECONDS_PER_HOUR
-            for r in self.store.listeners.station_hours(first=last, last=last):
-                reading.update(listeners_last_hour_low=r.low, listeners_last_hour_high=r.high,
-                               listeners_last_hour_average=round(r.average, 1))
+        if st.listener_counts is not None:
+            try:
+                reading.update(await self.air.audience.observe())
+            except OSError:
+                # A failed count must leave the rest of the station visible.
+                reading["listeners_state"] = "unavailable"
         reading.update(self.build)
         if self.receiver is not None:
             reading.update(self.receiver.fields(now))
@@ -556,7 +553,12 @@ class RadioWorker:
 
         match tool:
             case "radio_listeners":
-                return listeners_payload(self.air, args)
+                if self.config.station.listener_counts is None:
+                    raise Refusal("listener_counts_off", "This station does not count listeners")
+                try:
+                    return await self.air.audience.hours(actor, args)
+                except OSError:
+                    raise Refusal("unavailable", "Listener counts are unavailable") from None
 
             case "radio_status":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
@@ -871,7 +873,7 @@ class RadioWorker:
         try:
             validate_json(args)
             if name == "lane_observe":
-                return tool_result(self.snapshot(args), summary="Radio air state")
+                return tool_result(await self.snapshot(args), summary="Radio air state")
             if name == "lane_tool_effects":
                 fields(args)
                 # The host asks this last. With this answer it offers the tools.
@@ -980,15 +982,17 @@ def _validate_optional_spotify_toml(path: Path | None) -> bool:
         raise ValueError(f"spotify.toml cannot be read safely: {exc.strerror or type(exc).__name__}") from None
 
 async def listener_loop(air: AirEngine):
-    sampler = ListenerSampler()
+    counting = False
     while True:
         wait = LISTENER_REPORT_SECONDS_MIN
         try:
-            # Reading the station can reload dynamic channels from the store.
-            st = air.config.station
-            enabled = [ch.id for ch in st.channels if ch.enabled]
-            wait = sampler.tick(air.store.listeners, st.listener_counts, enabled, float(air.clock()))
-        except sqlite3.Error as exc:
+            enabled = air.config.station.listener_counts is not None
+            # Notify the tally once when counting stops. A station that has
+            # never counted listeners does not need an idle helper.
+            if enabled or counting:
+                wait = await air.audience.sample()
+                counting = enabled
+        except (OSError, sqlite3.Error) as exc:
             # The next tick samples again; this hour keeps one sample fewer.
             LOG.warning("Listener sample not stored (%s)", type(exc).__name__)
         await asyncio.sleep(wait)

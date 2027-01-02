@@ -27,7 +27,6 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-from listener_tally import ListenerTally
 from models import (
     PlaybackMode,
     SegmentKind,
@@ -115,7 +114,6 @@ class RadioStore(
         self.db.executescript(SCHEMA)
         self._migrate_schema()
         self._index_credits()
-        self.listeners = ListenerTally(self.db, self.transaction)
         with self.transaction():
             briefs = {row["name"] for row in self.db.execute("PRAGMA table_info(programme_briefs)")}
             if "excerpt_json" not in briefs:

@@ -17,6 +17,11 @@ let create db ~config ~now =
 
 let current t = Atomic.get t.audience
 
+let discard t = Database.serialized t.db (fun () -> Atomic.set t.audience Audience.nobody)
+
+let interrupt_sampling t =
+  Database.serialized t.db (fun () -> Atomic.set t.audience (Audience.interrupt_sampling (current t)))
+
 type outcome = Off | Bad_report of string | Full | Recorded
 
 (* Read the settings again after the request body and any prior

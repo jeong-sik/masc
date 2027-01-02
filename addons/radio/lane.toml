@@ -96,6 +96,7 @@ presentation = '''{"description":"방송을 듣고 신청곡과 사연을 보냅
   {"lane_id":"radio/air","path":["pending_requests"],"label":"Listener requests","format":"number"},
   {"lane_id":"radio/air","path":["catalog_tracks"],"label":"Tracks","format":"number"},
   {"lane_id":"radio/air","path":["media_assets"],"label":"Media vault","format":"number"},
+  {"lane_id":"radio/air","path":["listeners_state"],"label":"Listener count status","format":"text"},
   {"lane_id":"radio/air","path":["listeners"],"label":"Listening tabs","format":"number"},
   {"lane_id":"radio/air","path":["listeners_hidden"],"label":"Hidden tabs","format":"number"},
   {"lane_id":"radio/air","path":["listeners_apple"],"label":"Apple Music connected","format":"number"},

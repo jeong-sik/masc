@@ -11,3 +11,4 @@ module Archive = Radio_web_archive
 module Receipts = Radio_web_receipts
 module Song = Radio_web_song
 module Listener = Radio_web_listener
+module Audience = Radio_web_audience

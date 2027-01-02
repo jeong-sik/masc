@@ -92,11 +92,8 @@ let news worker ~by ~fits args =
     else Command.refused "response_too_large" "Reduce the number of news items in the reply")
 
 let listeners worker ~by ~fits args =
-  let* request = Hours.request args in
-  Command.read worker.db (fun db ->
-    let* station = Radio_store.Presenters.for_participant db ~load:(load worker) ~by in
-    let now = worker.now () in
-    Hours.answer db station (worker.audience ()) ~now ~fits request)
+  Hours.for_participant worker.db ~load:(load worker) ~by ~audience:worker.audience
+    ~now:worker.now ~fits args
 
 (* Only these two pages write files. A failed write or voice launch may
    already have taken effect. Details of the filesystem and service stay

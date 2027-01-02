@@ -1,10 +1,15 @@
-"""Hand one reserved Patchbay signal to the station's native sender."""
+"""Private station connections to the installed companion."""
 
 import asyncio
 import json
+import logging
+import math
 from pathlib import Path
 
+from inputs import Refusal
+from models import HOST_PIPE_TIMEOUT_SECONDS, STATION_HANDSHAKE_TIMEOUT
 from protocol import webhook_event_id as event_id
+from stdio_decider import ExchangeFailure, StdioLineProcess
 
 
 class NotSent(OSError):
@@ -42,6 +47,72 @@ def has_protocol(line: str, name: str, expected: int) -> bool:
 
 def compatible(line: str) -> bool:
     return has_protocol(line, "radio_patchbay", 6)
+
+
+class Audience(StdioLineProcess[str]):
+    """One pipe for browser reports and station totals. Never replay a report."""
+
+    def __init__(self, program: str, state: Path, station: Path, clock):
+        super().__init__(
+            program, name="radio-audience", logger=logging.getLogger("radio.audience"),
+            greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
+            same_names=lambda line: has_protocol(line, "radio_audience", 1),
+            not_runnable="unavailable", other_names="incompatible",
+            arguments=("radio-audience", "--state", str(state), "--station", str(station)),
+            stream_limit=2 * 1024 * 1024, retry_incomplete_greeting=True,
+        )
+        self.clock = clock
+
+    async def _ask(self, request: list):
+        line = json.dumps([float(self.clock()), request], allow_nan=False, separators=(",", ":"))
+        reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
+        if isinstance(reply, ExchangeFailure):
+            raise OSError("The audience service did not reply")
+        try:
+            frame = decode_reply(reply)
+        except (ValueError, RecursionError):
+            raise OSError("Invalid audience response") from None
+        match frame:
+            case {"ok": value} if len(frame) == 1:
+                return value
+            case {"refused": {"code": str(code), "reason": str(reason)}} if len(frame) == 1:
+                raise Refusal(code, reason)
+            case _:
+                raise OSError("The audience is unavailable")
+
+    async def report(self, body: dict) -> str:
+        result = await self._ask(["report", body])
+        if result not in ("recorded", "invalid", "off", "full"):
+            raise OSError("Invalid report receipt")
+        return result
+
+    async def sample(self) -> int:
+        seconds = await self._ask(["sample"])
+        if type(seconds) is not int or seconds <= 0:
+            raise OSError("Invalid audience sampling period")
+        return seconds
+
+    async def observe(self) -> dict:
+        values = await self._ask(["observe"])
+        current = {"listeners", "listeners_hidden", "listeners_apple", "listeners_station"}
+        last = {"listeners_last_hour_low", "listeners_last_hour_high", "listeners_last_hour_average"}
+        if not isinstance(values, dict) or values.keys() not in (set(), current, current | last):
+            raise OSError("Invalid audience observation")
+        for name, value in values.items():
+            if name == "listeners_last_hour_average":
+                if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
+                    raise OSError("Invalid audience average")
+            elif type(value) is not int or value < 0:
+                raise OSError("Invalid listener count")
+        return values
+
+    async def hours(self, actor: str | None, args: dict) -> dict:
+        # This bounds only the private line. The host still measures its
+        # complete MCP envelope, including escaping and operator metadata.
+        result = await self._ask(["hours", actor, args, self._stream_limit])
+        if not isinstance(result, dict) or not isinstance(result.get("hours"), list):
+            raise OSError("Invalid audience history")
+        return result
 
 
 async def deliver(

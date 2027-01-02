@@ -22,6 +22,8 @@ MUTED = "64748B"
 LINE = "CBD5E1"
 HEAD_LINE = "94A3B8"
 
+LINK = "1D4ED8"
+
 ACCENT = Color(0x1D, 0x4F, 0x91)
 # How much of the accent is in a fill.
 HEAD_SHARE, QUOTE_SHARE, BAND_SHARE = 0.10, 0.05, 0.03
@@ -127,7 +129,7 @@ def styles(accent: Color = ACCENT) -> str:
         paragraph("CaptionedFigure", "Captioned Figure", KEEP, base="Figure"),
         paragraph("Footer", "footer", f'{space(0, 0)}<w:jc w:val="center"/>', f"{ink(MUTED)}{size(NOTE_SIZE)}"),
         letters("VerbatimChar", "Verbatim Char", f"{CODE_FONTS}{size(CODE_SIZE + 1)}{fill('EEF2F7')}"),
-        letters("Hyperlink", "Hyperlink", f'{ink("1D4ED8")}<w:u w:val="single"/>'),
+        letters("Hyperlink", "Hyperlink", f'{ink(LINK)}<w:u w:val="single"/>'),
         letters("FootnoteReference", "footnote reference", '<w:vertAlign w:val="superscript"/>'),
         '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:semiHidden/>'
         '<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>'

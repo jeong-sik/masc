@@ -532,10 +532,13 @@ def write_xlsx(
         fail_refusal("corrupt", str(exc))
 
 
-def write_hwpx(spec: object, files: dict[str, str], workdir: str) -> str:
+def write_hwpx(
+    spec: object, files: dict[str, str], workdir: str, name: str = "", accent: "page_color.Color | None" = None
+) -> str:
     """Lay out hwpx.json: the scaffold, its pictures, then its formatted runs."""
     from xml.parsers.expat import ExpatError
     import hwpx_inline
+    import hwpx_look
 
     out_path = os.path.join(workdir, "export.hwpx")
     if not isinstance(spec, dict):
@@ -548,6 +551,13 @@ def write_hwpx(spec: object, files: dict[str, str], workdir: str) -> str:
         fail_refusal("corrupt", "invalid pictures in hwpx.json")
     try:
         scaffold, kinds, targets = hwpx_inline.prepare(scaffold)
+        looks = spec.get("looks") or hwpx_look.of_draft(
+            scaffold["blocks"],
+            {pic["block_index"] for pic in pictures},
+            {item["block_index"]: item["mark"] for item in spec.get("list_items", [])},
+        )
+    except (KeyError, TypeError) as exc:
+        fail_refusal("corrupt", f"invalid picture or list item in hwpx.json: {exc!r}")
     except ValueError as exc:
         fail_refusal("corrupt", str(exc))
     scaffold_path = os.path.join(workdir, "scaffold.json")
@@ -606,19 +616,26 @@ def write_hwpx(spec: object, files: dict[str, str], workdir: str) -> str:
     # Both edits follow the final picture edit so a subsequent rhwp save
     # cannot discard what it did not create.
     try:
+        placed = tuple(zip(positions, looks, strict=True))
+        titled = bool(scaffold["title"])
+        hwpx_look.dress(
+            out_path, inserted, placed, text_width, titled=titled, name=name or str(scaffold["title"]), accent=accent,
+        )
+        os.replace(inserted, out_path)
         if targets:
             hwpx_inline.write(out_path, inserted, positions, targets)
             os.replace(inserted, out_path)
-        if not spec.get("outline_numbers", True):
-            hwpx_inline.write_unnumbered(out_path, inserted)
-            os.replace(inserted, out_path)
+        hwpx_inline.write_unnumbered(out_path, inserted)
+        os.replace(inserted, out_path)
     except (ValueError, KeyError, OSError, zipfile.BadZipFile, ExpatError) as exc:
         fail_refusal("corrupt", f"invalid formatted HWPX document: {exc}")
     return out_path
 
 
-def write_hangul(fmt: str, spec: object, files: dict[str, str], workdir: str) -> str:
-    hwpx_path = write_hwpx(spec, files, workdir)
+def write_hangul(
+    fmt: str, spec: object, files: dict[str, str], workdir: str, name: str = "", accent: "page_color.Color | None" = None
+) -> str:
+    hwpx_path = write_hwpx(spec, files, workdir, name, accent)
     if fmt == "hwpx":
         return hwpx_path
     # --verify reads the result back and exits non-zero when it differs.
@@ -790,7 +807,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
     spec = page_blocks.hwpx_spec(tree, can_follow)
     if spec is None:
         fail_refusal("empty_document", "the page has no text, table or picture")
-    return write_hangul(fmt, spec, page.pictures, workdir)
+    return write_hangul(fmt, spec, page.pictures, workdir, page_blocks.document_name(tree, page.title), page.accent)
 
 
 def handle_page_export(fmt: str, payload: bytes) -> None:

@@ -16,6 +16,7 @@ import zlib
 
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
+HC = "{http://www.hancom.co.kr/hwpml/2011/core}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 SLIDE = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -179,6 +180,7 @@ class DraftRoundtrip(unittest.TestCase):
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         self.check_slides(root / "page.pptx")
+        self.check_hangul(root / "page.hwpx")
         self.check_page_that_ends_with_a_table(root)
         self.check_formulas(root / "budget.xlsx")
         self.check_page_that_scrolls(root)
@@ -385,6 +387,37 @@ class DraftRoundtrip(unittest.TestCase):
         heading, = [style for style in styles.iter(WORD + "style") if style.get(WORD + "styleId") == "Heading2"]
         color, = heading.iter(WORD + "color")
         return foot, color.get(WORD + "val", "")
+
+    def check_hangul(self, path: Path) -> None:
+        with zipfile.ZipFile(path) as document:
+            header, section = (ET.fromstring(document.read(f"Contents/{part}.xml")) for part in ("header", "section0"))
+        letters, lines, borders = ({shape.get("id"): shape for shape in header.iter(HH + kind)} for kind in ("charPr", "paraPr", "borderFill"))
+        foot, = section.iter(HP + "footer")
+        self.assertTrue("".join(foot.itertext()).startswith("12월 결산"))
+        self.assertEqual([number.get("numType") for number in foot.iter(HP + "autoNum")], ["PAGE"])
+        headings = [
+            paragraph for paragraph in section.findall(HP + "p")
+            if lines[paragraph.get("paraPrIDRef")].find(HH + "heading").get("type") == "OUTLINE"
+        ]
+        self.assertIn("#0B6B57", {letters[run.get("charPrIDRef")].get("textColor") for paragraph in headings for run in paragraph.iter(HP + "run")})
+        margin = next(section.iter(HP + "pagePr")).find(HP + "margin")
+        room = int(next(section.iter(HP + "pagePr")).get("width")) - int(margin.get("left")) - int(margin.get("right"))
+        heads = 0
+        for table in section.iter(HP + "tbl"):
+            self.assertLessEqual(int(table.find(HP + "sz").get("width")), room, "a table is wider than the page")
+            taken: set[tuple[int, int]] = set()
+            for cell in table.iter(HP + "tc"):
+                place, span = cell.find(HP + "cellAddr"), cell.find(HP + "cellSpan")
+                row, column = int(place.get("rowAddr")), int(place.get("colAddr"))
+                held = {(row + down, column + across) for down in range(int(span.get("rowSpan"))) for across in range(int(span.get("colSpan")))}
+                self.assertFalse(held & taken, "two cells of a table in one place")
+                taken |= held
+                # The color is under the head, which comes again on the next page.
+                filled = any(True for _ in borders[cell.get("borderFillIDRef")].iter(HC + "winBrush"))
+                self.assertEqual(filled, cell.get("header") == "1")
+                heads += filled
+            self.assertEqual(len(taken), int(table.get("rowCnt")) * int(table.get("colCnt")), "a place of a table has no cell")
+        self.assertGreater(heads, 0)
 
     def check_word(self, path: Path) -> None:
         with zipfile.ZipFile(path) as document:

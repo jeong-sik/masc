@@ -1,6 +1,7 @@
 # Package files read at import time. Include each table with the module
 # that reads it, even when a public receiver only imports it indirectly.
 [modules]
+news_wire = ["news-sources.toml"]
 receiver_version = ["receiver-inputs.toml"]
 script_desk = ["recording-approval.sql"]
 store_segments = ["queue-songs.sql", "playout-tail.sql", "queue-order.sql"]

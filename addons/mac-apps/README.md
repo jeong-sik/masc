@@ -175,8 +175,16 @@ up, the field holds something that is not all selected, neither macOS nor anothe
 a password over it, and nobody has used the mouse or the keyboard meanwhile, be it from
 another computer that shows this Mac. In any other case a password could go to the next app.
 So this one stays in front, also when the run is over or somebody stops it, and a step that
-needs the front for another app fails. It fails, too, while somebody is in a terminal with
-Secure Keyboard Entry on.
+needs the front for another app fails. Somebody who has used the mouse or the keyboard there
+stays in it when they leave the field, too. When nobody has, and the field goes away within
+seven seconds of the end of the run, the app that was there before comes back. A step fails,
+too, while somebody is in a terminal with Secure Keyboard Entry on.
+
+macOS can take half a second to tell of a key, and the worker does not wait for that when it
+is stopped. Somebody who has left the field just before that can find the app that was there
+before in front. macOS does not say either which app hides what is typed. When one in the back
+has done so since before the run, the worker takes the app in front to ask for a password only
+when it finds such a field there, which a terminal does not have.
 
 An app can come to the front by itself, as with an alert, or when a link opens in the
 browser. Then it goes back behind the one that was there. An app that somebody at the Mac

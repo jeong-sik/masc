@@ -4,7 +4,7 @@ import type { Built } from '../built.ts'
 import type { Gift } from '../expand.ts'
 import { naming } from './code.ts'
 import { type Pieces, SHARE, type Signed, wordsOf } from './gifts.ts'
-import { type Field, type FieldKind, FILLS, heldBy, HUGS, isStack, type Made, type Means, type Node, NOWHERE, PLAINLY, type Screen, type Share, type Slot, type Stack, withEach, type Words } from './screen.ts'
+import { type Field, type FieldKind, FILLS, heldBy, HUGS, isStack, type Made, type Means, type Node, NOWHERE, PLAINLY, type Run, type Screen, type Share, type Slot, type Stack, withEach, type Words } from './screen.ts'
 
 /** What the markup of a part says of it. */
 export interface Described {
@@ -163,11 +163,17 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   const meant = ({ mark = '', called, means }: Node): Means => {
     const made = means.label === undefined ? undefined : madeOf(pieces.get(means)), by = means.done === undefined ? undefined : shareOf(mark)
     // One that nobody can press waits for nothing.
-    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? 'action', { is: 'action', mark }) : undefined
+    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? (means.link === undefined ? 'button' : 'link'), { is: 'action', mark }) : undefined
     if (does !== undefined) names.set(mark, does)
     return { ...means, ...(means.link === undefined ? {} : { link: '' }), ...(made ? { made } : {}), ...(by ? { by } : {}), ...(does === undefined ? {} : { does }) }
   }
-  const worded = ({ runs }: Words): Pick<Words, 'runs'> => ({ runs: runs.map(run => { const made = run.text ? madeOf(pieces.get(run)) : undefined; return { ...run, ...(run.to === undefined ? {} : { to: '' }), ...(made ? { made } : {}) } }) })
+  /** One link among the words, which can have several looks, does one thing. */
+  const linked = ({ mark = '', called }: Run): Pick<Run, 'to' | 'mark' | 'does'> => {
+    const does = names.get(mark) ?? hold(`does ${mark}`, called ?? 'link', { is: 'action', mark })
+    names.set(mark, does)
+    return { to: '', mark: mark.slice(inside.length), does }
+  }
+  const worded = ({ runs }: Words): Pick<Words, 'runs'> => ({ runs: runs.map(run => { const made = run.text ? madeOf(pieces.get(run)) : undefined; return { ...run, ...(run.to === undefined ? {} : linked(run)), ...(made ? { made } : {}) } }) })
   const offered = ({ offers }: Field): Pick<Field, 'offers'> => (offers ? { offers: offers.map(offer => { const made = offer.text ? madeOf(pieces.get(offer)) : undefined; return made ? { ...offer, made } : offer }) } : {})
   const kept = (field: Field): Pick<Field, 'keeps' | 'made' | 'offers'> => {
     const { mark = '', kind, value: text, on } = field, isTicked = kind === 'check' || kind === 'one of', value = isTicked ? undefined : signing.kept.get(mark), [piece, more] = value === undefined ? [] : seenAt(signing.read(value), at), gift = typeof piece === 'object' && more === undefined ? piece.gift : undefined

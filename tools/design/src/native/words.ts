@@ -2,13 +2,18 @@
 import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox, Style, Words as Said } from '../eyes/layout.ts'
 import { tenth } from './areas.ts'
-import { type End, leadOf, type Node, type Run, type Type } from './screen.ts'
+import { type End, leadOf, type Node, type Placed, type Run, type Type } from './screen.ts'
 import { colourOf, edgeWidths, listed, type Miss, px } from './styles.ts'
 
 export type Kid = LayoutBox | Said
 export const isWords = (kid: Kid): kid is Said => 'text' in kid
 export const displayOf = (box: LayoutBox): string => box.style['display'] ?? 'block'
 export const isFree = ({ style }: LayoutBox): boolean => /^(absolute|fixed)$/.test(style['position'] ?? '')
+/** Which element it is, and what its author called it. */
+export function knownBy({ mark, attributes }: LayoutBox): Pick<Placed, 'mark' | 'called'> {
+  const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0]
+  return { ...(mark === undefined ? {} : { mark }), ...(called ? { called } : {}) }
+}
 
 /** They have a size of their own, also in a line of words. */
 const SIZED = /^(img|svg|video|audio|canvas|iframe|object|embed|input|button|select|textarea|progress|meter)$/
@@ -65,7 +70,7 @@ const spaceOf = (room: number, size: number): string => SPACES.find(([least]) =>
 
 /** A piece of a line: words, with where the first of several lines begins and the last one ends, or something that stands in it as a whole, so many px above the line of the others. */
 export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number; readonly from?: number | undefined; readonly to?: number | undefined } | { readonly whole: LayoutBox; readonly raised: number }
-export interface Around { readonly style: Style; readonly to?: string | undefined; readonly ground?: Hex | undefined; readonly lined?: Type['lined']; readonly raised?: number }
+export interface Around { readonly style: Style; readonly link?: Pick<Run, 'to' | 'mark' | 'called'> | undefined; readonly ground?: Hex | undefined; readonly lined?: Type['lined']; readonly raised?: number }
 
 /** How high a capital stands over the line, and half of a small letter, for letters of a size of 1. */
 const CAPITAL = 0.7, HALF_SMALL = 0.25
@@ -89,7 +94,7 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
     if (isWords(kid)) {
       const type = typeOf(around.style, kid.tall), text = cased(kid.text, around.style['text-transform']), lined = type.lined ?? around.lined
       if (lined && LINE.some(property => around.style[property] !== undefined)) miss('the line of underlined words', 'It is as thick and as far from them as the toolkit draws it.', 'approximated')
-      return [{ run: { text, type: { ...type, lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows, from: kid.from, to: kid.to }]
+      return [{ run: { text, type: { ...type, lined }, ...around.link, ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows, from: kid.from, to: kid.to }]
     }
     if (isFree(kid)) return []
     const raised = (around.raised ?? 0) + raisedIn(kid, around.style, miss)
@@ -103,11 +108,12 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
     if (spaceIn(own)) miss('room beside a few words', 'A space of about that width keeps it free.', 'approximated')
     const link = kid.tag === 'a' ? kid.attributes['href'] : undefined, isOff = link !== undefined && (kid.attributes['disabled'] !== undefined || own['pointer-events'] === 'none')
     if (isOff) miss('a link among words that is turned off', 'It is words alone there, and nobody hears that it is a link.', 'approximated')
-    return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: isOff ? undefined : link ?? around.to, ground: its ?? around.ground, lined, raised }, goesOn, miss), ...beside('right').toReversed()]
+    return [...beside('left'), ...piecesOf(kid.kids, { style: own, link: isOff ? undefined : link === undefined ? around.link : { to: link, ...knownBy(kid) }, ground: its ?? around.ground, lined, raised }, goesOn, miss), ...beside('right').toReversed()]
   })
 }
 
-const alike = (a: Run, b: Run) => a.to === b.to && a.ground === b.ground && a.raised === b.raised && JSON.stringify(a.type) === JSON.stringify(b.type)
+const isOneLink = (a: Run, b: Run) => a.to === b.to && a.mark === b.mark
+const alike = (a: Run, b: Run) => isOneLink(a, b) && a.ground === b.ground && a.raised === b.raised && JSON.stringify(a.type) === JSON.stringify(b.type)
 /** Words as somebody reads them: without the spaces at the ends of a line, one space where two meet, and those that are set alike in one piece. */
 export function tidied(runs: readonly Run[]): Run[] {
   const all: Run[] = []
@@ -117,7 +123,7 @@ export function tidied(runs: readonly Run[]): Run[] {
     if (!text) continue
     const end = all.at(-1)
     // A space or a break looks the same in any type, but for what is drawn along it or behind it. Beside a link it is none.
-    if (end && (alike(end, run) || (!text.trim() && end.to === run.to && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
+    if (end && (alike(end, run) || (!text.trim() && isOneLink(end, run) && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
     else all.push({ ...run, text })
   }
   const last = all.at(-1)

@@ -122,10 +122,11 @@ extension Text {
     all.backgroundColor = ground
     self.init(all)
   }
-  /// Words that lead to that address of the page. \`onLink\` says what a press on them does.
+  /// Words that are a link. \`to\` is the address that it has on the page, or what a part of the page is given to do there. \`onLink\` says what a press does.
   init(_ words: String, to address: String, ink: Color, on ground: Color? = nil) {
     var all = AttributedString(words)
-    all.link = URL(string: address)
+    // Spelled out in letters that a URL can have, all of it comes to \`onLink\` as it is here.
+    all.link = URL(string: address.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? address)
     all.foregroundColor = ink
     all.backgroundColor = ground
     self.init(all)
@@ -150,6 +151,8 @@ extension View {
     // Where the system draws words with a link, their lines are as close as the font has them, whatever they are told.
     .textRenderer(Drawn())
   }
+  /// The same in a part of the page, which is given what each of them does.
+  func onLink(_ acts: [String: () -> Void]) -> some View { onLink { acts[$0]?() } }
   /// Whoever touches the box around a field writes in it. \`edge\` is how far that box goes on below the line.
   func focusesOnTap(edge: CGFloat = 0) -> some View { modifier(FocusesOnTap(edge: edge)) }
 }

@@ -20,7 +20,7 @@ import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { tableOf } from './table.ts'
 import { lettingThrough } from './touches.ts'
 import { goingWithWidth } from './widths.ts'
-import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Kid, type Piece, piecesOf, tidied, typeOf } from './words.ts'
+import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Kid, knownBy, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
 export const SCREEN_JSON = 'screen.json', SCREEN_TYPES = 'screen.d.ts'
 /** `others` is the same page at other widths, and `uses` are the parts that stand in it, by the marks of the elements that name them. */
@@ -245,13 +245,13 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const { style, asked, mark, attributes, tag } = box, miss = missAt(box), width = sizeOf(box, 'width', place, miss), height = sizeOf(box, 'height', place, miss), { among } = place, isPicture = /^(img|svg|video|canvas)$/.test(tag)
     const ratio = ratioOf(box) ?? (isPicture && width.is !== 'fixed' && asked['height'] === undefined && area.h ? area.w / area.h : undefined), sits = among === 'row' ? sitsIn(box, 'height', place) : among === 'column' ? sitsIn(box, 'width', place) : undefined
     const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
-    const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], { look, pieces } = lookOf(box, area, pictureAt, miss), { means, heard: said } = meansOf(box)
+    const { look, pieces } = lookOf(box, area, pictureAt, miss), { means, heard: said } = meansOf(box)
     for (const one of said) heard.add(one)
     const part = mark === undefined ? undefined : uses.get(mark)
     if (tag.startsWith('::') && attributes['content'] !== undefined) miss('what the styles write there', `It is ${attributes['content']}, and nothing here says it.`)
     if (style['position'] === 'sticky') miss('a place that it holds while the page moves', 'It moves with the page.')
     return {
-      ...(mark === undefined ? {} : { mark }), ...(part === undefined ? {} : { use: { part, at: mark! } }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
+      ...knownBy(box), ...(part === undefined ? {} : { use: { part, at: mark! } }), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
       ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
       pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
       ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: roomIn(box), means, under: pieces, through: !isPassing(box) ? 'nothing' : isAllPassing(box) ? 'all' : 'itself',

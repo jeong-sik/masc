@@ -202,6 +202,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   const [refreshing, setRefreshing] = useState(false)
 
   const mountedRef = useRef(true)
+  const searchToggleRef = useRef<HTMLButtonElement>(null)
   const prevLiveSyncRef = useRef(liveSync)
   const refreshSeqRef = useRef(0)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -477,6 +478,12 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     navigate(filesTargetPath)
   }
 
+  const closeSearchDrawer = useCallback(() => {
+    setSearchOpen(false)
+    const trigger = searchToggleRef.current
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  }, [])
+
   const panelContent = html`
       <div className="kp-companion-head">
         <div className="kp-code-panel-head-left">
@@ -489,6 +496,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
         </div>
         <div className="kp-code-panel-head-actions">
           <button
+            ref=${searchToggleRef}
             type="button"
             className="btn-ghost"
             aria-expanded=${searchOpen ? 'true' : 'false'}
@@ -534,7 +542,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
                 keeperName=${keeperName}
                 currentPath=${selected?.path ?? null}
                 onOpenLocation=${handleOpenLocationFromDrawer}
-                onClose=${() => setSearchOpen(false)}
+                onClose=${closeSearchDrawer}
               />
             <//>
           <//>

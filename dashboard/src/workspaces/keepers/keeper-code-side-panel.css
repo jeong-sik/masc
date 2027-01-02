@@ -144,9 +144,14 @@
 }
 
 .kp-code-panel-drawer-slot {
-  flex: none;
-  padding: var(--sp-2) var(--sp-2) 0;
+  flex: 0 1 auto;
   min-width: 0;
+  min-height: 0;
+  max-height: 55%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .kp-code-panel-body {
@@ -308,6 +313,7 @@
 
   .kp-code-live-pill,
   .kp-code-retained-banner,
+  .kp-code-panel-drawer-slot,
   .kp-code-panel-changes,
   .kp-code-panel-viewer,
   .kp-code-viewer-toggle {

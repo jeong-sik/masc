@@ -567,6 +567,11 @@ describe('KeeperFilesTab', () => {
       expect(view.container.querySelector('.rich-code-row.is-marked[data-row="1"]')).not.toBeNull()
     })
 
+    // Closing drawer restores focus to the Symbol/Grep toggle button
+    fireEvent.click(view.getByTestId('symgrep-close-btn'))
+    expect(view.queryByTestId('files-symbol-grep-slot')).toBeNull()
+    expect(document.activeElement).toBe(view.getByTestId('files-symbol-grep-toggle'))
+
     // Admin viewing another person's Person Keeper cannot steer chat -> honest read-only notice, no dead buttons
     expect(view.getByTestId('ide-steer-readonly-notice').textContent).toContain('읽기 전용')
     expect(view.queryByTestId('code-line-steer-btn')).toBeNull()

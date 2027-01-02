@@ -480,7 +480,14 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   // button again.
   const [outlineAskedFor, setOutlineAskedFor] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
+  const searchToggleRef = useRef<HTMLButtonElement>(null)
   const [draftAdded, setDraftAdded] = useState<{ readonly label: string; readonly seq: number } | null>(null)
+
+  const closeSearchDrawer = useCallback(() => {
+    setSearchOpen(false)
+    const trigger = searchToggleRef.current
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  }, [])
 
   // The cache is the system kept in step with; it dedupes and keeps the TTL.
   useEffect(() => {
@@ -779,7 +786,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 currentPath=${openPath}
                 initialQuery=${pickedName?.name ?? null}
                 onOpenLocation=${(path: string, line: number) => openFile(path, line)}
-                onClose=${() => setSearchOpen(false)}
+                onClose=${closeSearchDrawer}
               />
             <//>
           <//>
@@ -788,6 +795,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
       <div className="kp-files-left">
         <div className="kp-files-left-tools">
           <button
+            ref=${searchToggleRef}
             type="button"
             className=${`rich-code-btn kp-files-search-toggle${searchOpen ? ' is-active' : ''}`}
             aria-expanded=${searchOpen ? 'true' : 'false'}

@@ -871,6 +871,11 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       expect(view.getByTestId('code-panel-open-path').textContent).toBe('repo/src/target.ts')
       expect(view.container.querySelector('.rich-code-row.is-marked[data-row="1"]')).not.toBeNull()
     })
+
+    // Closing drawer restores focus to the Symbol/Grep toggle button
+    fireEvent.click(view.getByTestId('symgrep-close-btn'))
+    expect(view.queryByTestId('code-panel-symbol-grep-slot')).toBeNull()
+    expect(document.activeElement).toBe(view.getByTestId('code-panel-symbol-grep-toggle'))
     view.unmount()
 
     // Admin inspecting ANOTHER person's Person Keeper can view code, cannot steer -> honest read-only notice

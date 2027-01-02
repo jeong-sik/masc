@@ -190,17 +190,19 @@ class Opened extends StatelessWidget {
   );
 }
 
-/// A part of the screen that its title opens and closes.
+/// A part of the screen that its title opens and closes. A title that changes with that is made by [titleBuilder].
 class Folds extends StatefulWidget {
   const Folds({
     super.key,
-    required this.title,
+    this.title,
+    this.titleBuilder,
     this.isOpen = false,
     this.spacing = 0,
     required this.children,
-  });
+  }) : assert((title == null) != (titleBuilder == null));
 
-  final Widget title;
+  final Widget? title;
+  final Widget Function(bool isOpen)? titleBuilder;
   final bool isOpen;
   final double spacing;
   final List<Widget> children;
@@ -221,7 +223,7 @@ class _FoldsState extends State<Folds> {
       Opens(
         isOpen: _isOpen,
         onTap: () => setState(() => _isOpen = !_isOpen),
-        child: widget.title,
+        child: widget.titleBuilder?.call(_isOpen) ?? widget.title!,
       ),
       if (_isOpen) ...widget.children,
     ],

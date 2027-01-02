@@ -2,7 +2,7 @@
 import { call, type Code, fine, number } from '../code.ts'
 import { endOf } from '../ends.ts'
 import { ungridded } from '../plain.ts'
-import { type Cell, FILLS, type Grid, type Node, type Row, type Track } from '../screen.ts'
+import { type Cell, eitherWay, FILLS, type Grid, type Node, type Row, type Track } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links } from './code.ts'
 import { cornerOf } from './ends.ts'
@@ -20,7 +20,7 @@ function again(lines: readonly string[]): string[] {
 
 const isShare = (track: Track) => track.is === 'fill' && track.share > 0
 /** What reaches to the ends of its cell says so. */
-const reaching = ({ x, y, node }: Cell): Node => ({ ...node, ...(x === 'stretch' && node.width.is === 'hug' ? { width: FILLS } : {}), ...(y === 'stretch' && node.height.is === 'hug' ? { height: FILLS } : {}) })
+const reaching = ({ x, y, node }: Cell): Node => eitherWay(node, one => ({ ...one, ...(x === 'stretch' && one.width.is === 'hug' ? { width: FILLS } : {}), ...(y === 'stretch' && one.height.is === 'hug' ? { height: FILLS } : {}) }))
 /** What a grid says of its tracks, what holds a row open that is never lower than something, and what stands in it, with what says where. */
 export interface Gridded { readonly config: Code; readonly props: Code; readonly cells: readonly { readonly node: Node; readonly at: Links }[] }
 export function griddedIn(grid: Grid, missAt: (node: Node) => Miss): Gridded {
@@ -50,7 +50,7 @@ export function griddedIn(grid: Grid, missAt: (node: Node) => Miss): Gridded {
       const at = call('gridItem', [...(isNext ? [] : [`row = ${cell.row + 1}`, `column = ${cell.column + 1}`]), cell.down > 1 && `rowSpan = ${cell.down}`, cell.across > 1 && `columnSpan = ${cell.across}`, isAt && `alignment = ${corner}`])
       // A grid makes the columns that something lies across as wide as its words on one line.
       const widens = cell.across > 1 && columns.slice(cell.column, cell.column + cell.across).some(isShare)
-      return { node: low === undefined ? own : { ...own, least: { ...own.least, height: low } }, at: [...(at === 'gridItem()' ? [] : [`.${at}`]), ...(widens ? ['.gives()'] : [])] }
+      return { node: low === undefined ? own : eitherWay(own, one => ({ ...one, least: { ...one.least, height: low } })), at: [...(at === 'gridItem()' ? [] : [`.${at}`]), ...(widens ? ['.gives()'] : [])] }
     }),
   }
 }

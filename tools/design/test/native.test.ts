@@ -21,6 +21,7 @@ import { type Pixels, readPng } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import type { Loss } from '../src/loss.ts'
+import { isAlike } from '../src/native/alike.ts'
 import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf, groundOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
@@ -169,17 +170,83 @@ test('words in a column that is as wide as they are stay on their line on a phon
   assert.deepEqual(nodesOf(tree).flatMap(node => (node.is === 'words' ? [Math.round(is.get(`the words of ${node.mark}`)!.h / (SIZE * 1.5 * LARGER))] : [])), [1, 1, 1, 1])
 })
 
-test('a title is told of that changes when its part opens, and no other', { ...drawing, timeout: 60_000 }, async t => {
+/** The screen once somebody has turned everything on it that opens and closes. */
+function turnedAbout(screen: Screen): Screen {
+  const other = { open: 'closed', closed: 'open' } as const
+  const inTitle = (node: Node): Node => { const { instead, ...own } = node; return instead ? { ...instead.node, instead: { while: other[instead.while], node: own as Node } } : withEach(node, inTitle) }
+  const turn = (node: Node): Node => { const all = withEach(node, turn); return isStack(all) && all.folds ? { ...all, folds: other[all.folds], kids: all.kids.map((kid, i) => (i ? kid : inTitle(kid))) } : all }
+  return turned(screen, turn)
+}
+const boxesIn = (box: LayoutBox): readonly LayoutBox[] => [box, ...box.kids.flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))]
+const isTitle = (kid: LayoutBox | Words): boolean => !isWords(kid) && kid.tag === 'summary'
+/** All that lies elsewhere than on the page where it is the other way, once somebody has turned everything on the screen. Nobody can see how something lies that is closed, or how far the words in there reach. */
+async function awayOnceTurned(from: Screen, to: LayoutBox, lay: (html: string) => Promise<LayoutBox>, isLeftOut: (box: LayoutBox) => boolean = () => false): Promise<readonly string[]> {
+  const isShut = ({ tag, attributes }: LayoutBox): boolean => tag === 'details' && attributes['open'] === undefined
+  const unseen = new Set(boxesIn(to).filter(isShut).flatMap(({ kids }) => kids.filter(kid => !isTitle(kid))).flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))), isOut = (box: LayoutBox): boolean => unseen.has(box) || isLeftOut(box)
+  const without = new Set(boxesIn(to).flatMap(box => [...(isOut(box) ? [box.mark] : []), ...(isOut(box) || boxesIn(box).some(isShut) ? [`the words of ${box.mark}`] : [])]))
+  const is = areas(await lay(laidAgain(turnedAbout(from), false)), box => box.attributes[AT]), seen = new Map([...is].filter(([mark]) => !without.has(mark)))
+  assert.ok(seen.size > 15, `only ${seen.size} elements of the page are in the tree`)
+  return awayFrom(areas(to, box => box.mark), seen)
+}
+
+test('a page that was read with its parts closed is the same as one that was read with them open, once somebody opens them, and the other way', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // The browser draws a triangle. Or the styles write a sign, turn an arrow, draw a line with room around it, show one of two words, let something come in, or keep other room free once it is open. Of two that have one name no more than one is open.
+  const folds = (how: string, title: string, rest = '<p>아침 여덟 시에 엽니다.</p>', more = '') => `<details class="${how}"${more}><summary>${title}</summary>${rest}</details>`
+  const page = (isOpen: boolean) => { const open = isOpen ? ' open' : '', shut = isOpen ? '' : ' open'; return jobOf(`<style>
+    * { box-sizing: border-box; margin: 0 } body { font: 16px/1.5 sans-serif } main { display: grid; gap: 16px; padding: 20px } details:not(.plain) > summary { list-style: none }
+    .sign > summary { display: flex; justify-content: space-between; align-items: center } .sign > summary::after { content: "+"; font-size: 22px } .sign[open] > summary::after { content: "−" }
+    .arrow > summary { display: flex; gap: 12px; align-items: center } .arrow > summary::after { content: ""; width: 10px; height: 10px; border-right: 2px solid #b06c34; border-bottom: 2px solid #b06c34; transform: rotate(45deg); transition: transform .2s } .arrow[open] > summary::after { transform: rotate(225deg); margin-bottom: -4px }
+    .lined { padding: 8px 8px 0; border: 1px solid #dca; border-radius: 4px } .lined > summary { margin: -8px -8px 0; padding: 8px; font-weight: 700 } .lined[open] { padding-bottom: 8px } .lined[open] > summary { margin-bottom: 8px; border-bottom: 1px solid #dca; background: #faf3e6 }
+    .inset[open] { padding: 0 16px 16px } .roomy { padding: 12px 16px } .roomy[open] { padding: 4px 0 0 8px }
+    .worded[open] .shut, .worded:not([open]) .open { display: none } .placed > summary { position: relative; padding-right: 32px } .placed > summary::after { content: "+"; position: absolute; top: 0; right: 4px } .placed[open] > summary::after { content: "−"; color: #b06c34 }
+    @keyframes come { from { opacity: 0; translate: 0 8px } } .comes[open] > p, .comes[open] b { animation: come .3s } .comes b { color: #b06c34 } .comes[open] b { color: #2b1a10 } .closer > summary { margin-block: -6px } .closer[open] > summary { margin-bottom: 0 } .kept > p { margin-bottom: 14px }
+  </style><main>
+    ${folds('plain', '몇 시에 여나요?', undefined, open)}${folds('sign', '맡아 두나요?', '<p>오후 두 시까지 맡아 둡니다.</p><p>그 뒤에는 저녁 손님에게 반값으로 팝니다.</p>', open)}${folds('arrow', '오는 길', undefined, open)}${folds('lined', '지켜 주세요', undefined, open)}
+    ${folds('worded', '<span class="shut">펼치기</span><span class="open">접기</span>', undefined, open)}${folds('placed', '남은 빵', undefined, open)}${folds('comes', '오늘의 <b>빵</b>', undefined, open)}${folds('closer', '쉬는 날', undefined, open)}${folds('kept', '예약', undefined, open)}${folds('inset', '알레르기', undefined, open)}${folds('roomy', '단체 주문', undefined, open)}
+    ${folds('sign', '주문', folds('sign', '더 보기', undefined, open), open)}${folds('sign', '포장', undefined, ` name="one"${open}`)}${folds('sign', '배달', undefined, ` name="one"${shut}`)}
+  </main>`) }
+  const read = async (isOpen: boolean) => { const layout = await hand.layout(page(isOpen), frame), { screen, lost } = screenOf(layout, { frame, pictureAt: () => undefined }); return { layout, screen, lost } }
+  const closed = await read(false), open = await read(true)
+  for (const [from, to] of [[closed, open], [open, closed]] as const) {
+    const about = turnedAbout(from.screen)
+    assert.deepEqual(from.lost, [])
+    assert.ok(isAlike(about.body, to.screen.body), JSON.stringify([about.body, to.screen.body], null, 1))
+    assert.deepEqual(await awayOnceTurned(from.screen, to.layout, html => hand.layout(jobOf(html), frame)), [])
+  }
+})
+
+test('what comes after a part is as far below it as on the page once that opens or closes', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // What the last thing in a part keeps below itself goes through the end of that, unless there is a line. In the last part another one is at the end.
+  const page = (isOpen: boolean) => { const open = isOpen ? ' open' : '', part = (how: string, more = '') => `<details class="${how}"${open}><summary>쉬는 날</summary><p>월요일</p>${more}</details><b>호밀빵</b>`; return jobOf(`<style>
+    * { box-sizing: border-box; margin: 0 } body { font: 16px/1.5 sans-serif; padding: 20px } summary { list-style: none } b { display: block } p { margin-bottom: 14px }
+    .far > summary { margin-bottom: 10px } .far > p { margin: 0 } .near > summary { margin-bottom: -6px } .near[open] > summary { margin-bottom: 4px } .lined { border-bottom: 1px solid #dca }
+  </style>${part('plain')}${part('far')}${part('near')}${part('lined')}${part('deep', `<details${open}><summary>더 보기</summary><p>화요일</p></details>`)}`) }
+  const closed = await hand.layout(page(false), frame), open = await hand.layout(page(true), frame)
+  for (const [from, to] of [[closed, open], [open, closed]] as const) {
+    const { screen, lost } = screenOf(from, { frame, pictureAt: () => undefined })
+    assert.deepEqual(lost, [])
+    // What goes through the end of a part is in it in an app.
+    assert.deepEqual(await awayOnceTurned(screen, to, html => hand.layout(jobOf(html), frame), ({ tag }) => tag === 'details'), [])
+  }
+})
+
+test('only what changes of a title is there twice, and somebody is told of what an app does not change with it', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390')
   t.after(() => eyes.close())
-  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>summary { list-style: none } .turns summary::after { content: "+"; transition: rotate .2s } .turns[open] summary::after { rotate: 45deg }</style>
-    <details name="one" open><summary>몇 시에 여나요?</summary><p>아침 여덟 시에 엽니다.</p></details><details name="one" class="turns"><summary>맡아 두나요?</summary><p>오후 두 시까지 맡아 둡니다.</p></details>`), frame)
-  const parts: string[] = [], titles: string[] = [], see = (node: Node): Node => { if (node.is === 'column' && node.folds) parts.push(node.folds); return withEach(node, see) }
-  const walk = (box: LayoutBox): void => { if (box.tag === 'summary') titles.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
-  walk(read)
-  const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined })
-  turned(screen, see)
-  assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
+  const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif } summary { list-style: none } details { position: relative } .signed > summary { display: flex; gap: 8px } .signed > summary::after { content: "+" } .signed[open] > summary::after { content: "−" }
+    .hung > summary::after { content: "+"; position: absolute; right: 0 } .hung[open] > summary::after { content: "−" } .typed[open] > summary { background: #faf3e6 } .framed[open] { background: #faf3e6 } .edged { border: 4px solid #dca } .edged[open] { border: 0 } .moved[open] { margin: 0 8px }
+  </style><details><summary>몇 시에 여나요?</summary><p>아침 여덟 시에 엽니다.</p></details><details class="signed"><summary><b>맡아 두나요?</b><i>오후 두 시까지</i></summary><p>네.</p></details>
+  <details class="hung"><summary>오는 길</summary><p>버스 정류장 앞입니다.</p></details><details class="typed"><summary><input aria-label="이름"></summary><p>민지</p></details><details class="framed"><summary>쉬는 날</summary><p>월요일</p></details>
+  <details class="edged"><summary>남은 빵</summary><p>세 개</p></details><details class="moved"><summary>포장</summary><p>종이 봉투</p></details>`), frame)
+  const { screen, lost } = screenOf(layout, { frame, pictureAt: () => undefined }), titles = nodesOf(screen).filter(isStack).flatMap(({ folds, kids: [title] }) => (folds && title ? [title] : []))
+  assert.deepEqual(titles.map(title => nodesIn(title).flatMap(({ instead }) => (instead ? [instead.node.is === 'words' && instead.node.runs.map(({ text }) => text).join('')] : []))), [[], ['−'], [], [], [], [], []])
+  const told = boxesIn(layout).filter(({ tag, attributes }) => tag === 'details' && /^(?:hung|typed|framed|edged|moved)$/.test(attributes['class'] ?? '')).map(({ mark }) => mark)
+  assert.deepEqual(lost.map(({ what }) => what.split(':')[0]), told)
 })
 
 /** The code for apps of a page with no pictures, and no fonts of its own. */
@@ -239,6 +306,19 @@ test('a line goes along the words that have it, and along no space beside them',
   const see = (node: Node): Node => { if (node.is === 'words') for (const { text, type } of node.runs) runs.push([text, type.lined?.is, type.lined?.ink]); return withEach(node, see) }
   turned(screenOf(read, { frame, pictureAt: () => undefined }).screen, see)
   assert.deepEqual(runs, [['빵 목록', 'under', undefined], [' ', undefined, undefined], ['4,500원', 'through', '#b06c34'], [' 4,000원', undefined, undefined]])
+})
+
+test('what the styles draw before and after words is as large as its edges make it', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // Where nobody asks for `border-box`, an edge comes beside the size that was asked for.
+  const read = await hand.layout(jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif; padding: 20px } h2::before { content: ""; display: block; width: 40px; margin-bottom: 8px; border-top: 6px solid #b06c34 }
+    p { display: flex; gap: 12px; align-items: center } p::after { content: ""; width: 10px; height: 10px; border: solid #b06c34; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+  </style><h2>호밀빵</h2><p>오는 길</p>`), frame), { screen } = screenOf(read, { frame, pictureAt: () => undefined }), again = await hand.layout(jobOf(laidAgain(screen, false)), frame)
+  assert.deepEqual(awayFrom(areas(read, box => box.mark), areas(again, box => box.attributes[AT])), [])
+  // An arrow turns about its middle.
+  assert.deepEqual(nodesOf(screen).flatMap(({ look }) => (look.turn ? [look.turn.about] : [])), [{ x: 0.5, y: 0.5 }])
 })
 
 test('words that go on in another line begin beside what stands before them', { ...drawing, timeout: 60_000 }, async t => {

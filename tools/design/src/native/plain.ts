@@ -5,7 +5,7 @@
 // more than that, with other letters or larger ones, get it in their row.
 import { tenth } from './areas.ts'
 import { isBroken } from './rows.ts'
-import { type Along, type Cell, type End, FILLS, FILLS_FROM_CONTENT, type Free, type Grid, HUGS, isStack, type Node, NOWHERE, PLAINLY, type Placed, type Row, type Size, type Stack, type Track } from './screen.ts'
+import { type Along, type Cell, eitherWay, type End, FILLS, FILLS_FROM_CONTENT, type Free, type Grid, HUGS, isStack, type Node, NOWHERE, PLAINLY, type Placed, type Row, type Size, type Stack, type Track } from './screen.ts'
 
 /** Something that comes out a little different from the page. */
 export type Say = (what: string, say: string) => void
@@ -47,7 +47,7 @@ function widthOf(tracks: readonly Track[], came: readonly number[], gap: number)
 function evened(kids: readonly Node[]): readonly Node[] {
   const more = kids.map(({ width, pad }) => (width.is !== 'fill' || !width.share || typeof (width.from ?? 0) !== 'number' ? undefined : Math.max(0, pad.left + pad.right - ((width.from as number | undefined) ?? 0)) / width.share)), all = more.filter(n => n !== undefined)
   if (all.length < 2 || Math.max(...all) - Math.min(...all) < 0.1) return kids
-  return kids.map((kid, i): Node => (more[i] ? { ...PLAINLY, ...(kid.at ? { at: kid.at } : {}), is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, width: kid.width, height: FILLS, kids: [{ ...kid, width: FILLS }] } : kid))
+  return kids.map((kid, i): Node => (more[i] ? eitherWay(kid, one => ({ ...PLAINLY, ...(one.at ? { at: one.at } : {}), is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, width: one.width, height: FILLS, kids: [{ ...one, width: FILLS }] })) : kid))
 }
 
 const alongOf = (across: Cell['y']): Along => (across === 'center' || across === 'end' ? across : 'start')
@@ -58,17 +58,17 @@ const boxed = ({ x, y, node }: Cell, width: Size): Node => {
   return { ...PLAINLY, ...(node.at ? { at: node.at } : {}), is: 'column', gap: 0, along: alongOf(y), across: endOf(x), scrolls: false, width, height: FILLS, kids: [inside as Node] }
 }
 /** What stands in a cell, as a thing in a row. */
-function placedIn(cell: Cell, width: Size): Node {
-  const { x, y, node } = cell, { least, most, apart, pushes, ratio } = node
+const placedIn = (cell: Cell, width: Size): Node => eitherWay(cell.node, node => {
+  const { x, y } = cell, { least, most, apart, pushes, ratio } = node
   const isAsWide = x === 'stretch' && node.width.is === 'fill' && least.width === undefined && most.width === undefined && !apart.left && !apart.right && !pushes.left && !pushes.right && ratio === undefined
-  if (!isAsWide) return boxed(cell, width)
+  if (!isAsWide) return boxed({ ...cell, node }, width)
   const { self, ...rest } = node
   return { ...rest, width, ...(y === 'stretch' ? {} : { self: y }) } as Node
-}
+})
 /** How wide it gets by itself is known: it has words on one line, or things of a size of their own. */
 const isOwnWide = (node: Node): boolean => node.width.is === 'fixed' || (node.width.is !== 'part' && !node.look.cuts && (node.is === 'words' ? !isBroken(node) : isStack(node) && !node.scrolls && node.wraps === undefined && node.kids.every(isOwnWide)))
 /** Never narrower than that. */
-const atLeast = (node: Node, px: number): Node => ({ ...node, ...(node.at ? { at: { ...node.at, w: Math.max(node.at.w, px) } } : {}), least: { ...node.least, width: Math.max(node.least.width ?? 0, px) } })
+const atLeast = (node: Node, px: number): Node => eitherWay(node, one => ({ ...one, ...(one.at ? { at: { ...one.at, w: Math.max(one.at.w, px) } } : {}), least: { ...one.least, width: Math.max(one.least.width ?? 0, px) } }))
 const blank = (width: Size): Node => ({ ...PLAINLY, is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, width, height: { is: 'hug' }, kids: [] })
 
 /** Things in the same cells lie over each other. The highest of them says how high the cell is. */
@@ -81,7 +81,7 @@ function layered(cells: readonly Cell[]): Cell {
 /** Cells around each other that no line goes between stand where they came to lie. */
 function pinned(cells: readonly Cell[]): Cell {
   const areas = cells.flatMap(({ node: { at } }) => (at ? [at] : [])), x = Math.min(...areas.map(a => a.x)), y = Math.min(...areas.map(a => a.y)), h = Math.max(...areas.map(a => a.y + a.h)) - y, w = Math.max(...areas.map(a => a.x + a.w)) - x
-  const free = ({ node }: Cell): Free => ({ from: { top: { px: tenth((node.at?.y ?? y) - y) }, left: { part: Math.round(((node.at?.x ?? x) - x) / w * 1e4) / 1e4 } }, held: false, node: { ...node, apart: NOWHERE, width: { is: 'part', of: Math.round((node.at?.w ?? w) / w * 1e4) / 1e4 }, height: { is: 'hug' } } })
+  const free = ({ node }: Cell): Free => ({ from: { top: { px: tenth((node.at?.y ?? y) - y) }, left: { part: Math.round(((node.at?.x ?? x) - x) / w * 1e4) / 1e4 } }, held: false, node: eitherWay(node, one => ({ ...one, apart: NOWHERE, width: { is: 'part', of: Math.round((one.at?.w ?? w) / w * 1e4) / 1e4 }, height: HUGS })) })
   const [first] = cells as readonly [Cell, ...Cell[]]
   return { ...first, x: 'stretch', y: 'stretch', node: { ...blank(FILLS), height: { is: 'fixed', px: tenth(h) }, over: cells.map(free) } }
 }
@@ -132,7 +132,7 @@ function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[],
       const inner = row(group), [kid, more] = inner.kids, { height, least, isSaid } = highOf(group)
       if (isSaid) return { ...PLAINLY, width: FILLS, height, least, ...inner }
       // One that reaches from the first column to the last needs no row around it.
-      return kid && !more ? { ...kid, height: isHigh && kid.height.is === 'fill' ? height : kid.height.is === 'fill' ? { is: 'hug' } : kid.height } : { ...PLAINLY, width: FILLS, height, ...inner }
+      return kid && !more ? eitherWay(kid, one => ({ ...one, height: one.height.is !== 'fill' ? one.height : isHigh ? height : HUGS })) : { ...PLAINLY, width: FILLS, height, ...inner }
     }),
   }
 }

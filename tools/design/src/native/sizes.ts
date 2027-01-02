@@ -42,10 +42,12 @@ const wider = (part: Part, by: number): Part => { const and = (part.and ?? 0) + 
 
 /** What `box-sizing: content-box` counts to a side beside what was asked for. */
 const besideIn = (style: Style, side: Side): number => { const pad = padOf(style); return style['box-sizing'] === undefined ? 0 : side === 'width' ? pad.left + pad.right : pad.top + pad.bottom }
+/** What it takes of the page. Of what the styles put before or after something, a browser tells only how large it is. */
+export const areaOf = ({ at, style }: LayoutBox): Area => at ?? { x: 0, y: 0, w: px(style['width']) + besideIn(style, 'width'), h: px(style['height']) + besideIn(style, 'height') }
 
 /** `came` is how large it came out, for what cannot be said otherwise. */
 export function sizeOf(box: LayoutBox, side: Side, place: Place, miss: Miss): Size {
-  const { style, asked, at, tag } = box, { among } = place, along = among === (side === 'width' ? 'row' : 'column'), came = (side === 'width' ? at?.w : at?.h) ?? px(style[side])
+  const { style, asked, tag } = box, { among } = place, along = among === (side === 'width' ? 'row' : 'column'), { w, h } = areaOf(box), came = side === 'width' ? w : h
   const read = (value: string): Size => {
     if (isPx(value)) return { is: 'fixed', px: px(value) + besideIn(style, side) }
     if (/^(stretch|-webkit-fill-available)$/.test(value)) return FILLS

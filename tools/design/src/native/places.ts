@@ -5,6 +5,7 @@ import type { Gift } from '../expand.ts'
 import { naming } from './code.ts'
 import { type Pieces, SHARE, type Signed, wordsOf } from './gifts.ts'
 import { type Field, type FieldKind, FILLS, heldBy, HUGS, isStack, type Made, type Means, type Node, NOWHERE, PLAINLY, type Run, type Screen, type Share, type Slot, type Stack, withEach, type Words } from './screen.ts'
+import { isTurning } from './turning.ts'
 
 /** What the markup of a part says of it. */
 export interface Described {
@@ -47,6 +48,7 @@ export const WHY = {
   counted: 'Something in it is counted, or comes from its styles, so nobody can tell what it was given there.',
   styled: 'What stands in it brings its own look among other words.',
   elsewhere: 'What stands in it lies in a grid or on something else, or opens and closes it.',
+  turns: 'It looks another way there once something around it opens or closes, or what stands in it does.',
   twice: 'It shows something that it is given at two places, and not in the same way.',
   shaped: 'It is given a length or a picture there.',
   other: 'It looks another way there, and nothing that it is given says so.',
@@ -66,7 +68,7 @@ export interface Placed {
   readonly body: Node
   /** What it was given, by what that came through: a hole, a slot, or the mark of a field or of a button. */
   readonly holds: ReadonlyMap<string, Held>
-  /** The names of what is in its fields and of what its buttons do, by their marks. */
+  /** The names of what is in its fields, by their marks. */
   readonly names: ReadonlyMap<string, string>
   /** What became of the nodes of the page. */
   readonly became: ReadonlyMap<Node, Node>
@@ -76,6 +78,8 @@ export interface Placed {
 
 export const HOLE = 'hole ', SLOT = 'slot '
 export const keyOf = ({ is, name }: Gift): string => `${is === 'hole' ? HOLE : SLOT}${name}`
+/** What comes of pressing something, by the mark of that. */
+export const doneBy = (mark: string): string => `does ${mark}`
 /** Words as the part at one place has them: its own, and what it was given there. Undefined for what nobody can tell. */
 export type Seen = string | { readonly gift: Gift; readonly words: Pieces } | undefined
 const isOne = (a: Seen, b: Seen): boolean => typeof a === 'object' && typeof b === 'object' && a.gift.is !== 'hole' && a.gift.is === b.gift.is && a.gift.name === b.gift.name
@@ -137,6 +141,7 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
     if (!second && first.is === 'words' && first.mark === undefined && !withNodes.has(key)) return own(first)
     // The title of what opens is one thing, and only a row can put room between things that it does not know.
     if ((folds !== undefined && first === kids[0]) || (second && is === 'column' && height.is !== 'hug' && !/^(start|center|end)$/.test(along))) whys.add(WHY.elsewhere)
+    if (nodes.some(isTurning)) whys.add(WHY.turns)
     const shows: Slot = { ...PLAINLY, is: 'slot', takes: hold(key, slot || 'content', { is: 'nodes', nodes }), width: HUGS, height: HUGS }
     became.set(first, shows)
     return shows
@@ -160,19 +165,18 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
     if (String(Number(words)) !== words) { whys.add(WHY.shaped); return undefined }
     return { takes: hold(keyOf(piece.gift), piece.gift.name, { is: 'number', words: piece.words }), of: bar.most }
   }
+  /** One element does one thing, also where it is there in several looks: a link among words, or what a title shows once its part is open. The outermost elements of a part that stands in this one have one mark, and each of them does something else. */
+  const pressing = (mark: string, called: string): string => {
+    const key = doneBy(mark), isSeveral = (built.places[mark]?.draws.length ?? 0) > 1
+    return (isSeveral ? undefined : holds.get(key)?.name) ?? hold(key, called, { is: 'action', mark })
+  }
   const meant = ({ mark = '', called, means }: Node): Means => {
     const made = means.label === undefined ? undefined : madeOf(pieces.get(means)), by = means.done === undefined ? undefined : shareOf(mark)
     // One that nobody can press waits for nothing.
-    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? (means.link === undefined ? 'button' : 'link'), { is: 'action', mark }) : undefined
-    if (does !== undefined) names.set(mark, does)
+    const does = !means.disabled && (means.button || means.link !== undefined) ? pressing(mark, called ?? (means.link === undefined ? 'button' : 'link')) : undefined
     return { ...means, ...(means.link === undefined ? {} : { link: '' }), ...(made ? { made } : {}), ...(by ? { by } : {}), ...(does === undefined ? {} : { does }) }
   }
-  /** One link among the words, which can have several looks, does one thing. */
-  const linked = ({ mark = '', called }: Run): Pick<Run, 'to' | 'mark' | 'does'> => {
-    const does = names.get(mark) ?? hold(`does ${mark}`, called ?? 'link', { is: 'action', mark })
-    names.set(mark, does)
-    return { to: '', mark: mark.slice(inside.length), does }
-  }
+  const linked = ({ mark = '', called }: Run): Pick<Run, 'to' | 'mark' | 'does'> => ({ to: '', mark: mark.slice(inside.length), does: pressing(mark, called ?? 'link') })
   const worded = ({ runs }: Words): Pick<Words, 'runs'> => ({ runs: runs.map(run => { const made = run.text ? madeOf(pieces.get(run)) : undefined; return { ...run, ...(run.to === undefined ? {} : linked(run)), ...(made ? { made } : {}) } }) })
   const offered = ({ offers }: Field): Pick<Field, 'offers'> => (offers ? { offers: offers.map(offer => { const made = offer.text ? madeOf(pieces.get(offer)) : undefined; return made ? { ...offer, made } : offer }) } : {})
   const kept = (field: Field): Pick<Field, 'keeps' | 'made' | 'offers'> => {
@@ -203,5 +207,6 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   // What part of its room it has belongs to the place. There it takes all of what it is given.
   const body = own(root), sized = (side: 'width' | 'height') => (/^(fill|part)$/.test(body[side].is) ? { [side]: FILLS } : {})
   if ([...shapes].some(name => given[name] !== undefined)) whys.add(WHY.shaped)
+  if (isTurning(root)) whys.add(WHY.turns)
   return { at, part, body: { ...body, ...sized('width'), ...sized('height') }, holds, names, became, why: [...whys][0] }
 }

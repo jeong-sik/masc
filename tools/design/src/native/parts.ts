@@ -8,7 +8,7 @@ import { isAlike } from './alike.ts'
 import { naming, plainly } from './code.ts'
 import { wordsOf } from './gifts.ts'
 import { isOff } from './means.ts'
-import { type Described, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
+import { type Described, doneBy, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
 import { type Component, FILLS, type Gift, HUGS, type Made, type Node, nodesIn, nodesOf, type Run, type Screen, type Taken, turned, type Use, withEach } from './screen.ts'
 import { isChoice } from './seen.ts'
 import { boxesIn } from './widths.ts'
@@ -178,7 +178,7 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
 
   /** What one place gives, as the part of another place sees it that it stands in, or as the page does. */
   const givenAt = (place: Placed, { takes }: Component, by: Placed | undefined, turn: (node: Node) => Node): NonNullable<Use['gives']> => Object.fromEntries([...place.holds.values()].flatMap(({ name, raw }): readonly (readonly [string, Gift])[] => {
-    const own = 'mark' in raw ? by?.names.get(raw.mark) : undefined, outer = by && called.get(by.at)
+    const own = raw.is === 'action' ? by?.holds.get(doneBy(raw.mark))?.name : raw.is === 'state' ? by?.names.get(raw.mark) : undefined, outer = by && called.get(by.at)
     if (raw.is === 'action') return own === undefined ? [] : [[takes.some(one => one.is === 'action' && one.name === ACTION) ? ACTION : name, { is: 'action', does: outer && hasOneTap(outer.component) ? ACTION : own }]]
     if (raw.is === 'state') return [[name, { is: 'state', text: raw.text, on: raw.on, ...(raw.called ? { called: raw.called } : {}), ...(own !== undefined ? { keeps: own } : raw.among === undefined ? {} : { among: raw.among }) }]]
     if (raw.is === 'nodes') return [[name, { is: 'nodes', nodes: (by ? raw.nodes.flatMap(node => by.became.get(node) ?? []) : raw.nodes).map(turn) }]]

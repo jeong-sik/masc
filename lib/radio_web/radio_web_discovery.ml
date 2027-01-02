@@ -70,17 +70,22 @@ let find db access ~country ~text ~limit =
 let version = 1
 let protocol = `Assoc [ "radio_discover", `Int version ]
 
-let exchange db services line =
+type failure = Invalid_request | Invalid_country | Catalogue_read
+
+let exchange ~report db services line =
   let request = function
     | `List [ `String country; `Bool online; `String text; ((`Null | `String _) as size) ] ->
-      let* country = Radio_station.Config.country country in
+      let* country = Radio_station.Config.country country |> Result.map_error (fun _ -> Invalid_country) in
       let limit = match size with `String value -> Some value | _ -> None in
       let access = if online then Public.Online services else Public.Catalog in
-      find db access ~country ~text ~limit
-    | _ -> Error "Invalid discovery message" in
-  match Result.bind (Json.of_string line) request with
+      find db access ~country ~text ~limit |> Result.map_error (fun _ -> Catalogue_read)
+    | _ -> Error Invalid_request in
+  let parsed = Json.of_string line |> Result.map_error (fun _ -> Invalid_request) in
+  match Result.bind parsed request with
   | Ok (Items items) -> `Assoc [ "items", `List items ]
   | Ok No_answer -> `Assoc [ "unavailable", `String "service" ]
   | Ok Invalid_limit -> `Assoc [ "invalid", `String "limit" ]
   | Ok Invalid_encoding -> `Assoc [ "invalid", `String "encoding" ]
-  | Error _ -> `Assoc [ "unavailable", `String "reader" ]
+  | Error failure ->
+    report failure;
+    `Assoc [ "unavailable", `String "reader" ]

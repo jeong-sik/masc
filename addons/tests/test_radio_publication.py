@@ -587,7 +587,7 @@ class PublishTests(PublicationFixture):
         shipped = package / command[command.index("--patchbay-worker") + 1]
         self.assertEqual(shipped.parent, package)
         self.assertFalse(shipped.samefile(self.companion))
-        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 1, "radio_patchbay": 1}'):
+        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 2, "radio_patchbay": 2}', '{"radio_patchbay": 1}'):
             with self.subTest(reply=reply), self.companion_probe(f"echo '{reply}'\nexit 0") as original:
                 self.assertIn("protocol", self.refusal("--dry-run"))
                 self.assertTrue(filecmp.cmp(shipped, original, shallow=False))

@@ -1,6 +1,6 @@
-(* The station owns the clock and the state folder. This process has a
-   second connection for the private host tools. An interrupted exchange
-   restarts from the committed handoff, question or answer in that file. *)
+(* One private connection serves host questions and the operator's editor.
+   Only the former can resume a committed exchange. Never replay an edit
+   after losing its reply. *)
 
 open Cmdliner
 open Result.Syntax
@@ -20,9 +20,12 @@ let prepare env db ~reader ~load ~now ~max_reply_bytes () =
     { Radio_store.Script_question.title = page.title; text = page.text } in
   Intake.prepare ~reader db ~load ~now ~max_reply_bytes ~fetch
 
-let answer ~prepare ~may_send db ~now ~max_reply_bytes line =
+let answer ~prepare ~may_send db ~now ~station ~settings_changed ~max_reply_bytes line =
   let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
   match Addon_records.Json.of_string line with
+  | Ok (`List [ `String name; `Bool previous_pending; arguments ]) ->
+    Radio_worker.operator_settings ~db ~station ~settings_changed ~max_reply_bytes
+      ~previous_pending name (Some arguments)
   | Ok (`List [ `String name; arguments ]) ->
     (match Questions.tool name with
      | None -> invalid ()
@@ -47,12 +50,16 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
       connected := Some db;
       db in
   let exchange line =
-    match connect () with
-    | Error reason -> Reply.text ~is_error:true reason
-    | Ok db ->
-      let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
-      let may_send = Intake.may_send db ~load ~now in
-      answer ~prepare ~may_send db ~now ~max_reply_bytes line in
+    let changed = ref false in
+    let settings_changed () = changed := true in
+    let reply = match connect () with
+      | Error reason -> Reply.text ~is_error:true reason
+      | Ok db ->
+        let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
+        let may_send = Intake.may_send db ~load ~now in
+        answer ~prepare ~may_send db ~now ~station ~settings_changed ~max_reply_bytes line in
+    `Assoc [ "reply", Mcp_protocol.Mcp_types.tool_result_to_yojson reply;
+             "settings_changed", `Bool !changed ] in
   let input = Eio.Buf_read.of_flow ~max_size:(max (1024 * 1024) (2 * max_reply_bytes)) (Eio.Stdenv.stdin env) in
   let send text = Eio.Flow.copy_string (text ^ "\n") (Eio.Stdenv.stdout env) in
   let rec read () =
@@ -60,9 +67,7 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
     | exception End_of_file -> 0
     | exception Eio.Buf_read.Buffer_limit_exceeded -> 1
     | line ->
-      exchange line
-      |> Mcp_protocol.Mcp_types.tool_result_to_yojson
-      |> Yojson.Safe.to_string |> send;
+      exchange line |> Yojson.Safe.to_string |> send;
       read () in
   (* The greeting declares protocol compatibility. An unavailable file is
      a failed exchange. The next request can open it on the same pipe. *)
@@ -82,10 +87,10 @@ let command =
   let folder name doc = Arg.(required & opt (some dir) None & info [ name ] ~docv:"DIR" ~doc) in
   let state = folder "state" "The running station's private state folder." in
   let settings = Arg.(value & opt (some dir) None & info [ "settings" ] ~docv:"DIR"
-      ~doc:"Directory holding station.toml when the station submits presenter questions.") in
+      ~doc:"Directory holding station.toml for the operator and the station's presenters.") in
   let limit = Arg.(required & opt (some int) None & info [ "max-reply-bytes" ] ~docv:"BYTES"
       ~doc:"The reply limit negotiated with the host.") in
-  Cmd.v (Cmd.info "radio-patchbay" ~doc:"Carry the station's questions to its host and record its answers.")
+  Cmd.v (Cmd.info "radio-patchbay" ~doc:"Serve the station's host questions and operator settings.")
     Term.(const run $ state $ settings $ limit)
 
 let main = function

@@ -329,12 +329,12 @@ def to(port: int, requests: list[Request], from_port: int) -> list[Request]:
 
 class Protocol(unittest.TestCase):
     def test_only_one_integer_version_identifies_the_program(self) -> None:
-        self.assertTrue(patchbay_signal.compatible(' \n { "radio_patchbay" : 1 } \r\n'))
+        self.assertTrue(patchbay_signal.compatible(' \n { "radio_patchbay" : 2 } \r\n'))
         for invalid in (
-            '', 'null', '[]', '{}', '{"version":1}', '{"radio_patchbay":2}', '{"radio_patchbay":true}',
-            '{"radio_patchbay":1.0}', '{"radio_patchbay":1e0}', '{"radio_patchbay":"1"}',
-            '{"radio_patchbay":1,"radio_patchbay":1}', '{"radio_patchbay":1,"extra":false}',
-            '{"radio_patchbay":1}\n{"radio_patchbay":1}',
+            '', 'null', '[]', '{}', '{"version":2}', '{"radio_patchbay":1}', '{"radio_patchbay":true}',
+            '{"radio_patchbay":2.0}', '{"radio_patchbay":2e0}', '{"radio_patchbay":"2"}',
+            '{"radio_patchbay":2,"radio_patchbay":2}', '{"radio_patchbay":2,"extra":false}',
+            '{"radio_patchbay":2}\n{"radio_patchbay":2}',
         ):
             with self.subTest(line=invalid):
                 self.assertFalse(patchbay_signal.compatible(invalid))

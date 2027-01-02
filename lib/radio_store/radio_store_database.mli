@@ -13,10 +13,11 @@ type writing
 val open_ : state:string -> (t, string) result
 (** Opens the file, or makes the folder and the file for this user alone. A
     file with tables must have every table, column, index and trigger of
-    [schema.sql] as it is there; the [CHECK], [UNIQUE] and [REFERENCES] of a table
-    are not compared. Tables and columns of earlier radios may be there too, if a
-    new row can leave them out. Nothing is upgraded, and a file that is refused is
-    not changed. *)
+    [station-schema.sql] and [station-constraints.sql] as they are there.
+    The [CHECK], [UNIQUE] and [REFERENCES] of a table are not compared.
+    Tables and columns of earlier radios may be there too, if a new row can
+    leave them out. A missing [tracks.youtube_credit_names] column is added
+    when opening for writes. A refused file is not changed. *)
 
 val archive : state:string -> (t, string) result
 (** A separate read-only handle to an initialized station. Missing

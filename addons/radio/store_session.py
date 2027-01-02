@@ -4,12 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 from typing import overload
 
 from models import directory
-from store_schema import UnreadReview
+
+
+@dataclass(frozen=True)
+class UnreadReview:
+    channel: str
+    revision: int
+    delivery: str
+    retained_by: int | None = None
 
 
 def _check_statement(connection: sqlite3.Connection, *, script: bool = False) -> None:

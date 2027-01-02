@@ -1,16 +1,12 @@
--- The radio station's records, radio.sqlite3. These are the tables that
--- addons/radio/store_schema.py makes, with the columns its upgrades add. A
--- test compares the two. Until the station runs in OCaml neither may change
--- alone. The script judgment RFC adds the handoff and the questions in
--- layer 4, without changing an existing table. Only the native desk
--- prepares and settles the questions.
-
-CREATE TABLE meta (
+-- Shared by the station and the native desks. New files have all columns.
+-- Existing files may still lack the columns added in a station upgrade.
+-- Create objects requiring those columns in station-constraints.sql.
+CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 
-CREATE TABLE dynamic_channels (
+CREATE TABLE IF NOT EXISTS dynamic_channels (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     frequency TEXT NOT NULL,
@@ -27,7 +23,7 @@ CREATE TABLE dynamic_channels (
     updated_at REAL NOT NULL
 );
 
-CREATE TABLE channel_slots (
+CREATE TABLE IF NOT EXISTS channel_slots (
     channel_id TEXT NOT NULL,
     slot_index INTEGER NOT NULL,
     start_hour INTEGER NOT NULL,
@@ -47,9 +43,9 @@ CREATE TABLE channel_slots (
     PRIMARY KEY (channel_id, start_hour)
 );
 
-CREATE INDEX idx_channel_slots_ch ON channel_slots(channel_id, start_hour);
+CREATE INDEX IF NOT EXISTS idx_channel_slots_ch ON channel_slots(channel_id, start_hour);
 
-CREATE TABLE tracks (
+CREATE TABLE IF NOT EXISTS tracks (
     id TEXT PRIMARY KEY,
     source TEXT NOT NULL,
     artist TEXT NOT NULL,
@@ -67,26 +63,26 @@ CREATE TABLE tracks (
     youtube_credit_names TEXT NOT NULL DEFAULT ''
 );
 
-CREATE INDEX idx_tracks_added ON tracks(added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tracks_added ON tracks(added_at DESC);
 
-CREATE INDEX idx_tracks_source_added ON tracks(source, added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tracks_source_added ON tracks(source, added_at DESC);
 
-CREATE TABLE recording_links (
+CREATE TABLE IF NOT EXISTS recording_links (
     recording_key TEXT NOT NULL,
     track_id TEXT NOT NULL PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     isrc TEXT,
     resolved_at REAL NOT NULL
 );
 
-CREATE INDEX idx_recording_links_key ON recording_links(recording_key);
+CREATE INDEX IF NOT EXISTS idx_recording_links_key ON recording_links(recording_key);
 
-CREATE TABLE recording_resolutions (
+CREATE TABLE IF NOT EXISTS recording_resolutions (
     track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     checked_at REAL NOT NULL,
     status TEXT NOT NULL
 );
 
-CREATE TABLE segments (
+CREATE TABLE IF NOT EXISTS segments (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
     kind TEXT NOT NULL,
@@ -109,48 +105,48 @@ CREATE TABLE segments (
     start_seq INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX idx_segments_channel_status ON segments(channel, status, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_segments_channel_status ON segments(channel, status, created_at, id);
 
-CREATE INDEX idx_segments_queue ON segments(channel, status);
+CREATE INDEX IF NOT EXISTS idx_segments_queue ON segments(channel, status);
 
-CREATE INDEX idx_segments_air ON segments(channel) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_air ON segments(channel) WHERE started_at IS NOT NULL;
 
-CREATE INDEX idx_segments_channel_kind_started
+CREATE INDEX IF NOT EXISTS idx_segments_channel_kind_started
     ON segments(channel, kind, started_at DESC, id DESC)
     WHERE started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != '';
 
-CREATE INDEX idx_segments_active ON segments(status)
+CREATE INDEX IF NOT EXISTS idx_segments_active ON segments(status)
     WHERE status = 'queued' OR status = 'playing';
 
-CREATE INDEX idx_segments_channel ON segments(channel);
+CREATE INDEX IF NOT EXISTS idx_segments_channel ON segments(channel);
 
-CREATE INDEX idx_segments_recent_status
+CREATE INDEX IF NOT EXISTS idx_segments_recent_status
     ON segments(channel, COALESCE(started_at, created_at) DESC, status);
 
-CREATE INDEX idx_segments_airtime ON segments(channel, kind, started_at DESC)
+CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
 
-CREATE INDEX idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
 
-CREATE INDEX idx_segments_day ON segments(started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_day ON segments(started_at) WHERE started_at IS NOT NULL;
 
-CREATE INDEX idx_segments_retracted ON segments(started_at)
+CREATE INDEX IF NOT EXISTS idx_segments_retracted ON segments(started_at)
     WHERE is_panel=1 AND text IS NULL AND started_at IS NOT NULL;
 
-CREATE INDEX idx_segments_active_track ON segments(track_id)
+CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
     WHERE status IN ('queued', 'playing');
 
-CREATE INDEX idx_segments_thread ON segments(thread_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 
-CREATE UNIQUE INDEX idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
-CREATE TABLE track_air_credits (
+CREATE TABLE IF NOT EXISTS track_air_credits (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
     artist TEXT NOT NULL,
     title TEXT NOT NULL
 );
 
-CREATE TABLE listener_intervals (
+CREATE TABLE IF NOT EXISTS listener_intervals (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     original_sha256 TEXT NOT NULL,
     digest TEXT NOT NULL,
@@ -158,16 +154,16 @@ CREATE TABLE listener_intervals (
     music_at REAL NOT NULL
 );
 
-CREATE INDEX idx_listener_interval_music ON listener_intervals(music_at);
+CREATE INDEX IF NOT EXISTS idx_listener_interval_music ON listener_intervals(music_at);
 
-CREATE TABLE track_intros (
+CREATE TABLE IF NOT EXISTS track_intros (
     track_segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
 );
 
-CREATE INDEX idx_track_intros_voice ON track_intros(intro_segment_id);
+CREATE INDEX IF NOT EXISTS idx_track_intros_voice ON track_intros(intro_segment_id);
 
-CREATE TABLE pick_recordings (
+CREATE TABLE IF NOT EXISTS pick_recordings (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
     track_id TEXT NOT NULL,
     accepted_json TEXT NOT NULL,
@@ -176,7 +172,7 @@ CREATE TABLE pick_recordings (
     declared_at REAL NOT NULL
 );
 
-CREATE TABLE station_plays (
+CREATE TABLE IF NOT EXISTS station_plays (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     channel TEXT NOT NULL,
     category TEXT NOT NULL,
@@ -188,14 +184,14 @@ CREATE TABLE station_plays (
     UNIQUE(channel, slot)
 );
 
-CREATE INDEX idx_station_signal ON station_plays(channel, segment_id) WHERE category='signal';
+CREATE INDEX IF NOT EXISTS idx_station_signal ON station_plays(channel, segment_id) WHERE category='signal';
 
-CREATE TABLE interludes (
+CREATE TABLE IF NOT EXISTS interludes (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     music_at REAL NOT NULL
 );
 
-CREATE TABLE reading_plays (
+CREATE TABLE IF NOT EXISTS reading_plays (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     channel TEXT NOT NULL,
     book_id TEXT NOT NULL,
@@ -208,13 +204,13 @@ CREATE TABLE reading_plays (
     end_reason TEXT
 );
 
-CREATE INDEX idx_reading_plays_channel ON reading_plays(channel, role);
+CREATE INDEX IF NOT EXISTS idx_reading_plays_channel ON reading_plays(channel, role);
 
-CREATE INDEX idx_reading_plays_open ON reading_plays(segment_id) WHERE end_reason IS NULL;
+CREATE INDEX IF NOT EXISTS idx_reading_plays_open ON reading_plays(segment_id) WHERE end_reason IS NULL;
 
-CREATE INDEX idx_interlude_airtime ON interludes(music_at DESC, segment_id);
+CREATE INDEX IF NOT EXISTS idx_interlude_airtime ON interludes(music_at DESC, segment_id);
 
-CREATE TABLE panel_asks (
+CREATE TABLE IF NOT EXISTS panel_asks (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
     thread_id TEXT NOT NULL,
@@ -233,35 +229,35 @@ CREATE TABLE panel_asks (
     updated_at REAL NOT NULL
 );
 
-CREATE INDEX idx_asks_segment ON panel_asks(ask_segment_id);
+CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
 
-CREATE INDEX idx_asks_channel_guest ON panel_asks(channel, guest, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, state, created_at);
 
-CREATE INDEX idx_asks_host ON panel_asks(host, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 
-CREATE INDEX idx_asks_thread ON panel_asks(thread_id, turn_index);
+CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
 
-CREATE INDEX idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
 
-CREATE INDEX idx_asks_open_guest ON panel_asks(created_at, channel, guest) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel, guest) WHERE state = 'open';
 
-CREATE INDEX idx_asks_decision ON panel_asks(channel, updated_at)
+CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
     WHERE state IN ('declined','expired');
 
-CREATE TABLE panel_returns (
+CREATE TABLE IF NOT EXISTS panel_returns (
     ask_id TEXT PRIMARY KEY REFERENCES panel_asks(id) ON DELETE CASCADE,
     track_segment_id TEXT NOT NULL UNIQUE REFERENCES segments(id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 
-CREATE TABLE prepared_reply_sources (
+CREATE TABLE IF NOT EXISTS prepared_reply_sources (
     source_id TEXT NOT NULL REFERENCES segments(id),
     reply_id TEXT NOT NULL REFERENCES segments(id),
     PRIMARY KEY(source_id, reply_id)
 ) WITHOUT ROWID;
 
-CREATE INDEX idx_prepared_reply ON prepared_reply_sources(reply_id);
+CREATE INDEX IF NOT EXISTS idx_prepared_reply ON prepared_reply_sources(reply_id);
 
-CREATE TRIGGER retire_prepared_reply_sources AFTER UPDATE OF status ON segments
+CREATE TRIGGER IF NOT EXISTS retire_prepared_reply_sources AFTER UPDATE OF status ON segments
 WHEN NEW.is_panel=1 AND NEW.status IN ('finished','cancelled','failed','skipped')
     AND EXISTS (SELECT 1 FROM prepared_reply_sources WHERE source_id=NEW.id OR reply_id=NEW.id)
 BEGIN
@@ -279,7 +275,7 @@ BEGIN
     );
 END;
 
-CREATE TABLE listener_requests (
+CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
     listener_name TEXT NOT NULL,
@@ -293,11 +289,11 @@ CREATE TABLE listener_requests (
     updated_at REAL NOT NULL
 );
 
-CREATE INDEX idx_req_reply_segment ON listener_requests(reply_segment_id);
+CREATE INDEX IF NOT EXISTS idx_req_reply_segment ON listener_requests(reply_segment_id);
 
-CREATE INDEX idx_req_channel_status ON listener_requests(channel, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_req_channel_status ON listener_requests(channel, status, created_at);
 
-CREATE TABLE reactions (
+CREATE TABLE IF NOT EXISTS reactions (
     channel TEXT NOT NULL DEFAULT 'main',
     slot_start INTEGER NOT NULL,
     kind TEXT NOT NULL,
@@ -305,7 +301,7 @@ CREATE TABLE reactions (
     PRIMARY KEY (channel, slot_start, kind)
 );
 
-CREATE TABLE listener_hours (
+CREATE TABLE IF NOT EXISTS listener_hours (
     channel TEXT NOT NULL,
     hour_start INTEGER NOT NULL,
     hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
@@ -315,7 +311,7 @@ CREATE TABLE listener_hours (
     PRIMARY KEY (channel, hour_start, hidden, apple, source)
 );
 
-CREATE TABLE listener_station_samples (
+CREATE TABLE IF NOT EXISTS listener_station_samples (
     hour_start INTEGER PRIMARY KEY,
     samples INTEGER NOT NULL CHECK (samples > 0),
     low INTEGER NOT NULL,
@@ -323,7 +319,7 @@ CREATE TABLE listener_station_samples (
     total INTEGER NOT NULL
 );
 
-CREATE TABLE listener_channel_samples (
+CREATE TABLE IF NOT EXISTS listener_channel_samples (
     channel TEXT NOT NULL,
     hour_start INTEGER NOT NULL,
     samples INTEGER NOT NULL CHECK (samples > 0),
@@ -333,7 +329,7 @@ CREATE TABLE listener_channel_samples (
     PRIMARY KEY (channel, hour_start)
 );
 
-CREATE TABLE shifts (
+CREATE TABLE IF NOT EXISTS shifts (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
     slot_start INTEGER NOT NULL,
@@ -352,14 +348,14 @@ CREATE TABLE shifts (
     UNIQUE(channel, slot_start)
 );
 
-CREATE INDEX idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
+CREATE INDEX IF NOT EXISTS idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
 
-CREATE INDEX idx_shifts_day ON shifts(slot_start, channel);
+CREATE INDEX IF NOT EXISTS idx_shifts_day ON shifts(slot_start, channel);
 
-CREATE INDEX idx_shifts_interrupted ON shifts(channel, updated_at, id)
+CREATE INDEX IF NOT EXISTS idx_shifts_interrupted ON shifts(channel, updated_at, id)
     WHERE status IN ('superseded', 'released');
 
-CREATE TABLE standby_offers (
+CREATE TABLE IF NOT EXISTS standby_offers (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL,
     slot_start INTEGER NOT NULL,
@@ -374,15 +370,15 @@ CREATE TABLE standby_offers (
     updated_at REAL NOT NULL
 );
 
-CREATE INDEX idx_standby_channel_state ON standby_offers(channel, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_standby_channel_state ON standby_offers(channel, state, created_at);
 
-CREATE INDEX idx_standby_relief ON standby_offers(relief_host, state, expires_at);
+CREATE INDEX IF NOT EXISTS idx_standby_relief ON standby_offers(relief_host, state, expires_at);
 
-CREATE INDEX idx_standby_open ON standby_offers(created_at) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS idx_standby_open ON standby_offers(created_at) WHERE state = 'open';
 
-CREATE INDEX idx_standby_seg ON standby_offers(accepted_segment_id);
+CREATE INDEX IF NOT EXISTS idx_standby_seg ON standby_offers(accepted_segment_id);
 
-CREATE TABLE programme_briefs (
+CREATE TABLE IF NOT EXISTS programme_briefs (
     channel TEXT NOT NULL,
     slot_start INTEGER NOT NULL,
     version INTEGER NOT NULL,
@@ -397,9 +393,9 @@ CREATE TABLE programme_briefs (
     PRIMARY KEY(channel, slot_start, version)
 );
 
-CREATE INDEX idx_programme_brief_day ON programme_briefs(slot_start);
+CREATE INDEX IF NOT EXISTS idx_programme_brief_day ON programme_briefs(slot_start);
 
-CREATE TABLE show_songs (
+CREATE TABLE IF NOT EXISTS show_songs (
     channel TEXT NOT NULL,
     slot_start INTEGER NOT NULL,
     position INTEGER NOT NULL,
@@ -412,9 +408,9 @@ CREATE TABLE show_songs (
     PRIMARY KEY(channel, slot_start, position)
 );
 
-CREATE INDEX idx_show_songs_end ON show_songs(slot_end);
+CREATE INDEX IF NOT EXISTS idx_show_songs_end ON show_songs(slot_end);
 
-CREATE TABLE newsroom_items (
+CREATE TABLE IF NOT EXISTS newsroom_items (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
     kind TEXT NOT NULL,
@@ -430,12 +426,12 @@ CREATE TABLE newsroom_items (
     updated_at REAL NOT NULL
 );
 
-CREATE TABLE newsroom_host_reads (
+CREATE TABLE IF NOT EXISTS newsroom_host_reads (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
     shift_id TEXT NOT NULL
 );
 
-CREATE TABLE news_sources (
+CREATE TABLE IF NOT EXISTS news_sources (
     item_id TEXT PRIMARY KEY REFERENCES newsroom_items(id),
     channel TEXT NOT NULL,
     source_id TEXT NOT NULL,
@@ -447,7 +443,7 @@ CREATE TABLE news_sources (
     UNIQUE(channel, url)
 );
 
-CREATE TABLE news_feed_memberships (
+CREATE TABLE IF NOT EXISTS news_feed_memberships (
     item_id TEXT NOT NULL REFERENCES news_sources(item_id) ON DELETE CASCADE,
     source_id TEXT NOT NULL,
     publisher TEXT NOT NULL,
@@ -455,7 +451,7 @@ CREATE TABLE news_feed_memberships (
     PRIMARY KEY (item_id, source_id)
 );
 
-CREATE TABLE news_editor_picks (
+CREATE TABLE IF NOT EXISTS news_editor_picks (
     item_id TEXT PRIMARY KEY REFERENCES news_sources(item_id) ON DELETE CASCADE,
     edition TEXT NOT NULL,
     editor TEXT,
@@ -464,7 +460,7 @@ CREATE TABLE news_editor_picks (
     recommend_until REAL NOT NULL CHECK (recommend_until > recommend_from)
 );
 
-CREATE TABLE news_corrections (
+CREATE TABLE IF NOT EXISTS news_corrections (
     item_id TEXT PRIMARY KEY REFERENCES newsroom_items(id),
     superseded_by TEXT REFERENCES newsroom_items(id),
     superseded_at REAL NOT NULL,
@@ -474,14 +470,14 @@ CREATE TABLE news_corrections (
     memberships_json TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX idx_news_replacement ON news_corrections(superseded_by);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_news_replacement ON news_corrections(superseded_by);
 
-CREATE TABLE news_air_corrections (
+CREATE TABLE IF NOT EXISTS news_air_corrections (
     item_id TEXT PRIMARY KEY REFERENCES newsroom_items(id),
     corrected_at REAL NOT NULL
 );
 
-CREATE TABLE news_initial_conflicts (
+CREATE TABLE IF NOT EXISTS news_initial_conflicts (
     channel TEXT NOT NULL,
     url TEXT NOT NULL,
     published_at REAL NOT NULL,
@@ -490,18 +486,18 @@ CREATE TABLE news_initial_conflicts (
     PRIMARY KEY(channel, url)
 );
 
-CREATE INDEX idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 
-CREATE INDEX idx_newsroom_seg ON newsroom_items(aired_segment_id);
+CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
 
-CREATE TRIGGER close_cancelled_news AFTER UPDATE OF status ON segments
+CREATE TRIGGER IF NOT EXISTS close_cancelled_news AFTER UPDATE OF status ON segments
 WHEN OLD.status='queued' AND NEW.status IN ('cancelled','failed','skipped')
 BEGIN
     UPDATE newsroom_items SET status='dismissed', updated_at=coalesce(NEW.ends_at,updated_at)
         WHERE aired_segment_id=NEW.id AND status='queued';
 END;
 
-CREATE TABLE radio_scripts (
+CREATE TABLE IF NOT EXISTS radio_scripts (
     script_id TEXT PRIMARY KEY,
     channel TEXT NOT NULL,
     author TEXT NOT NULL,
@@ -514,15 +510,15 @@ CREATE TABLE radio_scripts (
     track_segment_id TEXT REFERENCES segments(id)
 );
 
-CREATE INDEX idx_radio_scripts_programme ON radio_scripts(programme, state);
+CREATE INDEX IF NOT EXISTS idx_radio_scripts_programme ON radio_scripts(programme, state);
 
-CREATE INDEX idx_radio_scripts_pending ON radio_scripts(channel, state);
+CREATE INDEX IF NOT EXISTS idx_radio_scripts_pending ON radio_scripts(channel, state);
 
-CREATE UNIQUE INDEX idx_radio_scripts_voice ON radio_scripts(voice_segment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_scripts_voice ON radio_scripts(voice_segment_id);
 
-CREATE UNIQUE INDEX idx_radio_scripts_track ON radio_scripts(track_segment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_scripts_track ON radio_scripts(track_segment_id);
 
-CREATE TABLE radio_script_versions (
+CREATE TABLE IF NOT EXISTS radio_script_versions (
     script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
     revision INTEGER NOT NULL,
     copy_json TEXT NOT NULL,
@@ -539,7 +535,7 @@ CREATE TABLE radio_script_versions (
 
 -- An explicit handoff to the patch, committed with this version. Until
 -- the station can fetch the sources there is no question to send yet.
-CREATE TABLE radio_script_patch_requests (
+CREATE TABLE IF NOT EXISTS radio_script_patch_requests (
     script_id TEXT NOT NULL,
     revision INTEGER NOT NULL,
     round INTEGER NOT NULL CHECK (round > 0),
@@ -547,7 +543,7 @@ CREATE TABLE radio_script_patch_requests (
     PRIMARY KEY(script_id, revision, round),
     FOREIGN KEY(script_id, revision) REFERENCES radio_script_versions(script_id, revision)
 );
-CREATE TABLE radio_script_verdicts (
+CREATE TABLE IF NOT EXISTS radio_script_verdicts (
     request_id TEXT PRIMARY KEY,
     script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
     revision INTEGER NOT NULL,
@@ -561,11 +557,11 @@ CREATE TABLE radio_script_verdicts (
     UNIQUE(script_id, revision, round)
 );
 
-CREATE INDEX idx_script_verdicts_open ON radio_script_verdicts(asked_at) WHERE settled_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_script_verdicts_open ON radio_script_verdicts(asked_at) WHERE settled_at IS NULL;
 
 -- This station can also open a file in which the native submission desk
 -- asked directly. Such a round has an asked_at but no separate handoff.
-CREATE VIEW radio_script_patch_rounds AS
+CREATE VIEW IF NOT EXISTS radio_script_patch_rounds AS
 SELECT p.script_id, p.revision, p.round, p.requested_at, q.request_id, q.asked_at, q.outcome, q.settled_at
   FROM radio_script_patch_requests p LEFT JOIN radio_script_verdicts q USING(script_id, revision, round)
 UNION ALL
@@ -575,7 +571,7 @@ SELECT q.script_id, q.revision, q.round, NULL, q.request_id, q.asked_at, q.outco
     WHERE p.script_id=q.script_id AND p.revision=q.revision AND p.round=q.round
 );
 
-CREATE TABLE shift_reflections (
+CREATE TABLE IF NOT EXISTS shift_reflections (
     shift_id TEXT PRIMARY KEY,
     host TEXT NOT NULL,
     revision INTEGER NOT NULL,
@@ -584,26 +580,26 @@ CREATE TABLE shift_reflections (
     change TEXT NOT NULL
 );
 
-CREATE INDEX idx_script_submitted ON radio_script_versions(submitted_at);
+CREATE INDEX IF NOT EXISTS idx_script_submitted ON radio_script_versions(submitted_at);
 
-CREATE INDEX idx_script_reviewed ON radio_script_versions(reviewed_at) WHERE reviewed_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_script_reviewed ON radio_script_versions(reviewed_at) WHERE reviewed_at IS NOT NULL;
 
-CREATE TABLE shift_airtime (
+CREATE TABLE IF NOT EXISTS shift_airtime (
     seq INTEGER PRIMARY KEY, shift_id TEXT NOT NULL, channel TEXT NOT NULL,
     observed_at REAL NOT NULL, programme_key TEXT NOT NULL,
     after_start_seq INTEGER, through_start_seq INTEGER
 );
 
-CREATE INDEX idx_shift_airtime_channel ON shift_airtime(channel, observed_at);
+CREATE INDEX IF NOT EXISTS idx_shift_airtime_channel ON shift_airtime(channel, observed_at);
 
-CREATE INDEX idx_shift_airtime_id ON shift_airtime(shift_id, seq);
+CREATE INDEX IF NOT EXISTS idx_shift_airtime_id ON shift_airtime(shift_id, seq);
 
-CREATE TABLE channel_closures (
+CREATE TABLE IF NOT EXISTS channel_closures (
     channel TEXT NOT NULL, closed_at REAL NOT NULL, segment_id TEXT NOT NULL REFERENCES segments(id),
     PRIMARY KEY(channel, closed_at, segment_id), UNIQUE(segment_id)
 );
 
-CREATE TABLE shift_history (
+CREATE TABLE IF NOT EXISTS shift_history (
     seq INTEGER PRIMARY KEY, id TEXT NOT NULL, channel TEXT NOT NULL,
     slot_start INTEGER NOT NULL, slot_end INTEGER NOT NULL,
     show_title TEXT NOT NULL, host TEXT NOT NULL, status TEXT NOT NULL,
@@ -612,12 +608,12 @@ CREATE TABLE shift_history (
     last_checkin_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
 
-CREATE INDEX idx_shift_history_slot ON shift_history(channel, slot_start, seq);
+CREATE INDEX IF NOT EXISTS idx_shift_history_slot ON shift_history(channel, slot_start, seq);
 
-CREATE INDEX idx_shift_history_interrupted ON shift_history(channel, updated_at, id)
+CREATE INDEX IF NOT EXISTS idx_shift_history_interrupted ON shift_history(channel, updated_at, id)
     WHERE status IN ('superseded', 'released');
 
-CREATE TRIGGER shift_history_transition
+CREATE TRIGGER IF NOT EXISTS shift_history_transition
 BEFORE UPDATE OF id, status ON shifts
 WHEN OLD.id != NEW.id OR OLD.status != NEW.status
 BEGIN
@@ -627,7 +623,7 @@ BEGIN
         OLD.breaks_delivered, OLD.missed_breaks, OLD.last_checkin_at, OLD.created_at, OLD.updated_at);
 END;
 
-CREATE TABLE radio_music_offers (
+CREATE TABLE IF NOT EXISTS radio_music_offers (
     edition TEXT PRIMARY KEY,
     opportunity TEXT NOT NULL,
     channel TEXT NOT NULL,
@@ -640,9 +636,9 @@ CREATE TABLE radio_music_offers (
     offered_at REAL NOT NULL
 );
 
-CREATE INDEX idx_music_offers_opportunity ON radio_music_offers(opportunity);
+CREATE INDEX IF NOT EXISTS idx_music_offers_opportunity ON radio_music_offers(opportunity);
 
-CREATE TABLE signals (
+CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -654,47 +650,19 @@ CREATE TABLE signals (
     next_attempt_at REAL NOT NULL,
     delivered_at REAL,
     receipt_id TEXT,
-    terminal_error TEXT
-, return_binding TEXT, live_retry_base INTEGER, reserved INTEGER NOT NULL DEFAULT 0);
+    terminal_error TEXT,
+    return_binding TEXT,
+    live_retry_base INTEGER,
+    reserved INTEGER NOT NULL DEFAULT 0
+);
 
-CREATE INDEX idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
+CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 
-CREATE INDEX idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
+CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
 
-CREATE INDEX idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
 
-CREATE INDEX idx_signals_day_plan ON signals(json_extract(payload_json,'$.edition'))
+CREATE INDEX IF NOT EXISTS idx_signals_day_plan ON signals(json_extract(payload_json,'$.edition'))
     WHERE coalesce_key GLOB 'day_plan:*' AND delivered_at IS NOT NULL;
 
-CREATE INDEX idx_signals_panel_receipt ON signals(kind, binding, receipt_id);
-
-CREATE INDEX idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL;
-
-CREATE TRIGGER close_reply_review AFTER UPDATE OF state ON panel_asks
-                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
-                BEGIN
-                    UPDATE radio_scripts SET state='cancelled', cancellation_reason=NEW.state
-                     WHERE script_id=NEW.reply_review_id;
-                    UPDATE radio_script_versions SET feedback=NULL, suggestion=NULL,
-                        copy_json=json_remove(copy_json,'$.text','$.panel_reply.backchannel')
-                     WHERE script_id=NEW.reply_review_id;
-                    UPDATE signals SET delivered_at=NEW.updated_at, receipt_id='superseded'
-                     WHERE coalesce_key='script:'||NEW.reply_review_id
-                       AND delivered_at IS NULL AND terminal_error IS NULL;
-                END;
-
-CREATE TRIGGER forget_reply_question AFTER UPDATE OF state ON panel_asks
-                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
-                BEGIN
-                    UPDATE radio_script_verdicts SET request_json=NULL, result_json=NULL,
-                        outcome=COALESCE(outcome,'dropped'), settled_at=COALESCE(settled_at,NEW.updated_at)
-                     WHERE script_id=NEW.reply_review_id;
-                END;
-
-CREATE UNIQUE INDEX idx_segments_start_seq ON segments(start_seq) WHERE start_seq>0;
-
-CREATE INDEX idx_segments_notice ON segments(channel, audio_file, start_seq, started_at)
-    WHERE kind='spot' AND started_at IS NOT NULL;
-
-CREATE INDEX idx_segments_decision ON segments(channel)
-    WHERE station_fill = 0 OR status NOT IN ('playing', 'finished');
+CREATE INDEX IF NOT EXISTS idx_signals_panel_receipt ON signals(kind, binding, receipt_id);

@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -40,34 +41,46 @@ from models import (
 )
 from song_rotation import rotation_title
 from store_newsroom import (
-    NewsroomSignalsStoreMixin,
-    latest_by_feed,
-)
-from store_newsroom import (
-    _active_leads as _active_leads,
-)
-from store_newsroom import (
-    _observed_feed as _observed_feed,
-)
-from store_panel import PanelStoreMixin
-from store_readings import ReadingsStoreMixin
-from store_schema import (
-    DEFAULT_MAX_PENDING_REQUESTS,
     LIVE_CALLS,
     LIVE_ONLY_SIGNALS,
-    MAX_SEED_BYTES,
     MAX_SIGNAL_ATTEMPTS,
-    SCHEMA,
-    UnreadReview,
-)
-from store_schema import (
+    NewsroomSignalsStoreMixin,
+    _active_leads as _active_leads,
+    _observed_feed as _observed_feed,
     _signal_priority as _signal_priority,
+    latest_by_feed,
 )
+from store_panel import DEFAULT_MAX_PENDING_REQUESTS, PanelStoreMixin
+from store_readings import ReadingsStoreMixin
 from store_segments import SegmentsStoreMixin
+from store_session import UnreadReview
 from store_shifts import ShiftsStoreMixin
-from store_tracks import TracksStoreMixin
+from store_tracks import MAX_SEED_BYTES, TracksStoreMixin
 
 LOG = logging.getLogger("radio.store")
+
+# Connection settings belong to this writer. The two SQL documents also
+# initialize the native store, whose durability depends on how it is opened.
+SCHEMA = """PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+""" + Path(__file__).with_name("station-schema.sql").read_text(encoding="utf-8")
+
+
+def _install_constraints(db):
+    # executescript would commit the migration. SQLite recognizes complete
+    # statements, including all the updates inside a trigger, on this handle.
+    statement = ""
+    with Path(__file__).with_name("station-constraints.sql").open(encoding="utf-8") as source:
+        for line in source:
+            statement += line
+            if sqlite3.complete_statement(statement):
+                db.execute(statement)
+                statement = ""
+    if statement.strip():
+        raise sqlite3.ProgrammingError("Incomplete station constraint")
+
 
 __all__ = [
     "DEFAULT_MAX_PENDING_REQUESTS",
@@ -135,30 +148,6 @@ class RadioStore(
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN share_for_review INTEGER NOT NULL DEFAULT 0")
             if "reply_review_id" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN reply_review_id TEXT")
-            # A withdrawn answer must also disappear from its unpublished revisions.
-            # Cover every close path, including a clock recovery or a channel shutdown.
-            self.db.execute("""
-                CREATE TRIGGER IF NOT EXISTS close_reply_review AFTER UPDATE OF state ON panel_asks
-                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
-                BEGIN
-                    UPDATE radio_scripts SET state='cancelled', cancellation_reason=NEW.state
-                     WHERE script_id=NEW.reply_review_id;
-                    UPDATE radio_script_versions SET feedback=NULL, suggestion=NULL,
-                        copy_json=json_remove(copy_json,'$.text','$.panel_reply.backchannel')
-                     WHERE script_id=NEW.reply_review_id;
-                    UPDATE signals SET delivered_at=NEW.updated_at, receipt_id='superseded'
-                     WHERE coalesce_key='script:'||NEW.reply_review_id
-                       AND delivered_at IS NULL AND terminal_error IS NULL;
-                END""")
-            # A question to the patch holds the same words, and so can its answer.
-            self.db.execute("""
-                CREATE TRIGGER IF NOT EXISTS forget_reply_question AFTER UPDATE OF state ON panel_asks
-                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
-                BEGIN
-                    UPDATE radio_script_verdicts SET request_json=NULL, result_json=NULL,
-                        outcome=COALESCE(outcome,'dropped'), settled_at=COALESCE(settled_at,NEW.updated_at)
-                     WHERE script_id=NEW.reply_review_id;
-                END""")
             play_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}
             if "original_sha256" not in play_columns:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
@@ -184,14 +173,6 @@ class RadioStore(
                        AND started_at IS NOT NULL""",
                     ((seq, row["value"], row["key"]) for seq, row in enumerate(tails, 1)),
                 )
-            self.db.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_start_seq ON segments(start_seq) "
-                "WHERE start_seq>0"
-            )
-            self.db.execute(
-                """CREATE INDEX IF NOT EXISTS idx_segments_notice ON segments(channel, audio_file, start_seq, started_at)
-                   WHERE kind='spot' AND started_at IS NOT NULL"""
-            )
             if "standby_fill" not in segment_columns:
                 # No evidence identifies Auto DJ on older rows. A station
                 # credit alone can also belong to a deliberate insertion.
@@ -205,10 +186,6 @@ class RadioStore(
                        WHERE kind = 'spot' AND speaker = 'station' AND started_at IS NOT NULL
                          AND id IN (SELECT segment_id FROM station_plays WHERE slot IS NULL)"""
                 )
-            self.db.execute(
-                """CREATE INDEX IF NOT EXISTS idx_segments_decision ON segments(channel)
-                   WHERE station_fill = 0 OR status NOT IN ('playing', 'finished')"""
-            )
             if "programme_key" not in segment_columns:
                 # Workers without programme ownership signed only the kind.
                 # A crash after the receiver stored a webhook may leave zero
@@ -252,6 +229,7 @@ class RadioStore(
                 # programme starts without a booking, even if confirmed later.
                 self.db.execute("ALTER TABLE shifts ADD COLUMN programme_booking_id TEXT")
                 self.db.execute("UPDATE shifts SET programme_booking_id = id WHERE roster_managed = 0")
+            _install_constraints(self.db)
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
                 (PlaybackMode.LIVE.value,),
@@ -289,9 +267,6 @@ class RadioStore(
             self.db.execute("ALTER TABLE tracks ADD COLUMN release_year INTEGER")
         if "youtube_credit_names" not in tracks:
             self.db.execute("ALTER TABLE tracks ADD COLUMN youtube_credit_names TEXT NOT NULL DEFAULT ''")
-        self.db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL"
-        )
 
     def _index_credits(self):
         """Derive a track's rotation credit once, when it is written, for the lookups of every tick.

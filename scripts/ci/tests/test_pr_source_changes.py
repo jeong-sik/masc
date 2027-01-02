@@ -121,10 +121,14 @@ class BuildInputs(unittest.TestCase):
 
     def test_a_named_input_or_a_dune_file_in_those_folders_compiles(self) -> None:
         for path in (
+            "addons/radio/media-assets.sql",
             "addons/radio/playout-tail.sql",
             "addons/radio/queue-order.sql",
             "addons/radio/queue-songs.sql",
             "addons/radio/site-routes.toml",
+            "addons/radio/stage-cues.sql",
+            "addons/radio/station-constraints.sql",
+            "addons/radio/station-schema.sql",
             "addons/radio/news-sources.toml",
             "addons/radio/traffic-bulletin.toml",
             "addons/radio/weather-bulletin.toml",
@@ -216,7 +220,7 @@ class RadioInputs(unittest.TestCase):
             "addons/tests/test_radio_source_paths.py",
             "addons/tests/test_radio_station_in_ocaml.py",
             "bin/masc_radio_recording.mli",
-            "lib/radio_store/schema.sql",
+            "lib/radio_store/notes.sql",
             "lib/radio_store/test/dune",
         ):
             with self.subTest(path=path):

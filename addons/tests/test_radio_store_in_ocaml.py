@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 import test_radio_station_in_ocaml as stations  # noqa: E402
 from hub import BroadcastHub  # noqa: E402
 from models import (  # noqa: E402
-    PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity,
+    PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind, StationConfig, TrackSource, binding_id, identity,
 )
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts  # noqa: E402
 from stage import StageDirector  # noqa: E402
@@ -210,6 +210,92 @@ class StoreInOcaml(unittest.TestCase):
         RadioStore(ours).close()
         self.assertEqual(shape(ours / "radio.sqlite3"), made)
         self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"))
+
+    def test_reopening_the_patch_desk_keeps_pending_and_direct_rounds_separate(self) -> None:
+        ask(self.folder, [])
+        with closing(RadioStore(self.folder)) as station, station.transaction():
+            station.db.execute("""INSERT INTO radio_scripts
+                (script_id,channel,author,programme,context_json,revision,state)
+                VALUES ('morning','main','host','breakfast','{}',1,'in_review')""")
+            station.db.execute("""INSERT INTO radio_script_versions
+                (script_id,revision,copy_json,submitted_at) VALUES ('morning',1,'{}',1)""")
+            station.db.execute("""INSERT INTO radio_script_patch_requests
+                (script_id,revision,round,requested_at) VALUES ('morning',1,2,5)""")
+            station.db.execute("""INSERT INTO radio_script_verdicts
+                (request_id,script_id,revision,round,sources_json,asked_at)
+                VALUES ('direct','morning',1,1,'[]',2)""")
+        ask(self.folder, [])
+        with closing(RadioStore(self.folder)) as reopened:
+            def rounds():
+                return [tuple(row) for row in reopened.db.execute(
+                    """SELECT round, requested_at, request_id, asked_at FROM radio_script_patch_rounds
+                         WHERE script_id='morning' AND revision=1 ORDER BY round""")]
+
+            self.assertEqual(rounds(), [(1, None, "direct", 2.0), (2, 5.0, None, None)])
+            reopened.db.execute("""INSERT INTO radio_script_verdicts
+                (request_id,script_id,revision,round,sources_json,asked_at)
+                VALUES ('through-patch','morning',1,2,'[]',6)""")
+            self.assertEqual(rounds(), [(1, None, "direct", 2.0), (2, 5.0, "through-patch", 6.0)])
+
+    def test_legacy_starts_and_a_private_invitation_survive_both_reopens(self) -> None:
+        payload = {"channel": "main", "ask_id": "a1", "guest": "dee", "host": "ann"}
+        line = binding_id("panel", "dee")
+        files = ["latest", "oldest", "middle", "outside", "next"]
+        with closing(RadioStore(self.folder)) as old:
+            for name in files:
+                clip = old.enqueue_segment(seg_id=name, kind=SegmentKind.SPOT, speaker="station",
+                                           audio_file=name, duration=2.0, now=1.0)
+                old.record_station_play(clip, "bumper", None, None)
+            # Neither admission order nor the wall clock gives the actual starts.
+            for name, at in (("outside", 40.0), ("oldest", 30.0), ("middle", 20.0), ("latest", 10.0)):
+                self.assertIsNotNone(old.start_segment(name, at))
+                old.finish_segment(name, now=at + 2)
+            old.enqueue_segment(channel="side", seg_id="silent", kind=SegmentKind.SPOT, duration=2.0, now=1.0)
+            # Neither a different channel's start nor an unplayed row is evidence.
+            old.set_meta("playout_tail:side", json.dumps(["latest", "silent"]))
+            message = old.enqueue_signal(binding=line, kind=SignalKind.PANEL_ASK, payload=payload,
+                                         dedup_key="ask:a1", now=12.0)
+            old.db.executescript("""
+                DROP INDEX idx_segments_notice;
+                DROP INDEX idx_segments_start_seq;
+                ALTER TABLE segments DROP COLUMN start_seq;
+                ALTER TABLE signals DROP COLUMN return_binding;
+                ALTER TABLE signals DROP COLUMN live_retry_base;
+                ALTER TABLE signals DROP COLUMN reserved;
+            """)
+
+        starts = {"outside": 0, "oldest": 1, "middle": 2, "latest": 3, "next": 0, "silent": 0}
+        with closing(RadioStore(self.folder)) as upgraded:
+            self.assertEqual(dict(upgraded.db.execute("SELECT id, start_seq FROM segments")), starts)
+            self.assertEqual(list(upgraded.notice_order("main", files)), ["outside", "oldest", "middle", "latest"])
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.db.execute("UPDATE segments SET start_seq=1 WHERE id='latest'")
+            self.assertIsNotNone(upgraded.start_segment("next", 5.0))
+            starts["next"] = 4
+
+        # Even with zero attempts the original invitation may have reached
+        # the guest. Claiming it must not replace the first payload.
+        due = {"id": message, "line": line, "kind": SignalKind.PANEL_ASK.value, "payload": payload,
+               "attempts": 0, "unsent": False, "next": 12.0, "stopped": None, "receipt": None}
+        replacement = {**payload, "prepare": True}
+        self.assertEqual(ask(self.folder, [
+            ["due", [line], False, 1, 12.0],
+            ["due", [], False, 1, 12.0],
+            ["claim", message, True, 0, replacement],
+            ["claim", message, False, 0, replacement],
+            ["delivered", message, "received", 13.0],
+        ]), [{"ok": []}, {"ok": [due]}, {"ok": False}, {"ok": True}, {"ok": True}])
+
+        with closing(RadioStore(self.folder)) as resumed:
+            self.assertEqual(dict(resumed.db.execute("SELECT id, start_seq FROM segments")), starts)
+            playing = resumed.current_segment()
+            assert playing is not None
+            self.assertEqual(playing["id"], "next")
+            self.assertEqual(resumed.due_signals(14.0), [])
+            saved = resumed.db.execute("SELECT * FROM signals WHERE id=?", (message,)).fetchone()
+            self.assertEqual(json.loads(saved["payload_json"]), payload)
+            self.assertEqual((saved["return_binding"], saved["live_retry_base"], saved["reserved"]), (None, None, 0))
+            self.assertEqual((saved["receipt_id"], saved["delivered_at"]), ("received", 13.0))
 
     def scenario(self, rng: random.Random, number: int) -> list[Request]:
         requests: list[Request] = []

@@ -25,8 +25,9 @@ from models import (
     slug,
 )
 from protocol import webhook_event_id
-from store_schema import DEFAULT_MAX_PENDING_REQUESTS
 from store_session import StoreSession
+
+DEFAULT_MAX_PENDING_REQUESTS = 200
 
 
 class RequestRefusal(Enum):

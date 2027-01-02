@@ -72,10 +72,11 @@ class Worker(BroadcastCase):
         self.assertEqual(self.store.get_track("12345678901")["title"], "Video")
 
     async def test_invalid_catalogue_names_the_input_only_on_the_private_error_stream(self):
-        path = self.library_song()
+        path = self.data_dir / "라디오 데이터\n곡 목록.json"
 
         async def refused(option, content):
             path.write_bytes(content)
+            path.chmod(0o600)
             child = await asyncio.create_subprocess_exec(
                 "masc-addon-worker", "radio-library", "--state", str(self.store.state_dir), option, str(path),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -83,14 +84,20 @@ class Worker(BroadcastCase):
             out, err = await child.communicate()
             self.assertNotEqual(child.returncode, 0)
             self.assertEqual(json.loads(out), {"refused": "library"})
-            self.assertIn(path.name.encode(), err)
-            self.assertNotIn(b"private-content", err)
-            return err
+            line, = err.splitlines()
+            self.assertEqual(line[:3], b"<3>")
+            failure = json.loads(line[3:])
+            self.assertEqual(failure.pop("path"), str(path))
+            return failure
 
-        malformed = await refused("--seed-file", b'[private-content')
-        wrong_shape = await refused("--seed-file", b'{"title":"private-content"}')
-        folder = await refused("--music-dir", b"private-content")
-        self.assertEqual(len({malformed, wrong_shape, folder}), 3)
+        for bom in (b"", b"\xef\xbb\xbf"):
+            prefix = bom + '["비공개" '.encode()
+            self.assertEqual(await refused("--seed-file", prefix + b"private-content]"),
+                             {"input": "song_list", "reason": f"Expecting ',' delimiter at byte {len(prefix)}"})
+        self.assertEqual(await refused("--seed-file", b'{"title":"private-content"}'),
+                         {"input": "song_list", "reason": "a library is a list of songs"})
+        self.assertEqual(await refused("--music-dir", b"private-content"),
+                         {"input": "music_folder", "reason": "the music folder is not a readable directory"})
         self.assertIsNone(self.store.get_track("apple:12345678901"))
 
     async def test_unreadable_library_and_rejected_settings_do_not_install_songs(self):

@@ -57,6 +57,8 @@ participating Keepers through Patchbay cables.
   alone cannot tell these apart. To correct a known recording, supply
   its service ID, credits and measured `seconds` in `library.json` and
   reload the station when the recording is neither playing nor queued.
+  For SoundCloud, supply the public track URL in `soundcloud_url`. The
+  stored `sc:` ID alone cannot recover the player address.
 
   Supply a second public artist and title in `compare_with` to run two lookups
   concurrently. Compare `tracks` and `comparison.tracks` under the same channel,
@@ -571,7 +573,9 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   the file must be a readable JSON array and the music root must open as a
   directory. Otherwise startup stops and an explicit reload keeps the last
   settings and catalogue. The station writes the failed input and reason
-  to its private error stream. Fix the path or document and retry.
+  to its private error stream at error priority. A JSON syntax error's
+  byte offset counts from zero, including the three bytes of a UTF-8 BOM
+  when present. Fix the path or document and retry.
   Local paths come only from the station's music folder. A queued or
   playing song keeps its existing details.
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.

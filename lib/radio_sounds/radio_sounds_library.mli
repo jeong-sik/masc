@@ -12,7 +12,9 @@ type inputs = {
 
 type t
 
-val prepare : inputs -> (t, string) result
+type failure = Song_list of string | Music_folder of string
+
+val prepare : inputs -> (t, failure) result
 (** Read the optional seed list and measure files before starting a
     database transaction. No download, search or database access. An
     unreadable list or root fails the operation. Missing optional inputs

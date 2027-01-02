@@ -13,6 +13,8 @@ type inputs = {
 }
 
 type t = { seeds : Seed.batch; files : Tracks.song list; omitted : int }
+type failure = Song_list of string | Music_folder of string
+
 let seeded t = Seed.count t.seeds
 let local t = List.length t.files
 let skipped t = Seed.skipped t.seeds + t.omitted
@@ -34,12 +36,8 @@ let files inputs =
       Error "the music folder is not a readable directory"
 
 let prepare inputs =
-  let at_input kind path reason =
-    match path with
-    | None -> Printf.sprintf "%s (%S)" kind reason
-    | Some path -> Printf.sprintf "%s %S (%S)" kind path reason in
-  let* seeds = Result.map_error (at_input "Station song list" inputs.seed_file) (Seed.read inputs.seed_file) in
-  let+ files, omitted = Result.map_error (at_input "Station music folder" inputs.music_dir) (files inputs) in
+  let* seeds = Result.map_error (fun reason -> Song_list reason) (Seed.read inputs.seed_file) in
+  let+ files, omitted = Result.map_error (fun reason -> Music_folder reason) (files inputs) in
   { seeds; files; omitted }
 
 let install writer t ~at =

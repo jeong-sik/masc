@@ -348,8 +348,6 @@ def station_services(station: asks.Station, step: Step, world: links.World) -> S
 @contextmanager
 def asking(services: Services, clock: asks.Clock) -> Iterator[None]:
     with (mock.patch.object(search, "time", clock), mock.patch("store_tracks.time.time", clock.time),
-          # The Python station measures a song of just this length again.
-          mock.patch.object(search, "_LEGACY_UNMEASURED_SECONDS", None),
           mock.patch.object(search, "_NO_REDIRECT_OPENER", SimpleNamespace(open=services.open))):
         yield
 

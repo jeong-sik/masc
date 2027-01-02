@@ -54,14 +54,16 @@ let words () =
     [ "minimum_ascii_length=true\nwhole_ascii_through=2\nrank_timeout_seconds=1\nrank_line_bytes=100";
       "minimum_ascii_length=1\nwhole_ascii_through= -1\nrank_timeout_seconds=1\nrank_line_bytes=100";
       "minimum_ascii_length=1\nwhole_ascii_through=3\nrank_timeout_seconds=0\nrank_line_bytes=100" ];
-  let labels = [ "Pokémon"; "Poke\u{301}mon"; "Señor"; "Mötley Crüe"; "Søren"; "Mon"; "BTS(방탄소년단)" ] in
+  let labels = [ "Pokémon"; "Poke\u{301}mon"; "Señor"; "Mötley Crüe"; "Søren"; "Mon"; "BTS(방탄소년단)";
+                 "❤️IU(아이유)"; "ที่BTS"; "X\u{301}IU" ] in
   let expect term positions =
     Alcotest.(check (list int)) term positions (Search.positions ~query:term labels) in
   expect "mon" [5];
   expect "mon missing" [5];
   List.iter (fun term -> expect term []) [ "pok"; "se"; "or"; "cr"; "ren" ];
-  expect "BTS" [6];
-  expect "!!!" [0; 1; 2; 3; 4; 5; 6]
+  expect "BTS" [6; 8];
+  expect "IU" [7];
+  expect "!!!" [0; 1; 2; 3; 4; 5; 6; 7; 8; 9]
 
 let rollback db = Eio_mock.Backend.run_full (fun _ ->
   let search now =

@@ -87,7 +87,8 @@ let short_words text =
       Terms.add term found) in
   let same_word scalar =
     match Uucp.Gc.general_category scalar with
-    | `Mn | `Mc | `Me | `Nd -> true
+    | `Mn | `Mc | `Me -> Buffer.length word > 0
+    | `Nd -> true
     | _ -> Uucp.Script.script scalar = `Latn && Text.letter_or_number scalar in
   let add found scalar =
     if same_word scalar then (Buffer.add_utf_8_uchar word scalar; found)

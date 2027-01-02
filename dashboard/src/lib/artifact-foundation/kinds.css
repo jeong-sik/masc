@@ -354,6 +354,9 @@
   border-block-end: 1px solid var(--line-1);
 }
 
+/* The next question draws the line between the two. */
+.masc-quiz:has(+ .masc-quiz) { border-block-end: 0; }
+
 .masc-quiz > * { margin-block: 0; }
 .masc-quiz > * + :not(label, [data-answer]) { margin-block-start: 8px; }
 .masc-quiz > :not(label, [data-answer]) + label { margin-block-start: 12px; }
@@ -377,6 +380,27 @@
 .masc-quiz > label:has(:checked) + [data-answer] { display: block; }
 .masc-quiz > label:has(:checked):has(+ [data-answer="yes"]) { background: var(--ok-soft); }
 .masc-quiz > label:has(:checked):has(+ [data-answer="no"]) { background: var(--err-soft); }
+
+/* An answer to write: the label holds <input type="text" pattern="…" required>, then
+   [data-answer="yes"] and [data-answer="no"] follow it in that order. The browser
+   compares the two once the reader leaves the field or presses Enter. */
+.masc-quiz > label:has(> [pattern]) { flex-wrap: wrap; cursor: text; }
+.masc-quiz > label > [pattern] {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 6px 10px;
+  color: var(--fg-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.masc-quiz > label > [pattern]::placeholder { color: var(--fg-3); opacity: 1; }
+.masc-quiz > label:has(> [pattern]:user-valid) + [data-answer="yes"] { display: block; }
+.masc-quiz > label:has(> [pattern]:user-invalid:not(:placeholder-shown)) + [data-answer="yes"] + [data-answer="no"] { display: block; }
+.masc-quiz > label:has(> [pattern]:user-valid) { background: var(--ok-soft); }
+.masc-quiz > label:has(> [pattern]:user-invalid:not(:placeholder-shown)) { background: var(--err-soft); }
 
 /* A remark beside the text, and inside it where there is no room beside. */
 .masc-side {
@@ -575,6 +599,7 @@ body:has(> .masc-story) { padding: 0; }
   .masc-tabs > label { display: block; margin-block: 16px 6px; padding: 0; border: 0; background: none; }
   .masc-tab, .masc-quiz > [data-answer] { display: block; }
   .masc-quiz, .masc-term, .masc-steps > li, .masc-tile { break-inside: avoid; }
+  .masc-quiz > label > [pattern]::placeholder { color: transparent; }
   .masc-story > :is(section, header, footer) { padding: 8mm 0; }
   .masc-story > [data-tone] { padding-inline: 8mm; }
   .masc-story > [data-tone], .masc-tile { print-color-adjust: exact; }

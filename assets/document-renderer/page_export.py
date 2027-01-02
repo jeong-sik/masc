@@ -50,6 +50,9 @@ MARK_CHART_TABLES = """(() => {
   }
 })()"""
 
+# A document has no field to write in. Its reader writes on a line.
+LEAVE_BLANKS = "for (const field of document.querySelectorAll('input[pattern]')) field.replaceWith('________')"
+
 PICTURES_READY = "[...document.images].every((picture) => picture.complete)"
 
 # A browser shows a broken picture; paper and an editor would show nothing.
@@ -423,6 +426,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
     with open_page(files, workdir) as browser:
         settle(browser)
         browser.run(MARK_CHART_TABLES)
+        browser.run(LEAVE_BLANKS)
         browser.run(MARK_PICTURE_BOXES)
         browser.run(SEPARATE_PIECES)
         browser.run(MARK_TABLE_HEADS)

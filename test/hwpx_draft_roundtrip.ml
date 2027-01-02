@@ -111,7 +111,8 @@ let export_long_page ~base_path ~save =
    lines that only CSS separates, a line that only CSS puts in one row,
    a column of two lines beside a short one, a table with merged cells, a chart that is
    written as a table, one in half a column of a tab that is not open, one whose
-   author folded its table under a name of its own, a row of
+   author folded its table under a name of its own, a question with a field to
+   answer in, a row of
    dots that hides its words, a picture with a name that reaches past it, and
    one that nobody stored and that has no alternative text. A word with the role
    of a picture is still a word. *)
@@ -142,6 +143,8 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <section class="masc-tab"><p>고른 탭</p></section><input type="radio" name="t" id="t2"><label for="t2">요일</label>
 <section class="masc-tab"><div class="masc-grid"><figure data-masc-chart="column"><figcaption>요일별 건수</figcaption><table>
 <tr><th>요일</th><th>건수</th></tr><tr><td>월</td><td>5</td></tr><tr><td>화</td><td>4</td></tr></table></figure><p>월요일이 많습니다.</p></div></section></div>
+<div class="masc-quiz"><p>가운데 값은?</p><label>중앙값 <input type="text" pattern="240" required placeholder="숫자를 넣고 Enter"> 만 원</label>
+<p data-answer="yes">세 번째라서 맞습니다.</p><p data-answer="no">다시 늘어놓아 봅시다.</p></div>
 <p class="masc-run"><b>이김</b> <span>비김</span> <b>이김</b></p>
 <div role="img" aria-label="방문 추이" style="position: relative; width: 400px; height: 60px; margin-top: 60px">
 <svg viewBox="0 0 40 6" width="400" height="60"><rect width="40" height="6" fill="#7a1fa2"/></svg>

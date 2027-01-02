@@ -2,6 +2,7 @@
 // around a page with scripts and also without it. The page without the frame
 // shows which ways out this browser has, so an empty result means something.
 // A shared page with charts runs one script of ours and none of its own.
+// A lesson runs none at all, and still tells its reader if a written answer is right.
 //
 //   node e2e/page-frame.mjs --browser chrome|firefox|webkit
 import assert from 'node:assert/strict'
@@ -36,6 +37,17 @@ const policy = await policyIn('page_frame_policy.txt')
 const chartPolicy = `${await policyIn('shared_chart_page_policy.txt')}; script-src 'nonce-check'`
 const sharedScript = await readFile(new URL('shared_scripted_page.js', server), 'utf8')
 const drawsCharts = `${await sharedChartsScript()}\n${await readFile(new URL('shared_chart_page.js', server), 'utf8')}`
+
+// Each explanation has a color of its own: the frame of a page without scripts
+// keeps the checks out as well, so what its reader sees is read from the picture.
+const SAYS = { yes: [0, 0, 255], no: [255, 0, 0] }
+const kinds = await readFile(new URL('../src/lib/artifact-foundation/kinds.css', import.meta.url), 'utf8')
+const lesson = `<!doctype html><meta charset="utf-8"><style>${kinds}
+body { margin: 0 } input { position: fixed; inset: 0 auto auto 0; height: 40px }
+${Object.entries(SAYS).map(([answer, color]) => `[data-answer="${answer}"] { background: rgb(${color}) }`).join('\n')}
+</style><div class="masc-quiz"><p>가운데 값은?</p>
+<label>중앙값 <input type="text" pattern="240" required placeholder="숫자를 넣고 Enter"> 만 원</label>
+<p data-answer="yes">맞습니다.</p><p data-answer="no">다시 늘어놓아 봅시다.</p></div>`
 
 // The outside: whatever arrives here has left the page. A loopback address is
 // no candidate for WebRTC in every browser, so take the one of a real interface.
@@ -192,9 +204,11 @@ const charted = (from, base) => {
 <tr><td>1월</td><td>10</td></tr><tr><td>2월</td><td>20</td></tr></table></figure></body></html>`
 }
 
+const still = page => `<iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>`
+
 /** A shared page with charts, as in lib/server/server_shared_chart_page.ml. */
 const drawn = page => ({ headers: { 'content-security-policy': () => chartPolicy },
-  body: () => `<!doctype html><meta charset="utf-8"><body><iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
+  body: () => `<!doctype html><meta charset="utf-8"><body>${still(page)}
 <script nonce="check">${drawsCharts}</script>` })
 
 outside.listen(0)
@@ -211,6 +225,7 @@ const pages = new Map([
   ['/aside', '<!doctype html><body><script>document.body.append(Object.assign(document.createElement("iframe"), '
     + '{ sandbox: "allow-scripts", src: `http://localhost:${location.port}/loop` }))</script>'],
   ['/loop', loop],
+  ['/lesson', `<!doctype html><meta charset="utf-8"><style>body { margin: 0 } iframe { width: 600px; height: 400px; border: 0 }</style>${still(lesson)}`],
   ['/shared/requests', shared(requests('shared', base))],
   ['/shared/popup', shared(popup('shared', base))],
   ['/shared/webrtc', shared(call(sockets.shared.address().port))],
@@ -285,6 +300,36 @@ async function fillScreen(page) {
     ? 'fills the screen' : 'does nothing'
 }
 
+/** Writes a wrong answer, takes it back and writes the right one, as a reader does. */
+async function writeAnswers(page) {
+  const open = async () => {
+    await wait(ANSWER_MS / 4)
+    const picture = (await page.screenshot()).toString('base64')
+    return await page.evaluate(async ([picture, says]) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${picture}`
+      await image.decode()
+      const paper = new OffscreenCanvas(image.width, image.height).getContext('2d')
+      paper.drawImage(image, 0, 0)
+      const { data } = paper.getImageData(0, 0, image.width, image.height)
+      const has = color => data.some((_, at) => at % 4 === 0 && color.every((part, i) => data[at + i] === part))
+      return Object.keys(says).filter(answer => has(says[answer])).join(' ')
+    }, [picture, SAYS])
+  }
+  const told = {}
+  await page.mouse.click(20, 20)
+  await page.keyboard.type('230')
+  told['while writing'] = await open()
+  await page.keyboard.press('Enter')
+  told['a wrong answer'] = await open()
+  for (const _ of '230') await page.keyboard.press('Backspace')
+  told['taken back'] = await open()
+  await page.keyboard.type('240')
+  await page.mouse.click(500, 390)
+  told['the right answer'] = await open()
+  return told
+}
+
 /** What the reader of a shared page with a chart has in front of them. */
 const seen = page => page.evaluate(() => ({
   title: document.title,
@@ -310,6 +355,7 @@ const shadowed = await open('/shared/shadow', seen)
 const filled = await open('/framed/greedy', fillScreen)
 const sharedFilled = await open('/shared/greedy', fillScreen)
 const looped = await open('/framed/loop')
+const taught = await open('/lesson', writeAnswers)
 // 127.0.0.1 and localhost are different sites, which some browsers keep in different processes.
 const aside = await open('/aside')
 const left = [...arrived.framed].sort()
@@ -321,6 +367,7 @@ console.log(JSON.stringify({
   'left through a shared page': sharedLeft,
   'left through a shared page with charts': [...arrived.charts].sort(),
   'what its reader sees': charts.acted,
+  'what a lesson tells its reader': taught.acted,
   'what the page met': asked.heard,
   'a new window': { 'from the frame': popped.heard, 'from a shared page': sharedPopped.heard },
   'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
@@ -338,6 +385,9 @@ assert(arrived.open.has('refresh-in-noscript') && arrived.open.has('script-tag')
   'the check does not see a page with charts leave even without the policy')
 assert.deepEqual(charts.acted, { title: '판매', charts: 1, table: 1, 'the page itself': true },
   'the shared page did not draw its chart')
+assert.deepEqual(taught.acted,
+  { 'while writing': '', 'a wrong answer': 'no', 'taken back': '', 'the right answer': 'yes' },
+  'a lesson did not judge the written answer')
 assert.equal(shadowed.acted['the page itself'], false, 'a page with a shadow root lost its frame')
 assert.deepEqual([...arrived.charts], [], 'a shared page with charts ran a script or left by itself')
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')

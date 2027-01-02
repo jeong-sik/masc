@@ -246,3 +246,16 @@ it('reads the Keepers again after a failure and keeps the form when the station 
   expect(screen.getByLabelText('Keeper')).toHaveProperty('value', 'zoe')
   expect(screen.getByLabelText('보도팀')).toHaveProperty('checked', true)
 })
+
+it('promises no new connection to somebody who only gets another name', async () => {
+  stub(() => ({ status: 'confirmed', result: { ...timetable, revision: 'b'.repeat(64) } }))
+  const screen = await open()
+  fireEvent.click(screen.getByRole('button', { name: '사람 추가' }))
+  const form = within(screen.getByRole('group', { name: '사람 추가' }))
+  await form.findByRole('option', { name: /^dj/ })
+  fireEvent.change(form.getByLabelText('Keeper'), { target: { value: 'dj' } })
+  fireEvent.change(form.getByLabelText('방송에 보일 이름'), { target: { value: '새 디제이' } })
+  fireEvent.click(form.getByLabelText('진행자'))
+  fireEvent.click(form.getByRole('button', { name: '명단에 넣기' }))
+  expect((await screen.findByRole('status')).textContent).not.toContain('다음 masc 설치')
+})

@@ -190,6 +190,7 @@
   gap: var(--sp-2);
   grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
 }
+.rprog-person .rset-switches { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); }
 .rprog-save {
   position: sticky;
   bottom: 0;

@@ -111,10 +111,12 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
   }
   async function addPerson(person: NewPerson) {
     if (!data) return
+    const known = data.people.find(item => item.name === person.name)
     await exchange('saving', () => session.addPerson(data.revision, person), fresh => {
       setAdding(false)
-      setNotice(fresh.revision === data.revision ? `${person.name}: 이미 명단에 있습니다.`
-        : `${person.name}: 명단에 넣었습니다. 방송국이 부를 수 있는 것은 다음 masc 설치 뒤부터입니다.`)
+      setNotice(`${person.name}: ${fresh.revision === data.revision ? '이미 명단에 있습니다.'
+        : person.roles.every(role => known?.[role]) ? '저장했습니다.'
+          : '명단에 넣었습니다. 방송국이 부를 수 있는 것은 다음 masc 설치 뒤부터입니다.'}`)
     })
   }
   useLayoutEffect(() => { void load() }, [session])

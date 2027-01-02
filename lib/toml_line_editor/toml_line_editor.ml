@@ -1500,7 +1500,9 @@ let edit_nested_fields content ~required edits =
         (* As for [String_list]: a note on a name outlives the line it was on. *)
         let keep_list_comments = match change with
           | Some (TomlArray items) -> List.for_all (fun item -> Option.is_some (get_opt (fun item -> get_string item) item)) items
-          | Some _ | None -> false in
+          | None | Some (TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _
+             | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _ | TomlTable _ | TomlInlineTable _
+             | TomlTableArray _) -> false in
         let* source, declaration = rewrite_nested source ~doc ~path ~key ~value ~keep_list_comments in
         let* expected = match change with
           | None -> remove_implicit_parents source expected ~path ~declaration

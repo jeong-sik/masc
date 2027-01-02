@@ -49,6 +49,7 @@ let archive ~state = Result.map handle (Radio_store_files.archive ~state)
 
 let open_ ~state = connect ~state ~durable:false
 let open_for_playout ~state = connect ~state ~durable:true
+let resume ~state = Result.map handle (Radio_store_files.resume ~state)
 
 let snapshot db act =
   using db (fun sql -> Db.caught (fun () -> Db.within sql "BEGIN" (fun _ -> act db)))

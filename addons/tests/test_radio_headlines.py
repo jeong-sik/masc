@@ -169,7 +169,7 @@ class HeadlinesTests(NewsDeskCase):
     async def test_one_exchange_for_the_selection_preserves_a_failed_source(self):
         self.feeds.write_text(json.dumps({"version": 1, "channels": {
             "main": ["seoul-culture", "seoul"], "lounge": ["seoul"]}}))
-        self.air.news_program = "/test/companion"
+        self.air.companion = "/test/companion"
         kept = self.store.get_newsroom_item(self.item)
         with patch("news_wire.read_bulletin", return_value={"seoul": None, "seoul-culture": []}) as call:
             await news_wire.refresh_news(self.air, self.root)

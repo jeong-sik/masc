@@ -137,7 +137,22 @@ class Station:
             case ["put off", str() as signal_id, float() as until]:
                 return store.defer_signal(signal_id, until)
             case ["outputs changed", list() as outputs, float() as now]:
-                return store.recheck_unwired_invitations(now, set(names(outputs)))
+                installed = set(names(outputs))
+                # The first attempt can use the returning line. Once tried,
+                # only a move to the shared cue can end its backoff early.
+                pending = store.db.execute(
+                    """SELECT id, binding, return_binding, attempts FROM signals
+                       WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at>?
+                       AND kind=? AND reserved=1 AND live_retry_base IS NOT NULL""",
+                    (now, SignalKind.PANEL_ASK),
+                ).fetchall()
+                for row in pending:
+                    private = {row["binding"], row["return_binding"]}
+                    address = row["return_binding"] if row["return_binding"] is not None else row["binding"]
+                    if ((row["attempts"] == 0 and address in installed)
+                            or ("cue" in installed and private.isdisjoint(installed))):
+                        store.db.execute("UPDATE signals SET next_attempt_at=? WHERE id=?", (now, row["id"]))
+                return None
             case ["masc is back", float() as now]:
                 store.controller_generation += 1
                 return store.recheck_live_calls(now)

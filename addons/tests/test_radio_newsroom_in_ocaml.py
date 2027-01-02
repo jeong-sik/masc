@@ -161,7 +161,7 @@ class Desk:
         self.goes_on = asyncio.Event()
         # A missing program cannot issue an outbound request if a later
         # change disconnects the reference reader from the station loop.
-        self.air.news_program = str(home / "no-network-reader")
+        self.air.companion = str(home / "no-network-reader")
         python.store.register_signal_listener(self.wake)
         self.air.scripts.dismiss_newsroom = lambda story, _: self.withdrawn.append(story)
 

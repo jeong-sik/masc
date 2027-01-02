@@ -47,6 +47,7 @@ class ScriptDeskCase(unittest.IsolatedAsyncioTestCase):
                                    program=str(self.companion))
         self.voice = FakeVoice(self.store.audio_dir)
         self.air = AirEngine(self.store, self.cfg_live, self.voice, clock=lambda: self.now,
+                             companion=str(self.companion),
                              wired_outputs={"script_review", "script-host-a", "script-host-b", "panel-guest-c"})
         self.addAsyncCleanup(self.air.shutdown)
         self.worker = RadioWorker(self.store, self.cfg_live, TrackSearcher(self.store), self.air)

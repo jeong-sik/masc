@@ -4547,6 +4547,15 @@ the rename or a timetable write commits. Reads, refusals before rename
 and unchanged file saves leave the on-air cache alone. A lost reply or a failed directory sync can
 follow a successful replacement. Read the page before retrying.
 
+At startup the worker first accounts for interrupted recordings. It then
+runs `radio-patchbay --recover` once on the existing station. Queue expiry,
+withdrawal of unheard panel invitations, newly connected outputs and
+pending review notices share one transaction and one clock reading.
+If the transaction fails, the four changes roll back together. If the
+receipt is lost, startup stops before opening the receiver or delivering
+signals. A subsequent start can reconcile the same records safely.
+Reconnecting the host during a broadcast does not start a recovery.
+
 The station sends every authenticated `radio_shifts` request to this
 connection. It supplies the installed output names outside the
 caller's arguments. The host reads the roster and clock under the write

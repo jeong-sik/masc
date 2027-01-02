@@ -93,7 +93,16 @@ class Station(signals.Station):
             case ["withdraw before", str() as channel, float() as start, float() as at]:
                 return store.withdraw_previous_questions(channel, start, at)
             case ["withdraw unheard", float() as now]:
-                return store.recover_expired_panel_asks(now)
+                rows = store.db.execute(
+                    """SELECT a.id FROM panel_asks a JOIN segments q ON q.id=a.ask_segment_id
+                       WHERE a.state='open' AND q.status='cancelled'
+                         AND q.started_at IS NULL AND q.created_at < ?""",
+                    (store.queue_cutoff(now),),
+                ).fetchall()
+                with store.transaction():
+                    for row in rows:
+                        store._withdraw_question(row["id"], "queue_expired", now)
+                return None
             case ["attach sources", str() as reply, list() as sources]:
                 with store.transaction():
                     return store.attach_prepared_sources(reply, tuple(signals.names(sources)))

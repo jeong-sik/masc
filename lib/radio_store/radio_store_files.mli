@@ -2,6 +2,9 @@
     connection. A durable handoff syncs the station and broadcast WALs. *)
 
 val station : state:string -> durable:bool -> (Addon_database.db, string) result
+val resume : state:string -> (Addon_database.db, string) result
+(** Open the owner's existing station for startup repairs without initializing it. *)
+
 val archive : state:string -> (Addon_database.db, string) result
 val broadcast : state:string -> (Addon_database.db, string) result
 val notes : directory:string -> (Addon_database.db, string) result

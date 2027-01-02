@@ -11,6 +11,25 @@ module Reply = Lane_worker_reply
 
 let protocol = Radio_install.Programs.protocol
 
+(* Invoked by the station after interrupted recordings have been accounted
+   for. Neither a host reconnect nor an operator tool starts recovery. *)
+let recover state input =
+  let module Field = Radio_store.Fields in
+  let read fields =
+    let* () = Field.only [ "installation"; "at"; "station_outputs" ] fields in
+    let* name = Field.need Field.as_text "installation" fields in
+    let* installation = Radio_station.Text.slug name in
+    let* now = Field.need Field.as_real "at" fields in
+    let* _ = Radio_store.Instant.exact "at" now in
+    let+ outputs = Field.need (fun _ -> Field.station_outputs) "station_outputs" fields in
+    installation, now, outputs in
+  let* value = Addon_records.Json.of_string input in
+  let* installation, now, outputs = Field.as_object read "recovery" value in
+  let* db = Database.resume ~state in
+  Fun.protect ~finally:(fun () -> Database.close db) (fun () ->
+    Database.transaction db (fun writer ->
+      Result.map ignore (Radio_store.Expiry.on_boot writer ~installation ~outputs ~now)))
+
 let prepare env db ~reader ~load ~now ~max_reply_bytes () =
   let fetch url =
     let+ (page : Page_text.page) =
@@ -85,5 +104,9 @@ let command =
 let main = function
   | [ "--protocol" ] -> print_endline protocol; 0
   | [ "--plan" ] -> Masc_radio_plan.main ()
+  | [ "--recover"; "--state"; state ] ->
+    (match recover state (In_channel.input_all stdin) with
+     | Ok () -> print_endline (Yojson.Safe.to_string (`Assoc [ "recovered", `Bool true ])); 0
+     | Error _ -> prerr_endline "Could not recover the station queue and notices"; 1)
   | "--routes" :: arguments -> Masc_radio_routes.main arguments
   | arguments -> Cmd.eval' ~argv:(Array.of_list ("radio-patchbay" :: arguments)) command

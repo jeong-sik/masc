@@ -2572,6 +2572,13 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
   --elevenlabs-key-file "$RADIO_HOME/elevenlabs.key"
 ```
 
+Before synthesizing the first announcement, the tool checks the mix
+settings for every announcement it will render. The `[break_plan]` table
+in `spot-mix.toml` maps calendar kinds to voice profiles and sets the
+default mood. A campaign can use a promo voice while it stays a campaign
+on the calendar. The mood of an original labels its genre and is outside
+this check. Correct an invalid mood at the reported plan row and retry.
+
 The preparation tool renders station announcements and checks the masters
 before atomically publishing `station-breaks.json`. The finished recordings
 are in `station-breaks/<sha256>.mp3` beside that file. Each digest covers

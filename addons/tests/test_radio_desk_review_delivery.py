@@ -7,8 +7,7 @@ from unittest.mock import patch
 
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
-from models import (ControlCommand, PlaybackMode,
-                    SignalKind)
+from models import ControlCommand, PlaybackMode, SegmentKind, SignalKind
 from patchbay_signal import event_id
 from protocol import stable_id
 import radio_mcp
@@ -45,6 +44,94 @@ class ReviewDelivery(ScriptDeskCase):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         outcome = await self.call(EDITOR, "radio_script_review", **ref, grant=current, decision="approve")
         self.assertEqual(outcome["state"], "queued")
+
+    async def test_boot_rolls_back_the_queue_and_invitations_if_the_review_event_cannot_be_restored(self):
+        ref, delivery, earlier = await self._before_inbox_reset()
+        self.store.fail_signal(delivery, self.now)
+        cutoff = self.now - self.store.AUDIO_RETENTION_SECONDS
+
+        def question(thread, at):
+            line = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.VOICE, speaker="host-b",
+                                              thread_id=thread, text="What did you hear?", duration=3, now=at)
+            return self.store.create_panel_ask(ask_segment_id=line["id"], guest="guest-c", prompt=line["text"], now=at)
+
+        def invite(ask, at, *, prepare=False):
+            self.air._invite_panel(ask, at, prepare=prepare)
+            row, = self.store.db.execute(
+                "SELECT id FROM signals WHERE kind=? AND json_extract(payload_json, '$.ask_id')=?",
+                (SignalKind.PANEL_ASK, ask["id"]))
+            return row["id"]
+
+        # The station lost the question before it could withdraw its invitation.
+        lost = question("lost", cutoff - 1)
+        withdrawn = invite(lost, cutoff - 1, prepare=True)
+        self.store.db.execute("UPDATE segments SET status='cancelled' WHERE id=?", (lost["ask_segment_id"],))
+        heard = question("heard", self.now - 3)
+        self.store.start_segment(heard["ask_segment_id"], self.now - 3)
+        self.store.finish_segment(heard["ask_segment_id"], now=self.now)
+        pending = invite(heard, self.now)
+        deferred = self.now + 1
+        self.store.defer_signal(pending, deferred)
+
+        # Both songs are exactly on the retention boundary. Only one needs the expired introduction.
+        intro = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.VOICE, speaker="host-b",
+                                           text="Up next.", duration=2, now=cutoff - 1)
+        song, standalone = [self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK,
+                                                        track_id=self.track["id"], duration=self.track["seconds"],
+                                                        now=cutoff) for _ in range(2)]
+        self.store.attach_intro(song["id"], intro["id"])
+
+        def notices():
+            return {row["id"]: tuple(row)[1:] for row in self.store.db.execute(
+                """SELECT id, attempts, next_attempt_at, delivered_at, terminal_error FROM signals
+                   WHERE kind IN (?, ?)""", (SignalKind.PANEL_ASK, SignalKind.SCRIPT_REVIEW))}
+
+        before = notices()
+        self.assertEqual(before[pending], (0, deferred, None, None))
+        self.assertEqual(before[withdrawn], (0, cutoff - 1, None, None))
+        self.assertEqual(before[delivery][0], 1)
+        self.assertGreater(before[delivery][1], self.now)
+
+        def check(pair, lost_state, expected, event):
+            for seg in (intro, song):
+                saved = self.store.get_segment(seg["id"])
+                self.assertEqual((saved["status"], saved["started_at"], saved["ends_at"]), (pair, None, None))
+            self.assertEqual(self.store.get_segment(standalone["id"])["status"], "queued")
+            ask = self.store.get_panel_ask(lost["id"])
+            self.assertEqual((ask["state"], ask["decline_reason"]), lost_state)
+            self.assertEqual(self.store.get_panel_ask(heard["id"])["state"], "open")
+            self.assertEqual(notices(), expected)
+            row = self.store.db.execute(
+                "SELECT review_event_id FROM radio_script_versions WHERE script_id=? AND revision=?",
+                (ref["script_id"], ref["revision"])).fetchone()
+            self.assertEqual(row["review_event_id"], event)
+
+        # The recovery writer uses a separate connection. Reject its last update
+        # only once all three preceding changes are visible inside the transaction.
+        self.store.db.execute("""
+            CREATE TRIGGER reject_restored_review AFTER UPDATE OF review_event_id ON radio_script_versions
+            WHEN OLD.review_event_id IS NOT NEW.review_event_id
+              AND EXISTS (SELECT 1 FROM track_intros JOIN segments ON id=track_segment_id WHERE status='cancelled')
+              AND EXISTS (SELECT 1 FROM panel_asks WHERE state='withdrawn' AND decline_reason='queue_expired')
+              AND EXISTS (SELECT 1 FROM signals WHERE kind='radio_panel_ask' AND terminal_error IS NULL
+                          AND live_retry_base IS NOT NULL AND next_attempt_at=created_at)
+            BEGIN SELECT RAISE(ABORT, 'cannot restore review'); END
+        """)
+        try:
+            with self.assertRaises(RuntimeError):
+                self.air.reconcile_on_boot()
+            check("queued", ("open", None), before, earlier)
+        finally:
+            self.store.db.execute("DROP TRIGGER reject_restored_review")
+
+        await self.air.shutdown()
+        self.open_worker()
+        expected = {delivery: before[delivery], pending: (0, self.now, None, None),
+                    withdrawn: (0, cutoff - 1, None, "panel_withdrawn")}
+        current = event_id("radio", "script_review", delivery)
+        for _ in range(2):
+            self.air.reconcile_on_boot(self.now)
+            check("cancelled", ("withdrawn", "queue_expired"), expected, current)
 
     async def test_retained_review_after_inbox_reset_waits_for_explicit_redispatch(self):
         ref, delivery, earlier = await self._before_inbox_reset()

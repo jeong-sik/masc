@@ -43,6 +43,11 @@ def _catalogue():
     # configuration selects IDs only, never an RSS address or a pattern.
     with Path(__file__).with_name("news-sources.toml").open("rb") as source:
         catalogue = tomllib.load(source)
+    request, edition, reader = (catalogue[name] for name in (
+        "request_timeout_seconds", "edition_timeout_seconds", "reader_timeout_seconds",
+    ))
+    if not (all(type(value) is int for value in (request, edition, reader)) and 0 < request < edition < reader):
+        raise ValueError("News timeouts must increase from request to edition to reader")
     publishers = {p["id"]: p for p in catalogue["publishers"]}
     dates = {"pubDate": "pubDate", "dc:date": DC_DATE}
     feeds = {}
@@ -53,10 +58,10 @@ def _catalogue():
             re.compile(re.escape(publisher["article_prefix"]) + "(?:" + publisher["article_tail"] + ")"),
             publisher["title_suffix"], row["section"], row["rss_suffix"], dates[publisher["date_field"]],
         )
-    return catalogue["refresh_seconds"], feeds
+    return catalogue["refresh_seconds"], reader, feeds
 
 
-REFRESH_SECONDS, FEEDS = _catalogue()
+REFRESH_SECONDS, READER_TIMEOUT_SECONDS, FEEDS = _catalogue()
 CONFIG = "news-feeds.json"
 
 
@@ -138,7 +143,7 @@ def _edition(key: str, rows) -> list[dict]:
 
 async def _fetch_editions(program: str, requested: list[str]) -> dict:
     return await asyncio.to_thread(
-        read_bulletin, [program, "radio-news", "--fetch", *requested], b"", timeout=30,
+        read_bulletin, [program, "radio-news", "--fetch", *requested], b"", timeout=READER_TIMEOUT_SECONDS,
     )
 
 

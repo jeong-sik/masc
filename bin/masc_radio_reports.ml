@@ -8,7 +8,7 @@ let write env response =
 let connected env read =
   let ask = Radio_outside.Web.send (Eio.Stdenv.clock env) in
   Eio.Switch.run (fun sw ->
-    Masc_http_client.with_scoped_pool ~sw ~env (fun () -> read ask))
+    Masc_http_client.with_scoped_pool ~sw ~env (fun () -> read sw ask))
 
 let send env result =
   (* Network or JSON errors may quote input. Only fixed diagnostics leave
@@ -34,7 +34,7 @@ let supplied source env =
 let fetch source env =
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
-  let answer = connected env (fun ask -> Bulletin.fetch source ask ~now) in
+  let answer = connected env (fun _ ask -> Bulletin.fetch source ask ~now) in
   send env answer;
   0
 
@@ -74,9 +74,15 @@ module News = struct
     match feeds with
     | Error () -> invalid env
     | Ok feeds ->
-      let editions = connected env (fun ask ->
-        Fetch.editions ~fetch:(Radio_outside.Pages.articles ask) feeds) in
-      send env editions
+      connected env (fun sw ask ->
+        let mono = Eio.Stdenv.mono_clock env in
+        match Fetch.collect ~sw ~mono ~fetch:(Radio_outside.Pages.articles ask) feeds with
+        | Complete replies -> send env replies
+        | Deadline replies ->
+          (* This single-use reader owns no station files. Write the whole
+             reply to the OS pipe before terminating. Unwinding the switch
+             here could wait on getaddrinfo past the host's deadline. *)
+          Unix._exit (send env replies))
 
   let observe id env =
     match Feeds.find id with

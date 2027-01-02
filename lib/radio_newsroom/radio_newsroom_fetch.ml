@@ -7,7 +7,36 @@ let run fetch =
     Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
   | exception exn -> Error ("publisher failed (" ^ Printexc.exn_slot_name exn ^ ")")
 
+let read ~fetch feed = run (fun () -> fetch feed)
+
 let editions ~fetch feeds =
-  let one (feed : Radio_reports.Feeds.t) =
-    feed.id, run (fun () -> fetch feed) in
+  let one (feed : Radio_reports.Feeds.t) = feed.id, read ~fetch feed in
   Eio.Fiber.List.map one feeds
+
+type 'a replies = (string * ('a, string) result) list
+type 'a collection = Complete of 'a replies | Deadline of 'a replies
+
+let collect ~sw ~mono ~fetch feeds =
+  let module Mono = Eio.Time.Mono in
+  let start = Mono.now mono in
+  let seconds = Radio_reports.Feeds.edition_timeout_seconds in
+  let deadline =
+    match Option.bind (Mtime.Span.of_float_ns (float_of_int seconds *. 1e9)) (Mtime.add_span start) with
+    | Some deadline -> deadline
+    | None -> invalid_arg "News deadline exceeds the monotonic clock range" in
+  (* These requests belong to the caller's switch. The race below only
+     waits on promises. Cancelling a waiter never joins a system resolver. *)
+  let request (feed : Radio_reports.Feeds.t) =
+    let answer, publish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      let value = read ~fetch feed in
+      Eio.Promise.resolve publish (if Mtime.compare (Mono.now mono) deadline < 0 then Some value else None));
+    feed.id, answer in
+  let pending = List.map request feeds in
+  let wait () = List.iter (fun (_, answer) -> ignore (Eio.Promise.await answer)) pending in
+  Eio.Fiber.first wait (fun () -> Mono.sleep_until mono deadline);
+  let snapshot = List.map (fun (id, answer) -> id, Option.join (Eio.Promise.peek answer)) pending in
+  let replies = List.map (fun (id, value) ->
+    id, Option.value value ~default:(Error "Edition deadline reached")) snapshot in
+  if List.for_all (fun (_, value) -> Option.is_some value) snapshot then Complete replies
+  else Deadline replies

@@ -6,12 +6,20 @@
 ;; proofs/radio_reports says when a report still holds and which places it
 ;; names. addons/radio does the same in Python until the core moves.
 
+(rule
+ (target radio_reports_points_data.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:../radio_data/embed.exe} %{dep:../../addons/radio/weather-points.toml}))))
+
 (library
  (name radio_reports)
  (public_name masc.radio_reports)
+ (private_modules radio_reports_points_data)
  (libraries
   masc.addon_records
   masc.markup_document
+  masc.otoml_strings
   masc.radio_reports_laws
   masc.radio_station
   masc.result_list

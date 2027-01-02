@@ -250,10 +250,29 @@ class PublishedRecordTests(unittest.TestCase):
         self.git("push", "-q", "origin", "main")
         return self.git("rev-parse", "HEAD")
 
-    def published(self) -> tuple[Path, dict]:
-        plan = self.install("--dry-run")
-        package = Path(self.install("--publish", plan["publish_id"])["manifest_path"]).parent
+    def installed_record(self, receipt: dict) -> tuple[Path, dict]:
+        manifest = tomllib.loads(self.declaration.read_text())["manifest_path"]
+        self.assertEqual(manifest, receipt["manifest_path"])
+        package = Path(manifest).parent
         return package, json.loads((package / RECORD).read_text())
+
+    def first_publication(self) -> tuple[Path, dict]:
+        receipt = self.install()
+        self.assertIs(receipt["changed"], True)
+        return self.installed_record(receipt)
+
+    def assert_unchanged_publication(self, package: Path, record: dict) -> None:
+        before = self.installed_state()
+        receipt = self.install()
+        self.assertIs(receipt["changed"], False)
+        self.assertEqual(self.installed_state(), before)
+        self.assertEqual(self.installed_record(receipt), (package, record))
+
+    def publish_preview(self) -> tuple[Path, dict]:
+        plan = self.install("--dry-run")
+        receipt = self.install("--publish", plan["publish_id"])
+        self.assertEqual(receipt["publish_id"], plan["publish_id"])
+        return self.installed_record(receipt)
 
     def installed_state(self) -> tuple[tuple[bytes, int], ...]:
         return tuple((path.read_bytes(), path.stat().st_ino) for path in (self.declaration, self.patch))
@@ -265,7 +284,7 @@ class PublishedRecordTests(unittest.TestCase):
 
     def test_a_package_records_the_source_that_a_masc_from_the_same_commit_names(self):
         first = self.git("rev-parse", "HEAD")
-        package, record = self.published()
+        package, record = self.first_publication()
         self.assertEqual((record["source"], record["commit"]), (self.name(), first))
         self.assertEqual(record["changed_at"], int(self.git("show", "-s", "--format=%ct", first)))
         self.assertEqual(self.stamp(), f"{record['source']}@{record['changed_at']}")
@@ -273,19 +292,19 @@ class PublishedRecordTests(unittest.TestCase):
         # What the package does not ship leaves the package and its name as they were.
         self.commit("addons/radio/README.md", "Describe the radio")
         self.commit("elsewhere.txt", "Change something else")
-        self.assertEqual(self.published(), (package, record))
+        self.assert_unchanged_publication(package, record)
 
         for path in ("addons/radio/worker.py", "addons/protocol.py", "addons/radio/lane.toml",
                      "addons/radio/skills/radio/SKILL.md"):
             with self.subTest(path):
                 before = record
                 changed = self.commit(path, f"Change {path}")
-                _, record = self.published()
+                _, record = self.publish_preview()
                 self.assertNotEqual(record["source"], before["source"])
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
 
     def test_ocaml_decider_changes_update_the_source_id_and_non_shipped_files_do_not(self):
-        package, record = self.published()
+        package, record = self.first_publication()
         initial_ts = record["changed_at"]
         self.assertIsNotNone(initial_ts)
 
@@ -301,7 +320,7 @@ class PublishedRecordTests(unittest.TestCase):
         ):
             with self.subTest(ignored=ignored):
                 self.commit(ignored, f"Change non-shipped {ignored}")
-                self.assertEqual(self.published(), (package, record))
+                self.assert_unchanged_publication(package, record)
                 self.assertEqual(self.stamp(), f"{record['source']}@{record['changed_at']}")
 
         # Any bundled OCaml decider source or transitive library edit changes
@@ -332,7 +351,7 @@ class PublishedRecordTests(unittest.TestCase):
                 changed = self.commit(path, f"Change {path}")
                 new_stamp = self.stamp()
                 self.assertEqual(readings(prior_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
-                package, record = self.published()
+                package, record = self.publish_preview()
                 self.assertNotEqual(record["source"], before["source"])
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
                 self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
@@ -817,7 +836,7 @@ class PublishedRecordTests(unittest.TestCase):
         initial = int(self.git("show", "-s", "--format=%ct", split))
         self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{initial + 1} +0000"}
         self.commit("addons/radio/worker.py", "Update the radio on main")
-        package, _ = self.published()
+        package, _ = self.first_publication()
         self.git("switch", "-qc", "release", split)
         self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{initial + 2} +0000"}
         self.git("commit", "--allow-empty", "-qm", "Bump the release version")
@@ -840,7 +859,7 @@ class PublishedRecordTests(unittest.TestCase):
                                 str(self.repo)], check=True, env=self.env)
                 self.command = [str(self.repo / "scripts/install-radio"), *options]
                 self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
-                package, record = self.published()
+                package, record = self.publish_preview()
                 self.assertEqual((record["source"], record["commit"]), (name, commit))
                 self.assertEqual(record["changed_at"] is None, commit is None)
                 stamp = self.stamp()

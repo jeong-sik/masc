@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass, field, replace
+from email.utils import formatdate
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -39,6 +40,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import news_wire  # noqa: E402
 import search  # noqa: E402
+import traffic  # noqa: E402
+import weather_desk  # noqa: E402
 import test_radio_feeds_in_ocaml as feeds  # noqa: E402
 import test_radio_reports_in_ocaml as reports  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
@@ -169,7 +172,7 @@ def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
             assert isinstance(text, str)
             report = expected.get("ok")
             # An HTTP request asks for the present observation only.
-            weather = report | {"holds": []} if isinstance(report, dict) else None
+            weather = {k: v for k, v in report.items() if k != "holds"} if isinstance(report, dict) else None
             return ["weather", now], Page(text.encode(), headers={"Content-Type": "text/html; charset=utf-8"}, report=weather)
         case "traffic":
             road = reports.roads(rng)
@@ -328,6 +331,14 @@ def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[obj
 
 def usable(step: Step, answer: object) -> object:
     match step.question, answer:
+        case ["weather", now], dict():
+            # The sender and parser run the same fetch command as the station.
+            # Check the full reply before comparing the independent observations.
+            weather_desk._report(answer, now)
+            return {k: answer[k] for k in ("observed", "expires", "readings", "national", "closing", "local")}
+        case ["traffic", _], dict():
+            traffic._report(answer)
+            return {k: answer[k] for k in ("checked", "city", "centre", "words")}
         case ["search", *_], [200, str() as letters]:
             # Each letter is a byte. Radio_search reads the answer, which has a test of its own.
             # It takes no answer that is not UTF-8. addons/radio replaces the bytes that are not.
@@ -368,9 +379,34 @@ class OutsideInOcaml(unittest.TestCase):
         pages = [Page(rows + b"<!--\xff-->"), Page(rows)]
         steps = [Step(["weather", stamp], page) for page in pages]
         server = self.everybody(pages)
-        bad, good = said_by_ocaml(self.folder(), server, steps)
-        self.assertIsNone(bad)
+        bad, reply = replies_by_ocaml(self.folder(), server, steps)
+        self.assertEqual(bad, {"refused": "weather_encoding"})
+        good = usable(steps[1], reply["ok"])
         self.assertEqual({row["id"] for row in good["readings"]}, set(reports.POINTS))
+
+    def test_fetch_distinguishes_transport_status_mime_and_expired_reports(self) -> None:
+        stamp, _ = reports.january("2027.1.2.9:00")
+        stamp = float(stamp)
+        headers = {"Date": formatdate(stamp, usegmt=True), "Content-Type": "application/json"}
+        body = b'{"rows":[{"val1":"27.1","val2":"16.8","trfClsCd1":"1","trfClsCd2":"2"}]}'
+        pages = [
+            Page(b"private upstream message", status=503),
+            Page(b"private redirect", status=302, headers={"Location": "/private"}),
+            Page(body, headers={"Content-Type": "text/html"}),
+            Page(body, headers={**headers, "Age": str(reports.MAX_AGE + 1)}),
+            Page(b"private invalid document", headers=headers),
+            Page(body, headers=headers),
+        ]
+        server = self.everybody(pages)
+        steps = [Step(["weather" if number == 0 else "traffic", stamp], page)
+                 for number, page in enumerate(pages)]
+        *failures, good = replies_by_ocaml(self.folder(), server, steps)
+        self.assertEqual(failures, [{"refused": reason} for reason in
+                                   ("weather_status", "traffic_status", "traffic_content_type",
+                                    "traffic_freshness", "traffic_observation")])
+        report = traffic._report(good["ok"])
+        self.assertEqual((report.checked, report.city, report.centre), (stamp, 271, 168))
+        self.assertEqual([request.step for request in server.asked], list(range(len(pages))))
 
     def test_the_same_answers_are_taken(self) -> None:
         made = steps(random.Random(71_000))

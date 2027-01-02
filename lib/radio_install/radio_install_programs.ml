@@ -39,6 +39,11 @@ let news = {
   documents = [ "news-sources.toml", Radio_data.News_sources.text ];
 }
 
+let discovery = {
+  command = "radio-discover"; field = "radio_discover"; version = Radio_web.Discovery.version;
+  documents = [ "public-search.toml", Radio_data.Public_search.text ];
+}
+
 let bulletin_reply bulletin hashes : Yojson.Safe.t =
   `Assoc [ bulletin.field, `Int bulletin.version; "sha256", `Assoc hashes ]
 
@@ -49,6 +54,7 @@ let embedded_protocol bulletin =
 let weather_protocol = embedded_protocol weather
 let traffic_protocol = embedded_protocol traffic
 let news_protocol = embedded_protocol news
+let discovery_protocol = embedded_protocol discovery
 
 let packaged_reply ~package bulletin =
   let digest (name, _) =
@@ -63,7 +69,7 @@ let packaged_reply ~package bulletin =
 let packaged_bulletins ~package =
   Masc_result_list.map (fun bulletin ->
     let+ expected = packaged_reply ~package bulletin in
-    bulletin, expected) [ weather; traffic; news ]
+    bulletin, expected) [ weather; traffic; news; discovery ]
 
 let check_documents ~package bulletins =
   Masc_result_list.iter (fun (bulletin, expected) ->

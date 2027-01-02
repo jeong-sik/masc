@@ -78,10 +78,18 @@ let songs db ?source query =
     let* rows = texts db source in
     Tracks.by_ids db (ranked needle query rows)
 
+(* An offer needs a decodable public record. Reject only that candidate,
+   before ranking or taking the page. SQL errors still leave [Database.rows]
+   as errors, including a missing column in an incompatible catalogue. *)
+let public_candidate row first =
+  match Song.public_at row first with
+  | Ok song -> song
+  | Error _ -> None
+
 let public_link db id =
   let+ rows = Database.rows db
       ("SELECT " ^ Song.public_columns ^ " FROM tracks t WHERE t.id = ?")
-      [ Db.text (Track.to_string id) ] (fun row -> Song.public_at row 0) in
+      [ Db.text (Track.to_string id) ] (fun row -> Ok (public_candidate row 0)) in
   List.find_map Fun.id rows
 
 (* One read captures the searchable words and their public credits. Tags
@@ -89,13 +97,13 @@ let public_link db id =
    have unreadable tags, in which case only the public names are indexed. *)
 let public_matches db ~most query =
   let read row =
-    let+ song = Song.public_at row 1 in
-    Option.map (fun (item : Song.t) ->
+    let song = public_candidate row 1 in
+    Ok (Option.map (fun (item : Song.t) ->
         let names = [item.artist; item.title; Option.value item.channel ~default:""] in
         let words = match Radio_store_column.texts_at row 0 with
           | Ok tags -> names @ tags
           | Error _ -> names in
-        item, String.concat " " words) song in
+        item, String.concat " " words) song) in
   let+ rows = Database.rows db
       ("SELECT t.tags_json," ^ Song.public_columns ^ " FROM tracks t ORDER BY t.added_at DESC") [] read in
   let rows = List.filter_map Fun.id rows in

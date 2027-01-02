@@ -284,7 +284,7 @@ let discovery state =
               | `List [ `List replies; `String frame ] ->
                 let+ scene = Search.scene replies `Null in
                 current := Some scene;
-                let result = Discovery.exchange db services frame in
+                let result = Discovery.exchange ~report:ignore db services frame in
                 current := None;
                 `List [ result; Search.asked scene ]
               | _ -> Error "Expected public replies and one discovery request" in

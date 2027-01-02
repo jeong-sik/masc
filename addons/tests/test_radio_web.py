@@ -2659,6 +2659,53 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((item["id"], item["url"], item["soundcloud_url"]), (song["id"], imported, canonical))
         self.assertEqual(self.store.get_track(song["id"])["url"], imported)
 
+    async def test_expired_searches_release_every_slot_and_retire_the_silent_readers(self):
+        import stdio_decider
+
+        limits = radio_web.SEARCH_LIMITS
+        slots = limits["concurrent_searches"]
+        exchange = stdio_decider.exchange_line
+        silent = set()
+
+        async def search():
+            response = await self.client.get("/discover?q=Sakamoto")
+            return response.status, await response.json()
+
+        async def occupy_every_reader():
+            # All slots must be available simultaneously. A serial retry
+            # through just one surviving reader cannot pass this barrier.
+            ready = asyncio.Barrier(slots)
+            readers = set()
+
+            async def together(process, line):
+                readers.add(process)
+                await ready.wait()
+                return await exchange(process, line)
+
+            with patch.object(stdio_decider, "exchange_line", together):
+                results = await asyncio.gather(*(search() for _ in range(slots)))
+            self.assertEqual(len(readers), slots)
+            for status, body in results:
+                self.assertEqual(status, 200)
+                self.assertEqual([song["id"] for song in body["items"]], [self.track["id"]])
+            return readers
+
+        async def no_reply(process, line):
+            silent.add(process)
+            await asyncio.Event().wait()
+
+        async with asyncio.timeout(15):
+            original = await occupy_every_reader()
+            # The real request deadline cancels each unanswered exchange.
+            with patch.object(stdio_decider, "exchange_line", no_reply), \
+                    patch.object(radio_web, "SEARCH_LIMITS", {**limits, "timeout_seconds": 1}):
+                failed = await asyncio.gather(*(search() for _ in range(slots)))
+            self.assertEqual(silent, original)
+            self.assertEqual(failed, [(503, {"error": "Song search unavailable"})] * slots)
+            restarted = await occupy_every_reader()
+            self.assertTrue(silent.isdisjoint(restarted))
+            self.assertTrue(all(reader.returncode is not None for reader in silent))
+
     async def test_delayed_and_damaged_search_replies_do_not_block_the_next_reader(self):
         waiting, release = asyncio.Event(), asyncio.Event()
         create = radio_web._discovery_reader

@@ -17,6 +17,9 @@ val find :
 val version : int
 val protocol : Yojson.Safe.t
 
-val exchange : Radio_store.Database.t -> Radio_search.Services.t -> string -> Yojson.Safe.t
+type failure = Invalid_request | Invalid_country | Catalogue_read
+
+val exchange : report:(failure -> unit) -> Radio_store.Database.t -> Radio_search.Services.t -> string -> Yojson.Safe.t
 (** One private frame from the station. The station supplies its own network
-    policy and country. A listener supplies only the text and the page size. *)
+    policy and country. A listener supplies only the text and the page size.
+    [report] receives only a failure stage, never the request or database error. *)

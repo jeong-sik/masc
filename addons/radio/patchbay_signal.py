@@ -46,7 +46,7 @@ def has_protocol(line: str, name: str, expected: int) -> bool:
 
 
 def compatible(line: str) -> bool:
-    return has_protocol(line, "radio_patchbay", 7)
+    return has_protocol(line, "radio_patchbay", 8)
 
 
 class Audience(StdioLineProcess[str]):

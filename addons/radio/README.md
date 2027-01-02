@@ -4524,6 +4524,13 @@ separately tells the station when to wake the signal sender. The clock
 and signal delivery still belong to the station. Check the shift record
 after a lost reply. The worker never sends the same booking a second time.
 
+On the same connection, `radio_newsroom` sends `headlines`, `leads` and
+`lookup` to the press reader. The station reads the current schedule,
+feed selection and story records once for the page. Lookup requires an
+exact channel and source URL. It does not fetch the article, confirm its
+source or put it on air. Check the publication details before resolving
+the selected edition. If the reader is unavailable, request a fresh page.
+
 Only a station started without `--data-dir` uses the packaged read-only
 `standalone-station.toml`. This mode has open hosting on the main channel.
 An explicitly configured station must have its own readable `station.toml`.

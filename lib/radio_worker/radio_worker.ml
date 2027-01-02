@@ -275,7 +275,7 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 7 ]
+let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 8 ]
 
 (* The caller supplies only [arguments]. The station adds the controller's
    previous-operation flag and the equipment or output ports after that

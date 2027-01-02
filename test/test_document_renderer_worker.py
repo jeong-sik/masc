@@ -885,7 +885,6 @@ class SlideTests(unittest.TestCase):
         address = ["https://example.com", ""]
         for dress, count in (
             (lambda inner: {"t": "Strong", "c": inner}, 1),
-            (lambda inner: {"t": "Quoted", "c": [{"t": "DoubleQuote"}, inner]}, 1),
             (lambda inner: {"t": "Link", "c": [["", [], []], [{"t": "Emph", "c": inner}], address]}, 2),
         ):
             kind = dress([])["t"]
@@ -894,11 +893,32 @@ class SlideTests(unittest.TestCase):
                 self.assertGreater(len(found), 1)
                 self.assert_held(found)
                 said = [block["c"] for _, blocks in found for block in blocks]
-                self.assertEqual(" ".join(slide_plan.words_of([{"t": "Plain", "c": one}]).strip("“”").replace("“", "") for one in said).split(),
+                self.assertEqual(" ".join(slide_plan.words_of([{"t": "Plain", "c": one}]) for one in said).split(),
                                  ["앞", *(f"낱말{number}" for number in range(900))])
                 # Once around all the words of a slide, and not around each of them.
                 self.assertEqual([[part["t"] for part in one] for one in said], [["Str", "Space", kind], *[[kind]] * (len(said) - 1)])
                 self.assertEqual({len(next(slide_plan.leaves(one)).inside) for one in said[1:]}, {count})
+
+    def test_one_quotation_over_several_slides_opens_and_closes_once(self) -> None:
+        for kind, marks in (("DoubleQuote", "“”"), ("SingleQuote", "‘’")):
+            with self.subTest(kind):
+                _, found = self.slides(header(2, "인용"), {"t": "Para", "c": [{"t": "Quoted", "c": [{"t": kind}, self.spoken(900)]}]})
+                self.assertGreater(len(found), 2)
+                self.assert_held(found)
+                told = " ".join(slide_plan.words_of(blocks) for _, blocks in found)
+                self.assertEqual(told, marks[0] + " ".join(f"낱말{number}" for number in range(900)) + marks[1])
+
+    def test_headings_that_stand_over_a_wide_table_leave_no_slide_empty(self) -> None:
+        wide = with_head(table([(1, 1, f"{number}번째 열의 이름") for number in range(6)], *[[(1, 1, "값을 적은 칸")] * 6] * 3), 6)
+        for names in (["분기", "지역", "항목"], ["세 줄로 접히는 긴 소제목이다 " * 9]):
+            with self.subTest(len(names)):
+                _, found = self.slides(header(2, "가"), *(header(level, name) for level, name in enumerate(names, 3)), wide)
+                self.assertEqual([name for _, blocks in found for block in blocks if block["t"] == "Header" for name in [slide_plan.words_of([block])]], [name.strip() for name in names])
+                for _, blocks in found:
+                    self.assertTrue(blocks, "a slide has only its heading")
+                [*over, shown] = found[-1][1]
+                self.assertEqual(shown["t"], "Table")
+                self.assertTrue(slide_plan.fits([atom for block in over for atom in slide_plan.whole_atoms(block)], slide_reference.ABOVE))
 
     def test_a_heading_goes_on_with_what_it_is_over(self) -> None:
         wide = with_head(table([(1, 1, f"{number}번째 열의 이름") for number in range(6)], *[[(1, 1, "값을 적은 칸")] * 6] * 9), 6)

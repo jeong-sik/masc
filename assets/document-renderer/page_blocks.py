@@ -48,6 +48,10 @@ class Picture:
 Piece = Text | Picture
 
 
+def quotation_marks(kind: str) -> tuple[str, str]:
+    return ("‘", "’") if kind == "SingleQuote" else ("“", "”")
+
+
 class Reader:
     """Read inline content, keeping the addresses that HWPX can follow."""
 
@@ -72,7 +76,7 @@ class Reader:
                 case {"t": "Underline" | "Strikeout" | "Superscript" | "Subscript" | "SmallCaps", "c": list(inner)}:
                     yield from self.inlines(inner, face)
                 case {"t": "Quoted", "c": [{"t": str(kind)}, list(inner)]}:
-                    opening, closing = ("‘", "’") if kind == "SingleQuote" else ("“", "”")
+                    opening, closing = quotation_marks(kind)
                     yield Text(opening, face)
                     yield from self.inlines(inner, face)
                     yield Text(closing, face)

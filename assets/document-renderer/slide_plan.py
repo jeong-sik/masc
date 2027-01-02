@@ -90,7 +90,13 @@ def leaves(said: list[Block], inside: tuple[Block, ...] = ()) -> Iterator[Leaf]:
         match part:
             case {"t": str(kind), "c": [_, *_] as inner} if kind in DRESSES:
                 yield from leaves(inner, (*inside, part))
-            case {"t": "Quoted" | "Span" | "Cite" | "Link", "c": [_, [_, *_] as inner, *_]}:
+            case {"t": "Quoted", "c": [{"t": str(kind)}, list(inner)]}:
+                # Words that go on over several slides are still one quotation.
+                opening, closing = page_blocks.quotation_marks(kind)
+                yield Leaf({"t": "Str", "c": opening}, inside)
+                yield from leaves(inner, inside)
+                yield Leaf({"t": "Str", "c": closing}, inside)
+            case {"t": "Span" | "Cite" | "Link", "c": [_, [_, *_] as inner, *_]}:
                 yield from leaves(inner, (*inside, part))
             case _:
                 yield Leaf(part, inside)
@@ -386,6 +392,8 @@ def planned(blocks: list[Block]) -> list[Slide]:
         if fits(last, box):
             return last
         over = last_headings(last)
+        while not fits(over, box):
+            over = over[1:]
         made.append(Slide(last[:len(last) - len(over)]))
         return over
 

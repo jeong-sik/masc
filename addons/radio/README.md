@@ -553,10 +553,17 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
 
   Use `spotify_uri`, `apple_song` or `soundcloud_url` for a provider's
   recording. These take priority over generic IDs, URLs and legacy video
-  fields. A supplied `source` must match the service. Omit it to use the
-  service identified by the address. The reader skips entries with unknown
-  services or invalid provider fields and reports the count. An unreadable
-  file or a top-level value other than an array rejects the batch.
+  fields. A supplied `source` must match the service. A missing or null
+  source allows the address to identify the service. A null provider field
+  is absent. Empty strings, wrong types and unknown services reject the
+  entry. The `reload` result counts rejected entries and unreadable local
+  files in `skipped`. A UTF-8 BOM is accepted.
+
+  A missing optional file or directory contributes no songs. If present,
+  the file must be a readable JSON array and the music root must open as a
+  directory. Otherwise startup stops and an explicit reload keeps the last
+  settings and catalogue. The station writes the failed input and reason
+  to its private error stream. Fix the path or document and retry.
   Local paths come only from the station's music folder. A queued or
   playing song keeps its existing details.
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.

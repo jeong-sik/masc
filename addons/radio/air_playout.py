@@ -121,12 +121,14 @@ class AirPlayoutMixin(StationTiming):
             self._programme_tick_at.clear()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
+        if enabled_ids and self.decider is not None:
+            # A song cannot wait for the program to start or finish its greeting.
+            self.decider.ready()
         for ch in st.channels:
             if not ch.enabled:
                 self._clear_channel_wakes(ch.id)
                 continue
-            with self.shadow.observing(self, ch.id, ts) if self.shadow is not None else nullcontext():
-                ch_action = await self._tick_channel(ch, st, ts)
+            ch_action = await self._tick_channel(ch, st, ts)
             self._observe_quiet(ch, ts)
             # Retiring the old channel must not override a new local start.
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
@@ -1298,10 +1300,6 @@ class AirPlayoutMixin(StationTiming):
         missed_answer = False
         if not cur and key and self.prepare_panel:
             _, missed_answer = self._reconcile_queue(ch, key, now)
-        if self.shadow is not None:
-            # The same surviving queue determines the panel window and the model input.
-            # Nothing new has started yet (RFC #60381 §3.5).
-            self.shadow.before(self, ch, st, now, ended)
         if not cur and key and not stage_active and self.music.library:
             cur = self._opening(ch, st, show, slot_start, slot_end, now, key, active_host)
             if cur:

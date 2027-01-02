@@ -685,11 +685,13 @@ class AirSignalsMixin:
             recordings = self.scripts.stop_recordings()
         # Close the cue gate before waiting on any subprocess. A slow local
         # monitor or standby render must not hold the playout lock.
-        await self.panel_mix.stop()
-        await drained
-        await recordings
-        await self.publisher_previews.close()
-        await self.local.stop_async()
-        await self.panel_mix.drain()
-        if self.shadow is not None:
-            await self.shadow.close()
+        try:
+            await self.panel_mix.stop()
+            await drained
+            await recordings
+            await self.publisher_previews.close()
+            await self.local.stop_async()
+            await self.panel_mix.drain()
+        finally:
+            if self.decider is not None:
+                await self.decider.close()

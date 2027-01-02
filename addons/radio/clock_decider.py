@@ -1,10 +1,9 @@
 """One masc-radio-decide process, asked one line at a time.
 
-The radio core RFC (#60381 §6.2) starts what the program answers, so nothing may
-run between a question and its answer. `ask` therefore blocks the event loop, for
-at most its timeout: a late answer is the program's own delay, never other work of
-the station. Only an exchange blocks. `ask` never waits for a program to start. It
-answers `starting`, and a later question looks again.
+Live ticks prepare the program without sending a question. A song's timing
+depends on the bookings at its start (RFC #60381 §3.6), so only the exchange
+blocks the event loop, up to its timeout. If the program is still starting,
+the song keeps its usual end.
 """
 from __future__ import annotations
 
@@ -90,6 +89,11 @@ class Decider:
         self._ended = [process for process in self._ended if process.poll() is None]
         if isinstance(self._state, Greeting):
             self._state = self._greet(self._state)
+        if isinstance(self._state, Ready) and (status := self._state.child.process.poll()) is not None:
+            # The program can exit between songs. poll() has already reaped it.
+            self._state.child.link.close()
+            self._state = None
+            LOG.warning("masc-radio-decide exited (%d). Starting it again.", status)
         if self._state is None:
             self._state = self._launch()
         match self._state:
@@ -129,7 +133,11 @@ class Decider:
         return missing
 
     def _launch(self) -> Greeting | Unanswered | None:
-        ours, theirs = socket.socketpair()
+        try:
+            ours, theirs = socket.socketpair()
+        except OSError as exc:
+            LOG.warning("Cannot open a link to masc-radio-decide (%s).", type(exc).__name__)
+            return None
         with theirs:
             try:
                 process = subprocess.Popen([self.program], stdin=theirs.fileno(), stdout=theirs.fileno())
@@ -137,7 +145,6 @@ class Decider:
                 ours.close()
                 LOG.error("masc-radio-decide cannot run (%s).", type(exc).__name__)
                 return Unanswered.NOT_RUNNABLE if exc.errno in NOT_RUNNABLE else None
-        ours.setblocking(False)
         return Greeting(Child(process, ours), time.monotonic() + self.greeting_timeout)
 
     def _greet(self, greeting: Greeting) -> Greeting | Ready | Unanswered | None:
@@ -145,6 +152,7 @@ class Decider:
         child, received = greeting.child, greeting.received
         ended = False
         try:
+            child.link.setblocking(False)
             while not received.endswith(b"\n") and len(received) <= MAX_LINE_BYTES and not ended:
                 part = child.link.recv(MAX_LINE_BYTES)
                 received += part

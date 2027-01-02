@@ -44,5 +44,6 @@ val for_listener :
 (** In the caller's transaction, use [current] only if it accepts all
     stored channels and timetables. Otherwise call [active] for the last
     valid base station and apply the same rows, first the pop-ups and then
-    the timetables. Skip a whole group if it cannot be decoded or applied.
+    the timetables. Only decode programmes of channels in that roster.
+    Skip a whole group if its selected rows cannot be decoded or applied.
     A failed database read always returns an error. *)

@@ -649,6 +649,26 @@ exec masc-addon-worker "$@"
     async def test_the_first_request_with_a_missing_file_uses_the_accepted_station(self) -> None:
         await self.submit_during_edit(missing=True)
 
+    async def test_a_removed_channel_cannot_redirect_a_live_channels_request(self) -> None:
+        self.at = MORNING.timestamp()
+        self.air.wired_outputs.update({"mic-host-a", "mic-host-b", "requests"})
+        db = self.store.db
+        db.executemany("""INSERT INTO channel_slots(channel_id, slot_index, start_hour, end_hour, title, host, updated_at)
+                          VALUES (?, 0, 9, ?, 'Morning', 'host-b', ?)""",
+                       [("main", 12, self.at), ("gone", 9, self.at)])
+        first = await self.submit()
+        # An invalid edit uses the accepted roster. Its live programme
+        # must still be selected before reading any removed channel.
+        self.config.station_path.write_text("[station", encoding="utf-8")
+        db.execute("UPDATE channel_slots SET panelists_json='invalid' WHERE channel_id='gone'")
+        second = await self.submit("b" * 32)
+        self.assertEqual(self.request_alerts(), [
+            ("mic-host-b", {"channel": "main", "host": "host-b", "request_id": key}) for key in (first, second)
+        ])
+        absent = await self.receiver.post("/request", headers=HEADERS, json={"query": QUERY, "channel": "gone"})
+        self.assertEqual(absent.status, 400)
+        self.assertEqual(self.store.count_pending_requests(), 2)
+
     async def test_a_bad_pop_up_or_timetable_does_not_discard_the_other_group(self) -> None:
         self.at = MORNING.timestamp()
         self.air.wired_outputs.update({"mic-host-a", "mic-host-b", "requests"})

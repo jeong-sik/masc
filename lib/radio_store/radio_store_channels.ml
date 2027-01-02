@@ -91,10 +91,13 @@ let programme_rows ?except db read =
     (Printf.sprintf "SELECT channel_id, %s FROM channel_slots%s ORDER BY channel_id, start_hour"
        (selected programme_columns) where) args read
 
-let read_programme row =
-  let* id = Db.text_at row 0 in
+let programme_for id row =
   let+ programme = entry ~from:1 programme_columns row in
   id, programme
+
+let read_programme row =
+  let* id = Db.text_at row 0 in
+  programme_for id row
 
 let timetables_of_programmes programmes =
   let ids = List.sort_uniq String.compare (List.map fst programmes) in
@@ -143,9 +146,19 @@ let for_listener db ~current ~active =
   let* channels = pop_up_rows db Result.ok in
   let* slots = programme_rows db Result.ok in
   let pop_ups = Masc_result_list.map read_pop_up channels in
-  let timetables = Result.bind (Masc_result_list.map read_programme slots) timetables_of_programmes in
   let open_channels station = Result.bind pop_ups (Lineup.with_pop_ups station) in
-  let retime station = Result.bind timetables (Lineup.with_timetables station) in
+  let retime (station : Config.t) =
+    (* The candidate and the last accepted roster can have different
+       channels. Select the slots of this roster before decoding their
+       programmes, as the station does when applying its live schedule. *)
+    let active_slot row =
+      let* id = Db.text_at row 0 in
+      if List.exists (fun (channel : Config.channel) -> String.equal channel.id id) station.channels
+      then Result.map Option.some (programme_for id row)
+      else Ok None in
+    let* selected = Masc_result_list.map active_slot slots in
+    let* timetables = timetables_of_programmes (List.filter_map Fun.id selected) in
+    Lineup.with_timetables station timetables in
   let updated =
     let* base = current in
     let* station = open_channels base in

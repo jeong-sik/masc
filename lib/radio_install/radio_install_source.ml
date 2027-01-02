@@ -131,28 +131,42 @@ let local_minute seconds =
   Printf.sprintf "%04d-%02d-%02d %02d:%02d"
     (time.tm_year + 1900) (time.tm_mon + 1) time.tm_mday time.tm_hour time.tm_min
 
+let read_card package =
+  let path = package / record_name in
+  let describe (error : Fs_compat.owned_regular_file_read_error) =
+    match error.failure with
+    | Ownership_boundary_rejected _ | Owned_path_owner_mismatch _ | Owned_path_writable_by_others _ ->
+      "check package ownership and write permissions"
+    | Path_is_not_regular_file _ -> "expected a regular source file"
+    | Filesystem_identity_changed _ -> "the source file changed while reading"
+    | Owned_file_operation_failed _ -> "cannot read source file" in
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | _ ->
+    Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ())
+      ~ownership_root:package path
+    |> Result.map_error describe
+
 (* Publication time belongs to the descriptor that supplied the record.
    Only the source and its commit time participate in the comparison. *)
 let readings ~package ~stamp : Yojson.Safe.t =
   let unknown = `Assoc [ version_field Unknown ] in
   let observe () =
-    let package = absolute package in
-    let* file =
-      Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ())
-        ~ownership_root:package (package / record_name)
-      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
+    let* file = read_card (absolute package) in
     match file with
     | None -> Ok unknown
     | Some file ->
-      let+ source, change = parse_record file.content in
+      let+ source, change = Result.map_error (fun _ -> "invalid source record") (parse_record file.content) in
       let published = "radio_published", `String (local_minute file.snapshot.modified_at) in
       let commit = Option.map (fun value -> "radio_commit", `String (Git.short value.commit)) change in
       `Assoc (version_field (version source change stamp) :: published :: Option.to_list commit) in
-  match protect observe with
+  let warn why =
+    prerr_endline ("Radio publication: " ^ why);
+    unknown in
+  match observe () with
   | Ok fields -> fields
-  | Error _ ->
-    prerr_endline "Warning: cannot read a valid radio publication record";
-    unknown
+  | Error reason -> warn reason
+  | exception (Unix.Unix_error _ | Sys_error _) -> warn "cannot inspect source file"
 
 let contains ~root ~descendant ~commit =
   protect (fun () -> Git.contains ~root:(absolute root) ~descendant ~commit)

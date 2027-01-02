@@ -1001,7 +1001,7 @@ async def publication(program: str, folder: Path) -> dict[str, str]:
     try:
         child = await asyncio.create_subprocess_exec(
             program, "radio-install", "--publication", str(folder),
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, start_new_session=True,
         )
         try:
             async with asyncio.timeout(STATION_HANDSHAKE_TIMEOUT):
@@ -1012,11 +1012,17 @@ async def publication(program: str, folder: Path) -> dict[str, str]:
                             and card.keys() <= {"radio_version", "radio_commit", "radio_published"}
                             and all(isinstance(field, str) for field in card.values())):
                         return card
-        finally:
-            if child.returncode is None:
+        except (asyncio.CancelledError, OSError, ValueError):
+            # A launcher can leave a descendant holding stdout. Terminate
+            # only this query's process group before draining its pipe.
+            if child.returncode is None or not child.stdout.at_eof():
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
                 await end_process(child)
-    except (OSError, ValueError, RecursionError):
-        LOG.warning("The radio publisher could not supply the station card")
+            raise
+        LOG.warning("The radio publisher returned an invalid station card")
+    except (OSError, ValueError, RecursionError) as exc:
+        LOG.warning("The radio publisher could not supply the station card (%s)", type(exc).__name__)
     return {"radio_version": "unknown"}
 
 

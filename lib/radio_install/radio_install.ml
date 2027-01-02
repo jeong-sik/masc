@@ -1,6 +1,7 @@
 module Options = Radio_install_options
 module Plan = Radio_install_plan
 module Programs = Radio_install_programs
+module Link = Radio_install_link
 module Publish = Radio_install_publish
 module Release = Radio_install_release
 module Retention = Radio_install_retention

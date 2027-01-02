@@ -134,7 +134,9 @@ let make ~(options : Options.t) ~staging ~source ~previous ~declaration ~patch ~
   let installation = options.location.installation in
   let* template = document "lane.toml" source in
   let* template = Table.texts Result.ok template "command" in
-  let* command = Options.worker_command options ~template in
+  let* worker = Options.worker_command options ~template in
+  let* command, service =
+    Radio_install_link.launch ~directory:staging ~socket:options.station_socket ~worker in
   let* policy = read (staging / "patchbay.toml") in
   let* action, fields = match previous with
     | Some old ->
@@ -155,7 +157,8 @@ let make ~(options : Options.t) ~staging ~source ~previous ~declaration ~patch ~
                 (if replacing then [] else optional "patch" patch) in
   let input = Yojson.Safe.to_string (`Assoc request) in
   let* json = invoke ~package:staging ~input [ "--plan" ] in
-  response ~installation ~command ~absent:(Option.is_some previous && Option.is_none patch) json
+  let+ plan = response ~installation ~command ~absent:(Option.is_some previous && Option.is_none patch) json in
+  plan, service
 
 let listener json =
   let* get = exact [ "patch"; "digest"; "inputs"; "walks" ] json in

@@ -544,7 +544,14 @@ jobs:
         with:
           ref: ${{ steps.candidate.outputs.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
+      - name: Check out the run's toolchain setup
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .toolchain-ci
+          sparse-checkout: .github/actions/setup-ocaml-toolchain
+          persist-credentials: false
+      - uses: ./.toolchain-ci/.github/actions/setup-ocaml-toolchain
       - name: Set isolated probe directories
         env:
           SOURCE_SHA: ${{ steps.candidate.outputs.sha }}
@@ -693,7 +700,14 @@ jobs:
         with:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
+      - name: Check out the run's toolchain setup
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .toolchain-ci
+          sparse-checkout: .github/actions/setup-ocaml-toolchain
+          persist-credentials: false
+      - uses: ./.toolchain-ci/.github/actions/setup-ocaml-toolchain
       - name: Install native build dependencies
         run: |
           brew install flock gmp libpq openssl@3 zstd

@@ -94,5 +94,6 @@ jobs:
           python3 scripts/ci/tests/test_rocq_report.py -v
           python3 scripts/ci/tests/test_rocq_selection.py -v
           python3 scripts/ci/tests/test_run_tests_without_skips.py -v
+          python3 scripts/ci/tests/test_ocaml_toolchain_cache.py -v
           python3 scripts/gen_tui_graphql_query.py --check
           SUITES

@@ -105,7 +105,15 @@ jobs:
         with:
           ref: ${{ needs.packages.outputs.source_sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
+      - name: Check out the run's toolchain setup
+        if: matrix.worker_target != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .toolchain-ci
+          sparse-checkout: .github/actions/setup-ocaml-toolchain
+          persist-credentials: false
+      - uses: ./.toolchain-ci/.github/actions/setup-ocaml-toolchain
         if: matrix.worker_target != ''
       - uses: ./.github/actions/pin-ocaml-deps
         if: matrix.worker_target != ''
@@ -208,7 +216,14 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
+      - name: Check out the run's toolchain setup
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .toolchain-ci
+          sparse-checkout: .github/actions/setup-ocaml-toolchain
+          persist-credentials: false
+      - uses: ./.toolchain-ci/.github/actions/setup-ocaml-toolchain
       - name: System libraries
         run: |
           brew install coreutils flock gmp libpq openssl@3 zstd ripgrep
@@ -372,7 +387,14 @@ jobs:
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-ocaml-toolchain
+      - name: Check out the run's toolchain setup
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .toolchain-ci
+          sparse-checkout: .github/actions/setup-ocaml-toolchain
+          persist-credentials: false
+      - uses: ./.toolchain-ci/.github/actions/setup-ocaml-toolchain
       - uses: ./.github/actions/pin-ocaml-deps
       - uses: ./.github/actions/install-ocaml-deps
       - name: Build host and both native workers once

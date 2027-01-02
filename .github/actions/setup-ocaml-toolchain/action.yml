@@ -41,15 +41,16 @@ runs:
         CACHE_DEPENDENCY_HASH: ${{ hashFiles('*.opam', 'masc.opam.locked', 'dune-project', 'scripts/opam-pin-external-deps.sh') }}
         CACHE_PREFIX: opam-${{ runner.os == 'Linux' && 'linux' || 'macos' }}-${{ runner.arch }}-${{ inputs.cache-prefix }}-${{ inputs.ocaml-compiler }}-
         OPAM_VERSION: "2.5.0"
-        DEFAULT_BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        DEFAULT_BRANCH_REF: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       run: |
         : "${ImageOS:?GitHub-hosted ImageOS is required for cache isolation}"
         : "${ImageVersion:?GitHub-hosted ImageVersion is required for cache isolation}"
-        # Dispatches on main may compile a PR checkout. Only a default-branch
-        # push checked out at its event SHA may save executable cache contents.
-        binary_cache_save=false
-        if [[ "${DEFAULT_BRANCH_PUSH}" == "true" ]] && [[ "$(git rev-parse HEAD)" == "${GITHUB_SHA}" ]]; then
-          binary_cache_save=true
+        # Compare the checkout with the run commit for both caches.
+        cache_save=false
+        if [[ "${DEFAULT_BRANCH_REF}" == "true" && -n "${GITHUB_SHA:-}" ]] \
+          && checked_out_sha="$(git rev-parse --verify HEAD)" \
+          && [[ "${checked_out_sha}" == "${GITHUB_SHA}" ]]; then
+          cache_save=true
         fi
         {
           echo "key=${CACHE_PREFIX}${ImageOS}-${ImageVersion}-${CACHE_DEPENDENCY_HASH}-v4"
@@ -57,20 +58,16 @@ runs:
           echo "opam-version=${OPAM_VERSION}"
           echo "opam-binary-key=opam-binary-${RUNNER_OS}-${RUNNER_ARCH}-${OPAM_VERSION}-v1"
           echo "opam-binary-path=${RUNNER_TOOL_CACHE:?GitHub-hosted tool cache is required}/masc-opam-bin"
-          echo "opam-binary-save=${binary_cache_save}"
+          echo "cache-save=${cache_save}"
         } >> "${GITHUB_OUTPUT}"
 
     # The switch is cached after the whole job, so the pins and the opam
     # install that later steps run are inside it and become no-ops on a hit.
     #
-    # Only a run whose ref is the repository default branch may save this
-    # cache. Feature-branch dispatches, tags and pull requests restore from
-    # their own scope or the default branch but never create another copy.
-    # This also keeps tag/release and workflow_call runs restore-only unless
-    # they actually run on the default branch.
-    - name: Restore OCaml toolchain (non-default ref, restore only)
+    # Save only when the default-branch run builds its own event commit.
+    - name: Restore OCaml toolchain (restore only)
       id: opam-toolchain-cache
-      if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      if: steps.opam-toolchain-key.outputs.cache-save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -80,9 +77,9 @@ runs:
         restore-keys: |
           ${{ steps.opam-toolchain-key.outputs.prefix }}
 
-    - name: Restore and save OCaml toolchain (default branch only)
+    - name: Restore and save OCaml toolchain (verified default-branch checkout)
       id: opam-toolchain-store
-      if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      if: steps.opam-toolchain-key.outputs.cache-save == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -94,16 +91,16 @@ runs:
 
     # Keep the small release binary separate from dependency-sensitive switch
     # caches. Adding its path to those caches would invalidate their versions.
-    # Only verified default-branch push source may save this executable cache.
+    # Use the same save condition for the executable cache.
     - name: Restore opam binary (restore only)
-      if: steps.opam-toolchain-key.outputs.opam-binary-save != 'true'
+      if: steps.opam-toolchain-key.outputs.cache-save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.opam-toolchain-key.outputs.opam-binary-path }}
         key: ${{ steps.opam-toolchain-key.outputs.opam-binary-key }}
 
-    - name: Restore and save opam binary (verified default-branch push only)
-      if: steps.opam-toolchain-key.outputs.opam-binary-save == 'true'
+    - name: Restore and save opam binary (verified default-branch checkout)
+      if: steps.opam-toolchain-key.outputs.cache-save == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.opam-toolchain-key.outputs.opam-binary-path }}

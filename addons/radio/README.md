@@ -4382,18 +4382,23 @@ the values, and `save` takes the revision with a list such as
 
 The station uses its published `masc-addon-worker radio-patchbay` for
 these settings, the timetable and speech profiles. Publish the worker
-and companion together. Protocol 4 reports when the editor reaches
+and companion together. Protocol 5 reports when the editor reaches
 the rename. Reads, refusals before rename and unchanged saves leave
 the on-air cache alone. A lost reply or a failed directory sync can
 follow a successful replacement. Read the page before retrying.
 
-The same private connection now accepts authenticated `radio_shifts`
-requests. The station supplies the installed output names outside the
+The station sends every authenticated `radio_shifts` request to this
+connection. It supplies the installed output names outside the
 caller's arguments. The host reads the roster and clock under the write
 lock and commits an invitation together with the shift. Its reply
 separately tells the station when to wake the signal sender. The clock
-and signal delivery still belong to the station. The public worker keeps
-its existing shift handler while the two implementations are compared.
+and signal delivery still belong to the station. Check the shift record
+after a lost reply. The worker never sends the same booking a second time.
+
+Only a station started without `--data-dir` uses the packaged read-only
+`standalone-station.toml`. This mode has open hosting on the main channel.
+An explicitly configured station must have its own readable `station.toml`.
+Losing it cannot grant permission to present a show.
 
 For `radio_voices`, the native host serves `status` and `save`. It reads
 `station.toml` and `voices.json` in the station directory. Replacing an

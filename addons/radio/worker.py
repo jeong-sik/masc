@@ -61,7 +61,6 @@ from search import AutomaticFiles, TrackSearcher
 from signal_delivery import signal_loop
 from song_choices import song_choices
 from song_cards import References, SongCards
-from song_notes import NotesShelf
 from song_search import asset_reply, search_songs
 from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
@@ -1218,8 +1217,7 @@ async def run_station(args, sock):
             air.decider = Decider(decide)
         # A public receiver reports its page and code with each schedule poll.
         receiver = ReceiverWatch(HERE) if args.web_port else None
-        notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
-        if notes:
+        if args.data_dir:
             air.song_cards = SongCards(program, args.state_dir, args.data_dir, config.station.language)
             connections.push_async_callback(air.song_cards.close)
         # The first host call opens the process. A web-only station has no caller.
@@ -1256,7 +1254,7 @@ async def run_station(args, sock):
                 apple_token_file=args.apple_music_token_file,
                 spotify=spotify,
                 receiver=receiver,
-                notes=notes,
+                notes=args.data_dir,
             )
 
         tasks = [

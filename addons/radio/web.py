@@ -41,6 +41,7 @@ from models import (
     APPLE_SONG_RE,
     HOST_PIPE_TIMEOUT_SECONDS,
     STATION_HANDSHAKE_TIMEOUT,
+    VIDEO_RE,
     LiveConfig,
     PlaybackMode,
     ReactionKind,
@@ -60,7 +61,6 @@ from models import (
 )
 from patchbay_signal import decode_reply, has_protocol
 from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
-import song_notes
 import studio
 from studio_output import Output, Permit
 from studio_sound import master as output_master
@@ -330,6 +330,47 @@ def _normalize_origin(value: str) -> str:
     return _receiver_origin(HTTP_PORT) if origin == f"http://{LOOPBACK}:{HTTP_PORT}" else origin
 
 
+class Artwork:
+    """Only cached answers are visible to a receiver. A missing picture
+    never causes the station to contact a publisher."""
+
+    def __init__(self, exchange):
+        self.exchange = exchange
+
+    async def artwork(self, videos: set[str], isrc: str | None, now: float):
+        reply = await self.exchange("artwork", now, sorted(videos), isrc)
+        if isinstance(reply, dict) and reply.keys() == {"ok"}:
+            data = reply["ok"]
+            if isinstance(data, dict) and data.keys() == {"covers", "artist"}:
+                covers, artist = data["covers"], data["artist"]
+                if (isinstance(covers, dict) and covers.keys() <= videos
+                        and all(isinstance(path, str) and re.fullmatch(r"/notes/pictures/[0-9a-f]{64}", path)
+                                for path in covers.values())
+                        and (artist is None or (isrc and isinstance(artist, dict)
+                                                and artist.keys() == {"name", "about", "albums"}))):
+                    return covers, artist
+        logging.getLogger("radio.song_notes").warning("Cannot read the retained artwork")
+        return {}, None
+
+    async def picture(self, key: str, now: float):
+        reply = await self.exchange("picture", now, key)
+        if isinstance(reply, dict) and reply.keys() == {"ok"}:
+            data = reply["ok"]
+            if data is None:
+                return None
+            if (isinstance(data, dict) and data.keys() == {"mime", "body", "expires_at"}
+                    and data["mime"] in ("image/jpeg", "image/png", "image/gif", "image/webp")
+                    and isinstance(data["body"], str) and type(data["expires_at"]) in (int, float)):
+                try:
+                    body = base64.b64decode(data["body"], validate=True)
+                    if body and math.isfinite(data["expires_at"]):
+                        return data["mime"], body, data["expires_at"]
+                except (ValueError, OverflowError):
+                    pass
+        LOG.error("Cannot read a retained song picture")
+        raise web.HTTPInternalServerError(text="Picture unavailable")
+
+
 def build_app(
     store: RadioStore,
     config: LiveConfig,
@@ -345,7 +386,7 @@ def build_app(
     sse_keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
     interval_checks: IntervalChecks | None = None,
     receiver: ReceiverWatch | None = None,
-    notes: song_notes.NotesShelf | None = None,
+    notes: Path | None = None,
     studio_enabled: bool = True,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
@@ -582,18 +623,19 @@ def build_app(
     app.on_shutdown.append(_shutdown_sse)
     # Keep the two permission checks of a voice request out of the
     # programme listing queue. Both pipes start only on first use.
-    def reader(limit):
+    def reader(limit, *, directory=None):
+        extra = ("--notes", str(directory)) if directory is not None else ()
         child = StdioLineProcess(
             companion, name="radio-archive", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
-            same_names=lambda line: has_protocol(line, "radio_archive", 1),
+            same_names=lambda line: has_protocol(line, "radio_archive", 2),
             not_runnable="unavailable", other_names="incompatible",
-            arguments=("radio-archive", "--state", str(store.state_dir)),
+            arguments=("radio-archive", "--state", str(store.state_dir), *extra),
             stream_limit=limit, retry_incomplete_greeting=True,
         )
         app.on_cleanup.append(lambda _: child.close())
         return child
 
-    archive = reader(16 * 1024 * 1024)
+    archive = reader(16 * 1024 * 1024, directory=notes)
     permissions = reader(64 * 1024)  # Just the channel and recording name. Audio stays on disk.
 
     async def archive_exchange(*question, connection=archive):
@@ -606,6 +648,8 @@ def build_app(
             return await asyncio.to_thread(decode_reply, answer) if isinstance(answer, bytes) else None
         except (ValueError, RecursionError):
             return None
+
+    shelf = Artwork(archive_exchange) if notes is not None else None
 
     def archive_error():
         # The request can contain a submission proof and the reply can name
@@ -626,7 +670,7 @@ def build_app(
 
     def videos(identifiers) -> set[str]:
         if (not isinstance(identifiers, dict)
-                or not all(HEX64_RE.fullmatch(key) and isinstance(value, str) and song_notes.VIDEO_ID.fullmatch(value)
+                or not all(HEX64_RE.fullmatch(key) and isinstance(value, str) and VIDEO_RE.fullmatch(value)
                            for key, value in identifiers.items())):
             raise archive_error()
         return set(identifiers.values())
@@ -1651,11 +1695,11 @@ def build_app(
 
     async def add_covers(items: list[dict]) -> None:
         songs = [item for item in items if item.get("track")]
-        if not notes or not songs:
+        if shelf is None or not songs:
             return
         try:
             ids = await published("identifiers", [item["id"] for item in songs])
-            images, _ = await asyncio.to_thread(notes.artwork, videos(ids), None, float(air.clock()))
+            images, _ = await shelf.artwork(videos(ids), None, float(air.clock()))
         except web.HTTPServiceUnavailable:
             # A playlist is still useful without its optional artwork.
             return
@@ -1678,39 +1722,38 @@ def build_app(
                     or found["page"]["cover"] is not None or found["page"]["artist"] is not None):
                 raise archive_error()
             resolve_channel_id(found["channel"], require_enabled=True)
-            song = song_notes.Song(found["video"], found["isrc"])
-            if ((song.video is not None and (not isinstance(song.video, str)
-                                             or not song_notes.VIDEO_ID.fullmatch(song.video)))
-                    or song.isrc != normalize_isrc(song.isrc)):
+            video, isrc = found["video"], found["isrc"]
+            if ((video is not None and (not isinstance(video, str) or not VIDEO_RE.fullmatch(video)))
+                    or isrc != normalize_isrc(isrc)):
                 raise archive_error()
-            return found["channel"], song, found["page"]
+            return found["channel"], (video, isrc), found["page"]
 
         channel, song, page = await current(first)
-        if notes is not None and (song.video or song.isrc):
-            images, artist = await asyncio.to_thread(
-                notes.artwork, {song.video} if song.video else set(), song.isrc, first)
+        video, isrc = song
+        if shelf is not None and (video or isrc):
+            images, artist = await shelf.artwork({video} if video else set(), isrc, first)
             # No introduction read before the shelf lookup survives that I/O.
             latest, recording, page = await current(max(first, float(air.clock())))
             if (channel, song) == (latest, recording):
-                page.update(cover=images.get(song.video), artist=artist)
+                page.update(cover=images.get(video), artist=artist)
         return web.json_response(page)
 
     async def handle_notes_picture(request: web.Request) -> web.Response:
         if not picture_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
-        if notes is None:
+        if shelf is None:
             raise web.HTTPNotFound()
         opened = float(air.clock())
-        found = await asyncio.to_thread(notes.picture, request.match_info["key"], opened)
+        found = await shelf.picture(request.match_info["key"], opened)
         if found is None:
             raise web.HTTPNotFound()
-        picture, expires = found
+        mime, body, expires = found
         # A clock correction during a slow read cannot extend a browser's lease.
         remaining = expires - max(opened, float(air.clock()))
         if remaining <= 0:
             raise web.HTTPNotFound()
         seconds = min(PICTURE_CACHE_SECONDS, math.floor(remaining))
-        return web.Response(body=picture.body, content_type=picture.kind,
+        return web.Response(body=body, content_type=mime,
                             headers={"Cache-Control": f"public, max-age={seconds}"})
 
     async def handle_scripts(request: web.Request) -> web.Response:
@@ -2074,8 +2117,8 @@ def build_app(
             return result["items"], result["videos"], videos(result["videos"])
 
         items, _, asked = await current(first)
-        if notes is not None and asked:
-            images, _ = await asyncio.to_thread(notes.artwork, asked, None, first)
+        if shelf is not None and asked:
+            images, _ = await shelf.artwork(asked, None, first)
             # Match artwork to the current credit. Do not repeat withdrawn
             # speech, even if the station clock moved back during the lookup.
             items, ids, _ = await current(max(first, float(air.clock())))
@@ -2191,7 +2234,7 @@ async def start_web_servers(
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
     receiver: ReceiverWatch | None = None,
-    notes: song_notes.NotesShelf | None = None,
+    notes: Path | None = None,
 ):
     runners: list[web.AppRunner] = []
     interval_checks = IntervalChecks()

@@ -44,7 +44,7 @@ import {
   sessionEpoch,
   type AuthSession,
 } from '../../core/auth'
-import { accessLost, apiGetV2, isMoot } from '../../core/transport'
+import { accessLost, apiGetV2 } from '../../core/transport'
 import { html } from '../../lib/html'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 import { isRecord } from '../../lib/type-guards'
@@ -57,6 +57,7 @@ import './keeper-workbench-terminal-pane.css'
 
 const WORKSPACE_POOL_PATH = '/api/v1/infra/sandboxes/workspace-pool'
 const POOL_DRIFT_POLL_MS = 6_000
+const POOL_PROBE_POLL_MS = 1_000
 
 const SPECIAL_KEYS = [
   ['Ctrl+C', '\x03'],
@@ -318,6 +319,14 @@ export function evaluateDockedPtyAvailability(
   endedAt: number | null,
 ): DockedPtyAvailability {
   const worker = snapshot.worker
+  if (snapshot.refreshing && worker === null) {
+    return {
+      kind: 'blocked',
+      reason: '워커 상태를 확인하고 있습니다.',
+      target: null,
+      guestId: null,
+    }
+  }
   if (!worker || worker.state !== 'running' || !worker.managed || worker.name === null) {
     return {
       kind: 'blocked',
@@ -642,6 +651,8 @@ export interface KeeperWorkbenchTerminalPaneProps {
   readonly loadWorkspacePty?: () => Promise<WorkspacePtyModule>
   /** Optional drift-poll interval override for tests (defaults to 6,000ms). */
   readonly poolPollIntervalMs?: number
+  /** Optional async probe follow-up poll interval override for tests (defaults to 1,000ms). */
+  readonly poolProbePollIntervalMs?: number
 }
 
 interface ScopedPoolState {
@@ -665,6 +676,7 @@ export function KeeperWorkbenchTerminalPane(props: KeeperWorkbenchTerminalPanePr
     onPromoteLive,
     loadWorkspacePty = defaultLoadWorkspacePty,
     poolPollIntervalMs = POOL_DRIFT_POLL_MS,
+    poolProbePollIntervalMs = POOL_PROBE_POLL_MS,
   } = props
   const keeperName = keeper.name
   const ownership = keeper.ownership
@@ -785,7 +797,6 @@ export function KeeperWorkbenchTerminalPane(props: KeeperWorkbenchTerminalPanePr
         return
       }
       if (!res.ok) {
-        if (isMoot(res.error)) return
         if (accessLost(res.error)) {
           setPoolState({
             scopeKey: targetScopeKey,
@@ -815,13 +826,20 @@ export function KeeperWorkbenchTerminalPane(props: KeeperWorkbenchTerminalPanePr
       }
 
       const next = res.value
-      setPoolState((prev) => ({
-        scopeKey: targetScopeKey,
-        snapshot: next,
-        loading: false,
-        error: null,
-        endedAt: prev.scopeKey === targetScopeKey ? prev.endedAt : null,
-      }))
+      setPoolState((prev) => {
+        const prevEndedAt = prev.scopeKey === targetScopeKey ? prev.endedAt : null
+        const nextEndedAt =
+          prevEndedAt !== null && !next.refreshing && next.observedAt !== prevEndedAt
+            ? null
+            : prevEndedAt
+        return {
+          scopeKey: targetScopeKey,
+          snapshot: next,
+          loading: false,
+          error: null,
+          endedAt: nextEndedAt,
+        }
+      })
 
       const pinnedTarget = activeTargetRef.current
       if (pinnedTarget !== null && screenRef.current !== 'watch' && hasTerminalTargetDrifted(pinnedTarget, next)) {
@@ -850,6 +868,59 @@ export function KeeperWorkbenchTerminalPane(props: KeeperWorkbenchTerminalPanePr
     void fetchPoolSnapshot()
     return undefined
   }, [canAdminOperator, isDeclaration, streamMode, screen, scopeKey, fetchPoolSnapshot])
+
+  // Follow up on server-side async workspace-pool probes (`refreshing: true` or
+  // `operationRunning: true`) in `watch` mode (cold cache open or post-shell
+  // `?refresh=1`) until the probe settles, paused while `document.hidden` and
+  // stopped immediately on settle, error, unmount, or scope change.
+  useEffect(() => {
+    if (!canAdminOperator || isDeclaration || screen !== 'watch') return undefined
+    if (poolLoading || poolError !== null || poolSnapshot === null) return undefined
+    if (!poolSnapshot.refreshing && !poolSnapshot.operationRunning) return undefined
+    if (streamMode !== 'live' && endedAt === null) return undefined
+
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let disposed = false
+
+    const schedule = () => {
+      if (disposed || document.hidden) return
+      timer = setTimeout(() => {
+        timer = null
+        if (!disposed && !document.hidden) {
+          void fetchPoolSnapshot()
+        }
+      }, poolProbePollIntervalMs)
+    }
+
+    const onVisibility = () => {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      if (!document.hidden && !disposed) {
+        void fetchPoolSnapshot()
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule()
+    return () => {
+      disposed = true
+      if (timer !== null) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [
+    canAdminOperator,
+    isDeclaration,
+    screen,
+    streamMode,
+    poolSnapshot,
+    poolLoading,
+    poolError,
+    endedAt,
+    poolProbePollIntervalMs,
+    fetchPoolSnapshot,
+  ])
 
   // While in `review` or `shell`, poll workspace-pool periodically (paused while
   // document.hidden) so worker/generation/revision drift tears down PTY promptly.

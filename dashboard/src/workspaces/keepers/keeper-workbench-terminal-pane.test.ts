@@ -58,7 +58,9 @@ interface PoolFixtureOverrides {
   readonly terminal_revision?: string
   readonly source?: string | null
   readonly observed_at?: number | null
+  readonly refreshing?: boolean
   readonly operation?: { readonly phase: 'running' | 'succeeded' | 'failed' } | null
+  readonly workerNull?: boolean
   readonly workerState?: string
   readonly workerName?: string
   readonly workerCurrent?: boolean
@@ -79,7 +81,9 @@ function makePoolEnvelope(overrides: PoolFixtureOverrides = {}): Response {
     terminal_revision = 'term-rev-1',
     source = 'abc/clean',
     observed_at = 1788504000,
+    refreshing = false,
     operation = null,
+    workerNull = false,
     workerState = 'running',
     workerName = 'linux-managed',
     workerCurrent = true,
@@ -106,34 +110,36 @@ function makePoolEnvelope(overrides: PoolFixtureOverrides = {}): Response {
   }
   if (guestUsers !== undefined) guestRow.users = guestUsers
 
-  const worker = workerState === 'running'
-    ? {
-        name: workerName,
-        state: 'running',
-        local_shim: true,
-        cpus: 2,
-        memory: 3 * 1024 ** 3,
-        disk: 16 * 1024 ** 3,
-        usage: {
-          cpu_percent: 10,
-          memory_total: 2048,
-          memory_available: 1024,
-          disk_total: 8192,
-          disk_available: 4096,
-          max_cpus: 2,
-          max_memory_mib: 1024,
-          guest_cpus: 1,
-          guest_memory_mib: 512,
-          idle_sec: 30,
-          shim_source: shimSource,
-          worker_current: workerCurrent,
-          scheduler: schedulerStopping
-            ? { capacity: { stopping: true }, history: null }
-            : { capacity: { stopping: false }, history: null },
-          guests: omitGuests ? null : [guestRow],
-        },
-      }
-    : { state: workerState, local_shim: true, name: workerName }
+  const worker = workerNull
+    ? null
+    : workerState === 'running'
+      ? {
+          name: workerName,
+          state: 'running',
+          local_shim: true,
+          cpus: 2,
+          memory: 3 * 1024 ** 3,
+          disk: 16 * 1024 ** 3,
+          usage: {
+            cpu_percent: 10,
+            memory_total: 2048,
+            memory_available: 1024,
+            disk_total: 8192,
+            disk_available: 4096,
+            max_cpus: 2,
+            max_memory_mib: 1024,
+            guest_cpus: 1,
+            guest_memory_mib: 512,
+            idle_sec: 30,
+            shim_source: shimSource,
+            worker_current: workerCurrent,
+            scheduler: schedulerStopping
+              ? { capacity: { stopping: true }, history: null }
+              : { capacity: { stopping: false }, history: null },
+            guests: omitGuests ? null : [guestRow],
+          },
+        }
+      : { state: workerState, local_shim: true, name: workerName }
 
   return Response.json({
     schema_version: 1,
@@ -145,7 +151,7 @@ function makePoolEnvelope(overrides: PoolFixtureOverrides = {}): Response {
       source,
       internet: false,
       worker_memory: { mib: 3072, linux_mib: 1024, declared: false },
-      refreshing: false,
+      refreshing,
       observed_at,
       operation,
       worker,
@@ -712,5 +718,141 @@ describe('KeeperWorkbenchTerminalPane (dual-mode read-only SSE + confirmed lazy 
       ...snap,
       worker: { ...snap.worker!, state: 'unavailable', guests: null },
     })).toBe(false)
+  })
+
+  it('follows up async workspace-pool probes on cold open and after shell disconnect, and recovers cleanly from non-controller AbortError', async () => {
+    const poolUrls: string[] = []
+    let poolStep = 0
+    let poolResponder: (url: string, step: number) => Promise<Response> | Response = () => makePoolEnvelope()
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/dashboard/execute-output/')) {
+        return sseStreamResponse([`data: ${JSON.stringify({ type: 'no_task' })}\n\n`]).response
+      }
+      if (url.includes('/api/v1/infra/sandboxes/workspace-pool')) {
+        poolUrls.push(url)
+        poolStep += 1
+        return poolResponder(url, poolStep)
+      }
+      return Response.json({}, { status: 404 })
+    }))
+
+    const pty = makeFakePtyLoader()
+    const alpha = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+
+    // 1. Cold open: server returns `{ refreshing: true, worker: null, observed_at: null }` first,
+    //    must show honest in-progress message (NOT false "no running worker"), then follow up and settle ready.
+    let releaseColdFollowUp!: () => void
+    const coldFollowUpGate = new Promise<void>((resolve) => { releaseColdFollowUp = resolve })
+    poolResponder = async (_url, step) => {
+      if (step === 1) {
+        return makePoolEnvelope({ refreshing: true, workerNull: true, observed_at: null })
+      }
+      await coldFollowUpGate
+      return makePoolEnvelope({ refreshing: false, observed_at: 1788504100 })
+    }
+
+    const coldView = render(html`
+      <${KeeperWorkbenchTerminalPane}
+        keeper=${alpha}
+        streamMode="live"
+        loadWorkspacePty=${pty.loadWorkspacePty}
+        poolPollIntervalMs=${60_000}
+        poolProbePollIntervalMs=${25}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(coldView.getByTestId('workbench-terminal-pane').textContent).toContain('워커 상태를 확인하고 있습니다.')
+    })
+    expect(coldView.getByTestId('workbench-terminal-pane').textContent).not.toContain('실행 중인 관리 Firecracker 워커가 없습니다.')
+    expect((coldView.getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(true)
+
+    await waitFor(() => expect(poolUrls).toHaveLength(2))
+    expect(poolUrls[1]).not.toContain('refresh=1')
+    await act(async () => { releaseColdFollowUp() })
+
+    await waitFor(() => {
+      expect((coldView.getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(false)
+    })
+    // Once settled (`refreshing: false`), probe polling MUST stop
+    await act(async () => { await new Promise((r) => setTimeout(r, 70)) })
+    expect(poolUrls).toHaveLength(2)
+
+    // 2. Post-shell `연결 종료`: `?refresh=1` returns stale `{ refreshing: true, observed_at: 1788504100, guestTerminal: true }`
+    //    -> must automatically poll until settled `{ refreshing: false, observed_at: 1788504200, guestTerminal: false }`
+    //    and re-enable `직접 입력` without requiring a manual second click!
+    fireEvent.click(coldView.getByTestId('workbench-pty-open-btn'))
+    fireEvent.click(coldView.getByTestId('workbench-pty-confirm-btn'))
+    await waitFor(() => {
+      expect(coldView.getByTestId('workbench-pty-shell-status').textContent).toContain('직접 입력 중')
+    })
+
+    let releaseLeaveFollowUp!: () => void
+    const leaveFollowUpGate = new Promise<void>((resolve) => { releaseLeaveFollowUp = resolve })
+    poolResponder = async (url, step) => {
+      if (url.includes('refresh=1') || step === 3) {
+        return makePoolEnvelope({ refreshing: true, observed_at: 1788504100, guestTerminal: true })
+      }
+      await leaveFollowUpGate
+      return makePoolEnvelope({ refreshing: false, observed_at: 1788504200, guestTerminal: false })
+    }
+
+    fireEvent.click(coldView.getByTestId('workbench-pty-leave-btn'))
+    expect(pty.dispose).toHaveBeenCalledTimes(1)
+
+    await waitFor(() => {
+      expect(coldView.getByTestId('workbench-terminal-pane').textContent).toContain('연결 종료 후 워커 상태를 다시 확인하고 있습니다.')
+      expect((coldView.getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    await waitFor(() => expect(poolUrls).toHaveLength(4))
+    expect(poolUrls[2]).toContain('refresh=1')
+    expect(poolUrls[3]).not.toContain('refresh=1')
+
+    await act(async () => { releaseLeaveFollowUp() })
+    await waitFor(() => {
+      expect((coldView.getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(false)
+    })
+    await act(async () => { await new Promise((r) => setTimeout(r, 70)) })
+    expect(poolUrls).toHaveLength(4)
+    coldView.unmount()
+
+    // 3. Non-controller AbortError on `workspace-pool`: must clear `loading: false`,
+    //    surface honest error, and keep `VM 상태 확인` enabled for manual retry!
+    poolUrls.length = 0
+    poolStep = 0
+    poolResponder = (_url, step) => {
+      if (step === 1) {
+        return Promise.reject(new DOMException('transport aborted externally', 'AbortError'))
+      }
+      return makePoolEnvelope({ refreshing: false, observed_at: 1788504300 })
+    }
+
+    const abortView = render(html`
+      <${KeeperWorkbenchTerminalPane}
+        keeper=${alpha}
+        streamMode="live"
+        loadWorkspacePty=${pty.loadWorkspacePty}
+        poolPollIntervalMs=${60_000}
+        poolProbePollIntervalMs=${25}
+      />
+    `)
+
+    await waitFor(() => {
+      const checkBtn = abortView.getByTestId('workbench-terminal-check-vm-btn') as HTMLButtonElement
+      expect(checkBtn.disabled).toBe(false)
+      expect(checkBtn.getAttribute('aria-busy')).toBe('false')
+      expect(abortView.getByTestId('workbench-terminal-pane').textContent).toContain('워커 상태를 읽지 못했습니다.')
+    })
+
+    // Manual retry via `VM 상태 확인` recovers cleanly!
+    fireEvent.click(abortView.getByTestId('workbench-terminal-check-vm-btn'))
+    await waitFor(() => {
+      expect((abortView.getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(false)
+    })
+    expect(poolUrls).toHaveLength(2)
+    abortView.unmount()
   })
 })

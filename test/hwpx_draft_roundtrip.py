@@ -241,8 +241,11 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertNotIn("formulas", told("wide-phone"))
         self.assertEqual(told("wide-phone")["faint_letters"], {"count": 0, "listed": []})
         self.assertEqual(told("wide-phone")["takes_any_answer"], {
-            "count": 2,
-            "listed": [{"label": "명령", "pattern": r"git reset \-\-soft"}, {"label": "합계 원", "pattern": "12"}],
+            "count": 3,
+            "listed": [
+                {"label": "명령", "pattern": r"git reset \-\-soft"}, {"label": "합계 원", "pattern": "12"},
+                {"label": "까닭", "pattern": "12"},
+            ],
         })
         self.assertNotIn("takes_any_answer", told("faint-phone"))
         long_text = "첫 줄만 묻힌 긴 글이 안에서 따로 움직이는 상자에 있다. 가운데로 옮…"

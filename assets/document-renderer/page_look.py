@@ -120,14 +120,16 @@ COUNT_FORMULAS = """document.evaluate(
   'count(//@data-masc-formula | //@masc-formula)', document, null, XPathResult.NUMBER_TYPE
 ).numberValue"""
 
-# A browser leaves out a pattern that it cannot read, and a field of numbers has
-# none. Either one takes every answer for the right one and says nothing, so each
-# field is asked about a character that nobody writes.
+# A browser leaves out a pattern that it cannot read, and a field of numbers and a
+# textarea have none. Each of them takes every answer for the right one and says
+# nothing, so each is asked about a digit and about a character that nobody writes.
 FIND_OPEN_QUESTIONS = """(() => {
-  const open = [...document.querySelectorAll('.masc-quiz > label > input[pattern]')].filter((field) => {
+  const open = [...document.querySelectorAll('.masc-quiz > label > :is(input, textarea)[pattern]')].filter((field) => {
     const asked = field.cloneNode()
-    asked.value = '\\u{10fffd}'
-    return !asked.validity.patternMismatch
+    return ['0', '\\u{10fffd}'].every((answer) => {
+      asked.value = answer
+      return !asked.validity.patternMismatch
+    })
   })
   return [open.length, open.slice(0, %d).map((field) => [field.parentElement.textContent, field.getAttribute('pattern')])]
 })()"""

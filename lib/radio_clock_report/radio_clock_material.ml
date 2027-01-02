@@ -41,7 +41,7 @@ let rec traverse f = function
       Ok (value :: tail)
 
 let catalog =
-  let* doc = Otoml.Parser.from_string_result Radio_clock_material_data.script in
+  let* doc = Otoml.Parser.from_string_result Radio_clock_material_data.text in
   let entries name read =
     let* section = Otoml.find_result doc Fun.id [ name ] in
     let* keys = Otoml.list_table_keys_result section in

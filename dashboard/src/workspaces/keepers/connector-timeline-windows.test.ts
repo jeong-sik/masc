@@ -122,7 +122,7 @@ describe('Timeline lines folded by the clock', () => {
     const read = vi.fn<NonNullable<UnreadReceipts['read']>>()
     const list = [message(clock(21, 16), 'later'), message(clock(21, 9), 'second')]
     const stretches = new Map<string, StretchRead>()
-    const receipts = { countedFrom: clock(20), readFrom: clock(21, 9), read, stretches,
+    const receipts = { countedFrom: clock(20, 0), readFrom: clock(21, 9), read, stretches,
       counts: [counted(clock(21, 0), 3, 'message'), counted(clock(20, 20), 14_000, 'webhook_in')] }
     fold(15)
     const view = render(html`<${Live} rows=${list} unread=${{ receipts, gaps: [] }} />`)
@@ -151,7 +151,7 @@ describe('Timeline lines folded by the clock', () => {
   })
 
   it('cannot count receipts under a search, and says so instead of showing none', async () => {
-    const receipts = { countedFrom: clock(20), readFrom: clock(21, 9), stretches: new Map(), read: vi.fn(),
+    const receipts = { countedFrom: clock(20, 0), readFrom: clock(21, 9), stretches: new Map(), read: vi.fn(),
       counts: [counted(clock(20, 20), 9, 'message')] }
     fold(15)
     const view = render(html`<${Live} rows=${[message(clock(21, 9), 'second')]} unread=${{ receipts, gaps: [] }} />`)

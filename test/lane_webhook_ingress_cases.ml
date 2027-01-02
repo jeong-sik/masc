@@ -1259,7 +1259,8 @@ sources=[]
         |> List.fold_left (fun sum row -> sum + (member "count" row |> to_int)) 0) in
     check int "the arrival is counted" 1 (arrivals (period (received -. 1.) (received +. 1.)));
     check int "and not in a later stretch" 0 (arrivals (period (received +. 1.) (received +. 2.)));
-    check int "counting needs a period" 400 (fst (count "webhooks=all" admin));
+    List.iter (fun query -> check int "counting needs a whole and short period" 400 (fst (count query admin)))
+      ["webhooks=all"; "from=0"; period 0. (External_activity.longest_count +. 1.)];
     check int "counting does not grant access" 403
       (fst (count "from=0" (Masc_test_rbac_fixture.worker_headers fx)));
     let anchor = "from_id=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string) in
@@ -1307,6 +1308,16 @@ sources=[]
     check bool "the timeline cuts the Slack message" true
       Yojson.Safe.Util.(preview |> member "message" |> member "truncated" |> to_bool);
     let mine_id = Yojson.Safe.Util.(member "id" preview |> to_string) in
+    let sent = Yojson.Safe.Util.(member "ts" preview |> to_float) in
+    External_activity.observe ~base_path ~owner:(activity_owner stranger) ~key:("same-time-" ^ stranger)
+      ~at:sent (Chat { channel=Slack {team_id=None}; room=Some "design"; interaction=Message });
+    let mine_counts headers =
+      let status, body = mine ("/counts?" ^ period (Float.max 0. (sent -. 1.)) (sent +. 1.)) headers in
+      check int "a member session can count its own timeline" 200 status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "counts" |> to_list
+        |> List.map (fun row -> member "keeper" row |> to_string, member "count" row |> to_int)) in
+    check (list (pair string int)) "a worker counts only its Keeper" [target, 1] (mine_counts worker);
+    check (list (pair string int)) "an admin's own count leaves out everyone else's" [] (mine_counts admin);
     check int "a member can open an owned receipt" 200 (fst (mine ("?from_id=" ^ mine_id) worker));
     check int "an administrator cannot open it as a personal receipt" 400 (fst (mine ("?from_id=" ^ mine_id) admin));
     let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in

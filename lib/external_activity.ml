@@ -888,6 +888,10 @@ let window ~view ~period db scopes before =
    time zone can add them up to the stretches of its own clock. *)
 let count_step_seconds = 300
 
+(* A count visits every row of its period, and this store takes no write while
+   it is read. A write that waits past the busy timeout loses its receipt. *)
+let longest_count = 172_800.
+
 let tally ~webhooks ~period db scopes before =
   let* scopes, where, params = bounded ~view:(Receipts webhooks) ~period:(Some period) db scopes before in
   let operation = "count activity" in
@@ -992,16 +996,16 @@ let read_page ~view ~period ~base_path ~readers ~before =
           "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_decisions'" in
         if exists then window ~view ~period db scopes before else empty)
 
-let counts ~webhooks ~period ~base_path ~readers ~before =
+let counts ~webhooks ~from ~until ~base_path ~readers ~before =
   let answer counts =
     `Assoc ["schema", `String "masc.external_activity.counts.v1";
-            "step", `Int count_step_seconds; "from", `Float period.from; "counts", `List counts] in
+            "step", `Int count_step_seconds; "from", `Float from; "counts", `List counts] in
   let empty = match before with
     | Some _ -> Error Invalid_cursor
     | None -> Ok (answer []) in
   let scopes = visible_scopes ~view:(Receipts webhooks) readers in
   in_snapshot ~base_path ~scopes ~empty (fun db ->
-    Result.map answer (tally ~webhooks ~period db scopes before))
+    Result.map answer (tally ~webhooks ~period:{ from; until = Some until } db scopes before))
 
 let page_in_period ~webhooks ~period = read_page ~view:(Receipts webhooks) ~period:(Some period)
 let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks) ~period:None

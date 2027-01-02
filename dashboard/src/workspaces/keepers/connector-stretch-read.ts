@@ -50,18 +50,19 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
   const floor = reach?.from
   const due = !!tail && !!reach?.counted && floor !== undefined && upper !== undefined && upper > floor && refused !== tail
   const from = due ? Math.max(0, countStep(Math.max(floor, upper - reach.span))) : undefined
-  const until = own ? own.from : ending
+  // Receipts of the tail's own instant can stand behind it.
+  const until = own?.from ?? (tail ? ending !== undefined && ending <= tail.ts ? ending : tail.ts + SAME_INSTANT : undefined)
   useEffect(() => {
-    if (from === undefined || !tail) return
+    if (from === undefined || until === undefined || !tail) return
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
     // A period that ends before the page does needs no cursor, and with one the
     // server would go through everything between the two again.
-    const query = new URLSearchParams({ webhooks: visibility, from: String(from),
-      ...(until !== undefined && { until: String(until) }), ...((until === undefined || until > tail.ts) && { before: tail.id }) })
+    const query = new URLSearchParams({ webhooks: visibility, from: String(from), until: String(until),
+      ...(until > tail.ts && { before: tail.id }) })
     void apiGet(`${path}/counts?${query}`, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-      decode: raw => decodeReceiptCounts(raw, { from, until: until ?? Infinity }) }).then(result => {
+      decode: raw => decodeReceiptCounts(raw, { from, until }) }).then(result => {
       if (!current()) return
       if (!result.ok) return setRefused(tail)
       setCounted(old => ({ tail, until: ending, from,

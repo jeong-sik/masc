@@ -148,25 +148,35 @@ let activity scope kind state _actor request reqd =
           | Error A.Invalid_cursor -> bad_cursor ()
           | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
         let feed = Result.map (External_activity_message.enrich_page ~base_path) in
-        match kind, selection, period with
-          | Traffic_counts, Visibility webhooks, Some period ->
-              respond (A.counts ~webhooks ~period ~base_path ~readers ~before)
-          | Traffic, Visibility webhooks, Some period ->
-              respond (feed (A.page_in_period ~webhooks ~period ~base_path ~readers ~before))
-          | Traffic_counts, _, _
-          | (Traffic | Latest_traffic | Tool_decisions), _, Some _ -> bad_period ()
-          | Traffic, _, None -> respond
-              (match selection with
-               | Visibility webhooks ->
+        match kind with
+        | Traffic_counts ->
+            (match selection, period with
+             | Visibility webhooks, Some { A.from; until = Some until } when until -. from <= A.longest_count ->
+                 respond (A.counts ~webhooks ~from ~until ~base_path ~readers ~before)
+             | (Visibility _ | From_receipt _ | Full_message _), (None | Some _) -> bad_period ())
+        | Traffic ->
+            (match selection, period with
+             | Visibility webhooks, Some period ->
+                 respond (feed (A.page_in_period ~webhooks ~period ~base_path ~readers ~before))
+             | (From_receipt _ | Full_message _), Some _ -> bad_period ()
+             | Visibility webhooks, None ->
                  let page = feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before) in
-                 (match scope, before with
-                  | Workspace, None ->
-                    Result.map (with_mention_checks ~base_path ~keepers:authz.keepers ~readers) page
-                  | Personal, _ | Workspace, Some _ -> page)
-               | From_receipt id -> feed (A.from_receipt ~id ~base_path ~readers ~before)
-               | Full_message id -> External_activity_message.full_message ~id ~base_path ~readers)
-          | Latest_traffic, _, None -> respond (A.latest ~base_path ~readers)
-          | Tool_decisions, _, None -> respond (A.settlements ~base_path ~readers ~before) in
+                 respond
+                   (match scope, before with
+                    | Workspace, None ->
+                      Result.map (with_mention_checks ~base_path ~keepers:authz.keepers ~readers) page
+                    | Personal, _ | Workspace, Some _ -> page)
+             | From_receipt id, None -> respond (feed (A.from_receipt ~id ~base_path ~readers ~before))
+             | Full_message id, None ->
+                 respond (External_activity_message.full_message ~id ~base_path ~readers))
+        | Latest_traffic ->
+            (match period with
+             | None -> respond (A.latest ~base_path ~readers)
+             | Some _ -> bad_period ())
+        | Tool_decisions ->
+            (match period with
+             | None -> respond (A.settlements ~base_path ~readers ~before)
+             | Some _ -> bad_period ()) in
       let filtered = match kind with
         | Traffic | Traffic_counts -> true
         | Latest_traffic | Tool_decisions -> false in

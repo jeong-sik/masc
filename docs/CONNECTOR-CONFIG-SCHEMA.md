@@ -981,7 +981,8 @@ cursor from a later page is valid here. `until` needs `from`, and neither
 goes with `from_id`.
 
 `/api/v1/external-activity/counts` and `/api/v1/external-activity/mine/counts`
-take the same parameters, with `from` required. They answer how many
+take the same parameters, with `from` and `until` both required and at
+most two days apart. They answer how many
 receipts older than `before` arrived in each five minutes, by Keeper,
 service, kind and state, without the receipts. The folded timeline adds
 these to the receipts it already holds.

@@ -131,6 +131,7 @@
   .ct-window-counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); grid-row: 2; padding-inline-start: var(--sp-5); }
   .ct-window-count[data-empty="true"] { display: none; }
   .ct-window .ct-window-count > :is(svg, .identity-mark, .ct-window-others) { display: inline-flex; }
+  .ct-window-count[data-partial] > :is(svg, .identity-mark, .ct-window-others) { margin-inline-end: var(--sp-1); }
   .ct-window-keepers { grid-row: 2; justify-self: end; padding: 0; }
 }
 @container connector-feed (max-width: 46rem) {

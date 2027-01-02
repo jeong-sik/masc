@@ -87,6 +87,27 @@ let action_name = function
   | A_news -> "news"
   | A_read -> "read"
 
+let boundary_name = function
+  | Day_end -> "day_end"
+  | Slot_end -> "slot_end"
+  | Timed_minute -> "timed_minute"
+  | Answer_window -> "answer_window"
+
+let request_json { served; world = w } : Yojson.Safe.t =
+  let length = function None -> `Null | Some seconds -> `Int seconds in
+  let occurrence = match w.w_occurrence with
+    | None -> `Null
+    | Some { oc_slot; oc_paid } -> `Assoc [ "slot", `Int oc_slot; "paid", `Bool oc_paid ] in
+  let world = `Assoc [
+    "regime", `String (regime_name w.w_regime); "occurrence", occurrence;
+    "slot", `String (slot_name w.w_slot); "head", `String (head_name w.w_head);
+    "turn", `Bool w.w_turn; "panel", `String (panel_name w.w_panel);
+    "air", `String (playing_name w.w_air); "left", `Int w.w_left;
+    "opening", length w.w_opening; "song", length w.w_song; "news", length w.w_news;
+    "report", length w.w_report; "part", length w.w_part;
+    "ambience", `Bool w.w_ambience; "listener", `Bool w.w_listener ] in
+  `Assoc [ "served", `Int served; "world", world ]
+
 let request_keys = [ "served"; "world" ]
 
 let world_keys =

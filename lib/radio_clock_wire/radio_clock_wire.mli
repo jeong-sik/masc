@@ -23,8 +23,11 @@ val names_line : string
     under the same names passes this check. *)
 
 val request_of_line : string -> (request, string) result
+val request_json : request -> Yojson.Safe.t
+(** The input to [masc-radio-decide], including explicit absences. *)
 
 val action_name : Radio_clock_laws.action -> string
+val boundary_name : Radio_clock_laws.boundary -> string
 val regime_name : Radio_clock_laws.regime -> string
 val slot_name : Radio_clock_laws.slot -> string
 val playing_name : Radio_clock_laws.playing -> string

@@ -264,8 +264,7 @@ let start (available : _ available) floor action =
   | A_news -> clip available.news
   | A_read -> clip available.part
 
-let read writing station ~channel ~at ~observe ~live_question ~current_script =
-  let db = Database.reading writing in
+let decide db station ~channel ~at ~observe ~live_question ~current_script =
   let* now = Instant.exact "clock" at in
   let* ctx = context db station ~channel ~at in
   let* (available : _ available) = observe ctx in
@@ -285,3 +284,14 @@ let read writing station ~channel ~at ~observe ~live_question ~current_script =
     let action = Laws.clock served world in
     let+ start = start available floor action in
     { world; served; deadline = Instant.instant cut.lim_at; reason = cut.lim_reason; action; start }
+
+let read writing = decide (Database.reading writing)
+
+let replay stage station ~channel ~at ~observe ~live_question ~current_script =
+  Database.snapshot (Stage.database stage) (fun db ->
+    let observe ctx =
+      let* stage_audio = Stage.has_audio stage ~channel ~at in
+      let* (available : _ available) = observe ctx ~stage_audio in
+      if Bool.equal stage_audio available.stage_audio then Ok available
+      else Error "The clock observation disagrees with the recorded stage" in
+    decide db station ~channel ~at ~observe ~live_question ~current_script)

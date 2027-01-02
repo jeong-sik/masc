@@ -101,3 +101,14 @@ val read :
     [start] is the exact offer for the chosen action, with no second lookup.
     It is absent on continue, stop or silence. An unavailable start fails the
     read so the caller cannot silently substitute a different sound. *)
+
+val replay :
+  Radio_store_stage.t -> Radio_station.Config.t -> channel:string -> at:float ->
+  observe:(context -> stage_audio:bool -> ('a available, string) result) ->
+  live_question:(context -> Radio_store_ask.kept -> (bool, string) result) ->
+  current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
+  ('a decision, string) result
+(** Evaluate the same decision as {!read} in a read transaction. [stage_audio]
+    comes from the stage at [at]. Supply all other observations for this
+    exact cut, including the settled front and any in-memory offers.
+    This neither expires queued pieces nor applies the chosen start. *)

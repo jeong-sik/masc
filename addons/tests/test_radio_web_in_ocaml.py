@@ -450,6 +450,7 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(asset.body, path)
             for path in ("/site-routes.toml", "/weather-points.toml", "/receiver-inputs.toml",
                          "/queue-order.sql", "/queue-songs.sql", "/playout-tail.sql",
+                         "/station-schema.sql", "/station-constraints.sql", "/media-assets.sql", "/stage-cues.sql",
                          "/studio_art.js", "/studio_frame.mjs"):
                 private = await both.get_and_head(path)
                 self.assertEqual(private.status, 404, path)

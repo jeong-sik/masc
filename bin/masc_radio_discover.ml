@@ -11,6 +11,9 @@ let report = function
   | Discovery.Invalid_request -> diagnostic "invalid_request"
   | Discovery.Invalid_country -> diagnostic "invalid_country"
   | Discovery.Catalogue_read -> diagnostic "catalogue_read"
+  | Discovery.Skipped count ->
+    let notice = `Assoc [ "radio_discover", `String "unreadable_tracks"; "count", `Int count ] in
+    prerr_endline ("<4>" ^ Yojson.Safe.to_string notice)
 
 let serve env db =
   let mono = Eio.Stdenv.mono_clock env in

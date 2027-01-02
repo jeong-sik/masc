@@ -59,11 +59,13 @@ let search_reply t = function
   | Ok No_answer -> Reply.problem 503 "A music service did not answer"
   | Ok Invalid_encoding -> Reply.problem 400 "q is not UTF-8 text"
   | Ok Invalid_limit -> Reply.problem 400 "Invalid limit"
-  | Error why -> t.station.warn why; Reply.problem 503 "Song search unavailable"
+  | Error _ -> t.station.warn "Catalogue read failed"; Reply.problem 503 "Song search unavailable"
+
+let skipped t n = t.station.warn (Printf.sprintf "Skipped %d unreadable catalogue records" n)
 
 let songs t (asked : Server.asked) =
   let text = Option.value (asked.query "q") ~default:"" and limit = asked.query "limit" in
-  search_reply t (Discovery.catalogue t.station.records ~text ~limit)
+  search_reply t (Discovery.catalogue ~skipped:(skipped t) t.station.records ~text ~limit)
 
 let discover t (asked : Server.asked) =
   if not (allows t t.searches ~most:Discovery.searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
@@ -72,7 +74,8 @@ let discover t (asked : Server.asked) =
     let text = Option.value (asked.query "q") ~default:"" and limit = asked.query "limit" in
     Eio.Semaphore.acquire t.searching;
     Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
-        search_reply t (Discovery.find records (Online services) ~country:(config ()).country ~text ~limit))
+        search_reply t
+          (Discovery.find ~skipped:(skipped t) records (Online services) ~country:(config ()).country ~text ~limit))
 
 (* -- Asking for one. -- *)
 

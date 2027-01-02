@@ -56,17 +56,18 @@ let longest_caption = limits.caption
 
 type answer = Items of Yojson.Safe.t list | Tracks of Yojson.Safe.t list | No_answer | Invalid_limit | Invalid_encoding
 
-let catalogue db ~text ~limit =
+let catalogue ~skipped db ~text ~limit =
   if not (String.is_valid_utf_8 text) then Ok Invalid_encoding
   else
     match Laws.page_size limits.catalogue_default limits.catalogue_maximum (Radio_web_query.count limit) with
     | None -> Ok Invalid_limit
     | Some most ->
       let query = Text.beginning ~most:longest_words (Json.stripped text) in
-      let+ songs = Radio_store.Search.public_matches db ~most query in
+      let+ { Radio_store.Search.selected = songs; unreadable } = Radio_store.Search.public_matches db ~most query in
+      if unreadable > 0 then skipped unreadable;
       Tracks (List.map Radio_web_song.public songs)
 
-let find db access ~country ~text ~limit =
+let find ~skipped db access ~country ~text ~limit =
   if not (String.is_valid_utf_8 text) then Ok Invalid_encoding
   else
     (* Strip before either limit. Only a link needs more than the words limit. *)
@@ -78,7 +79,8 @@ let find db access ~country ~text ~limit =
     | No_search -> Ok (Items [])
     | Bad_limit -> Ok Invalid_limit
     | Search_for most ->
-      let+ { Public.offers; unanswered } = Public.offers db access ~country ~most text in
+      let+ { Public.offers; unanswered; unreadable } = Public.offers db access ~country ~most text in
+      if unreadable > 0 then skipped unreadable;
       match offers, unanswered with
       | [], _ :: _ -> No_answer
       | _, _ -> Items (List.map Radio_web_song.offer offers)
@@ -86,17 +88,18 @@ let find db access ~country ~text ~limit =
 let version = 2
 let protocol = `Assoc [ "radio_discover", `Int version ]
 
-type failure = Invalid_request | Invalid_country | Catalogue_read
+type notice = Invalid_request | Invalid_country | Catalogue_read | Skipped of int
 
 let exchange ~report db services line =
+  let skipped count = report (Skipped count) in
   let count = function `String value -> Some value | _ -> None in
   let request = function
     | `List [ `String "songs"; `String text; ((`Null | `String _) as size) ] ->
-      catalogue db ~text ~limit:(count size) |> Result.map_error (fun _ -> Catalogue_read)
+      catalogue ~skipped db ~text ~limit:(count size) |> Result.map_error (fun _ -> Catalogue_read)
     | `List [ `String country; `Bool online; `String text; ((`Null | `String _) as size) ] ->
       let* country = Radio_station.Config.country country |> Result.map_error (fun _ -> Invalid_country) in
       let access = if online then Public.Online services else Public.Catalog in
-      find db access ~country ~text ~limit:(count size) |> Result.map_error (fun _ -> Catalogue_read)
+      find ~skipped db access ~country ~text ~limit:(count size) |> Result.map_error (fun _ -> Catalogue_read)
     | _ -> Error Invalid_request in
   let parsed = Json.of_string line |> Result.map_error (fun _ -> Invalid_request) in
   match Result.bind parsed request with

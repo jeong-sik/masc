@@ -4054,8 +4054,9 @@ connects one.
 
 1. In Patchbay, copy the template to an operator patch. Set its `keeper` to
    the independent editor. Set the two IDs in the source jack to the station's
-   run ID and installation ID. Save and enable it. Keep `script_review` for
-   invitations that have already been issued.
+   run ID and installation ID. Save and enable it. Keep `script_review`
+   until every script filed before the switch has ended. One that waits behind
+   another gets its invitation only when its turn comes.
 2. Use the same installation options as before. Include `--data-dir` with
    `station.toml` and add `--presenter-review script_verdict` to the preview.
    Presenter copy, bulletins and guest replies then all go to this jack.
@@ -4081,7 +4082,8 @@ set -- "$@" --presenter-review script_verdict
 ```
 
 The station commits the handoff with the new revision. A guest reply carries the
-question it answers, and a wire bulletin carries its article. The station fetches
+question it answers and the articles behind that question, and a wire bulletin
+carries its own. The station fetches
 cited articles outside the write transaction and checks the programme,
 revision and permissions again before keeping the question. While it reads,
 the first request page carries `preparing: true` even if its list is empty.

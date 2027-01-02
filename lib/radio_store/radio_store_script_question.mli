@@ -1,8 +1,9 @@
 (** What a patch is told about a script. Whoever judges it cannot
     ask the station anything, so all that belongs to the judgment is in the
     question: the draft and its earlier versions with what was said of them, the
-    question that a guest answers, the text of each source, the passage, the listener's request, what the catalogue
-    says of the song, and what the channel said lately. *)
+    question that a guest answers and the articles behind it, the text of each
+    source, the passage, the listener's request, what the catalogue says of the
+    song, and what the channel said lately. *)
 
 type page = { title : string option; text : string }
 

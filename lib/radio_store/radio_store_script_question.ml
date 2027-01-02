@@ -96,18 +96,21 @@ let excerpt desk kept id = Result.map (Option.map Briefs.passage_json) (desk.pas
 
 (* -- The sources. -- *)
 
-type source = { url : string; found : (page, string) result }
+(* The script cites it, or it came to the guest with the question. *)
+type source = { url : string; cited : bool; found : (page, string) result }
 
 let too_large = "its text does not fit into one question with the script and the sources before it"
 
-let source_json { url; found } =
+let source_json { url; cited; found } =
   let says = match found with
     | Ok page -> field "title" (Option.map text page.title) @ [ "text", text page.text ]
     | Error why -> [ "not_fetched", text why ] in
-  `Assoc (("url", text url) :: says)
+  let given = if cited then [] else [ "given_with_the_question", `Bool true ] in
+  `Assoc ((("url", text url) :: given) @ says)
 
-let for_the_records { url; found } =
-  { Verdict.url; not_fetched = Result.fold ~ok:(Fun.const None) ~error:Option.some found }
+let for_the_records { url; cited; found } =
+  if cited then Some { Verdict.url; not_fetched = Result.fold ~ok:(Fun.const None) ~error:Option.some found }
+  else None
 
 (* -- The question. -- *)
 
@@ -164,10 +167,12 @@ let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept
                [ "sources", `List (List.map source_json sources);
                  "recently_aired", `List (List.take count said);
                  "earlier_lines_left_out", `Bool (count < all); "untrusted_content", `Bool true ])) in
-  let question sources text = { Verdict.text; sources = List.map for_the_records sources } in
+  let question sources text = { Verdict.text; sources = List.filter_map for_the_records sources } in
   let* cited = Sources.cited db kept in
   let* cited = Option.to_result cited ~none:"The newsroom no longer has the story that this script reads" in
-  let sources = List.map (fun url -> { url; found = desk.fetched url }) cited in
+  let* behind = Sources.behind_the_question db kept in
+  let source cited url = { url; cited; found = desk.fetched url } in
+  let sources = List.map (source true) cited @ List.map (source false) behind in
   let fits_one text = desk.fits (Verdict.widest_request kept text) in
   let* whole = text sources all in
   if fits_one whole then Ok (question sources whole)

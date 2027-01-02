@@ -315,6 +315,9 @@ type opening = {
   report : Radio_store_copy.report option;  (** What it was reviewed with. *)
 }
 
+val of_words : Radio_store_database.t -> string -> (kept option, string) result
+(** The script whose words this line is the recording of. *)
+
 val opening : Radio_store_database.t -> channel:string -> thread:string -> (opening option, string) result
 (** The first question of a conversation. *)
 

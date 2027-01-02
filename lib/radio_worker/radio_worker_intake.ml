@@ -134,9 +134,10 @@ let current db ~load ~now r =
      | Some how ->
        let* station, rights = load () in
        let* context = programme db ~station ~at:(now ()) kept in
-       let+ cited = Sources.cited db kept in
+       let* cited = Sources.cited db kept in
+       let+ behind = Sources.behind_the_question db kept in
        match context, cited with
-       | Some ctx, Some urls -> Some { kept; ctx; how; rights; urls }
+       | Some ctx, Some cited -> Some { kept; ctx; how; rights; urls = cited @ behind }
        | None, _ | Some _, None -> None)
   | None -> Ok None
 

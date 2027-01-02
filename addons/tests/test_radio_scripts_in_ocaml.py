@@ -1221,7 +1221,8 @@ default_host = "host-a"
         self.assertEqual(self.air.scripts._get(script)["state"], "queued")
         return json.loads(question["messages"][0]["text"])
 
-    async def test_a_bulletin_a_question_and_its_answer_go_to_the_same_patch(self):
+    async def open_the_panel(self):
+        """A station with a newsroom and a guest. The song leaves time to prepare an answer."""
         self.cfg.write_text("""
 [station]
 script_delivery = "scripted"
@@ -1235,7 +1236,6 @@ panelists = ["guest-c"]
 id = "main"
 name = "Main"
 default_host = "host-a"
-panelists = ["guest-c"]
 """, encoding="utf-8")
         self.cfg_live.reload_strict()
         self.air.prepare_panel = True
@@ -1244,6 +1244,23 @@ panelists = ["guest-c"]
                                         artist="하늘", title="먼 바다", seconds=181)
         await self.air.play_track(actor="host-a", track_id=track["id"])
 
+    async def answered(self, question, answer):
+        """The patch approves the question, and the guest submits an answer to it."""
+        asking = await self.call("host-a", "radio_speak", channel="main", consent=True, text=question,
+                                 ask_guest="guest-c", question="Private direction")
+        await self.judged(asking["script_id"])
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        reply = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                                consent=True, submit_for_review=True, text=answer)
+        return ask["ask_id"], reply["script_id"]
+
+    def judgment(self, script):
+        return tuple(self.store.db.execute(
+            "SELECT request_json, result_json, outcome FROM radio_script_verdicts WHERE script_id=?",
+            (script,)).fetchone())
+
+    async def test_a_bulletin_a_question_and_its_answer_go_to_the_same_patch(self):
+        await self.open_the_panel()
         news = "내일 공연은 한 시간 늦게 시작합니다."
         bulletin = await self.call("writer", "radio_newsroom", action="submit", kind="bulletin", title="공연 안내",
                                    body=news, channel="main", air_now=True, consent=True, delivery="scripted")
@@ -1251,43 +1268,24 @@ panelists = ["guest-c"]
         self.assertEqual(material["draft"]["copy"]["text"], news)
         self.assertNotIn("panel_question", material)
 
-        words = "저녁의 같은 북소리는 왜 다르게 들릴까요?"
-        question = await self.call("host-a", "radio_speak", channel="main", consent=True, text=words,
-                                   ask_guest="guest-c", question="Private direction")
-        await self.judged(question["script_id"])
-        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
-        answer = "하루가 길었던 날엔 소리도 천천히 오더라고요."
-        reply = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
-                                consent=True, submit_for_review=True, text=answer)
-        material = await self.judged(reply["script_id"])
-        self.assertEqual(material["panel_question"], {"host": "host-a", "text": words})
+        question, answer = "저녁의 같은 북소리는 왜 다르게 들릴까요?", "하루가 길었던 날엔 소리도 천천히 오더라고요."
+        ask, script = await self.answered(question, answer)
+        material = await self.judged(script)
+        self.assertEqual(material["panel_question"], {"host": "host-a", "text": question})
         self.assertEqual(material["draft"]["copy"]["text"], answer)
-
-        def kept():
-            return self.store.db.execute(
-                "SELECT request_json, result_json, outcome FROM radio_script_verdicts WHERE script_id=?",
-                (reply["script_id"],)).fetchone()
-
-        self.assertIsNotNone(kept()["result_json"])
-        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
-        self.assertEqual(tuple(kept()), (None, None, "approve"))
+        self.assertIsNotNone(self.judgment(script)[1])
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask)
+        self.assertEqual(self.judgment(script), (None, None, "approve"))
 
     async def test_a_guest_who_takes_an_answer_back_takes_the_open_question_with_it(self):
-        store, now = self.store, self.now
-        script = (await self.file("답을 기다리는 동안 창밖을 봅니다."))["script_id"]
+        await self.open_the_panel()
+        ask, script = await self.answered("비 오는 날엔 무엇을 듣나요?", "창문을 조금 열어 두고 빗소리를 들어요.")
         asked, = await self.waiting()
-        with store.transaction():
-            store.db.execute(
-                """INSERT INTO panel_asks(id, channel, thread_id, host, guest, prompt, turn_index, state, created_at,
-                                          updated_at, reply_review_id)
-                   VALUES ('ask', 'main', 'thread', 'host-a', 'guest-c', 'Why?', 1, 'open', ?, ?, ?)""",
-                (now, now, script))
-            store.db.execute("UPDATE panel_asks SET state='withdrawn', updated_at=? WHERE id='ask'", (now,))
-        row = store.db.execute("SELECT request_json, outcome FROM radio_script_verdicts WHERE script_id=?",
-                               (script,)).fetchone()
-        self.assertEqual(tuple(row), (None, "dropped"))
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask)
+        self.assertEqual(self.judgment(script), (None, None, "dropped"))
         self.assertEqual(await self.waiting(), [])
         self.assertTrue(await self.bring(asked["request_id"]), "A late answer is received and changes nothing")
+        self.assertEqual(self.judgment(script), (None, None, "dropped"))
         self.assertEqual(self.air.scripts._get(script)["state"], "cancelled")
 
     async def test_a_pending_round_waits_and_a_broken_approval_frees_the_next_recording(self):

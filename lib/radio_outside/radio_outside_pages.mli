@@ -9,6 +9,12 @@ val traffic :
 
 val articles : Radio_outside_web.send -> Radio_reports.Feeds.t -> (Radio_reports.Articles.t list, string) result
 
+val preview :
+  Radio_outside_web.send -> Radio_reports.Feeds.publisher -> address:string -> headline:string ->
+  (Radio_reports.Articles.preview, string) result
+(** Read only an article of this publisher. Keep the publication time
+    separate from the feed's timestamp and the time of the request. *)
+
 val summary :
   Radio_outside_web.send -> Radio_reports.Feeds.publisher -> address:string -> headline:string ->
   (string, string) result

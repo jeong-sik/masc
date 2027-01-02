@@ -1,5 +1,5 @@
-(* Only --fetch opens a connection. The source is fixed by the published
-   bulletin configuration. A supplied observation never selects an address. *)
+(* Only --fetch and --preview open connections. The published catalogue
+   defines which addresses are allowed. Observations are always offline. *)
 module Bulletin = Radio_outside.Bulletin
 
 let write env response =
@@ -94,4 +94,42 @@ module News = struct
         | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "feed too large"
         | bytes -> Articles.read feed bytes in
       send env [ id, Fetch.run read ]
+
+  let publication : Articles.publication -> Yojson.Safe.t = function
+    | Published stamp -> `List [ text "published"; text stamp ]
+    | Missing -> `List [ text "missing" ]
+    | Invalid -> `List [ text "invalid" ]
+    | Ambiguous -> `List [ text "ambiguous" ]
+
+  (* The first line contains the exact address and title selected by the
+     desk. A stored observation supplies the original bytes after that line.
+     No arbitrary URL or response body can become a new fetch request. *)
+  let article_request id env read =
+    let input = Eio.Buf_read.of_flow ~max_size:(Articles.longest_answer + 1) (Eio.Stdenv.stdin env) in
+    let frame =
+      match Eio.Buf_read.line input with
+      | line -> Json.of_string line
+      | exception (End_of_file | Eio.Buf_read.Buffer_limit_exceeded) -> Error "Missing article" in
+    match Feeds.find id, frame with
+    | Some feed, Ok (`List [ `String address; `String headline ])
+      when Feeds.is_article feed.publisher address &&
+           Result.is_ok (Radio_station.Text.plain ~most:Articles.longest_headline headline) ->
+      let response = match Fetch.run (fun () -> read input feed.publisher ~address ~headline) with
+        | Ok (page : Articles.preview) ->
+          `Assoc [ "ok", `Assoc [ "summary", text page.summary; "published", publication page.published ] ]
+        | Error _ -> `Assoc [ "refused", text "article_unavailable" ] in
+      write env response;
+      0
+    | Some _, (Ok _ | Error _) | None, _ -> invalid env
+
+  let observe_article id env =
+    article_request id env (fun input publisher ~address ~headline ->
+      match Eio.Buf_read.take_all input with
+      | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "Page too large"
+      | page -> Articles.preview publisher ~address ~headline page)
+
+  let preview id env =
+    article_request id env (fun input publisher ~address ~headline ->
+      if not (Eio.Buf_read.at_end_of_input input) then Error "Unexpected observation"
+      else connected env (fun _ ask -> Radio_outside.Pages.preview ask publisher ~address ~headline))
 end

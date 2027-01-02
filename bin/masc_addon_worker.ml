@@ -80,6 +80,9 @@ let () =
   | [ "radio-news"; "--protocol" ] -> print_endline Radio_install.Programs.news_protocol
   | "radio-news" :: "--fetch" :: ids -> exit (Eio_main.run (Masc_radio_reports.News.fetch ids))
   | [ "radio-news"; "--observe"; id ] -> exit (Eio_main.run (Masc_radio_reports.News.observe id))
+  | [ "radio-news"; "--observe-article"; id ] ->
+    exit (Eio_main.run (Masc_radio_reports.News.observe_article id))
+  | [ "radio-news"; "--preview"; id ] -> exit (Eio_main.run (Masc_radio_reports.News.preview id))
   | [ "radio-weather" ] -> exit (Eio_main.run (Masc_radio_reports.supplied Weather))
   | [ "radio-traffic" ] -> exit (Eio_main.run (Masc_radio_reports.supplied Traffic))
   | [ "radio-weather"; "--fetch" ] -> exit (Eio_main.run (Masc_radio_reports.fetch Weather))

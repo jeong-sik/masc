@@ -13,8 +13,9 @@ from test_radio_realtime_ops import FakeClock, FakeVoice, STATION_TOML
 from air import AirEngine
 from models import LiveConfig, NewsroomKind
 from radio_fixture import publisher_page
-from radio_mcp import frame_bytes
+from radio_mcp import HostResult, frame_bytes
 from search import TrackSearcher
+from stdio_decider import ExchangeFailure
 from store import RadioStore
 from worker import RadioWorker
 
@@ -57,6 +58,15 @@ class NewsDeskCase(unittest.IsolatedAsyncioTestCase):
                "caller": {"kind": "keeper", "name": actor}}
         return await self.worker.call("lane_call", req)
 
+    async def operator_press(self, args):
+        reply = await self.worker.call("lane_operator", {"tool": "radio_newsroom", "arguments": args})
+        self.assertIsInstance(reply, HostResult)
+        self.assertFalse(reply["isError"], reply)
+        payload = reply["structuredContent"]
+        self.assertEqual(payload["status"], "confirmed")
+        self.assertEqual(payload["io.github.jeong-sik/masc.observation-effect"], "reads_only")
+        return reply
+
     async def news(self, who="host-a", channel="main"):
         response = await self.call(who, "radio_status", {"channel": channel})
         self.assertFalse(response.get("isError"), response)
@@ -93,6 +103,26 @@ class DeadlineTests(NewsDeskCase):
         result = await self.call(actor, args={**self.request, **changes})
         self.assertFalse(result.get("isError"), result)
         return result["structuredContent"]
+
+    async def test_news_pages_do_not_bypass_a_missing_or_failed_host(self):
+        url = self.store.get_newsroom_item(self.item)["source"]["url"]
+        host = self.worker.station_host
+        for args in (self.request, {"action": "headlines", "channel": "main"},
+                     {"action": "lookup", "channel": "main", "source_url": url}):
+            with self.subTest(action=args["action"]):
+                with patch.object(self.worker, "station_host", None):
+                    missing = await self.worker.call("lane_operator", {"tool": "radio_newsroom", "arguments": args})
+                failure = missing["structuredContent"]
+                self.assertEqual(failure["status"], "failed_before_effect")
+                self.assertEqual(failure["result"]["code"], "unavailable")
+                with patch.object(host, "request_until", return_value=ExchangeFailure.EXITED) as exchange:
+                    lost = await self.call(args=args)
+                    exchange.assert_awaited_once()
+                self.assertTrue(lost["isError"], lost)
+                self.assertEqual(lost["structuredContent"]["code"], "unavailable")
+                recovered = await self.call(args=args)
+                self.assertIsInstance(recovered, HostResult)
+                self.assertFalse(recovered["isError"], recovered)
 
     async def test_wire_lookup_is_local_channel_scoped_and_never_confirms_the_source(self):
         article = self.store.get_newsroom_item(self.item)
@@ -169,7 +199,9 @@ class DeadlineTests(NewsDeskCase):
                         {**next_page, "channel": "lounge"}, {"status": "aired"}, {"air_now": True}):
             self.assertTrue((await self.call(args={**self.request, **invalid}))["isError"])
         self.clock.advance(600)
-        self.assertTrue((await self.call(args=next_page))["isError"])
+        stale = await self.call(args=next_page)
+        self.assertTrue(stale["isError"])
+        self.assertEqual(stale["structuredContent"]["code"], "leads_changed")
         self.assertEqual([r["id"] for r in (await self.page())["leads"]], [later])
 
     async def test_deadlines_follow_feed_and_desk_authority(self):
@@ -201,11 +233,8 @@ class DeadlineTests(NewsDeskCase):
                 "source_id": "seoul", "publisher": "Seoul",
                 "published_at": self.clock() - 5, "expires_at": self.clock() + 150,
             }, self.clock())
-        request = {"tool": "radio_newsroom", "arguments": {**self.request, "limit": 100}}
-        result = await self.worker.call("lane_operator", request)
-        payload = result["structuredContent"]
-        self.assertEqual(payload["status"], "confirmed")
-        page = payload["result"]
+        result = await self.operator_press({**self.request, "limit": 100})
+        page = result["structuredContent"]["result"]
         self.assertEqual((len(page["leads"]), page["total"], page["next_offset"]), (100, 101, 100))
         frame = frame_bytes({"id": 1, "jsonrpc": "2.0", "result": result})
         manifest = Path(__file__).resolve().parents[1] / "radio" / "lane.toml"

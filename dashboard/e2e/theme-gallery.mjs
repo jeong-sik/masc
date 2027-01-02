@@ -62,13 +62,19 @@ import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 import { checkClosedWaitPush } from './wait-push-language.mjs'
 import { checkFirecracker, terminalFixture } from './theme-firecracker.mjs'
+import { checkStage2Cmdk } from './stage2-cmdk-shortcuts.mjs'
+import { checkStage3Observability } from './stage3-observability-workbench.mjs'
+import { checkStage4IdeWorkbench } from './stage4-ide-workbench.mjs'
 
 const { values } = parseArgs({ options: {
   constitution: { type: 'boolean' },
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
   journeys: { type: 'string', default: '' },
 } })
-const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
+const chromeChannel = values.browser === 'chrome'
+const engine = chromeChannel
+  ? chromium
+  : [chromium, firefox, webkit].find(type => type.name() === values.browser)
 assert(engine, 'Unknown Playwright browser: ' + values.browser)
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
@@ -306,6 +312,9 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'step-run') return await checkStepRuns({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
     if (journey === 'skill-marketplaces') return await checkSkillMarketplaces({ page, origin, size, capture, choose })
+    if (journey === 'stage2-cmdk') return await checkStage2Cmdk({ page, origin, size, capture })
+    if (journey === 'stage3-observability') return await checkStage3Observability({ page, origin, size, capture, choose })
+    if (journey === 'stage4-ide-workbench') return await checkStage4IdeWorkbench({ page, origin, size, capture })
     const terminal = journey === 'firecracker' ? await terminalFixture(page) : null
     const addApprovalGate = journey === 'flows' ? await withFlowReadings(page, origin) : null
     const listening = journey === 'study' ? Promise.all(
@@ -519,7 +528,7 @@ try {
   // The default headless shell receives pushes but denies notifications.
   // Share the full browser process, with a fresh context for each journey.
   const testPush = values.built && engine === chromium && !values.constitution
-  const channel = testPush ? 'chromium' : undefined
+  const channel = chromeChannel ? 'chrome' : testPush ? 'chromium' : undefined
   browser = await engine.launch({ headless: !values.headed, channel })
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
@@ -597,6 +606,9 @@ try {
   if (names.includes('goal-measurement')) journeys.push('goal-measurement')
   if (names.includes('radio-programmes')) journeys.push('radio-programmes')
   if (names.includes('readme')) journeys.push('readme')
+  if (names.includes('stage2-cmdk')) journeys.push('stage2-cmdk')
+  if (names.includes('stage3-observability')) journeys.push('stage3-observability')
+  if (names.includes('stage4-ide-workbench')) journeys.push('stage4-ide-workbench')
   assert.deepEqual([...names, ...leftOut].filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))

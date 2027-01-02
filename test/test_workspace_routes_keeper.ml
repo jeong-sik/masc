@@ -2052,23 +2052,26 @@ let test_sandbox_git_diff_snapshot_rejects_aba_mutation () =
     let shim_dir = Filename.concat root "shim" in
     Unix.mkdir shim_dir 0o755;
     let shim_git = Filename.concat shim_dir "git" in
-    Out_channel.with_open_bin shim_git (fun oc ->
-      Printf.fprintf oc
-        "#!/usr/bin/env python3\n\
-         import os, subprocess, sys\n\
-         target = %S\n\
-         args = sys.argv[1:]\n\
-         if 'diff' in args:\n\
-             st = os.stat(target)\n\
-             with open(target, 'wb') as f:\n\
-                 f.write(b'aba\\n')\n\
-             rc = subprocess.call([%S] + args)\n\
-             with open(target, 'wb') as f:\n\
-                 f.write(b'two\\n')\n\
-             os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))\n\
-             sys.exit(rc)\n\
-         sys.exit(subprocess.call([%S] + args))\n"
-        notes real_git real_git);
+    let shim_source =
+      String.concat "\n"
+        [ "#!/usr/bin/env python3"
+        ; "import os, subprocess, sys"
+        ; Printf.sprintf "target = %S" notes
+        ; "args = sys.argv[1:]"
+        ; "if 'diff' in args:"
+        ; "    st = os.stat(target)"
+        ; "    with open(target, 'wb') as f:"
+        ; "        f.write(b'aba\\n')"
+        ; Printf.sprintf "    rc = subprocess.call([%S] + args)" real_git
+        ; "    with open(target, 'wb') as f:"
+        ; "        f.write(b'two\\n')"
+        ; "    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))"
+        ; "    sys.exit(rc)"
+        ; Printf.sprintf "sys.exit(subprocess.call([%S] + args))" real_git
+        ; ""
+        ]
+    in
+    Out_channel.with_open_bin shim_git (fun oc -> output_string oc shim_source);
     Unix.chmod shim_git 0o755;
     let aba_answer =
       match

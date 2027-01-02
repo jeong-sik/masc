@@ -6,6 +6,7 @@ from decimal import Decimal
 import io
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import sys
@@ -363,6 +364,35 @@ class WorkerTests(unittest.TestCase):
         # A page that wrote no formula, or only one that does not hold, asks for no change.
         self.assertEqual(changed(), set())
         self.assertEqual(changed((1, 1, "=C2*3")), set())
+
+    def test_a_line_follows_the_one_cell_that_it_names(self) -> None:
+        quote = workbook.Sheet(
+            "납품", [["품목", "금액"], ["가", "300"], ["나", "1,200"], ["합계", "1,500"]], head=1, foot=1, formulas=((3, 1, "=B2+B3"),),
+        )
+        rates = workbook.Sheet("원두's", [["무엇", "값"], ["할인", "3.5%"], ["증감", "-20"]], head=1)
+
+        def said(text: str, source: str, *sheets: workbook.Sheet) -> str | None:
+            line = workbook.Words(text, 0, (workbook.Link(0, len(text), source),))
+            return workbook.line_formula(line, workbook.fill(list(sheets), [sheet.name for sheet in sheets]))[0]
+
+        both = (quote, rates)
+        self.assertEqual(said("1,500원", "='납품'!B4", *both), """=TEXT('납품'!B4,"#,##0")&"원\"""")
+        self.assertEqual(said("3.5%", "='원두''s'!$b$2", *both), """=TEXT('원두''s'!$B$2,"0.0%")""")
+        self.assertEqual(said('"총액"\n1,500', "=B4", quote), '="""총액"""&CHAR(10)&TEXT(\'납품\'!B4,"#,##0")')
+        for text, source in (
+            ("1,500", "=B4"), ("1,500", "='없음'!B4"), ("1,500", "='납품'!B9"), ("1,500", "='납품'!A4"), ("1,400", "='납품'!B4"),
+            ("1,500", "='납품'!B4*1"), ("5", "='같음'!B2"), ("1,500원 3건", "='납품'!B4"), ("없음", "='납품'!B4"), ("1,500", "=[1]납품!B4"),
+        ):
+            with self.subTest(text, source=source):
+                same = [workbook.Sheet("같음", [["a", "b"], ["c", "5"]], head=1)] * 2
+                self.assertIsNone(said(text, source, *both, *same))
+        # XlsxWriter looks for the names of functions in quoted words and names, too.
+        self.assertEqual(said("SORT(가) 1,500", "=B4", quote), '="SORT"&"(가) "&TEXT(\'납품\'!B4,"#,##0")')
+        self.assertEqual(workbook.sheet_name("SORT(표)", 1, set()), "SORT (표)")
+        # What Excel takes as one piece of a formula is short, and so is the whole.
+        pieces = re.findall('"(글+)"', said("글" * 300 + "1,500", "=B4", quote))
+        self.assertEqual(("".join(pieces), max(map(len, pieces))), ("글" * 300, workbook.LONGEST_WORDS_IN_FORMULA))
+        self.assertIsNone(said("글" * sheet_formula.LONGEST_FORMULA + "1,500", "=B4", quote))
 
     def test_the_text_sheet_says_what_no_sheet_name_says(self) -> None:
         sheet = workbook.Sheet("예산", [["a"]])
@@ -837,6 +867,31 @@ class PageTests(unittest.TestCase):
             spanned["c"][4][0][3][row][1][-1][0] = ["", ["n"], [["note", "x"], ["masc-formula", source]]]
         (sheet,), _ = page_blocks.tables({"meta": {}, "blocks": [spanned]})
         self.assertEqual(sheet.formulas, ((0, 2, "=1"), (1, 2, "=2")))
+
+    def test_a_line_knows_which_of_its_words_a_table_gives(self) -> None:
+        def span(source: str, *inside: dict[str, object]) -> dict[str, object]:
+            return {"t": "Span", "c": [["", ["n"], [["masc-formula", source]]], list(inside)]}
+
+        space = {"t": "Space"}
+        line = {"t": "Para", "c": [
+            space, *words("총액"), space, {"t": "Strong", "c": [span("=B2", *words("1,500"), *words("원"))]}, *words("과"), span("=B3", *words("20"), space),
+        ]}
+        head = {"t": "Header", "c": [1, ["", [], []], [*words("모두"), {"t": "LineBreak"}, span("=B2", *words("1,500"))]]}
+        _, lines = page_blocks.tables({"meta": {}, "blocks": [head, {"t": "BulletList", "c": [[line]]}]})
+        self.assertEqual([line.text for line in lines], ["모두 1,500", "- 총액 1,500원과20"])
+        self.assertEqual(
+            [[(line.text[link.start:link.stop], link.source) for link in line.links] for line in lines],
+            [[("1,500", "=B2")], [("1,500원", "=B2"), ("20", "=B3")]],
+        )
+
+        # Every element is told of once: two that stand side by side, and one that holds another.
+        sheet = table([(1, 1, "이름"), (1, 1, "값")], [(1, 1, "가"), (1, 1, "5")], [(1, 1, "나"), (1, 1, "7")], caption="표")
+        beside = {"t": "Para", "c": [span("=B2", *words("5")), span("=B2", *words("5"))]}
+        around = {"t": "Para", "c": [span("=B2", *words("나 "), span("=B3", *words("7")), *words("개"))]}
+        sheets, lines = page_blocks.tables({"meta": {}, "blocks": [sheet, beside, around]})
+        told = workbook.told(sheets, 4, lines)
+        self.assertEqual((told["kept"], told["unread"]), (3, 0))
+        self.assertEqual([(one["cell"], one["formula"]) for one in told["problems"]], [("나 7개", "=B2")])
 
     def test_the_text_beside_the_tables_keeps_its_order_and_their_places(self) -> None:
         def header(level: int, text: str) -> dict[str, object]:

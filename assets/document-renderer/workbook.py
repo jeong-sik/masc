@@ -8,7 +8,7 @@ was written. Everything else stays text, and text is never read as a formula.
 A formula comes from what the page says of a cell, beside the text it shows.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -33,6 +33,8 @@ HEAT_LOW, HEAT_HIGH = "#F4F8FE", "#86AEEA"
 SERIES_COLORS = ("#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#008300", "#4A3AA7", "#E34948")
 
 LONGEST_CELL = 32767  # characters, a limit of Excel
+# Excel takes 255 and counts an emoji as two.
+LONGEST_WORDS_IN_FORMULA = 127
 LONGEST_LINK = 2079  # more of its text, and XlsxWriter writes no link at all
 LONGEST_SHEET_NAME = 31
 FIRST_YEAR = 1901  # Excel counts a February 29 in 1900.
@@ -47,6 +49,7 @@ TEXT_SHEET = "안내"
 TITLE_SIZE, SECTION_SIZE, PART_SIZE = 18, 13, 11
 INPUTS_SAID = "노란 칸의 숫자를 고치면 수식이 든 칸이 따라 바뀝니다."
 TEXT_STAYS_SAID = "표의 숫자를 고쳐도 이 시트의 글은 바뀌지 않습니다."
+TEXT_FOLLOWS_SAID = "표의 숫자를 고치면 이 시트에서는 표에 이은 숫자만 따라 바뀝니다. 나머지 글은 그대로입니다."
 # The answer to the author of a page holds this many, and says how many there are.
 MOST_PROBLEMS_TOLD = 20
 NOTE_LOOK = {"author": "masc", "font_name": FONT, "font_size": 9, "width": 320, "height": 120}
@@ -95,15 +98,26 @@ class Sheet:
 
 
 @dataclass(frozen=True, slots=True)
+class Link:
+    """An element of a line whose number the page takes from a cell of a table."""
+
+    start: int
+    stop: int
+    source: str  # what the page wrote: ='표 이름'!B2
+
+
+@dataclass(frozen=True, slots=True)
 class Heading:
     level: int
     text: str
+    links: tuple[Link, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Words:
     text: str
     depth: int = 0  # how many lists hold it
+    links: tuple[Link, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +174,8 @@ def read_cells(sheet: Sheet) -> list[list[Value]]:
 
 
 def sheet_name(raw: str, index: int, used: set[str]) -> str:
-    cleaned = re.sub(r"[\\/?*\[\]:]", " ", raw).strip(" '")[:LONGEST_SHEET_NAME].rstrip(" '")
+    # XlsxWriter would read SORT( as a function, even in the quoted name of a sheet.
+    cleaned = re.sub(r"(?<=[A-Z])\(", " (", re.sub(r"[\\/?*\[\]:]", " ", raw)).strip(" '")[:LONGEST_SHEET_NAME].rstrip(" '")
     base = cleaned or f"Sheet {index}"
     name = base
     suffix = 2
@@ -298,15 +313,113 @@ def fixed_totals(
     ]
 
 
-def check_formulas(sheets: list[Sheet]) -> tuple[int, list[Problem]]:
-    """How many formulas the workbook of these tables holds, and every cell that is left without one."""
+@dataclass(frozen=True, slots=True)
+class Filled:
+    """A table as its sheet will hold it."""
+
+    sheet: Sheet
+    name: str
+    values: list[list[Value]]
+    formulas: dict[sheet_formula.Place, sheet_formula.Kept | sheet_formula.Refused]
+
+
+def fill(sheets: list[Sheet], names: list[str]) -> list[Filled]:
+    return [
+        Filled(sheet, name, values := read_cells(sheet), read_formulas(sheet, values))
+        for sheet, name in zip(sheets, names, strict=True)
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class Follows:
+    """A number of a line, from [start] to [stop], that the workbook reads from a cell."""
+
+    start: int
+    stop: int
+    place: str
+    shape: str
+
+
+NO_TABLE = (-1, 0)  # where the number of a line stands: in no table
+
+
+def follow(text: str, link: Link, tables: list[Filled]) -> Follows | sheet_formula.Refused:
+    try:
+        named, cell = sheet_formula.read_one_cell(link.source)
+    except sheet_formula.Unworkable as problem:
+        return sheet_formula.Refused(str(problem))
+    if named is None:
+        found = tables
+    else:
+        # The author knows the caption, and the sheet can have another name: cut, or with a number behind it.
+        found = [table for table in tables if table.sheet.name == named] or [table for table in tables if table.name == named]
+    if len(found) != 1:
+        return sheet_formula.Refused(
+            "표가 하나가 아니면 표 이름도 적어야 합니다: ='표 이름'!B2" if named is None
+            else "이름이 같은 표가 여럿입니다. 캡션을 서로 다르게 적어야 합니다" if found
+            else "그런 이름의 표가 없습니다"
+        )
+    table = found[0]
+    numbers = list(NUMBER.finditer(text, link.start, link.stop))
+    shown = read(numbers[0][0]) if len(numbers) == 1 else ""
+    if not isinstance(shown, Number):
+        return sheet_formula.Refused("수식이 붙은 글에는 숫자가 하나만 있어야 합니다")
+    place = (cell.row, cell.column)
+    held_there: dict[sheet_formula.Place, sheet_formula.Content] = {NO_TABLE: shown.value}
+    if cell.row < len(table.values) and cell.column < table.sheet.width:
+        formula = table.formulas.get(place)
+        held_there[place] = (
+            formula.value if isinstance(formula, sheet_formula.Kept) else held(table.values[cell.row][cell.column])
+        )
+    match sheet_formula.settle({NO_TABLE: cell}, held_there)[NO_TABLE]:
+        case sheet_formula.Kept():
+            return Follows(*numbers[0].span(), sheet_formula.in_sheet(table.name, cell), shown.shape)
+        case sheet_formula.Refused() as refused:
+            return refused
+
+
+def in_words(text: str) -> Iterator[str]:
+    """The words as the pieces of a formula, which takes only short ones."""
+    for number, line in enumerate(text.split("\n")):
+        if number:
+            yield "CHAR(10)"
+        # XlsxWriter would read SORT( as a function, even in quoted words.
+        for words in re.split(r"(?=\()", line):
+            for start in range(0, len(words), LONGEST_WORDS_IN_FORMULA):
+                yield '"' + words[start:start + LONGEST_WORDS_IN_FORMULA].replace('"', '""') + '"'
+
+
+def line_formula(line: Heading | Words, tables: list[Filled]) -> tuple[str | None, list[Follows | sheet_formula.Refused]]:
+    """The formula that says the line with the numbers of the tables, and what became of each of its links."""
+    results = [
+        sheet_formula.Refused("안에 수식이 붙은 글이 또 있습니다. 숫자마다 따로 감싸야 합니다")
+        if any(other is not link and link.start <= other.start and other.stop <= link.stop for other in line.links)
+        else follow(line.text, link, tables)
+        for link in line.links
+    ]
+    pieces: list[str] = []
+    at = 0
+    for result in results:
+        if isinstance(result, Follows):
+            pieces += [*in_words(line.text[at:result.start]), f'TEXT({result.place},"{result.shape}")']
+            at = result.stop
+    if not pieces:
+        return None, results
+    formula = "=" + "&".join([*pieces, *in_words(line.text[at:])])
+    if len(formula) > sheet_formula.LONGEST_FORMULA:
+        long = sheet_formula.Refused("줄이 길어서 수식으로 쓸 수 없습니다")
+        return None, [long if isinstance(result, Follows) else result for result in results]
+    return formula, results
+
+
+def check_formulas(sheets: list[Sheet], lines: Sequence[Line] = ()) -> tuple[int, list[Problem]]:
+    """How many formulas the workbook of these tables holds, and every number that is left without one."""
     used: set[str] = set()
+    tables = fill(sheets, [sheet_name(sheet.name, index, used) for index, sheet in enumerate(sheets, start=1)])
     kept = 0
     problems: list[Problem] = []
-    for index, sheet in enumerate(sheets, start=1):
-        name = sheet_name(sheet.name, index, used)
-        values = read_cells(sheet)
-        formulas = read_formulas(sheet, values)
+    for table in tables:
+        sheet, name, values, formulas = table.sheet, table.name, table.values, table.formulas
         kept += sum(isinstance(formula, sheet_formula.Kept) for formula in formulas.values())
         for row, column, source in sheet.formulas:
             match formulas[row, column]:
@@ -319,12 +432,22 @@ def check_formulas(sheets: list[Sheet]) -> tuple[int, list[Problem]]:
             Problem(name, sheet_formula.address(sheet_formula.Cell(*place)), "위의 수식이 바뀌어도 이 숫자는 그대로입니다")
             for place in fixed_totals(sheet, values, formulas)
         ]
+    for line in lines:
+        if not isinstance(line, (Heading, Words)):
+            continue
+        for link, result in zip(line.links, line_formula(line, tables)[1], strict=True):
+            match result:
+                case sheet_formula.Refused(why, gives):
+                    said = sheet_formula.quoted(line.text[link.start:link.stop])
+                    problems.append(Problem(TEXT_SHEET, said, why, sheet_formula.quoted(link.source), gives))
+                case Follows():
+                    kept += 1
     return kept, problems
 
 
-def told(sheets: list[Sheet], written: int) -> dict[str, object]:
+def told(sheets: list[Sheet], written: int, lines: Sequence[Line] = ()) -> dict[str, object]:
     """The answer for an author who wrote so many formulas on the page."""
-    kept, problems = check_formulas(sheets)
+    kept, problems = check_formulas(sheets, lines)
 
     def one(problem: Problem) -> dict[str, str]:
         said = {"table": problem.sheet, "cell": problem.cell, "why": problem.why}
@@ -337,7 +460,8 @@ def told(sheets: list[Sheet], written: int) -> dict[str, object]:
     return {
         "kept": kept, "problem_count": len(problems),
         "problems": [one(problem) for problem in problems[:MOST_PROBLEMS_TOLD]],
-        "unread": written - sum(len(sheet.formulas) for sheet in sheets),
+        "unread": written - sum(len(sheet.formulas) for sheet in sheets)
+        - sum(len(line.links) for line in lines if isinstance(line, (Heading, Words))),
     }
 
 
@@ -431,35 +555,41 @@ class Writer:
             case str():
                 page.write_string(row, column, value, self.format(**looks))
 
-    def text(self, lines: Sequence[Line], sheets: list[Sheet], names: list[str], name: str) -> None:
+    def text(self, lines: Sequence[Line], tables: list[Filled], name: str) -> None:
         """What the page says beside its tables, one line under the other, with a link where each table stood."""
         page = self.book.add_worksheet(name)
         row = 0
+        follows = False
 
-        def write(text: str, **looks: object) -> None:
-            nonlocal row
+        def write(text: str, formula: str | None = None, **looks: object) -> None:
+            nonlocal row, follows
             look = self.format(**{"bottom": 0, **looks})
+            if formula is not None:
+                page.write_formula(row, 0, formula, look, text)
+                row += 1
+                follows = True
+                return
             for start in range(0, len(text), LONGEST_CELL):
                 page.write_string(row, 0, text[start:start + LONGEST_CELL], look)
                 row += 1
 
         for line in lines:
             match line:
-                case Heading(level, text):
+                case Heading(level, text, _):
                     if row:
                         row += 1
                     size = TITLE_SIZE if level == 1 else SECTION_SIZE if level == 2 else PART_SIZE
-                    write(text, bold=True, font_size=size)
-                case Words(text, depth):
-                    write(text, indent=depth + 1)
+                    write(text, line_formula(line, tables)[0], bold=True, font_size=size)
+                case Words(text, depth, _):
+                    write(text, line_formula(line, tables)[0], indent=depth + 1)
                 case TableHere(number, lead):
-                    place = "internal:'" + names[number].replace("'", "''") + "'!A1"
+                    place = "internal:" + sheet_formula.in_sheet(tables[number].name, sheet_formula.Cell(0, 0))
                     look = self.format(bottom=0, font_color=LINK, underline=1)
-                    page.write_url(row, 0, place, look, (lead + sheets[number].name)[:LONGEST_LINK])
+                    page.write_url(row, 0, place, look, (lead + tables[number].sheet.name)[:LONGEST_LINK])
                     row += 1
-        if any(inputs(sheet, values := read_cells(sheet), read_formulas(sheet, values)) for sheet in sheets):
+        if follows or any(inputs(table.sheet, table.values, table.formulas) for table in tables):
             row += 1
-            write(TEXT_STAYS_SAID, font_color=MUTED)
+            write(TEXT_FOLLOWS_SAID if follows else TEXT_STAYS_SAID, font_color=MUTED)
         page.set_column(0, 0, WIDEST_PORTRAIT_SHEET)
         self.paper(page)
 
@@ -480,13 +610,13 @@ class Writer:
         page.fit_to_pages(*WHOLE_WIDTH_ON_ONE_PAGE)
         page.set_footer("&C&P / &N")
 
-    def sheet(self, sheet: Sheet, name: str) -> None:
+    def sheet(self, table: Filled) -> None:
+        sheet, name, values, formulas = table.sheet, table.name, table.values, table.formulas
         for row in sheet.rows:
             for text in row:
                 if len(text) > LONGEST_CELL:
                     raise ValueError(f"a cell of {name} is longer than the {LONGEST_CELL} characters Excel holds")
         page = self.book.add_worksheet(name)
-        values = read_cells(sheet)
         numbers = number_columns(sheet, values)
         for row, column, down, across in sheet.merged:
             look = self.format(**self.looks(sheet, row, column, numbers))
@@ -495,7 +625,6 @@ class Writer:
             (row + y, column + x)
             for row, column, down, across in sheet.merged for y in range(down) for x in range(across) if (y, x) != (0, 0)
         }
-        formulas = read_formulas(sheet, values)
         kept = {place: formula for place, formula in formulas.items() if isinstance(formula, sheet_formula.Kept)}
         changed = inputs(sheet, values, formulas)
         for row, cells in enumerate(values):
@@ -626,10 +755,10 @@ def write(sheets: list[Sheet], path: str, lines: Sequence[Line] = ()) -> None:
     import xlsxwriter
 
     used: set[str] = set()
-    names = [sheet_name(sheet.name, index, used) for index, sheet in enumerate(sheets, start=1)]
+    tables = fill(sheets, [sheet_name(sheet.name, index, used) for index, sheet in enumerate(sheets, start=1)])
     with xlsxwriter.Workbook(path, {"in_memory": True}) as book:
         writer = Writer(book)
         if says_more(sheets, lines):
-            writer.text(lines, sheets, names, sheet_name(TEXT_SHEET, 0, used))
-        for sheet, name in zip(sheets, names, strict=True):
-            writer.sheet(sheet, name)
+            writer.text(lines, tables, sheet_name(TEXT_SHEET, 0, used))
+        for table in tables:
+            writer.sheet(table)

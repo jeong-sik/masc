@@ -186,6 +186,26 @@ KEEP_TABLE_SHAPES = """(() => {
   }
 })()"""
 
+# The reader of the page forgets what most elements say beside their words, and
+# not what a span says. A span holds no blocks, so it goes into the one block
+# that has all the words, and nowhere if there are more.
+NAME_LINKED_WORDS = """(() => {
+  const block = 'address,article,aside,blockquote,dd,details,div,dl,dt,fieldset,figcaption,figure,footer,form,'
+    + 'h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,summary,table,ul'
+  for (const name of ['data-masc-formula', 'masc-formula']) {
+    for (const element of document.querySelectorAll(`[${name}]:not(span, table, table *)`)) {
+      let holder = element
+      while (holder.firstElementChild?.matches(block)
+        && holder.firstElementChild.textContent.trim() === holder.textContent.trim()) holder = holder.firstElementChild
+      if (holder.matches('table') || holder.querySelector(block) !== null) continue
+      const words = document.createElement('span')
+      words.setAttribute(name, element.getAttribute(name))
+      words.append(...holder.childNodes)
+      holder.append(words)
+    }
+  }
+})()"""
+
 # Number the drawings and open what hides them. A stored picture only notes its
 # file here: the browser cannot open that address, and a picture that is gone
 # would change the size of the others. A page that glides from one look to the
@@ -454,6 +474,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 case _:
                     raise page_browser.PageError("a drawing of the page could not be measured")
             browser.run(PUT_BACK)
+        browser.run(NAME_LINKED_WORDS)
         page = browser.run(PLACE_DRAWINGS % json.dumps(drawn))
     if not isinstance(page, str):
         raise page_browser.PageError("the page could not be read back")

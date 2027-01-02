@@ -115,6 +115,7 @@ TOKEN = re.compile(
     re.ASCII,
 )
 ADDRESS = re.compile(r"(\$?)([A-Z]+)(\$?)([0-9]+)")
+ONE_CELL = re.compile(r"=\s*(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<bare>[^\s'!]+))\s*!\s*)?(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})")
 
 
 def address(cell: Cell) -> str:
@@ -288,6 +289,19 @@ def quoted(text: str) -> str:
 
 def read(source: str) -> Term:
     return Reader(source).formula()
+
+
+def read_one_cell(source: str) -> tuple[str | None, Cell]:
+    """The sheet, if it is named, and the cell of a formula that names a cell and nothing else."""
+    match = ONE_CELL.fullmatch(source.strip())
+    if match is None:
+        raise Unworkable("글 속 숫자는 표의 한 칸만 가리킬 수 있습니다: ='표 이름'!B2")
+    quoted_name = match["quoted"]
+    return match["bare"] if quoted_name is None else quoted_name.replace("''", "'"), cell_at(match["cell"].upper())
+
+
+def in_sheet(name: str, cell: Cell) -> str:
+    return "'" + name.replace("'", "''") + "'!" + address(cell)
 
 
 def written(term: Term | Area, beside: int = 0) -> str:

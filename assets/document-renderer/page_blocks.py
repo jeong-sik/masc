@@ -17,11 +17,19 @@ NESTED_LIST_INDENT = "  "
 CHART_TABLES = "차트의 숫자"  # the heading over them at the end of a document
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Formula:
+    """What one element says of the number in it. Two elements that say the same are still two."""
+
+    source: str
+
+
 @dataclass(frozen=True, slots=True)
 class Face:
     bold: bool = False
     italic: bool = False
     link: int | None = None
+    formula: Formula | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +75,10 @@ class Reader:
                     yield Text(opening, face)
                     yield from self.inlines(inner, face)
                     yield Text(closing, face)
-                case {"t": "Span" | "Cite", "c": [_, list(inner)]}:
+                case {"t": "Span", "c": [[_, _, list(attributes)], list(inner)]}:
+                    source = dict(attributes).get("masc-formula")
+                    yield from self.inlines(inner, face if source is None else replace(face, formula=Formula(source)))
+                case {"t": "Cite", "c": [_, list(inner)]}:
                     yield from self.inlines(inner, face)
                 case {"t": "Code" | "Math", "c": [_, str(text)]}:
                     if clean := UNPRINTABLE.sub("", text):
@@ -355,6 +366,27 @@ def one_line(blocks: list[dict[str, object]]) -> str:
     return " ".join(plain(Reader(lambda _: False).blocks(blocks)).split())
 
 
+def with_links(blocks: list[dict[str, object]], lead: str) -> tuple[str, tuple[workbook.Link, ...]]:
+    """The words of [blocks] behind [lead], and which of them the page takes from a table."""
+    text = ""
+    found: dict[Formula, tuple[int, int]] = {}
+    for piece in Reader(lambda _: False).blocks(blocks):
+        if isinstance(piece, Picture):
+            continue
+        start, text = len(text), text + piece.text
+        if piece.face.formula is not None:
+            # An element goes on behind another one that stands in it.
+            first, _ = found.get(piece.face.formula, (start, start))
+            found[piece.face.formula] = (first, len(text))
+    margin = len(text) - len(text.lstrip())
+    text = lead + text.strip()
+    moved = len(lead) - margin
+    return text, tuple(
+        workbook.Link(max(len(lead), start + moved), min(len(text), stop + moved), formula.source)
+        for formula, (start, stop) in found.items()
+    )
+
+
 def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[workbook.Line]]:
     """Each table, named by its caption or else by the heading above it, and the text that stood around them."""
     found: list[workbook.Sheet] = []
@@ -375,7 +407,8 @@ def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[work
                 case {"t": "Header", "c": [int(level), _, _]}:
                     heading = one_line([block])
                     if heading:
-                        lines.append(workbook.Heading(level, lead + heading))
+                        words, links = with_links([block], lead)
+                        lines.append(workbook.Heading(level, re.sub(r"\s", " ", words), links))
                 case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
                     grid = table_grid(block)
                     if grid.rows:
@@ -410,8 +443,9 @@ def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[work
                             visit(definition, figure, chart, depth, f"{lead}{name}: ")
                         lead = ""
                 case {"t": "Plain" | "Para" | "LineBlock" | "CodeBlock"}:
-                    if said := text([block]):
-                        lines.append(workbook.Words(lead + said, depth))
+                    words, links = with_links([block], lead)
+                    if words != lead:
+                        lines.append(workbook.Words(words, depth, links))
                 case {"t": "HorizontalRule"}:
                     pass
                 case _:

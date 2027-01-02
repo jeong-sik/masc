@@ -213,8 +213,9 @@ type formulas =
   ; problem_count : int
   ; problems : formula_problem list  (** The first of them. *)
   ; unread : int
-    (** Formulas written where no cell of an exported table is, such as on a
-        [span] or in a table inside a cell. *)
+    (** Formulas written where the Excel file has neither a cell nor a line of
+        text, such as in a caption, on an element inside a cell, or on one that
+        holds several paragraphs. *)
   }
 
 (** What the device of a reader asks a page for ([prefers-color-scheme]). *)

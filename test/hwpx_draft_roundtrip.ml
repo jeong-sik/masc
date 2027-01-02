@@ -238,13 +238,17 @@ let export_page_that_ends_with_a_table ~base_path ~save =
    One attribute lacks its "data-", and the export reads it all the same. *)
 let page_with_formulas =
   {|<!doctype html><html lang="ko"><body><h1>예산</h1>
+<p>SORT(정렬)한 모두 <strong data-masc-formula="='워크숍'!B5">1,247,400원</strong></p>
+<div data-masc-formula="='워크숍'!C3"><p>24명</p></div>
+<p data-masc-formula="='워크숍'!C2">버스 2대, <b data-masc-formula="='워크숍'!C3">24</b>명</p>
+<section data-masc-formula="='워크숍'!C3"><p>모두</p><p>24명</p></section>
 <table><caption>워크숍</caption><tr><th>항목</th><th>금액</th><th>수량</th><th>단가</th></tr>
 <tr><td>버스</td><td data-masc-formula="=C2*D2">900,000</td><td>2</td><td>450,000</td></tr>
 <tr><td>점심</td><td data-masc-formula="=C3*D3">288,000</td><td>24</td><td>12,000</td></tr>
 <tr><td>예비비</td><td masc-formula="=ROUND(SUM(B2:B3)*5%,0)">59,400</td><td></td><td></td></tr>
 <tfoot><tr><td>합계</td><td>1,247,400</td><td></td><td></td></tr></tfoot></table>
-<table><caption>틀린 수식</caption><tr><th>무엇</th><th>값</th></tr>
-<tr><td>다른 값</td><td data-masc-formula="=2*3">7</td></tr>
+<table data-masc-formula="=1"><caption>틀린 수식</caption><tr><th>무엇</th><th>값</th></tr>
+<tr><td>다른 값 <b data-masc-formula="=1">1</b></td><td data-masc-formula="=2*3">7</td></tr>
 <tr><td>링크</td><td data-masc-formula='=HYPERLINK("https://example.org","1")'>1</td></tr></table>
 <p>칸 밖의 <span data-masc-formula="=1">1</span></p></body></html>|}
 

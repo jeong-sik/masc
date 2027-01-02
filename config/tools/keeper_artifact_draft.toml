@@ -39,9 +39,12 @@ formulas comes with a page that carries data-masc-formula. kept is
 how many formulas its Excel file holds. problems names the cells that keep a
 fixed number instead, why, and in gives what the formula comes to; it lists the
 first of problem_count. A number in a total row that has no formula under cells
-that have one is named too: leave it when it is meant to stay. unread counts the
-formulas that are not used because they stand outside the td or th of a table,
-or in a table inside a cell.
+that have one is named too: leave it when it is meant to stay. A formula on an
+element of the text beside the tables, such as ='표 이름'!D8 on a strong, keeps
+the number of that line with the table: for one that is not used, table is 안내
+and cell is the text of the element. unread counts the formulas that stand where
+the file has neither a cell nor a line, such as in a caption, on an element inside a
+cell, or on one that holds several paragraphs.
 takes_any_answer comes with a page that has a question in a .masc-quiz whose
 field takes whatever is written for the right answer: count says how many, and
 listed gives the words around the first of them and their pattern. The browser

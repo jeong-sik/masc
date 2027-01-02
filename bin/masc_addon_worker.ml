@@ -91,6 +91,8 @@ let () =
   | [ "radio-daily" ] -> exit (Radio_daily.main ())
   | [ "radio-archive"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_web.Archive.protocol)
   | [ "radio-archive"; "--state"; state ] -> exit (Masc_radio_archive.main state)
+  | [ "radio-archive"; "--state"; state; "--notes"; directory ] ->
+    exit (Masc_radio_archive.main ~notes:directory state)
   | [ "radio-research"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_search.Desk.protocol)
   | [ "radio-research"; "--state"; state; "--data"; directory; "--language"; language ] ->
     exit (Masc_radio_research.main ~state ~directory ~language)

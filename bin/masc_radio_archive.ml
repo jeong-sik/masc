@@ -2,7 +2,7 @@
    controls and operator data never use this connection. *)
 module Archive = Radio_web.Archive
 
-let serve env state =
+let serve env ~notes state =
   (* The station admits a 4 KiB POST. Allow for JSON escaping on this pipe
      and a small envelope containing the station's time. *)
   let input = Eio.Buf_read.of_flow ~max_size:(6 * 4096 + 1024) (Eio.Stdenv.stdin env) in
@@ -12,8 +12,8 @@ let serve env state =
     match Eio.Buf_read.line input with
     | exception End_of_file -> 0
     | exception Eio.Buf_read.Buffer_limit_exceeded -> 1
-    | line -> send (Archive.answer ~state line); next () in
+    | line -> send (Archive.answer ?notes ~state line); next () in
   send Archive.protocol;
   next ()
 
-let main state = Eio_main.run (fun env -> serve env state)
+let main ?notes state = Eio_main.run (fun env -> serve env ~notes state)

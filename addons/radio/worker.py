@@ -338,7 +338,7 @@ class RadioWorker:
                     read_private_file, self.config.seed_library_path, max_bytes=MAX_SEED_BYTES, secret=False
                 )
             sp_ready = await asyncio.to_thread(_validate_optional_spotify_toml, self.search.spotify_toml)
-            info = self.config.reload_strict()
+            info = await self.config.reload()
             mark_effect()
             self.search.invalidate_spotify_token()
             seeded = self.store.seed_library_bytes(seed_bytes) if seed_bytes is not None else 0
@@ -414,6 +414,10 @@ class RadioWorker:
                                if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
+        # Check the current roster before authorizing a Keeper, including
+        # the second pass after a read waited on other files.
+        if actor is not None:
+            await self.config.refresh()
         st = self.config.station
         if "webhook_event_id" in args:
             requested = require_str(args["webhook_event_id"], "webhook_event_id")
@@ -1021,12 +1025,14 @@ async def run_station(args, sock):
         if sock is not None:
             from station_service import station_link
             ready = await connections.enter_async_context(station_link(sock, args))
-        config = LiveConfig(
+        config = await asyncio.to_thread(
+            LiveConfig,
             args.data_dir,
             program=program,
             dynamic_provider=store.list_dynamic_channels,
             schedule_provider=store.list_channel_slots,
         )
+        await connections.enter_async_context(config.on_air())
         if args.mode:
             # Validate any supplied settings before changing the mode.
             # Mark interrupted readings before the mode closes their segments.

@@ -7,6 +7,8 @@ external operator data directory and hot-reload safely (fail-closed) when edited
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from bisect import bisect_right
 from datetime import date, datetime, time, timedelta
@@ -22,6 +24,7 @@ import re
 import shutil
 import stat
 import subprocess
+from time import monotonic as monotonic_time
 import tomllib
 from typing import Literal, TypeGuard
 import unicodedata
@@ -45,6 +48,18 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+
+
+def _reader_times() -> tuple[float, float]:
+    with Path(__file__).with_name("station-reader.toml").open("rb") as file:
+        times = tomllib.load(file)
+    if (times.keys() != {"timeout_seconds", "retry_seconds"}
+            or any(type(n) not in (int, float) or not math.isfinite(n) or n <= 0 for n in times.values())):
+        raise ValueError("Expected positive reader timeout and retry intervals in station-reader.toml")
+    return times["timeout_seconds"], times["retry_seconds"]
+
+
+READER_TIMEOUT, READER_RETRY = _reader_times()
 STANDALONE_ROSTER = Path(__file__).resolve().with_name("standalone-station.toml")
 MAX_LOCAL_VOICE_TIMEOUT = 900
 # Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
@@ -1506,7 +1521,7 @@ class StationConfig:
             raise ValueError("station.toml is too large")
         binary = shutil.which(program)
         if not binary:
-            raise OSError("Station settings reader unavailable")
+            raise StationReaderError("Station settings reader unavailable")
         binary = os.path.abspath(binary)
         file = os.stat(binary)
         version = (file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns, file.st_ctime_ns)
@@ -1581,6 +1596,10 @@ class StationConfig:
         return cls(**values)
 
 
+class StationReaderError(OSError):
+    """A safe process diagnostic with no input, filenames or child stderr."""
+
+
 @lru_cache(maxsize=1)
 def _station_reply(binary: str, version: tuple[int, ...], source: bytes) -> bytes:
     """Reuse only the last immutable result for the same reader and TOML bytes.
@@ -1590,11 +1609,13 @@ def _station_reply(binary: str, version: tuple[int, ...], source: bytes) -> byte
     mutable StationConfig, and never skip the private file check.
     """
     try:
-        done = run_fed([binary, "radio-settings", "--read"], source, timeout=STATION_HANDSHAKE_TIMEOUT)
+        done = run_fed([binary, "radio-settings", "--read"], source, timeout=READER_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise StationReaderError("Station settings reader timed out") from exc
     except (OSError, subprocess.SubprocessError) as exc:
-        raise OSError("Station settings reader unavailable") from exc
+        raise StationReaderError("Station settings reader unavailable") from exc
     if done.returncode:
-        raise OSError("Station settings reader failed")
+        raise StationReaderError(f"Station settings reader exited with status {done.returncode}")
     return done.stdout
 
 
@@ -1656,18 +1677,27 @@ def load_spots(path: Path | None) -> list[Spot]:
     return result
 
 
+@dataclass(frozen=True)
+class RejectedStation:
+    reason: str
+
+
 class LiveConfig:
     """Fail-closed hot-reloading wrapper around external operator station files."""
 
     def __init__(self, data_dir: Path | None, *, dynamic_provider=None, schedule_provider=None,
-                 program: str = "masc-addon-worker"):
+                 program: str = "masc-addon-worker", monotonic=monotonic_time):
         self.data_dir = Path(data_dir) if data_dir else None
         self._settings_reader = program
+        self._monotonic = monotonic
+        self._failed_stamp: tuple[int, ...] | None = None
+        self._retry_at = 0.0
+        self._read_lock = asyncio.Lock()
+        self._wake_reader = None
         self._dynamic_provider = dynamic_provider
         self._schedule_provider = schedule_provider
-        self._station_mtime: tuple[int, ...] | None = None
-        self._spots_mtime: tuple[int, ...] | None = None
-        self._has_station_file = bool(self.station_path and self.station_path.exists())
+        self._station_mtime = self._stamp(self.station_path)
+        self._has_station_file = self._station_mtime is not None
         self._file_error: str | None = None
         self._dynamic_error: str | None = None
         self._warned_orphan_channels: set[str] = set()
@@ -1681,7 +1711,7 @@ class LiveConfig:
             self._station = replace(base, revision=identity("station-config-v2", base._revision_fields()))
             self._file_error = "station.toml missing in configured data directory"
         self._spots: list[Spot] = load_spots(self.spots_path)
-        self._record_mtimes()
+        self._spots_mtime = self._stamp(self.spots_path)
 
     @property
     def last_error(self) -> str | None:
@@ -1724,10 +1754,6 @@ class LiveConfig:
         except OSError:
             return None
 
-    def _record_mtimes(self):
-        self._station_mtime = self._stamp(self.station_path)
-        self._spots_mtime = self._stamp(self.spots_path)
-
     def _apply_dynamic(self, base: StationConfig) -> StationConfig:
         merged = base
         dyn_err: str | None = None
@@ -1762,36 +1788,95 @@ class LiveConfig:
         slots = self._schedule_provider() if self._schedule_provider is not None else {}
         return merged.with_channel_slots(slots, strict_unknown=False) if slots else merged
 
+    def _pending(self) -> tuple[int, ...] | None:
+        stamp = self._stamp(self.station_path)
+        if stamp == self._station_mtime:
+            return None
+        if stamp is None:
+            if self._has_station_file:
+                self._warn("station.toml missing; retaining last valid configuration")
+            return None
+        if stamp == self._failed_stamp and self._monotonic() < self._retry_at:
+            return None
+        return stamp
+
+    def _warn(self, message: str) -> None:
+        if self._file_error != message:
+            LOG.warning("%s", message)
+        self._file_error = message
+
+    def _read_candidate(self) -> StationConfig | RejectedStation:
+        # No database access here. The on-air reader runs this off the loop.
+        try:
+            return StationConfig.load(self.station_path, program=self._settings_reader)
+        except OSError as exc:
+            reason = str(exc) if isinstance(exc, StationReaderError) else (exc.strerror or type(exc).__name__)
+            return RejectedStation(reason)
+        except (ValueError, KeyError) as exc:
+            return RejectedStation(str(exc))
+
+    def _accept(self, stamp: tuple[int, ...], candidate: StationConfig | RejectedStation) -> None:
+        # A result describes exactly one version of the file. Do not publish
+        # it, or defer a newer edit, if replacement won the race.
+        if self._stamp(self.station_path) != stamp:
+            return
+        if isinstance(candidate, RejectedStation):
+            self._warn(f"station.toml reload failed: {candidate.reason}")
+            self._failed_stamp = stamp
+            self._retry_at = self._monotonic() + READER_RETRY
+            return
+        try:
+            self.for_broadcast(candidate)
+        except (ValueError, KeyError) as exc:
+            self._warn(f"station.toml reload failed: {exc}")
+            return
+        self._station = candidate
+        self._has_station_file = True
+        self._station_mtime = stamp
+        self._failed_stamp = None
+        self.last_error = None
+
+    async def refresh(self) -> None:
+        """Read a changed file once. Recheck live overlays on their owning loop."""
+        async with self._read_lock:
+            if (stamp := self._pending()) is not None:
+                candidate = await asyncio.to_thread(self._read_candidate)
+                self._accept(stamp, candidate)
+
+    @asynccontextmanager
+    async def on_air(self):
+        """While broadcasting, a settings read never waits for a subprocess."""
+        if self._wake_reader is not None:
+            raise RuntimeError("Station reader already running")
+        loop = asyncio.get_running_loop()
+        requested = asyncio.Event()
+
+        async def follow():
+            while True:
+                await requested.wait()
+                requested.clear()
+                await self.refresh()
+
+        async with asyncio.TaskGroup() as group:
+            reader = group.create_task(follow())
+            self._wake_reader = lambda: loop.call_soon_threadsafe(requested.set)
+            try:
+                yield
+            finally:
+                self._wake_reader = None
+                reader.cancel()
+
     @property
     def station(self) -> StationConfig:
-        stamp = self._stamp(self.station_path)
-        if stamp != self._station_mtime:
-            if stamp is None and self._has_station_file:
-                # Fail-closed: never fall back to open hosting if station.toml disappears
-                msg = "station.toml missing; retaining last valid configuration"
-                if self._file_error != msg:
-                    LOG.warning(msg)
-                self._file_error = msg
-            elif stamp is not None:
-                try:
-                    loaded = StationConfig.load(self.station_path, program=self._settings_reader)
-                    merged = self.for_broadcast(loaded)
-                    self._station = loaded
-                    self._has_station_file = True
-                    self._station_mtime = stamp
-                    self._file_error = None
-                    self._dynamic_error = None
-                    return merged
-                except OSError as exc:
-                    msg = f"station.toml reload failed: {exc.strerror or type(exc).__name__}"
-                    if self._file_error != msg:
-                        LOG.warning(msg)
-                    self._file_error = msg
-                except (ValueError, KeyError) as exc:
-                    msg = f"station.toml reload failed: {exc}"
-                    if self._file_error != msg:
-                        LOG.warning(msg)
-                    self._file_error = msg
+        if (stamp := self._pending()) is not None:
+            if self._wake_reader is None:
+                self._accept(stamp, self._read_candidate())
+            else:
+                # Until a new file is accepted, keep file pins and withdraw
+                # optional recording alternatives just as for a refused edit.
+                if self._file_error is None:
+                    self._file_error = "station.toml change awaiting validation"
+                self._wake_reader()
         return self._apply_dynamic(self._station)
 
     @property
@@ -1814,10 +1899,25 @@ class LiveConfig:
                 LOG.warning("spots.json reload failed: %s", type(exc).__name__)
         return self._spots
 
-    def reload_strict(self) -> dict:
-        if self.data_dir is not None and (self.station_path is None or not self.station_path.exists()):
+    def _read_reload(self):
+        stamp = self._stamp(self.station_path)
+        if self.data_dir is not None and stamp is None:
             raise ValueError("station.toml is missing")
         loaded = StationConfig.load(self.station_path, program=self._settings_reader)
+        return stamp, loaded
+
+    async def reload(self) -> dict:
+        """An explicit operator reload may retry immediately."""
+        async with self._read_lock:
+            stamp, loaded = await asyncio.to_thread(self._read_reload)
+            return self._install_reload(stamp, loaded)
+
+    def reload_strict(self) -> dict:
+        return self._install_reload(*self._read_reload())
+
+    def _install_reload(self, stamp, loaded: StationConfig) -> dict:
+        if self._stamp(self.station_path) != stamp:
+            raise ValueError("station.toml changed during reload")
         # Validate dynamic channels & schedules strictly BEFORE committing reload so conflicts fail closed
         merged = self.for_broadcast(loaded)
         try:
@@ -1826,8 +1926,10 @@ class LiveConfig:
             raise ValueError(f"Invalid spots.json: {exc}") from exc
         self._station = loaded
         self._spots = spots
-        self._has_station_file = bool(self.station_path and self.station_path.exists())
-        self._record_mtimes()
+        self._has_station_file = stamp is not None
+        self._station_mtime = stamp
+        self._failed_stamp = None
+        self._spots_mtime = self._stamp(self.spots_path)
         self.last_error = None
         return {
             "station_name": merged.name,

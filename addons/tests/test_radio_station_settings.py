@@ -1,10 +1,14 @@
 """Check the limits used by on-air speech and the station clock.
 No live station, cloud APIs or device audio."""
 
+import asyncio
+import math
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import tomllib
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +16,7 @@ ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS), str(ADDONS / "tests")]
 
 from air import AirEngine, LocalPlayback
+import models
 from models import LiveConfig, SegmentKind, StationConfig
 from store import RadioStore
 import voice
@@ -23,6 +28,148 @@ from test_radio_station_in_ocaml import STATION_KNOBS, document
 
 def station(**settings) -> StationConfig:
     return StationConfig.from_toml(document({"station": {"name": "연습실", **settings}}).encode())
+
+
+class OnAirStationReaderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.install("Alpha")
+
+    def install(self, name):
+        data = f'[station]\nname = "{name}"\n'.encode()
+        pending = self.root / "next.toml"
+        pending.write_bytes(data)
+        pending.chmod(0o600)
+        pending.replace(self.root / "station.toml")
+        return data
+
+    async def test_the_air_loop_keeps_the_last_station_until_the_current_file_is_ready(self):
+        loop = asyncio.get_running_loop()
+        owner = threading.get_ident()
+        overlays = []
+
+        def channels():
+            overlays.append(threading.get_ident())
+            self.assertIs(asyncio.get_running_loop(), loop)
+            return [{"id": "relay", "name": "Relay"}]
+
+        config = LiveConfig(self.root, dynamic_provider=channels, monotonic=lambda: 10.0)
+        original_permission = config.recording_access.same_recording_seconds
+        self.assertIsNotNone(original_permission)
+        original = models.run_fed
+        waiting = {}
+        reading = threading.Lock()
+
+        def delay(command, source, **options):
+            self.assertNotEqual(threading.get_ident(), owner)
+            self.assertTrue(reading.acquire(blocking=False), "Two readers ran at once")
+            try:
+                ready, release = waiting[source]
+                reply = original(command, source, **options)
+                loop.call_soon_threadsafe(ready.set)
+                if not release.wait(timeout=5):
+                    raise AssertionError("The air loop could not release the reader")
+                return reply
+            finally:
+                reading.release()
+
+        requested = asyncio.Event()
+
+        async def refresh():
+            requested.set()
+            await config.refresh()
+
+        with patch.object(models, "run_fed", side_effect=delay) as reader:
+            async with asyncio.timeout(10), config.on_air(), asyncio.TaskGroup() as tasks:
+                try:
+                    stale = self.install("Bravo")
+                    stale_ready, release_stale = asyncio.Event(), threading.Event()
+                    waiting[stale] = stale_ready, release_stale
+                    self.assertEqual(config.station.name, "Alpha")
+                    await stale_ready.wait()
+                    self.assertIsNone(config.recording_access.same_recording_seconds)
+
+                    current = self.install("Delta")
+                    current_ready, release_current = asyncio.Event(), threading.Event()
+                    waiting[current] = current_ready, release_current
+                    self.assertEqual(config.station.name, "Alpha")
+                    pending = tasks.create_task(refresh())
+                    await requested.wait()
+                    self.assertFalse(pending.done())
+                    self.assertEqual(reader.call_count, 1)
+                    release_stale.set()
+
+                    await current_ready.wait()
+                    self.assertFalse(pending.done())
+                    self.assertEqual(config.station.name, "Alpha")
+                    overlays.clear()
+                    release_current.set()
+                    await pending
+                    self.assertTrue(overlays)
+                    self.assertEqual(config.station.name, "Delta")
+                    self.assertEqual(config.station.channel("relay").name, "Relay")
+                    self.assertEqual(config.recording_access.same_recording_seconds, original_permission)
+                    self.assertEqual(set(overlays), {owner})
+                    self.assertIsNone(config.last_error)
+                finally:
+                    for _, release in waiting.values():
+                        release.set()
+            self.assertEqual([call.args[1] for call in reader.call_args_list], [stale, current])
+
+    async def test_a_new_file_and_manual_reload_can_retry_before_the_reader_interval(self):
+        with (ADDONS / "radio" / "station-reader.toml").open("rb") as source:
+            times = tomllib.load(source)
+        now = 10.0
+        config = LiveConfig(self.root, monotonic=lambda: now)
+        original = models.run_fed
+        failed = subprocess.CompletedProcess([], 23, b"", b"private diagnostic")
+        timeout = subprocess.TimeoutExpired(["reader"], timeout=times["timeout_seconds"], stderr=b"private diagnostic")
+
+        with patch.object(models, "run_fed", return_value=failed) as reader:
+            async with asyncio.timeout(10), config.on_air():
+                first = self.install("Cedar")
+                await config.refresh()
+                self.assertEqual(reader.call_args.kwargs["timeout"], times["timeout_seconds"])
+                self.assertIn("exited", config.last_error)
+                self.assertNotIn("private diagnostic", config.last_error)
+                for _ in range(50):
+                    self.assertEqual(config.station.name, "Alpha")
+                await config.refresh()
+                self.assertEqual(reader.call_count, 1)
+
+                # A new inode can be read straight away, even at the same instant.
+                second = self.install("Maple")
+                reader.side_effect = timeout
+                await config.refresh()
+                self.assertIn("timed out", config.last_error)
+                self.assertNotIn("private diagnostic", config.last_error)
+                reader.side_effect = original
+                retry_at = now + times["retry_seconds"]
+                now = math.nextafter(retry_at, now)
+                for _ in range(50):
+                    self.assertEqual(config.station.name, "Alpha")
+                await config.refresh()
+                self.assertEqual(reader.call_count, 2)
+                self.assertIn("timed out", config.last_error)
+
+                now = retry_at
+                await config.refresh()
+                self.assertEqual(config.station.name, "Maple")
+                self.assertIsNone(config.last_error)
+
+                third = self.install("Birch")
+                reader.side_effect = None
+                await config.refresh()
+                self.assertEqual(config.station.name, "Maple")
+                self.assertIn("exited", config.last_error)
+                reader.side_effect = original
+                loaded = await config.reload()
+                self.assertEqual(config.station.name, "Birch")
+                self.assertEqual(loaded["revision"], config.station.revision)
+                self.assertIsNone(config.last_error)
+            self.assertEqual([call.args[1] for call in reader.call_args_list], [first, second, second, third, third])
 
 
 class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):

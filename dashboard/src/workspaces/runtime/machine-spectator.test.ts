@@ -453,7 +453,8 @@ function connectGamepad() {
 }
 
 // A machine whose program watches the keys.
-async function liveHeld(machine: MachineStreamSource, padLayout = () => Response.json({ code: 'no_layout' }, { status: 404 })) {
+async function liveHeld(machine: MachineStreamSource,
+  padLayout: () => Response | Promise<Response> = () => Response.json({ code: 'no_layout' }, { status: 404 })) {
   vi.useFakeTimers()
   registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
   const stream = machineStream()
@@ -650,6 +651,45 @@ it('plays a DOS program with the gamepad layout it has', async () => {
   expect(new Set(moves.slice(1).map(move => move.keys.join('+')))).toEqual(new Set(['space']))
   expect(moves.slice(1).reduce((sum, move) => sum + move.hold_frames, 0)).toBeGreaterThanOrEqual(15)
   expect(isUp()).toBe(true)
+})
+
+it('plays with the newest gamepad layout of the program on the screen, whichever read answers last', async () => {
+  const { press } = connectGamepad()
+  const dos = machineStreamSources[0]
+  const layoutOf = (key: string) => Response.json({ buttons: [{ button: 'BTN_SOUTH', keys: [key] }] })
+  const reads: Array<(answer: Response) => void> = []
+  const { canvas, stream, moves, pass } = await liveHeld(dos, () => new Promise<Response>(resolve => { reads.push(resolve) }))
+  const pressSouth = async () => {
+    press(true, 0)
+    await pass(50)
+    press(false, 0)
+    await pass(50)
+    return moves.at(-1)?.keys
+  }
+  act(() => { canvas.focus() })
+  await pass(50)
+  // Another program is loaded before the read for the first one is answered.
+  stream.push('machine_frame', { ...frame(dos, green, 2), incarnation: 'worker-2', watches_keys: true })
+  await pass(50)
+  expect(reads).toHaveLength(2)
+  reads[1]?.(layoutOf('space'))
+  await pass(20)
+  reads[0]?.(layoutOf('esc'))
+  await pass(20)
+  expect(await pressSouth()).toEqual(['space'])
+
+  // Somebody changes the layout, and the screen that has the focus is clicked
+  // twice. The first of the two reads answers last, with what it found then.
+  fireEvent.pointerDown(canvas)
+  await pass(50)
+  fireEvent.pointerDown(canvas)
+  await pass(50)
+  expect(reads).toHaveLength(4)
+  reads[3]?.(layoutOf('return'))
+  await pass(20)
+  reads[2]?.(layoutOf('esc'))
+  await pass(20)
+  expect(await pressSouth()).toEqual(['return'])
 })
 
 it('does not play a machine with a gamepad while another window has the focus', async () => {

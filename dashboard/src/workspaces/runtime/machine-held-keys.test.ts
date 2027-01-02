@@ -221,6 +221,21 @@ it.each([10, 80, 300])('keys in turn are a press each, and what is held stays do
   expect(keysOf([[0, 'down', 'right'], [500, 'in turn', 'a'], [500, 'up', 'right']])).toEqual(['right', 'right+a', ''])
 })
 
+it.each([10, 80, 300])('a held key that is pressed in turn goes up and down again, answers after %i ms', (answerMs) => {
+  const keysOf = (edges: readonly Edge[]) => {
+    const seen = runs(play(edges, answerMs).frames)
+    for (const [, frames] of seen) expect(frames).toBeGreaterThanOrEqual(5)
+    return seen.map(([keys]) => keys)
+  }
+  expect(keysOf([[0, 'down', 'right'], [500, 'in turn', 'right a'], [1000, 'up', 'right']]))
+    .toEqual(['right', '', 'right', 'right+a', 'right', ''])
+  // The other held key stays down.
+  expect(keysOf([[0, 'down', 'right'], [500, 'down', 'up'], [900, 'in turn', 'right'], [1400, 'up', 'right'], [1400, 'up', 'up']]))
+    .toEqual(['right', 'right+up', 'up', 'right+up', ''])
+  // It goes up in the same moment.
+  expect(keysOf([[0, 'down', 'right'], [500, 'in turn', 'right'], [500, 'up', 'right']])).toEqual(['right', '', 'right', ''])
+})
+
 it('lets go of the keys of one hand only', () => {
   const keys = new HeldKeys()
   keys.down('keyboard', 'KeyA', 'a', 0)

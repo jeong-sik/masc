@@ -3286,6 +3286,20 @@ let what_holds_no_text_is_not_pressed_to_fill_it () =
       check bool "the app has come up" false !came_up)
     [ "AXPopUpButton", "pop up button \"Size\""; "AXButton", "button \"Size\"" ]
 
+let a_slider_of_safari_is_set () =
+  let module P = Page () in
+  P.is_of_safari ();
+  let size = element "AXSlider" (("AXTitle", Text "Size") :: ("AXValue", Number 10.) :: at 1_100. 300. 200. 30.)
+      ~takes:[ "AXValue" ] in
+  set size "_AXPrimaryScreenHeight" (Number 1_080.);
+  size.keeps <- Some (fun name value -> match value with
+      | Text text -> set size name (Number (float_of_string text))
+      | _ -> ());
+  P.others := [ size ];
+  P.telling () ();
+  went_well (P.run [ step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "42" ] ]);
+  check bool "it has the number" true (get size "AXValue" = Number 42.)
+
 (* The first line takes longer than the page is waited for when nothing moves. *)
 let lines_are_typed_beside_what_is_there () =
   let module P = Page () in
@@ -5693,6 +5707,7 @@ let () =
         a_rich_text_in_a_frame_is_filled_under_something_else;
       case "what holds no text is not pressed to fill it" what_holds_no_text_is_not_pressed_to_fill_it;
       case "a plain field of Safari is not taken for a rich one" a_plain_field_of_safari_is_not_taken_for_a_rich_one;
+      case "a slider of Safari is set" a_slider_of_safari_is_set;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "lines go to the field that was pressed when nobody says where the caret is"

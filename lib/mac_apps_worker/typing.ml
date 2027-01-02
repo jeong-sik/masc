@@ -621,9 +621,11 @@ module Make (Mac : S) = struct
     match Value.number (value item.element), float_of_string_opt (String.trim text) with
     | Some _, Some number ->
       let wanted = Tree.number number in
+      (* A slider of WebKit takes its value from a text. It says that it took a number, too, and does nothing with it:
+         https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilitySlider.cpp *)
+      let content = if Pages_of.is_of_webkit item.element then Text wanted else Number number in
       Result.map filled
-        (put wanted ~refused:" takes no value" ~instead:"" (fun () ->
-             set run item.element (Number number) ~wanted))
+        (put wanted ~refused:" takes no value" ~instead:"" (fun () -> set run item.element content ~wanted))
     | Some _, None -> Error (called ^ " holds a number, and this is none")
     | None, _ ->
       let by_keys = ": click it, press Meta+a and type" in

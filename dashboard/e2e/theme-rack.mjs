@@ -677,16 +677,21 @@ async function checkScrolledWires(page, patch, capture) {
   // A wire turning down to its jack has to cross the level runs below it,
   // and the sizes of the cards decide where. Look for room along the visible
   // level run of each wire instead of at one fixed point.
-  const { height, stroke, wires } = await corridor.evaluate(el => {
+  const { height, stroke, wires, uneven } = await corridor.evaluate(el => {
     const box = el.getBoundingClientRect()
     const centre = box.left + box.width / 2
     const paths = [...el.closest('.pb-chassis').querySelectorAll('.pb-cable-hit')]
+    // The checks below leave these out, so the log has to name them.
+    const uneven = []
     const wires = paths.flatMap(path => {
       const length = path.getTotalLength()
       const matrix = path.getScreenCTM()
       const point = d => path.getPointAtLength(d).matrixTransform(matrix)
       const { y } = point(length / 2)
-      if (Math.abs(point(length / 3).y - point(2 * length / 3).y) > 0.1) return []
+      if (Math.abs(point(length / 3).y - point(2 * length / 3).y) > 0.1) {
+        uneven.push(path.dataset.pbWire)
+        return []
+      }
       const level = []
       for (let d = 0; d < length; d++) {
         const p = point(d)
@@ -705,9 +710,9 @@ async function checkScrolledWires(page, patch, capture) {
       return [{ id: path.dataset.pbWire, y, left, right, central: left <= centre && centre <= right,
         free: free.length, x: free[free.length >> 1] }]
     })
-    return { height: box.height, stroke: parseFloat(getComputedStyle(paths[0]).strokeWidth), wires }
+    return { height: box.height, stroke: parseFloat(getComputedStyle(paths[0]).strokeWidth), wires, uneven }
   })
-  console.info('Patchbay shelf travel', before.travel, 'height', height, 'pointer stroke', stroke, 'level runs', wires)
+  console.info('Patchbay shelf travel', before.travel, 'height', height, 'pointer stroke', stroke, 'level runs', wires, 'left out', uneven)
   await capture(page, 'phone-rack-scrolled')
   assert.equal(height, before.height)
   assert.ok(stroke > 0, 'Wire has no pointer stroke')

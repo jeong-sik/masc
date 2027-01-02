@@ -1003,8 +1003,9 @@ let test_creation_tools_reject_closed_goal_without_writes () =
 ;;
 
 (* A caller repeats or reports a failed call by what it says about the write.
-   A refusal comes before any write and says so. A failed save may have written
-   and does not claim otherwise. *)
+   A refusal comes before any write and says so. A save that did not finish may
+   have written and does not claim otherwise. None of the three here stops while
+   a file is being written. *)
 let test_task_tools_say_whether_a_failure_came_before_the_write () =
   with_test_env (fun config ->
     List.iter (fun id -> make_goal config ~id) [ "goal-a"; "goal-b"; "goal-closed"; "goal-twice" ];
@@ -1208,7 +1209,7 @@ let () =
         ; test_case "a Task created under a Goal is announced after its locks" `Quick
             test_creation_is_announced_after_its_locks
         ; test_case "Task creation tools reject closed Goals" `Quick test_creation_tools_reject_closed_goal_without_writes
-        ; test_case "a refused Task call says nothing was written, a failed save does not" `Quick
+        ; test_case "a refused Task call says nothing was written, an unfinished save does not" `Quick
             test_task_tools_say_whether_a_failure_came_before_the_write
         ; test_case "delete and binding share membership lock" `Quick test_delete_and_binding_share_membership_lock
         ; test_case "unknown task is rejected" `Quick test_unknown_task

@@ -135,13 +135,15 @@ class DraftRoundtrip(unittest.TestCase):
                 self.assertEqual((heading != "", "10월" in before), (name != "page.md", name == "page.md"))
                 if heading:
                     self.assertIn("10월", after)
+                # What the author folded stays where it was, under the name that the author gave it.
+                self.assertRegex(before, "표보기.단위:건.*16시")
                 self.assertNotIn("원본데이터표", joined, "a document has no part that unfolds")
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
         for word in ("지점", "12월", "서울", "✅"):
             self.assertIn(word, sheet)
         pictures = re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", (root / "page.md").read_text(encoding="utf-8"))
-        self.assertEqual(len(pictures), 5)
-        # The drawing, the stored picture, two charts and the picture with a name on it.
+        self.assertEqual(len(pictures), 6)
+        # The drawing, the stored picture, two charts, the picture with a name on it and one more chart.
         # Of the first four, only a chart has axes and words in it.
         measured = [
             subprocess.run(
@@ -165,7 +167,7 @@ class DraftRoundtrip(unittest.TestCase):
         for name, folder in (("page.docx", "word/media/"), ("page.pptx", "ppt/media/"), ("page.hwpx", "BinData/")):
             with zipfile.ZipFile(root / name) as document:
                 pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
-            self.assertEqual(len(pictures), 5, f"{name}: {pictures}")
+            self.assertEqual(len(pictures), 6, f"{name}: {pictures}")
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         self.check_page_that_ends_with_a_table(root)
@@ -276,7 +278,7 @@ class DraftRoundtrip(unittest.TestCase):
     def check_workbook(self, path: Path) -> None:
         with zipfile.ZipFile(path) as book:
             names = [sheet.get("name") for sheet in ET.fromstring(book.read("xl/workbook.xml")).iter(SHEET + "sheet")]
-            self.assertEqual(names, ["안내", "지점별", "채널별", "월별 건수", "요일별 건수"])
+            self.assertEqual(names, ["안내", "지점별", "채널별", "월별 건수", "요일별 건수", "시간대별 건수"])
             words = ["".join(item.itertext()) for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
             text = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
             channels = ET.fromstring(book.read("xl/worksheets/sheet3.xml"))
@@ -314,7 +316,7 @@ class DraftRoundtrip(unittest.TestCase):
         kept, refused = [
             {
                 cell.get("r"): (cell.findtext(SHEET + "f"), float(cell.findtext(SHEET + "v")))
-                for cell in sheet.iter(SHEET + "c") if cell.get("r").startswith("B") and cell.get("t") is None
+                for cell in sheet.iter(SHEET + "c") if cell.get("r").startswith("B") and cell.get("t") is None and cell.find(SHEET + "v") is not None
             }
             for sheet in sheets
         ]
@@ -332,6 +334,8 @@ class DraftRoundtrip(unittest.TestCase):
         marked = colors["C2"]
         self.assertEqual(len(marked), 1)
         self.assertEqual(sorted(cell for cell, color in colors.items() if color == marked), ["C2", "C3", "D2", "D3"])
+        # The line that says so stays under its table, clear of a chart beside it.
+        self.assertEqual([merged.get("ref") for merged in sheets[0].iter(SHEET + "mergeCell")], ["A7:D7"])
         # To sort this table would move the reserve away from the rows it counts.
         self.assertEqual([len(list(sheet.iter(SHEET + "autoFilter"))) for sheet in sheets], [0, 1])
         self.assertEqual(refused, {"B2": (None, 7.0), "B3": (None, 1.0)})

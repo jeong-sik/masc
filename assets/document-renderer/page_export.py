@@ -39,11 +39,14 @@ LOAD_PICTURES = """(() => {
 # Paper cannot be clicked, so nothing on it may stay folded.
 UNFOLD = "for (const folded of document.querySelectorAll('details')) folded.open = true"
 
-# A document has no part to unfold, so the name of the fold would say nothing in it.
-UNWRAP_CHART_TABLES = """(() => {
-  for (const fold of document.querySelectorAll('figure:has([data-masc-chart-preview]) details')) {
-    const [name, table, ...more] = fold.children
-    if (name?.localName === 'summary' && table?.localName === 'table' && more.length === 0) fold.replaceWith(table)
+# The Dashboard folds the table of a chart that it drew. A document has no part
+# to unfold, so the table says for itself that a chart shows its numbers. What
+# the author folded keeps the name that the author gave it.
+MARK_CHART_TABLES = """(() => {
+  for (const fold of document.querySelectorAll('figure[data-masc-chart] details.masc-chart-data')) {
+    const table = fold.querySelector(':scope > table')
+    table.setAttribute('data-masc-chart-table', '')
+    fold.replaceWith(table)
   }
 })()"""
 
@@ -419,7 +422,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 kept[page_browser.ORIGIN + prefix + digest] = name
     with open_page(files, workdir) as browser:
         settle(browser)
-        browser.run(UNWRAP_CHART_TABLES)
+        browser.run(MARK_CHART_TABLES)
         browser.run(MARK_PICTURE_BOXES)
         browser.run(SEPARATE_PIECES)
         browser.run(MARK_TABLE_HEADS)

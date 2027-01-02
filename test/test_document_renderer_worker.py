@@ -364,6 +364,15 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(changed(), set())
         self.assertEqual(changed((1, 1, "=C2*3")), set())
 
+    def test_the_text_sheet_says_what_no_sheet_name_says(self) -> None:
+        sheet = workbook.Sheet("예산", [["a"]])
+        title, place = workbook.Heading(1, "2027 예산안"), workbook.TableHere(0)
+        for lines, expected in (
+            ([], False), ([workbook.Heading(1, "예산"), place], False), ([title, place], True), ([place, workbook.Words("메모")], True),
+        ):
+            with self.subTest(lines):
+                self.assertEqual(workbook.says_more([sheet], lines), expected)
+
     def test_every_total_row_is_looked_at(self) -> None:
         def quote(*formulas: tuple[int, int, str]) -> list[str]:
             rows = [["", "금액", "수량"], ["가", "200", "2"], ["나", "300", "3"], ["합계", "500", ""], ["부가세", "50", ""], ["총액", "550", ""]]
@@ -850,20 +859,39 @@ class PageTests(unittest.TestCase):
         titled = {"meta": {"title": {"t": "MetaInlines", "c": words("예산")}}, "blocks": []}
         self.assertEqual(page_blocks.tables(titled), ([], [workbook.Heading(1, "예산")]))
 
-    def test_the_table_of_a_chart_follows_the_document(self) -> None:
-        def figure(kind: str, *inside: dict[str, object]) -> dict[str, object]:
-            return {"t": "Figure", "c": [["", [], [["masc-chart", kind]]], [None, [para(f"{kind} 이름")]], list(inside)]}
+    def charts_last(self, *blocks: dict[str, object]) -> list[object]:
+        moved = page_blocks.with_chart_tables_last({"meta": {}, "blocks": list(blocks)})
+        return [block.get("text", block.get("rows")) for block in self.layout(*moved["blocks"])["scaffold"]["blocks"]]
 
+    def chart(self, number: str, caption: str = "") -> dict[str, object]:
+        """A chart that the Dashboard drew, and the table that it folded."""
+        behind = table([(1, 1, number)])
+        behind["c"][0] = ["", [], [["masc-chart-table", ""]]]
         drawing = {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], ["media/drawing-0.png", ""]]}]}
-        document = {"meta": {}, "blocks": [
-            figure("bar", drawing, table([(1, 1, "12100")])), figure("bar", table([(1, 1, "그리지 못한 표")])), para("끝 글"),
-        ]}
+        return {"t": "Figure", "c": [["", [], []], [None, [para(caption)] if caption else []], [drawing, behind]]}
+
+    def test_the_table_of_a_chart_follows_the_document(self) -> None:
+        # The picture in a cell is no chart, and neither is one that the author put beside an open table.
+        pictured = table([(1, 1, "1,200")])
+        pictured["c"][4][0][3][0][1][0][4][0]["c"].append({"t": "Image", "c": [["", [], []], [], ["media/a.png", ""]]})
+        beside = {"t": "Figure", "c": [["", [], [["masc-chart", "bar"]]], [None, [para("그리지 못함")]], [pictured]]}
         self.assertEqual(
-            [block.get("text", block.get("rows")) for block in self.layout(*page_blocks.with_chart_tables_last(document)["blocks"])["scaffold"]["blocks"]],
-            ["", "bar 이름", [["그리지 못한 표"]], "bar 이름", "끝 글", page_blocks.CHART_TABLES, "bar 이름", [["12100"]]],
+            self.charts_last(self.chart("12100", "지점별"), beside, para("끝 글")),
+            ["", "지점별", [["1,200"]], "", "그리지 못함", "끝 글", page_blocks.CHART_TABLES, "지점별", [["12100"]]],
         )
-        untouched = {"meta": {}, "blocks": [table([(1, 1, "a")]), para("끝 글")]}
-        self.assertEqual(page_blocks.with_chart_tables_last(untouched), untouched)
+        self.assertEqual(self.charts_last(table([(1, 1, "a")]), para("끝 글")), [[["a"]], "끝 글"])
+
+    def test_the_moved_tables_say_whose_numbers_they_hold(self) -> None:
+        def header(text: str) -> dict[str, object]:
+            return {"t": "Header", "c": [2, ["", [], []], words(text)]}
+
+        moved = self.charts_last(
+            header("강남점"), self.chart("1"), self.chart("2", "월별"), header("홍대점"), self.chart("3"), self.chart("4", "월별"),
+            self.chart("5", "요일별"),
+        )
+        self.assertEqual(moved[moved.index(page_blocks.CHART_TABLES) + 1:], [
+            "강남점", [["1"]], "강남점", "월별", [["2"]], "홍대점", [["3"]], "홍대점", "월별", [["4"]], "요일별", [["5"]],
+        ])
 
     def test_spans_that_cross_are_not_merged_twice(self) -> None:
         crossed = table([(1, 1, "a"), (2, 1, "b"), (1, 1, "c")], [(1, 3, "d")])

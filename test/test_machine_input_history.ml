@@ -86,5 +86,41 @@ let test_transfer () =
     check bool "foreign page cannot become retained evidence" true
       (Result.is_error (Retain.retain (Retain.create ()) ~store ~instance_id:"worker-c"
         ~max_response_bytes:1024 ~call:forged foreign)) ))
+(* A reply has room for the whole history, and a move adds one input to it. *)
+let test_only_new_inputs_travel () =
+  let directory = Filename.temp_dir "machine-history-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () ->
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let store = Store.create ~root:(Filename.concat directory "artifacts") in
+    let worker = H.create ~encode:Fun.id () in
+    let host = Retain.create () in
+    let sent = ref [] in
+    let call ~name:_ ~arguments =
+      H.read worker ~arguments |> Result.map (fun json ->
+        sent := !sent @ Yojson.Safe.Util.(json |> member "entries" |> to_list);
+        {S.content=[];is_error=Some false;structured_content=Some json;_meta=None}) in
+    let retain entries =
+      sent := [];
+      H.publish worker ~incarnation:"load-1" ~entry_count:(List.length entries) ~newest_first:entries
+      |> captured
+      |> Retain.retain host ~store ~instance_id:"worker-a" ~max_response_bytes:1048576 ~call
+      |> unwrap |> ledger in
+    let played = List.init 100 (fun n -> record (100 - n)) in
+    ignore (retain played);
+    check bool "the first observation brings the whole history" true (!sent = played);
+    let reference = retain (record 101 :: played) in
+    check bool "one more input brings that input" true (!sent = [record 101]);
+    check string "the history is whole" (jsonl (List.init 101 (fun n -> record (n + 1))))
+      (unwrap (Store.read_jsonl store reference));
+    let more_than_asked ~name:_ ~arguments:_ = Ok {S.content=[];is_error=Some false;_meta=None;
+      structured_content=Some (`Assoc ["incarnation",`String "load-1";"entry_count",`Int 102;
+        "before",`Int 102;"next_before",`Int 100;"entries",`List [record 102;record 101]])} in
+    check bool "a page that reaches into the kept prefix is refused" true
+      (Result.is_error (H.publish worker ~incarnation:"load-1" ~entry_count:102
+          ~newest_first:(record 102 :: record 101 :: played)
+        |> captured
+        |> Retain.retain host ~store ~instance_id:"worker-a" ~max_response_bytes:1048576 ~call:more_than_asked)) ))
 let () = run "machine input history"
-  ["transfer",[test_case "paged immutable prefixes and partial failure" `Quick test_transfer]]
+  ["transfer",[test_case "paged immutable prefixes and partial failure" `Quick test_transfer;
+    test_case "only new inputs travel" `Quick test_only_new_inputs_travel]]

@@ -137,13 +137,42 @@ let compression_of_byte = function
 ;;
 
 module Meta = struct
-  type t = string
+  (* The text in pieces. A game's history is megabytes and every call saves
+     it, so the pieces are put together once, in the body they go out in. *)
+  type piece =
+    | Text of string
+    | First of int * Buffer.t  (* that many bytes of a buffer that only grows *)
 
-  let of_json json = Yojson.Safe.to_string json
+  type t = piece list
+
+  let of_json json = [ Text (Yojson.Safe.to_string json) ]
 
   let obj fields =
-    let field (name, value) = of_json (`String name) ^ ":" ^ value in
-    "{" ^ String.concat "," (List.map field fields) ^ "}"
+    let field index (name, value) =
+      Text (if index = 0 then "{" else ",") :: of_json (`String name) @ (Text ":" :: value)
+    in
+    match fields with
+    | [] -> [ Text "{}" ]
+    | _ :: _ -> List.concat (List.mapi field fields) @ [ Text "}" ]
+  ;;
+
+  let piece_length = function
+    | Text text -> String.length text
+    | First (length, _) -> length
+  ;;
+
+  let length t = List.fold_left (fun sum piece -> sum + piece_length piece) 0 t
+
+  (* Where the text ends in [into]. *)
+  let blit t ~into ~at =
+    List.fold_left
+      (fun at piece ->
+         let length = piece_length piece in
+         (match piece with
+          | Text text -> Bytes.blit_string text 0 into at length
+          | First (_, buffer) -> Buffer.blit buffer 0 into at length);
+         at + length)
+      at t
   ;;
 
   (* The array without its closing bracket. *)
@@ -157,14 +186,25 @@ module Meta = struct
 
   let add items json =
     if Buffer.length items > 1 then Buffer.add_char items ',';
-    Buffer.add_string items (of_json json)
+    Buffer.add_string items (Yojson.Safe.to_string json)
   ;;
 
-  let array items = Buffer.contents items ^ "]"
+  let array items = [ First (Buffer.length items, items); Text "]" ]
 end
 
+(* The meta behind its length, then the machine. *)
+let body_of ~meta ~machine_bytes =
+  let length = Meta.length meta in
+  let body = Bytes.create (8 + length + String.length machine_bytes) in
+  Bytes.set_int64_be body 0 (Int64.of_int length);
+  let at = Meta.blit meta ~into:body ~at:8 in
+  Bytes.blit_string machine_bytes 0 body at (String.length machine_bytes);
+  (* Nothing else holds these bytes, and nothing writes them again. *)
+  Bytes.unsafe_to_string body
+;;
+
 let encode (h : header) ~meta ~machine_bytes =
-  let body = sized meta ^ machine_bytes in
+  let body = body_of ~meta ~machine_bytes in
   let compression, stored =
     match Compression_codec.compress body with
     | Compression_codec.Compressed payload -> (Zstd, payload)

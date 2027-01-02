@@ -28,7 +28,7 @@ let retain t ~store ~instance_id ~max_response_bytes ~call (output : output) =
             let* () = if max_bytes > 0 then Ok () else Error "machine history RPC envelope is too small" in
             let* (result : S.tool_result) = call ~name:Machine_input_history.tool_name ~arguments:(`Assoc [
               "incarnation",`String incarnation;"entry_count",`Int count;
-              "before",`Int before;"max_bytes",`Int max_bytes]) in
+              "after",`Int previous;"before",`Int before;"max_bytes",`Int max_bytes]) in
             let* fields = if result.is_error = Some true then Error (Agent_core.Mcp.text_of_tool_result result)
               else match result.structured_content with
                 | Some json -> Json_decode_fields.object_fields ~context:"machine history page"
@@ -41,10 +41,9 @@ let retain t ~store ~instance_id ~max_response_bytes ~call (output : output) =
             let* next = nonnegative fields "next_before" in
             let* entries = match List.assoc "entries" fields with
               | `List entries -> Ok entries | _ -> Error "history page entries must be an array" in
-            let* () = if next < before && List.length entries = before-next then Ok ()
+            let* () = if previous <= next && next < before && List.length entries = before-next then Ok ()
               else Error "history page cursor does not match its records" in
-            let needed = List.take (min (before-previous) (List.length entries)) entries in
-            pages next (List.rev_append needed oldest_first) in
+            pages next (List.rev_append entries oldest_first) in
         let* entries = pages count [] in
         let* retained = Systhread_host.run ~label:"addon-machine-history-retain" (fun () ->
           Lane_addon_store.retain_jsonl store ~history ~entry_count:count ~newest_first:entries

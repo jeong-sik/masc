@@ -217,7 +217,7 @@ let test_stdio_controller () =
               let count = Yojson.Safe.Util.(input_history |> member "entry_count" |> to_int) in
               let history_page = raw "lane_machine_inputs" (`Assoc [
                 "incarnation", Yojson.Safe.Util.member "incarnation" input_history;
-                "entry_count", `Int count; "before", `Int count; "max_bytes", `Int 4194304]) in
+                "entry_count", `Int count; "after", `Int 0; "before", `Int count; "max_bytes", `Int 4194304]) in
               check bool "DOS history port preserves the captured input prefix" true
                 (Yojson.Safe.Util.(data history_page |> member "entries" |> to_list)
                   = List.map Dos_lane.entry_json (List.rev (Dos_lane.ledger ())));

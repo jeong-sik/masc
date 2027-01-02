@@ -219,7 +219,7 @@ let test_stdio_machine_lifecycle () =
               let incarnation = Yojson.Safe.Util.member "incarnation" history in
               let read_history ~before ~max_bytes = Client.call_tool client ~name:"lane_machine_inputs"
                 ~arguments:(`Assoc ["incarnation",incarnation;"entry_count",`Int count;
-                  "before",`Int before;"max_bytes",`Int max_bytes]) () in
+                  "after",`Int 0;"before",`Int before;"max_bytes",`Int max_bytes]) () in
               let all = data (unwrap (read_history ~before:count ~max_bytes:4194304)) in
               let entries = Yojson.Safe.Util.(all |> member "entries" |> to_list) in
               check bool "history matches the frame's captured prefix" true

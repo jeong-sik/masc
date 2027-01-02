@@ -145,13 +145,19 @@ def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, inc
         items.append(entry)
     # What the guest can say about the songs they and the listeners just heard.
     heard = {}
+    unavailable = []
     if references is not None:
         for channel in dict.fromkeys(one["channel"] for one in items):
-            if songs := references.recent(channel):
+            songs = references.recent(channel)
+            if songs is None:
+                unavailable.append(channel)
+            elif songs:
                 heard[channel] = songs
     if ask_id is not None:
         for one in items:
-            if songs := heard.get(one["channel"]):
+            if one["channel"] in unavailable:
+                one["recent_songs_state"] = "unavailable"
+            elif songs := heard.get(one["channel"]):
                 one["recent_songs"] = songs
         # Do not expose unrelated invitations, standby shifts or other channels.
         return {"questions": items}
@@ -190,6 +196,7 @@ def inbox_payload(air: AirEngine, actor: str | None, channel_id: str | None, inc
             for channel in dict.fromkeys(item["channel"] for item in items)
         },
         **({"recent_songs_by_channel": heard} if heard else {}),
+        **({"recent_songs_unavailable": unavailable} if unavailable else {}),
         "standby_offers": standby_list,
     }
 
@@ -237,6 +244,7 @@ def panel_delivery(air: AirEngine, actor: str, event: str, *, references=None) -
     basis = {**question, "thread_history": evidence}
     # A song can end, or its notes can arrive, without changing what anyone said.
     basis.pop("recent_songs", None)
+    basis.pop("recent_songs_state", None)
     # The same recorded question can start playing while the guest is
     # answering it. Only an unreviewed answer remains eligible across
     # that boundary. Keep the start of every earlier private source.

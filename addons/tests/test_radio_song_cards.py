@@ -8,6 +8,7 @@ replies. Here the real desk sees the same mock time as the station.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 import sys
@@ -17,7 +18,7 @@ from unittest import mock
 TESTS_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
 
-from song_cards import NotesUnavailable, SongCards  # noqa: E402
+from song_cards import NotesUnavailable, References, SongCards  # noqa: E402
 from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from worker import RadioWorker  # noqa: E402
@@ -204,7 +205,26 @@ class SongCardTests(ScriptDeskCase):
         self.assertIn(notes.VIDEO, [track["id"] for track in found["tracks"]])
         card = await self.call("host-a", "radio_song_notes", track_id=notes.VIDEO)
         self.assertEqual(card, {"track_id": notes.VIDEO, "artist": "The Jam",
-                                "title": "Town Called Malice", "state": "unreadable"})
+                                "title": "Town Called Malice", "state": "unavailable"})
+
+    async def test_a_stalled_reader_has_one_deadline_for_the_whole_view(self):
+        references = References(self.cards, self.store.get_track)
+        references.card(self.track)
+        references.card(self.other)
+        references.recent("main")
+
+        async def stall(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        with mock.patch("song_cards.HOST_PIPE_TIMEOUT_SECONDS", 0.1), \
+                mock.patch.object(self.cards, "card", side_effect=stall) as read, \
+                mock.patch.object(self.cards, "recent") as channels:
+            await asyncio.wait_for(references.read(), 3)
+        read.assert_awaited_once()
+        channels.assert_not_awaited()
+        for track in (self.track, self.other):
+            self.assertEqual(references.card(track), {"state": "unavailable"})
+        self.assertIsNone(references.recent("main"))
 
     async def test_the_host_must_still_be_on_the_roster_after_the_exchange(self):
         def remove_host():
@@ -306,7 +326,7 @@ class SongCardTests(ScriptDeskCase):
         self.shelf.path.write_bytes(b"not a database")
         with self.assertLogs("radio.song_cards", "WARNING"):
             page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
-        self.assertEqual(page["song_notes"], {"state": "unreadable"})
+        self.assertEqual(page["song_notes"], {"state": "unavailable"})
         await self.review(EDITOR, decision="approve", feedback="좋아요.", **ref)
 
     async def test_only_the_last_two_starts_in_playout_order_within_the_hour_count(self):
@@ -357,6 +377,14 @@ class SongCardTests(ScriptDeskCase):
         _, grant = self.reserve_invitation(ask)
         early = await self.call("guest-c", "radio_inbox", grant=grant)
         self.assertNotIn("recent_songs", early["question"])
+        self.assertNotIn("recent_songs_state", early["question"])
+        with mock.patch.object(self.cards, "recent", side_effect=NotesUnavailable):
+            missing = await self.call("guest-c", "radio_inbox", grant=grant)
+            self.assertEqual(missing["question"]["recent_songs_state"], "unavailable")
+            self.assertEqual(missing["question_revision"], early["question_revision"])
+            inbox = await self.call("guest-c", "radio_inbox")
+            self.assertEqual(inbox["recent_songs_unavailable"], ["main"])
+            self.assertNotIn("recent_songs_by_channel", inbox)
         self.collect()
         late = await self.call("guest-c", "radio_inbox", grant=grant)
         self.assertEqual(late["question"]["recent_songs"][0]["title"], "Town Called Malice")

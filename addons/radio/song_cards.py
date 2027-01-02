@@ -88,14 +88,17 @@ class References:
         self.cards = cards
         self.get_track = get_track
         self.tracks: dict[tuple, dict] = {}
-        self.channels: dict[str, list[dict]] = {}
+        self.channels: dict[str, list[dict] | None] = {}
 
     def card(self, track: dict, *, whole=False) -> dict:
         key = (track["id"], track["artist"], track["title"], track.get("isrc"), whole)
         return self.tracks.setdefault(key, {"state": "unreadable"})
 
-    def recent(self, channel: str) -> list[dict]:
-        return [item for item in self.channels.setdefault(channel, [])
+    def recent(self, channel: str) -> list[dict] | None:
+        rows = self.channels.setdefault(channel, None)
+        if rows is None:
+            return None
+        return [item for item in rows
                 if (track := self.get_track(item["track_id"])) is not None
                 and (item["artist"], item["title"]) == (track["artist"], track["title"])]
 
@@ -104,6 +107,17 @@ class References:
         return bool(self.tracks or self.channels)
 
     async def read(self):
+        # One budget for the entire permitted view, including time spent
+        # waiting for the pipe. A partial view retains completed answers.
+        for key in self.tracks:
+            self.tracks[key] = {"state": "unavailable"}
+        try:
+            async with asyncio.timeout(HOST_PIPE_TIMEOUT_SECONDS):
+                await self._collect()
+        except TimeoutError:
+            LOG.warning("The song notes deadline expired")
+
+    async def _collect(self):
         for key in self.tracks:
             track_id, artist, title, _, whole = key
             try:
@@ -113,6 +127,8 @@ class References:
                 continue
             if card is not None and (card["artist"], card["title"]) == (artist, title):
                 self.tracks[key] = {name: value for name, value in card.items() if name not in _CREDITS}
+            else:
+                self.tracks[key] = {"state": "unreadable"}
         for channel in self.channels:
             try:
                 self.channels[channel] = await self.cards.recent(channel)

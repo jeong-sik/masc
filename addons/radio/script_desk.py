@@ -1112,9 +1112,12 @@ class ScriptDesk:
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             if grant and actor and actor != row["author"] and before_revision is None:
-                if (references is not None and not song and "newsroom" not in copy and row["state"] == State.REVIEW
-                        and (heard := references.recent(row["channel"]))):
-                    detail["recent_songs"] = heard
+                if references is not None and not song and "newsroom" not in copy and row["state"] == State.REVIEW:
+                    heard = references.recent(row["channel"])
+                    if heard is None:
+                        detail["recent_songs_state"] = "unavailable"
+                    elif heard:
+                        detail["recent_songs"] = heard
                 if "panel_reply" not in copy and "newsroom" not in copy and row["state"] == State.REVIEW:
                     now = float(self.air.clock())
                     ch = station.channel(row["channel"])

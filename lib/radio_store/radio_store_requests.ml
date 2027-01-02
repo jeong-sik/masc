@@ -163,7 +163,14 @@ type progress =
   | Interrupted of answer * float * float
   | Unknown
 
-type receipt = { requested : string; received_at : float; progress : progress }
+type replay = { programme_id : string; segment_id : string }
+
+type receipt = {
+  requested : string;
+  received_at : float;
+  progress : progress;
+  replay : replay option;
+}
 
 let unreserved = function
   | Laws.Pending -> Received
@@ -213,19 +220,64 @@ let receipt row =
         | Some Track -> airing row state Song
         | Some Voice -> airing row state Speech
         | Some Spot | None -> Ok Unknown in
-    Some { requested; received_at; progress }
+    Some { requested; received_at; progress; replay = None }
 
-let follow db ~channel submissions =
+let receipts db ~channel submissions ~extra read =
   let* ids = Masc_result_list.map key submissions in
   let* wanted = Column.texts ids in
+  let columns =
+    "r.query_text, r.created_at, r.status, r.reply_segment_id, \
+     s.kind, s.status, s.start_seq, s.started_at, s.ends_at, s.duration" in
   Database.rows db
-    "SELECT r.query_text, r.created_at, r.status, r.reply_segment_id, \
-            s.kind, s.status, s.start_seq, s.started_at, s.ends_at, s.duration \
-       FROM json_each(?) ids \
+    ("SELECT " ^ String.concat ", " (columns :: extra) ^ " FROM json_each(?) ids \
        LEFT JOIN listener_requests r ON r.id=ids.value AND r.channel=? \
        LEFT JOIN segments s ON s.id=r.reply_segment_id AND s.channel=r.channel \
-      ORDER BY ids.key"
-    [ wanted; Db.text channel ] receipt
+      ORDER BY ids.key")
+    [ wanted; Db.text channel ] read
+
+let follow db ~channel submissions = receipts db ~channel submissions ~extra:[] receipt
+
+(* Only a publication flag crosses the database boundary for the script. *)
+let replay_columns =
+  [ "s.programme_key"; "s.audio_file"; "TRIM(COALESCE(s.text, '')) <> ''";
+    "EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id) OR \
+     EXISTS (SELECT 1 FROM newsroom_host_reads h WHERE h.segment_id=s.id)" ]
+
+let replay_candidate row ~oldest = function
+  | Completed (Speech, started, _) ->
+    (* Completed already proves a real start and the full planned duration. *)
+    let* segment_id = Db.text_at row 3 in
+    let* programme = Db.text_or_null_at row 10 in
+    let* file = Db.text_or_null_at row 11 in
+    let* words = Column.flag_at row 12 in
+    let+ news = Column.flag_at row 13 in
+    let recent = Instant.parts started >= oldest in
+    let recorded = Option.fold file ~none:false ~some:(fun name -> not (Json.is_blank name)) in
+    let public = Radio_aircheck_laws.replayable true recent recorded (Option.is_some programme) words news in
+    (match programme, file with
+     | Some programme_id, Some name when public && Result.is_ok (Text.sha256 programme_id)
+                                         && Result.is_ok (Text.sha256 segment_id) ->
+       Some (name, { programme_id; segment_id })
+     | Some _, _ | None, _ -> None)
+  | Received | Declined | Answered | Waiting _ | On_air _ | Completed (Song, _, _) | Interrupted _ | Unknown ->
+    Ok None
+
+let follow_with_replay db ~now ~available ~channel submissions =
+  let* _ = Instant.exact "request replay" now in
+  let oldest = Piece.oldest ~now in
+  let read row =
+    let* entry = receipt row in
+    match entry with
+    | None -> Ok None
+    | Some entry ->
+      let+ candidate = replay_candidate row ~oldest entry.progress in
+      Some (entry, candidate) in
+  let+ entries = receipts db ~channel submissions ~extra:replay_columns read in
+  (* Finish the whole SQLite read before checking any files. *)
+  let publish (entry, candidate) = match candidate with
+    | Some (file, address) when available file -> { entry with replay = Some address }
+    | Some _ | None -> entry in
+  List.map (Option.map publish) entries
 
 (* -- Changes. -- *)
 

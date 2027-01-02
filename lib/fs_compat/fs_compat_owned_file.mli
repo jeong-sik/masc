@@ -185,6 +185,7 @@ val load_owned_regular_file_with_snapshot :
   (owned_regular_file_contents option, owned_regular_file_read_error) result
 
 val observe_owned_regular_file :
+  ?single_link:bool ->
   owner_uid:int ->
   ownership_root:string ->
   string ->

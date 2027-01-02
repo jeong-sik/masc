@@ -7,5 +7,6 @@ module Server = Radio_web_server
 module Pages = Radio_web_pages
 module Pictures = Radio_web_pictures
 module Replay = Radio_web_replay
+module Receipts = Radio_web_receipts
 module Song = Radio_web_song
 module Listener = Radio_web_listener

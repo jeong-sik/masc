@@ -595,7 +595,7 @@ class PublishTests(PublicationFixture):
                 self.assertTrue(filecmp.cmp(shipped, original, shallow=False))
         self.assertTrue(os.access(shipped, os.X_OK))
 
-    def test_a_patchbay_worker_without_the_daily_protocol_cannot_replace_an_installed_station(self):
+    def test_a_patchbay_worker_missing_a_reader_cannot_replace_an_installed_station(self):
         active = self.install()
         package = Path(active["manifest_path"]).parent
         self.git("fetch", "-q", "origin")
@@ -608,16 +608,20 @@ class PublishTests(PublicationFixture):
 
         previous = list(installed())
         releases = set(package.parent.iterdir())
-        for response in ("exit 2", """echo '{"radio_daily": true}'\nexit 0""",
-                         """echo '{"radio_daily": 1, "radio_daily": 1}'\nexit 0""",
-                         """echo '{"radio_daily": 2}'\nexit 0"""):
+        def probes():
+            for command, field in (("radio-daily", "radio_daily"), ("radio-receipts", "radio_receipts")):
+                yield command, "exit 2"
+                for body in (f'{{"{field}": true}}', f'{{"{field}": 1, "{field}": 1}}', f'{{"{field}": 2}}'):
+                    yield command, f"echo {shlex.quote(body)}\nexit 0"
+
+        for command, response in probes():
             # Every other command including radio-patchbay is the real companion.
-            with self.subTest(response=response), self.companion_probe(
-                    f'if [ "$1" = radio-daily ] && [ "$2" = --protocol ]; then\n{response}\nfi'):
+            with self.subTest(command=command, response=response), self.companion_probe(
+                    f'if [ "$1" = {command} ] && [ "$2" = --protocol ]; then\n{response}\nfi'):
                 for mode, attempt in (("preview", lambda: self.refusal("--dry-run")),
                                       ("publish", self.refusal), ("upgrade", lambda: self.upgrade(refused=True))):
                     with self.subTest(mode=mode):
-                        self.assertIn("radio-daily", attempt())
+                        self.assertIn(command, attempt())
                         self.assertEqual(list(installed()), previous)
                         self.assertEqual(set(package.parent.iterdir()), releases)
         self.assertIn("already", self.upgrade())

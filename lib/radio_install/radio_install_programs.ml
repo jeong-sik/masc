@@ -168,6 +168,7 @@ let stage ~source ~staging ~options =
           let* () = need "radio-patchbay" protocol_value in
           let* () = need "radio-daily" Radio_daily.protocol in
           let* () = need "radio-weather" weather in
+          let* () = need "radio-receipts" Radio_web.Receipts.protocol in
           match options.station_socket with
           | None -> Ok ()
           | Some _ -> need "radio-controller" Radio_install_link.protocol in

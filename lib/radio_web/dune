@@ -2,7 +2,7 @@
 
 ;; The pages of the radio station: who is answered, live news of the station,
 ;; recordings by the part, the page a listener opens and what they do there.
-;; proofs/radio_web decides. The station does not serve them yet.
+;; proofs/radio_web decides. The station uses the receipt reader directly.
 
 (library
  (name radio_web)

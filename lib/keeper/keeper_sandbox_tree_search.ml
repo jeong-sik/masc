@@ -680,7 +680,7 @@ if not overflow and rc != 0:
 diff_out = b"".join(diff_chunks)
 after = read_snap() if (before is not None and not overflow) else None
 out = sys.stdout.buffer
-out.write(str(len(diff_out)).encode("ascii") + b"\x00" + diff_out)
+out.write(b"s\x00" + str(len(diff_out)).encode("ascii") + b"\x00" + diff_out)
 if before is not None and after is not None and before == after:
     real, dev, ino, size, mtime_ns, ctime_ns, content = before
     base_encoded = read_base_blob()
@@ -699,6 +699,7 @@ out.flush()
 ;;
 
 let git_diff_snapshot_script =
+  let git_failed_code = exit_of_refusal Git_failed in
   String.concat
     "\n"
     [ checkout_prelude
@@ -708,12 +709,19 @@ let git_diff_snapshot_script =
       ^ exit_with File_missing
       ^ {|; fi|}
     ; {|case "$d" in "$c") ps=$f;; *) case "$c" in /) ps=${d#/}/$f;; *) ps=${d#"$c"/}/$f;; esac;; esac|}
-    ; {|if command -v python3 >/dev/null 2>&1; then py=python3; elif [ -x /usr/bin/python3 ]; then py=/usr/bin/python3; elif [ -x /usr/local/bin/python3 ]; then py=/usr/local/bin/python3; else |}
-      ^ exit_with Check_failed
-      ^ {|; fi|}
+    ; {|if command -v python3 >/dev/null 2>&1; then|}
     ; Printf.sprintf
-        {|exec "$py" -I -S -c "$py_body" "$1" "$d/$f" "$b" "$fb" "$ps" "$base_ref" %d "$@"|}
-        (exit_of_refusal Git_failed)
+        {|  python3 -I -S -c "$py_body" "$1" "$d/$f" "$b" "$fb" "$ps" "$base_ref" %d "$@"|}
+        git_failed_code
+    ; {|  py_rc=$?|}
+    ; Printf.sprintf {|  case "$py_rc" in 0|%d) exit "$py_rc" ;; esac|} git_failed_code
+    ; {|fi|}
+    ; {|printf 'p\0'|}
+    ; {|set -- "$@" -- "$ps"|}
+    ; "exec 4>&1"
+    ; {|st=$( { { { git --no-pager --literal-pathspecs -c core.fsmonitor=false "$@" 3>&- 4>&- 5>&-; echo "g$?" >&3; } 2>&1 1>&5 5>&- | { n=$(wc -c); echo "e${n##* }" >&3; }; } 5>&1 | head -c "$b" >&4; } 3>&1 )|}
+    ; read_statuses
+    ; git_ran
     ]
 ;;
 
@@ -819,8 +827,13 @@ let git_diff_with_snapshot_with
   let parsed =
     let* place, rest = split_place output in
     let* directory, rest = split_place rest in
-    let* diff_out, tail = take_length_prefixed ~what:"diff output" rest in
-    Ok (place, directory, diff_out, tail)
+    let* mode, rest = split_place rest in
+    match mode with
+    | "s" ->
+      let* diff_out, tail = take_length_prefixed ~what:"diff output" rest in
+      Ok (place, directory, diff_out, Some tail)
+    | "p" -> Ok (place, directory, rest, None)
+    | other -> Error (Printf.sprintf "unknown diff snapshot mode: %S" other)
   in
   match parsed with
   | Ok (_, _, diff_out, _) when ran && String.length diff_out >= max_bytes ->
@@ -829,10 +842,14 @@ let git_diff_with_snapshot_with
          (Printf.sprintf "git's output reached its bound of %d bytes" max_bytes))
   | (Ok _ | Error _) when code <> 0 -> refused code
   | Error detail -> Error (Keeper_sandbox_tree_read.Unreadable detail)
-  | Ok (place, directory, diff_out, tail) ->
+  | Ok (place, directory, diff_out, tail_opt) ->
     (let* git_checkout = place_under ~root place in
      let* git_directory = place_under ~root directory in
-     let* diff_snapshot, diff_base_blob = parse_snapshot_and_base ~root tail in
+     let* diff_snapshot, diff_base_blob =
+       match tail_opt with
+       | None -> Ok (None, Base_unreadable)
+       | Some tail -> parse_snapshot_and_base ~root tail
+     in
      Ok
        { diff_git = { git_root = root; git_checkout; git_directory; git_output = diff_out }
        ; diff_snapshot

@@ -198,7 +198,9 @@ type git_diff_snapshot_answer = {
     [git --no-pager --literal-pathspecs -c core.fsmonitor=false] with [args]
     and [-- <path>], verifies the post-diff snapshot matches in
     [(dev, ino, size, mtime_ns, ctime_ns, realpath, content)], and reads the
-    immutable [<base_ref>:<path>] blob when unchanged. *)
+    immutable [<base_ref>:<path>] blob when unchanged. When [python3] is not
+    available on the endpoint, falls back gracefully to plain [git] with
+    [diff_snapshot = None]. *)
 val git_diff_with_snapshot_argv :
   root:string ->
   dir:string ->

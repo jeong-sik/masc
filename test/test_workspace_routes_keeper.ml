@@ -2141,6 +2141,120 @@ let test_sandbox_git_diff_snapshot_rejects_aba_mutation () =
          deleted_lines))
 ;;
 
+let run_script_with_exact_path ~path argv =
+  let full_argv = "env" :: ("PATH=" ^ path) :: argv in
+  let ic = Unix.open_process_args_in "env" (Array.of_list full_argv) in
+  let output = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | Unix.WEXITED code -> code, output
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the script was stopped"
+;;
+
+let test_sandbox_git_diff_falls_back_without_python3 () =
+  with_temp_dir "sandbox-diff-no-py" (fun tmp ->
+    let root = Unix.realpath tmp in
+    let repo = Filename.concat root "repo" in
+    Unix.mkdir repo 0o755;
+    git_in repo [ "init"; "-q"; "-b"; "main" ];
+    git_in repo [ "config"; "user.name"; "tester" ];
+    git_in repo [ "config"; "user.email"; "tester@example.com" ];
+    let notes = Filename.concat repo "notes.txt" in
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "one\n");
+    git_in repo [ "add"; "notes.txt" ];
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "two\n");
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "three\n");
+    (* Build a minimal PATH directory with sh, git, head, wc and NO python3. *)
+    let bin_dir = Filename.concat root "minimal-bin" in
+    Unix.mkdir bin_dir 0o755;
+    let which cmd =
+      let ic = Unix.open_process_args_in "sh" [| "sh"; "-c"; "command -v " ^ cmd |] in
+      let p = String.trim (In_channel.input_all ic) in
+      ignore (Unix.close_process_in ic);
+      p
+    in
+    List.iter
+      (fun cmd -> Unix.symlink (which cmd) (Filename.concat bin_dir cmd))
+      [ "sh"; "git"; "head"; "wc" ];
+    let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+    let run_no_py argv = Ok (run_script_with_exact_path ~path:bin_dir argv) in
+    (* 1. Uncommitted working-tree diff succeeds without python3 and omits file_revision. *)
+    let wt_args =
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; "HEAD^{commit}" ]
+    in
+    let wt_ans =
+      match
+        S.For_testing.git_diff_with_snapshot_with
+          ~run:run_no_py
+          ~root
+          ~dir:repo
+          ~file_name:"notes.txt"
+          ~must_exist:false
+          ~base_ref:"HEAD^{commit}"
+          ~max_bytes:65536
+          ~file_max_bytes:65536
+          wt_args
+      with
+      | Ok answer -> answer
+      | Error (D.Refused r) -> Alcotest.fail (S.refusal_to_string r)
+      | Error (D.Not_running d | D.Unreadable d) -> Alcotest.fail d
+    in
+    Alcotest.(check bool) "uncommitted fallback omits snapshot" true
+      (Option.is_none wt_ans.diff_snapshot);
+    let wt_lines = W.For_testing_sandbox_git.git_output_lines wt_ans.diff_git.git_output in
+    (match
+       W.For_testing_diff.diff_payload_of_params
+         ~base_ref:None ~commit:None ~file_revision:None ~path:"notes.txt" wt_lines
+     with
+     | Error msg -> Alcotest.fail msg
+     | Ok payload ->
+       Alcotest.(check bool) "uncommitted fallback has_changes" true
+         Yojson.Safe.Util.(member "has_changes" payload |> to_bool);
+       Alcotest.(check json_t) "uncommitted fallback anchor omits file_revision"
+         (`Assoc [ "kind", `String "uncommitted" ])
+         Yojson.Safe.Util.(member "anchor" payload));
+    (* 2. Since_fork diff succeeds without python3 and omits file_revision. *)
+    let sf_args =
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; "HEAD~1^{commit}" ]
+    in
+    let sf_ans =
+      match
+        S.For_testing.git_diff_with_snapshot_with
+          ~run:run_no_py
+          ~root
+          ~dir:repo
+          ~file_name:"notes.txt"
+          ~must_exist:false
+          ~base_ref:"HEAD~1^{commit}"
+          ~max_bytes:65536
+          ~file_max_bytes:65536
+          sf_args
+      with
+      | Ok answer -> answer
+      | Error (D.Refused r) -> Alcotest.fail (S.refusal_to_string r)
+      | Error (D.Not_running d | D.Unreadable d) -> Alcotest.fail d
+    in
+    Alcotest.(check bool) "since_fork fallback omits snapshot" true
+      (Option.is_none sf_ans.diff_snapshot);
+    Alcotest.(check bool) "since_fork fallback diff shows -one and +three" true
+      (contains "-one" sf_ans.diff_git.git_output && contains "+three" sf_ans.diff_git.git_output);
+    let sf_lines = W.For_testing_sandbox_git.git_output_lines sf_ans.diff_git.git_output in
+    match
+      W.For_testing_diff.diff_payload_of_params
+        ~base_ref:(Some "HEAD~1") ~commit:None ~file_revision:None ~path:"notes.txt" sf_lines
+    with
+    | Error msg -> Alcotest.fail msg
+    | Ok payload ->
+      Alcotest.(check bool) "since_fork fallback has_changes" true
+        Yojson.Safe.Util.(member "has_changes" payload |> to_bool);
+      Alcotest.(check json_t) "since_fork fallback anchor omits file_revision"
+        (`Assoc [ "kind", `String "since_fork"; "base_ref", `String "HEAD~1" ])
+        Yojson.Safe.Util.(member "anchor" payload))
+;;
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -2289,5 +2403,7 @@ let () =
             test_git_diff_route_emits_anchor_and_file_revision
         ; Alcotest.test_case "sandbox diff snapshot rejects ABA mutation" `Quick
             test_sandbox_git_diff_snapshot_rejects_aba_mutation
+        ; Alcotest.test_case "sandbox diff falls back gracefully without python3" `Quick
+            test_sandbox_git_diff_falls_back_without_python3
         ] )
     ]

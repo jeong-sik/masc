@@ -10,6 +10,12 @@ val create :
 
 val queue : t -> Radio_search_lookups.t
 
+val collect :
+  t -> Radio_store.Notes.t -> now:float -> Radio_store.Cards.song -> Radio_search_lookups.outcome
+(** Collect one song on the shelf supplied to [create]. Return the earliest
+    expiry of the answers used. A failed lookup leaves each completed answer
+    available and the missing answers open for a later attempt. *)
+
 val run :
   t -> Radio_store.Database.t -> clock:_ Eio.Time.clock -> now:(unit -> float) ->
   report:(string -> unit) -> (unit, string) result

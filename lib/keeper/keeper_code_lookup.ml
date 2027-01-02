@@ -9,6 +9,29 @@ type failure =
   | Unknown_language of string
   | Outline_unfinished of Lookup.ending
 
+type definition_entry =
+  { path : string
+  ; line : int
+  ; declaration : string option
+  ; comment : string option
+  }
+
+type other_file_hits =
+  { path : string
+  ; lines : int list
+  }
+
+type by_name_result =
+  { symbol : string
+  ; place : string
+  ; definitions : definition_entry list
+  ; other_places : other_file_hits list
+  ; search_truncated : bool
+  ; definitions_complete : bool
+  ; truncated : bool
+  ; notes : string list
+  }
+
 (* Ctags took 1.6 s in the median and 22 s for a name in 3,529 files, with
    no limit (the RFC's §2). *)
 let files_told_apart = 200
@@ -312,6 +335,7 @@ module Int_map = Map.Make (Int)
 type told_apart =
   { definitions : definition list
   ; notes : string list
+  ; complete : bool
   }
 
 let ending_note (ending : Lookup.ending) ~stopped ~failed =
@@ -333,23 +357,53 @@ let later_refusal : Lookup.refusal -> string = function
   | Unresolved
   | Root_moved
   | Is_a_directory
-  | Name_breaks_line -> "the place changed after the search. Ask again."
+  | Name_breaks_line
+  | Confidential_path
+  | Place_changed -> "the place changed after the search. Ask again."
+;;
+
+let is_fatal_refusal ~exclude_confidential : Lookup.refusal -> bool = function
+  | Confidential_path | Place_changed -> exclude_confidential
+  | Path_missing
+  | Not_a_file_or_directory
+  | Enter_failed
+  | Outside_root
+  | Unresolved
+  | Root_moved
+  | Is_a_directory
+  | Rg_missing
+  | Ctags_missing
+  | Name_breaks_line -> false
 ;;
 
 (* [lines_of] gives the lines of a file that hold the name. A tag on another
    line is a name the file does not write, such as an OCaml file's own
    module. *)
-let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
+let tell_apart ~exclude_confidential ~expected_place ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
   let chosen = List.take files_told_apart files in
   let total = List.length files in
   let left_out = total - List.length chosen in
-  let unknown detail = { definitions = []; notes = [ "Definitions are not told apart: " ^ detail ] } in
+  let unknown detail =
+    Ok { definitions = []; notes = [ "Definitions are not told apart: " ^ detail ]; complete = false }
+  in
   let timeout_sec = remaining_sec () in
   if timeout_sec < Lookup.shortest_run_sec
   then unknown "the search took all the time there was. Narrow it with cwd or path."
   else (
-    match Lookup.tags ~run ~timeout_sec ~root ~path ~files:chosen with
-    | Error (Keeper_sandbox_tree_read.Refused refusal) -> unknown (later_refusal refusal)
+    match
+      Lookup.tags_with
+        ~exclude_confidential
+        ~expected_place:(Some expected_place)
+        ~run
+        ~timeout_sec
+        ~root
+        ~path
+        ~files:chosen
+    with
+    | Error (Keeper_sandbox_tree_read.Refused refusal) ->
+      if is_fatal_refusal ~exclude_confidential refusal
+      then Error (Lane (Keeper_sandbox_tree_read.Refused refusal))
+      else unknown (later_refusal refusal)
     | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
       -> unknown (detail ^ ".")
     | Ok { files = read; cut; ending } ->
@@ -384,6 +438,9 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
         List.length (List.filter (fun (_, tags) -> tags = Lookup.Not_read) read)
       in
       let not_reached = List.length chosen - List.length read in
+      let complete =
+        left_out = 0 && not_read = 0 && not_reached = 0 && (not cut) && ending = Lookup.Finished
+      in
       let notes =
         (if left_out > 0
          then
@@ -429,7 +486,7 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
                 else [])
            else [])
       in
-      { definitions; notes })
+      Ok { definitions; notes; complete })
 ;;
 
 (* Stay within the search output budget even for full windows of long
@@ -439,7 +496,11 @@ let windows_per_batch =
   max 1 (Lookup.search_max_bytes / most)
 ;;
 
-let read_batch ~run ~remaining_sec ~root ~path batch =
+type batch_error =
+  | Fatal_batch of failure
+  | Soft_batch of string
+
+let read_batch ~exclude_confidential ~expected_place ~run ~remaining_sec ~root ~path batch =
   let windows =
     List.map
       (fun { file; line; _ } ->
@@ -447,21 +508,45 @@ let read_batch ~run ~remaining_sec ~root ~path batch =
       batch
   in
   let timeout_sec = remaining_sec () in
-  if timeout_sec < Lookup.shortest_run_sec then Error "time ran out."
+  if timeout_sec < Lookup.shortest_run_sec then Error (Soft_batch "time ran out.")
   else
-    Lookup.windows ~run ~timeout_sec ~root ~path windows
+    Lookup.windows_with
+      ~exclude_confidential
+      ~expected_place:(Some expected_place)
+      ~run
+      ~timeout_sec
+      ~root
+      ~path
+      windows
     |> Result.map_error (function
-      | Keeper_sandbox_tree_read.Refused refusal -> later_refusal refusal
+      | Keeper_sandbox_tree_read.Refused refusal ->
+        if is_fatal_refusal ~exclude_confidential refusal
+        then Fatal_batch (Lane (Keeper_sandbox_tree_read.Refused refusal))
+        else Soft_batch (later_refusal refusal)
       | Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail ->
-        detail ^ ".")
+        Soft_batch (detail ^ "."))
 ;;
 
-let definition_lines ~place (definition, text) =
-  let where = Printf.sprintf "%s:%d" (from_root place definition.file) definition.line in
-  match written definition text with
-  | None -> [ where ]
-  | Some (text, None) -> [ where ^ " " ^ text ]
-  | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ]
+let definition_entry_of ~place (definition, text) : definition_entry =
+  let declaration, comment =
+    match written definition text with
+    | None -> None, None
+    | Some (decl, comment) ->
+      Some (String_util.sanitize_utf8 decl), Option.map String_util.sanitize_utf8 comment
+  in
+  { path = String_util.sanitize_utf8 (from_root place definition.file)
+  ; line = definition.line
+  ; declaration
+  ; comment
+  }
+;;
+
+let format_definition_entry ({ path; line; declaration; comment } : definition_entry) =
+  let where = Printf.sprintf "%s:%d" path line in
+  match declaration, comment with
+  | None, (None | Some _) -> [ where ]
+  | Some text, None -> [ where ^ " " ^ text ]
+  | Some text, Some comment -> [ where ^ " " ^ text; "    " ^ comment ]
 ;;
 
 let alias_notes = function
@@ -485,9 +570,9 @@ let checked_source ~symbol (found, missing, rejected) candidate text =
 
 (* One name can be imported in every file. The size of a source read
    does not shrink to one when only one display slot remains. *)
-let read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
+let read_definitions ~exclude_confidential ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
   let first, pending = List.partition (fun d -> priority d.evidence) candidates in
-  let finish (found, missing, rejected) remaining notes =
+  let finish (found, missing, rejected) remaining ~batch_failed notes =
     (* Ordinary tags identify definitions even if the source is missing.
        For aliases the tag alone only identifies another use. *)
     let tagged =
@@ -508,19 +593,31 @@ let read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
         :: notes
     in
     let known = List.rev_append found tagged in
-    let shown = List.take definitions_shown known in
-    ( List.map fst known
-    , List.concat_map (definition_lines ~place) shown
-    , List.length known - List.length shown
-    , notes @ alias_notes rejected )
+    let read_complete = (not batch_failed) && unchecked = 0 in
+    Ok
+      ( List.map fst known
+      , List.map (definition_entry_of ~place) known
+      , notes @ alias_notes rejected
+      , read_complete )
   in
   let rec fill limit left ((found, _, _) as seen) rest =
     if left = 0 || rest = [] || List.length found >= definitions_shown
-    then finish seen rest []
+    then finish seen rest ~batch_failed:false []
     else (
       let batch = List.take (min left limit) rest in
-      match read_batch ~run ~remaining_sec ~root ~path batch with
-      | Error detail -> finish seen rest [ "A batch of source excerpts could not be read: " ^ detail ]
+      match
+        read_batch
+          ~exclude_confidential
+          ~expected_place:place
+          ~run
+          ~remaining_sec
+          ~root
+          ~path
+          batch
+      with
+      | Error (Fatal_batch failure) -> Error failure
+      | Error (Soft_batch detail) ->
+        finish seen rest ~batch_failed:true [ "A batch of source excerpts could not be read: " ^ detail ]
       | Ok texts ->
         let seen = List.fold_left2 (checked_source ~symbol) seen batch texts in
         let read = List.length batch in
@@ -534,25 +631,31 @@ let read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
   fill initial files_told_apart ([], 0, 0) (first @ pending)
 ;;
 
-let other_lines ~place ~at_least others =
-  let total = List.fold_left (fun sum (_, lines) -> sum + List.length lines) 0 others in
+let format_other_places ~truncated (others : other_file_hits list) =
+  let total =
+    List.fold_left (fun sum ({ path = _; lines } : other_file_hits) -> sum + List.length lines) 0 others
+  in
   let shown = List.take other_files_shown others in
   let left_out = List.length others - List.length shown in
-  let row (file, lines) =
+  let row ({ path; lines } : other_file_hits) =
     let numbers = List.map string_of_int (List.take lines_shown_per_file lines) in
     let more = List.length lines - List.length numbers in
     Printf.sprintf
       "  %s: %s%s"
-      (from_root place file)
+      path
       (String.concat ", " numbers)
       (if more > 0 then Printf.sprintf " and %d more" more else "")
   in
-  if others = []
-  then [ (if at_least then "No other place was found before the search stopped." else "It appears nowhere else.") ]
-  else
+  match others with
+  | [] ->
+    [ (if truncated
+       then "No other place was found before the search stopped."
+       else "It appears nowhere else.")
+    ]
+  | _ :: _ ->
     (Printf.sprintf
        "The name also appears on %s%s in %s:"
-       (if at_least then "at least " else "")
+       (if truncated then "at least " else "")
        (count total "other line")
        (count (List.length others) "file")
      :: List.map row shown)
@@ -569,32 +672,30 @@ let search_notes (search : Lookup.search) =
       ~failed:"rg ended with an error, so some files may not have been searched."
 ;;
 
-let by_name ~run ~budget_sec ~root ~path ~symbol =
+let by_name_structured ~exclude_confidential ~run ~budget_sec ~root ~path ~symbol
+    : (by_name_result, failure) result =
   let started = Tool_timing.start () in
   let remaining_sec () = budget_sec -. (Tool_timing.elapsed_ms started /. 1000.) in
   let* (search : Lookup.search) =
-    Lookup.search ~run ~timeout_sec:budget_sec ~root ~path ~name:symbol
+    Lookup.search_with ~exclude_confidential ~run ~timeout_sec:budget_sec ~root ~path ~name:symbol
     |> Result.map_error (fun error -> Lane error)
   in
-  let at_least = search.cut || search.ending <> Lookup.Finished in
+  let search_truncated = search.cut || search.ending <> Lookup.Finished in
   let place = search.place in
   match search.hits, search.ending with
   | [], Lookup.Ended_badly -> Error Search_failed
   | [], (Lookup.Finished | Lookup.Out_of_time) ->
-    let place = place_name place in
+    let definitions_complete = not search_truncated in
     Ok
-      (answer
-         (Printf.sprintf
-            (if at_least
-             then
-               "The search of %s stopped before it found %s. Hidden and ignored files are not \
-                searched."
-             else
-               "Nothing under %s holds %s as a whole word. Hidden and ignored files are not \
-                searched.")
-            place
-            symbol
-          :: search_notes search))
+      { symbol = String_util.sanitize_utf8 symbol
+      ; place = String_util.sanitize_utf8 (place_name place)
+      ; definitions = []
+      ; other_places = []
+      ; search_truncated
+      ; definitions_complete
+      ; truncated = search_truncated
+      ; notes = List.map String_util.sanitize_utf8 (search_notes search)
+      }
   | (_ :: _ as hits), (Lookup.Finished | Lookup.Out_of_time | Lookup.Ended_badly) ->
     let by_file =
       List.fold_left
@@ -609,11 +710,20 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
     in
     let files = By_file.bindings by_file |> List.map fst |> List.sort compare_files in
     let lines_of file = Option.value (By_file.find_opt file by_file) ~default:[] in
-    let { definitions = candidates; notes } =
-      tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files
+    let* { definitions = candidates; notes; complete = tell_complete } =
+      tell_apart
+        ~exclude_confidential
+        ~expected_place:place
+        ~run
+        ~remaining_sec
+        ~root
+        ~path
+        ~symbol
+        ~lines_of
+        files
     in
-    let definitions, lines, more, line_notes =
-      read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates
+    let* definitions, definition_entries, line_notes, read_complete =
+      read_definitions ~exclude_confidential ~run ~remaining_sec ~root ~path ~place ~symbol candidates
     in
     let defined =
       List.fold_left
@@ -625,7 +735,7 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
         By_file.empty
         definitions
     in
-    let others =
+    let other_places =
       By_file.bindings by_file
       |> List.filter_map (fun (file, lines) ->
         let here = Option.value (By_file.find_opt file defined) ~default:[] in
@@ -634,16 +744,57 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
         | lines -> Some (file, lines))
       |> List.sort (fun (a, a_lines) (b, b_lines) ->
         compare (is_test a, -List.length a_lines, a) (is_test b, -List.length b_lines, b))
+      |> List.map (fun (file, lines) : other_file_hits ->
+        { path = String_util.sanitize_utf8 (from_root place file); lines })
     in
+    let definitions_complete = (not search_truncated) && tell_complete && read_complete in
+    let truncated = search_truncated || not definitions_complete in
+    Ok
+      { symbol = String_util.sanitize_utf8 symbol
+      ; place = String_util.sanitize_utf8 (place_name place)
+      ; definitions = definition_entries
+      ; other_places
+      ; search_truncated
+      ; definitions_complete
+      ; truncated
+      ; notes = List.map String_util.sanitize_utf8 (line_notes @ notes @ search_notes search)
+      }
+;;
+
+let format_by_name (result : by_name_result) =
+  match result.definitions, result.other_places with
+  | [], [] ->
+    answer
+      (Printf.sprintf
+         (if result.search_truncated
+          then
+            "The search of %s stopped before it found %s. Hidden and ignored files are not \
+             searched."
+          else
+            "Nothing under %s holds %s as a whole word. Hidden and ignored files are not \
+             searched.")
+         result.place
+         result.symbol
+       :: result.notes)
+  | (_ :: _ as definitions), (([] | _ :: _) as other_places)
+  | ([] as definitions), (_ :: _ as other_places) ->
     let head =
       match definitions with
-      | [] -> [ Printf.sprintf "No line was recognised as a definition of %s." symbol ]
+      | [] -> [ Printf.sprintf "No line was recognised as a definition of %s." result.symbol ]
       | _ :: _ ->
-        lines @ if more > 0 then [ Printf.sprintf "and %s more" (count more "definition") ] else []
+        let shown = List.take definitions_shown definitions in
+        let more = List.length definitions - List.length shown in
+        List.concat_map format_definition_entry shown
+        @ if more > 0 then [ Printf.sprintf "and %s more" (count more "definition") ] else []
     in
-    Ok
-      (answer
-         (head @ other_lines ~place ~at_least others @ line_notes @ notes @ search_notes search))
+    answer
+      (head @ format_other_places ~truncated:result.search_truncated other_places @ result.notes)
+;;
+
+let by_name ~run ~budget_sec ~root ~path ~symbol =
+  Result.map
+    format_by_name
+    (by_name_structured ~exclude_confidential:false ~run ~budget_sec ~root ~path ~symbol)
 ;;
 
 (* --- a file --- *)

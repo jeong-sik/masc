@@ -1675,6 +1675,603 @@ let test_endpoint_attribution_on_a_checkout () =
     Alcotest.(check string) "a directory no checkout holds" "checkout_unavailable"
       (reason_of (resolve (Filename.concat root "plain/x.md"))))
 
+(* Diff anchor metadata for [/api/v1/git/diff]: uncommitted, since_fork,
+   commit, and optional file_revision (present when readable, omitted when
+   absent/deleted), preserving existing [unified] and [has_changes] fields. *)
+let test_git_diff_payload_anchor_metadata () =
+  let module D = W.For_testing_diff in
+  let sample_patch =
+    [ ":100644 100644 1111111 2222222 M\ta.ml"
+    ; "diff --git a/a.ml b/a.ml"
+    ; "index 1111111..2222222 100644"
+    ; "--- a/a.ml"
+    ; "+++ b/a.ml"
+    ; "@@ -1 +1 @@"
+    ; "-let x = 1"
+    ; "+let x = 2"
+    ]
+  in
+  let rev = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" in
+  let payload ~base_ref ~commit ~file_revision lines =
+    match D.diff_payload_of_params ~base_ref ~commit ~file_revision ~path:"a.ml" lines with
+    | Ok json -> json
+    | Error msg -> Alcotest.fail msg
+  in
+  let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+  let uncommitted = payload ~base_ref:None ~commit:None ~file_revision:(Some rev) sample_patch in
+  Alcotest.(check bool) "uncommitted has_changes" true
+    Yojson.Safe.Util.(member "has_changes" uncommitted |> to_bool);
+  Alcotest.(check int) "uncommitted unified rows preserved" 3
+    Yojson.Safe.Util.(member "unified" uncommitted |> to_list |> List.length);
+  Alcotest.(check json_t) "uncommitted anchor with file_revision"
+    (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String rev ])
+    Yojson.Safe.Util.(member "anchor" uncommitted);
+  let since_fork =
+    payload ~base_ref:(Some "origin/main") ~commit:None ~file_revision:(Some rev) sample_patch
+  in
+  Alcotest.(check json_t) "since_fork anchor with base_ref and file_revision"
+    (`Assoc
+       [ "kind", `String "since_fork"
+       ; "base_ref", `String "origin/main"
+       ; "file_revision", `String rev
+       ])
+    Yojson.Safe.Util.(member "anchor" since_fork);
+  let commit_diff =
+    payload ~base_ref:None ~commit:(Some "deadbeef") ~file_revision:None sample_patch
+  in
+  Alcotest.(check json_t) "commit anchor omits file_revision when unreadable"
+    (`Assoc [ "kind", `String "commit"; "commit", `String "deadbeef" ])
+    Yojson.Safe.Util.(member "anchor" commit_diff);
+  let unchanged = payload ~base_ref:None ~commit:None ~file_revision:(Some rev) [] in
+  Alcotest.(check bool) "empty diff has_changes=false" false
+    Yojson.Safe.Util.(member "has_changes" unchanged |> to_bool);
+  Alcotest.(check json_t) "empty diff still includes anchor"
+    (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String rev ])
+    Yojson.Safe.Util.(member "anchor" unchanged)
+;;
+
+let test_git_diff_route_emits_anchor_and_file_revision () =
+  let old_state = Server_auth.For_testing.snapshot_server_state () in
+  let old_startup = Masc.Server_startup_state.snapshot () in
+  let old_fs = Fs_compat.get_fs_opt () in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state old_state;
+      Masc.Server_startup_state.For_testing.restore old_startup;
+      match old_fs with
+      | Some fs -> Fs_compat.set_fs fs
+      | None -> Fs_compat.clear_fs ())
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Eio.Switch.run @@ fun sw ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Eio_context.with_test_env
+         ~net:(Eio.Stdenv.net env)
+         ~clock:(Eio.Stdenv.clock env)
+         ~mono_clock:(Eio.Stdenv.mono_clock env)
+         ~sw
+         (fun () ->
+            let base_path = Filename.temp_dir "masc-diff-anchor-" "" in
+            Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+            Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+              Masc.Board.reset_global_for_test ();
+              Masc.Board_dispatch.reset_for_test ();
+              let state =
+                Masc.Mcp_server.create_state_eio ~sw
+                  ~proc_mgr:(Eio.Stdenv.process_mgr env) ~fs:(Eio.Stdenv.fs env)
+                  ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
+                  ~net:(Eio.Stdenv.net env) ~base_path
+              in
+              let config = Masc.Mcp_server.workspace_config state in
+              ignore (Masc.Workspace.init config ~agent_name:None);
+              Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
+              Server_auth.For_testing.restore_server_state (Some state);
+              Masc.Server_startup_state.mark_state_ready ();
+              git_in base_path [ "init"; "-q"; "-b"; "main" ];
+              git_in base_path [ "config"; "user.name"; "tester" ];
+              git_in base_path [ "config"; "user.email"; "tester@example.com" ];
+              let notes = Filename.concat base_path "notes.txt" in
+              Out_channel.with_open_bin notes (fun oc -> output_string oc "one\n");
+              git_in base_path [ "add"; "notes.txt" ];
+              git_in base_path [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+              Out_channel.with_open_bin notes (fun oc -> output_string oc "two\n");
+              git_in base_path [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
+              let commit_hash =
+                match Repo_git.run_git ~cwd:base_path [ "rev-parse"; "HEAD" ] with
+                | Ok [ hash ] -> String.trim hash
+                | Ok _ -> Alcotest.fail "expected single HEAD commit hash"
+                | Error detail -> Alcotest.fail detail
+              in
+              Out_channel.with_open_bin notes (fun oc -> output_string oc "three\n");
+              let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
+              let encode = Uri.pct_encode ~component:`Query_value in
+              let binding =
+                "expected_base_path=" ^ encode (Unix.realpath base_path)
+                ^ "&expected_masc_root=" ^ encode (Unix.realpath (Masc.Workspace.masc_dir config))
+              in
+              let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+              let authority =
+                match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+                | Ok auth -> auth
+                | Error `Malformed -> Alcotest.fail "localhost authority"
+              in
+              let get route params =
+                let target =
+                  route ^ "?" ^ binding
+                  ^ String.concat "" (List.map (fun (k, v) -> "&" ^ k ^ "=" ^ encode v) params)
+                in
+                Server_request_authority.with_current authority (fun () ->
+                  let output = Buffer.create 1024 in
+                  let connection =
+                    Httpun.Server_connection.create (fun reqd ->
+                      Masc.Http_server_eio.Router.dispatch
+                        router
+                        (Httpun.Reqd.request reqd)
+                        (Masc.Http_reqd.of_httpun reqd))
+                  in
+                  let extra =
+                    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+                    |> String.concat ""
+                  in
+                  let raw =
+                    Printf.sprintf "GET %s HTTP/1.0\r\nHost: localhost:8935\r\n%s\r\n" target extra
+                  in
+                  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+                  ignore
+                    (Httpun.Server_connection.read_eof connection input ~off:0
+                       ~len:(Bigstringaf.length input));
+                  let rec drain () =
+                    match Httpun.Server_connection.next_write_operation connection with
+                    | `Write iovecs ->
+                      let written =
+                        List.fold_left
+                          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                             Buffer.add_string output
+                               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+                             total + iov.len)
+                          0 iovecs
+                      in
+                      Httpun.Server_connection.report_write_result connection (`Ok written);
+                      drain ()
+                    | `Yield when Buffer.length output = 0 ->
+                      let ready, resolve = Eio.Promise.create () in
+                      Httpun.Server_connection.yield_writer connection (fun () ->
+                        Eio.Promise.resolve resolve ());
+                      Eio.Promise.await ready;
+                      drain ()
+                    | `Yield | `Close _ -> ()
+                  in
+                  drain ();
+                  let raw_resp = Buffer.contents output in
+                  let boundary = Str.search_forward (Str.regexp_string "\r\n\r\n") raw_resp 0 in
+                  let status = int_of_string (List.nth (String.split_on_char ' ' raw_resp) 1) in
+                  status, Yojson.Safe.from_string
+                    (String.sub raw_resp (boundary + 4) (String.length raw_resp - boundary - 4)))
+              in
+              let st_file, file_body = get "/api/v1/workspace/file" [ "path", "notes.txt" ] in
+              Alcotest.(check int) "workspace/file 200" 200 st_file;
+              let worktree_rev = Yojson.Safe.Util.(member "revision" file_body |> to_string) in
+              let expected_commit_rev =
+                match W.For_testing.resolve_workspace_file base_path "notes.txt" with
+                | Ok safe ->
+                  Agent_core_sha256.to_hex (W.For_testing.workspace_file_revision ~base:base_path safe "two\n")
+                | Error _ -> Alcotest.fail "resolve notes.txt"
+              in
+              Alcotest.(check bool)
+                "commit blob revision differs from edited working tree"
+                false
+                (String.equal expected_commit_rev worktree_rev);
+              let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+              let st_u, body_u = get "/api/v1/git/diff" [ "path", "notes.txt" ] in
+              Alcotest.(check int) "uncommitted diff 200" 200 st_u;
+              Alcotest.(check json_t) "uncommitted anchor matches workspace/file revision"
+                (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String worktree_rev ])
+                Yojson.Safe.Util.(member "anchor" body_u);
+              let st_sf, body_sf =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "base_ref", "HEAD~1" ]
+              in
+              Alcotest.(check int) "since_fork diff 200" 200 st_sf;
+              Alcotest.(check json_t) "since_fork anchor"
+                (`Assoc
+                   [ "kind", `String "since_fork"
+                   ; "base_ref", `String "HEAD~1"
+                   ; "file_revision", `String worktree_rev
+                   ])
+                Yojson.Safe.Util.(member "anchor" body_sf);
+              let st_c, body_c =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", commit_hash ]
+              in
+              Alcotest.(check int) "commit diff 200" 200 st_c;
+              Alcotest.(check json_t) "commit anchor binds file_revision to immutable commit blob"
+                (`Assoc
+                   [ "kind", `String "commit"
+                   ; "commit", `String commit_hash
+                   ; "file_revision", `String expected_commit_rev
+                   ])
+                Yojson.Safe.Util.(member "anchor" body_c);
+              (* Concurrent edit between pre-diff snapshot and git diff omits file_revision. *)
+              (match
+                 W.For_testing_diff.host_diff_payload_with_hooks
+                   ~on_after_before_snapshot:(fun () ->
+                     Out_channel.with_open_bin notes (fun oc -> output_string oc "four\n"))
+                   ~on_after_git_diff:ignore
+                   ~base:base_path
+                   ~path:"notes.txt"
+                   ~base_ref:None
+                   ~commit:None
+               with
+               | Error msg -> Alcotest.fail msg
+               | Ok raced ->
+                 Alcotest.(check bool) "raced diff preserves has_changes" true
+                   Yojson.Safe.Util.(member "has_changes" raced |> to_bool);
+                 Alcotest.(check json_t) "concurrent edit before git diff omits file_revision"
+                   (`Assoc [ "kind", `String "uncommitted" ])
+                   Yojson.Safe.Util.(member "anchor" raced));
+              (* Concurrent edit between git diff and post-diff snapshot omits file_revision. *)
+              (match
+                 W.For_testing_diff.host_diff_payload_with_hooks
+                   ~on_after_before_snapshot:ignore
+                   ~on_after_git_diff:(fun () ->
+                     Out_channel.with_open_bin notes (fun oc -> output_string oc "five\n"))
+                   ~base:base_path
+                   ~path:"notes.txt"
+                   ~base_ref:(Some "HEAD~1")
+                   ~commit:None
+               with
+               | Error msg -> Alcotest.fail msg
+               | Ok raced ->
+                 Alcotest.(check json_t) "concurrent edit after git diff omits file_revision"
+                   (`Assoc [ "kind", `String "since_fork"; "base_ref", `String "HEAD~1" ])
+                   Yojson.Safe.Util.(member "anchor" raced));
+              (* Host ABA race (v1 -> v2 [git diff] -> v1 with forged mtime) omits file_revision. *)
+              let orig_st = Unix.stat notes in
+              (match
+                 W.For_testing_diff.host_diff_payload_with_hooks
+                   ~on_after_before_snapshot:(fun () ->
+                     Out_channel.with_open_bin notes (fun oc -> output_string oc "aba_v2\n"))
+                   ~on_after_git_diff:(fun () ->
+                     Out_channel.with_open_bin notes (fun oc -> output_string oc "five\n");
+                     Unix.utimes notes orig_st.Unix.st_atime orig_st.Unix.st_mtime)
+                   ~base:base_path
+                   ~path:"notes.txt"
+                   ~base_ref:None
+                   ~commit:None
+               with
+               | Error msg -> Alcotest.fail msg
+               | Ok aba ->
+                 Alcotest.(check bool) "host ABA diff preserves has_changes" true
+                   Yojson.Safe.Util.(member "has_changes" aba |> to_bool);
+                 Alcotest.(check json_t) "host ABA race omits file_revision"
+                   (`Assoc [ "kind", `String "uncommitted" ])
+                   Yojson.Safe.Util.(member "anchor" aba));
+              Unix.unlink notes;
+              let st_del, body_del = get "/api/v1/git/diff" [ "path", "notes.txt" ] in
+              Alcotest.(check int) "deleted file diff 200" 200 st_del;
+              Alcotest.(check json_t) "deleted file omits file_revision"
+                (`Assoc [ "kind", `String "uncommitted" ])
+                Yojson.Safe.Util.(member "anchor" body_del);
+              let st_c_after_del, body_c_after_del =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", commit_hash ]
+              in
+              Alcotest.(check int) "commit diff after worktree delete 200" 200 st_c_after_del;
+              Alcotest.(check json_t)
+                "commit diff still binds file_revision to immutable commit blob when deleted from worktree"
+                (`Assoc
+                   [ "kind", `String "commit"
+                   ; "commit", `String commit_hash
+                   ; "file_revision", `String expected_commit_rev
+                   ])
+                Yojson.Safe.Util.(member "anchor" body_c_after_del);
+              git_in base_path [ "add"; "-u"; "notes.txt" ];
+              git_in base_path [ "commit"; "-q"; "--no-verify"; "-m"; "delete" ];
+              let delete_commit_hash =
+                match Repo_git.run_git ~cwd:base_path [ "rev-parse"; "HEAD" ] with
+                | Ok [ hash ] -> String.trim hash
+                | Ok _ -> Alcotest.fail "expected single delete HEAD commit hash"
+                | Error detail -> Alcotest.fail detail
+              in
+              let st_cdel, body_cdel =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", delete_commit_hash ]
+              in
+              Alcotest.(check int) "commit that deleted file returns 200" 200 st_cdel;
+              Alcotest.(check json_t)
+                "commit that deleted file omits file_revision"
+                (`Assoc [ "kind", `String "commit"; "commit", `String delete_commit_hash ])
+                Yojson.Safe.Util.(member "anchor" body_cdel))))
+;;
+
+let run_script_with_path ~prepend_dir argv =
+  let cur_path = match Sys.getenv_opt "PATH" with Some p -> p | None -> "/usr/bin:/bin" in
+  let full_argv = "env" :: ("PATH=" ^ prepend_dir ^ ":" ^ cur_path) :: argv in
+  let ic = Unix.open_process_args_in "env" (Array.of_list full_argv) in
+  let output = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | Unix.WEXITED code -> code, output
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the script was stopped"
+;;
+
+let test_sandbox_git_diff_snapshot_rejects_aba_mutation () =
+  with_temp_dir "sandbox-diff-aba" (fun tmp ->
+    let root = Unix.realpath tmp in
+    let repo = Filename.concat root "repo" in
+    Unix.mkdir repo 0o755;
+    git_in repo [ "init"; "-q"; "-b"; "main" ];
+    git_in repo [ "config"; "user.name"; "tester" ];
+    git_in repo [ "config"; "user.email"; "tester@example.com" ];
+    let notes = Filename.concat repo "notes.txt" in
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "one\n");
+    git_in repo [ "add"; "notes.txt" ];
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "two\n");
+    let diff_args =
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; "HEAD^{commit}" ]
+    in
+    (* 1. Clean sandbox working-tree diff captures consistent snapshot + base blob. *)
+    let clean_answer =
+      match
+        S.For_testing.git_diff_with_snapshot_with
+          ~run:(fun argv -> Ok (run_script argv))
+          ~root
+          ~dir:repo
+          ~file_name:"notes.txt"
+          ~must_exist:false
+          ~base_ref:"HEAD^{commit}"
+          ~max_bytes:65536
+          ~file_max_bytes:65536
+          diff_args
+      with
+      | Ok answer -> answer
+      | Error (D.Refused r) -> Alcotest.fail (S.refusal_to_string r)
+      | Error (D.Not_running d | D.Unreadable d) -> Alcotest.fail d
+    in
+    Alcotest.(check bool) "clean sandbox diff contains +two" true
+      (contains "+two" clean_answer.diff_git.git_output);
+    (match clean_answer.diff_snapshot, clean_answer.diff_base_blob with
+     | Some snap, S.Base_blob base_content ->
+       Alcotest.(check string) "snapshot content" "two\n" snap.snapshot_content;
+       Alcotest.(check string) "base blob content" "one\n" base_content;
+       Alcotest.(check (list string)) "snapshot physical path" [ "repo"; "notes.txt" ]
+         snap.snapshot_opened;
+       let lines = W.For_testing_sandbox_git.git_output_lines clean_answer.diff_git.git_output in
+       Alcotest.(check (result bool string)) "clean diff matches snapshot" (Ok true)
+         (W.For_testing_diff.diff_consistent_with_snapshot
+            ~base_blob:(`Blob base_content)
+            ~snapshot_content:snap.snapshot_content
+            ~path:"notes.txt"
+            lines)
+     | _ -> Alcotest.fail "expected consistent sandbox snapshot and base blob");
+    (* 2. Real sandbox ABA edit (v1 -> v2 during git diff -> v1 with forged mtime)
+          must drop diff_snapshot so file_revision is omitted. *)
+    let real_git =
+      let ic = Unix.open_process_args_in "sh" [| "sh"; "-c"; "command -v git" |] in
+      let p = String.trim (In_channel.input_all ic) in
+      ignore (Unix.close_process_in ic);
+      p
+    in
+    let shim_dir = Filename.concat root "shim" in
+    Unix.mkdir shim_dir 0o755;
+    let shim_git = Filename.concat shim_dir "git" in
+    let shim_source =
+      String.concat "\n"
+        [ "#!/usr/bin/env python3"
+        ; "import os, subprocess, sys"
+        ; Printf.sprintf "target = %S" notes
+        ; "args = sys.argv[1:]"
+        ; "if 'diff' in args:"
+        ; "    st = os.stat(target)"
+        ; "    with open(target, 'wb') as f:"
+        ; "        f.write(b'aba\\n')"
+        ; Printf.sprintf "    rc = subprocess.call([%S] + args)" real_git
+        ; "    with open(target, 'wb') as f:"
+        ; "        f.write(b'two\\n')"
+        ; "    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))"
+        ; "    sys.exit(rc)"
+        ; Printf.sprintf "sys.exit(subprocess.call([%S] + args))" real_git
+        ; ""
+        ]
+    in
+    Out_channel.with_open_bin shim_git (fun oc -> output_string oc shim_source);
+    Unix.chmod shim_git 0o755;
+    let aba_answer =
+      match
+        S.For_testing.git_diff_with_snapshot_with
+          ~run:(fun argv -> Ok (run_script_with_path ~prepend_dir:shim_dir argv))
+          ~root
+          ~dir:repo
+          ~file_name:"notes.txt"
+          ~must_exist:false
+          ~base_ref:"HEAD^{commit}"
+          ~max_bytes:65536
+          ~file_max_bytes:65536
+          diff_args
+      with
+      | Ok answer -> answer
+      | Error (D.Refused r) -> Alcotest.fail (S.refusal_to_string r)
+      | Error (D.Not_running d | D.Unreadable d) -> Alcotest.fail d
+    in
+    Alcotest.(check bool) "ABA sandbox diff read mutated v2 (+aba)" true
+      (contains "+aba" aba_answer.diff_git.git_output);
+    Alcotest.(check bool) "ABA sandbox edit drops snapshot" true
+      (Option.is_none aba_answer.diff_snapshot);
+    (* 3. Pure same-tick ABA mathematical consistency checks. *)
+    let aba_lines = W.For_testing_sandbox_git.git_output_lines aba_answer.diff_git.git_output in
+    Alcotest.(check (result bool string))
+      "same-tick ABA: +aba diff rejected against v1 snapshot"
+      (Ok false)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"two\n"
+         ~path:"notes.txt"
+         aba_lines);
+    Alcotest.(check (result bool string))
+      "same-tick ABA: trailing newline mismatch rejected"
+      (Ok false)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"aba"
+         ~path:"notes.txt"
+         aba_lines);
+    Alcotest.(check (result bool string))
+      "same-tick ABA: empty diff rejected when snapshot differs from base blob"
+      (Ok false)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"two\n"
+         ~path:"notes.txt"
+         []);
+    Alcotest.(check (result bool string))
+      "clean empty diff accepted when snapshot equals base blob"
+      (Ok true)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"one\n"
+         ~path:"notes.txt"
+         []);
+    let deleted_lines =
+      [ ":100644 000000 5626abf 0000000 D\tnotes.txt"
+      ; "diff --git a/notes.txt b/notes.txt"
+      ; "deleted file mode 100644"
+      ]
+    in
+    Alcotest.(check (result bool string))
+      "deleted-file diff rejected against existing snapshot"
+      (Ok false)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"two\n"
+         ~path:"notes.txt"
+         deleted_lines);
+    let binary_lines =
+      [ ":100644 100644 5626abf 0000000 M\tnotes.bin"
+      ; "diff --git a/notes.bin b/notes.bin"
+      ; "Binary files a/notes.bin and b/notes.bin differ"
+      ]
+    in
+    Alcotest.(check (result bool string))
+      "binary diff omits file_revision"
+      (Ok false)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"\000binary\n"
+         ~path:"notes.bin"
+         binary_lines))
+;;
+
+let run_script_with_exact_path ~path argv =
+  let full_argv = "env" :: ("PATH=" ^ path) :: argv in
+  let ic = Unix.open_process_args_in "env" (Array.of_list full_argv) in
+  let output = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | Unix.WEXITED code -> code, output
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the script was stopped"
+;;
+
+let test_sandbox_git_diff_falls_back_without_python3 () =
+  with_temp_dir "sandbox-diff-no-py" (fun tmp ->
+    let root = Unix.realpath tmp in
+    let repo = Filename.concat root "repo" in
+    Unix.mkdir repo 0o755;
+    git_in repo [ "init"; "-q"; "-b"; "main" ];
+    git_in repo [ "config"; "user.name"; "tester" ];
+    git_in repo [ "config"; "user.email"; "tester@example.com" ];
+    let notes = Filename.concat repo "notes.txt" in
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "one\n");
+    git_in repo [ "add"; "notes.txt" ];
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "two\n");
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
+    Out_channel.with_open_bin notes (fun oc -> output_string oc "three\n");
+    (* Build a minimal PATH directory with sh, git, head, wc and NO python3. *)
+    let bin_dir = Filename.concat root "minimal-bin" in
+    Unix.mkdir bin_dir 0o755;
+    let which cmd =
+      let ic = Unix.open_process_args_in "sh" [| "sh"; "-c"; "command -v " ^ cmd |] in
+      let p = String.trim (In_channel.input_all ic) in
+      ignore (Unix.close_process_in ic);
+      p
+    in
+    List.iter
+      (fun cmd -> Unix.symlink (which cmd) (Filename.concat bin_dir cmd))
+      [ "sh"; "git"; "head"; "wc" ];
+    let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+    let run_no_py argv = Ok (run_script_with_exact_path ~path:bin_dir argv) in
+    (* 1. Uncommitted working-tree diff succeeds without python3 and omits file_revision. *)
+    let wt_args =
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; "HEAD^{commit}" ]
+    in
+    let wt_ans =
+      match
+        S.For_testing.git_diff_with_snapshot_with
+          ~run:run_no_py
+          ~root
+          ~dir:repo
+          ~file_name:"notes.txt"
+          ~must_exist:false
+          ~base_ref:"HEAD^{commit}"
+          ~max_bytes:65536
+          ~file_max_bytes:65536
+          wt_args
+      with
+      | Ok answer -> answer
+      | Error (D.Refused r) -> Alcotest.fail (S.refusal_to_string r)
+      | Error (D.Not_running d | D.Unreadable d) -> Alcotest.fail d
+    in
+    Alcotest.(check bool) "uncommitted fallback omits snapshot" true
+      (Option.is_none wt_ans.diff_snapshot);
+    let wt_lines = W.For_testing_sandbox_git.git_output_lines wt_ans.diff_git.git_output in
+    (match
+       W.For_testing_diff.diff_payload_of_params
+         ~base_ref:None ~commit:None ~file_revision:None ~path:"notes.txt" wt_lines
+     with
+     | Error msg -> Alcotest.fail msg
+     | Ok payload ->
+       Alcotest.(check bool) "uncommitted fallback has_changes" true
+         Yojson.Safe.Util.(member "has_changes" payload |> to_bool);
+       Alcotest.(check json_t) "uncommitted fallback anchor omits file_revision"
+         (`Assoc [ "kind", `String "uncommitted" ])
+         Yojson.Safe.Util.(member "anchor" payload));
+    (* 2. Since_fork diff succeeds without python3 and omits file_revision. *)
+    let sf_args =
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; "HEAD~1^{commit}" ]
+    in
+    let sf_ans =
+      match
+        S.For_testing.git_diff_with_snapshot_with
+          ~run:run_no_py
+          ~root
+          ~dir:repo
+          ~file_name:"notes.txt"
+          ~must_exist:false
+          ~base_ref:"HEAD~1^{commit}"
+          ~max_bytes:65536
+          ~file_max_bytes:65536
+          sf_args
+      with
+      | Ok answer -> answer
+      | Error (D.Refused r) -> Alcotest.fail (S.refusal_to_string r)
+      | Error (D.Not_running d | D.Unreadable d) -> Alcotest.fail d
+    in
+    Alcotest.(check bool) "since_fork fallback omits snapshot" true
+      (Option.is_none sf_ans.diff_snapshot);
+    Alcotest.(check bool) "since_fork fallback diff shows -one and +three" true
+      (contains "-one" sf_ans.diff_git.git_output && contains "+three" sf_ans.diff_git.git_output);
+    let sf_lines = W.For_testing_sandbox_git.git_output_lines sf_ans.diff_git.git_output in
+    match
+      W.For_testing_diff.diff_payload_of_params
+        ~base_ref:(Some "HEAD~1") ~commit:None ~file_revision:None ~path:"notes.txt" sf_lines
+    with
+    | Error msg -> Alcotest.fail msg
+    | Ok payload ->
+      Alcotest.(check bool) "since_fork fallback has_changes" true
+        Yojson.Safe.Util.(member "has_changes" payload |> to_bool);
+      Alcotest.(check json_t) "since_fork fallback anchor omits file_revision"
+        (`Assoc [ "kind", `String "since_fork"; "base_ref", `String "HEAD~1" ])
+        Yojson.Safe.Util.(member "anchor" payload))
+;;
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -1815,5 +2412,15 @@ let () =
             test_work_folders_are_the_latest_worked_in_first
         ; Alcotest.test_case "a file view outlives its folder" `Quick
             test_a_file_view_outlives_its_folder
+        ] )
+    ; ( "git_diff_anchor"
+      , [ Alcotest.test_case "diff payload anchor metadata" `Quick
+            test_git_diff_payload_anchor_metadata
+        ; Alcotest.test_case "diff route emits anchor and file_revision" `Quick
+            test_git_diff_route_emits_anchor_and_file_revision
+        ; Alcotest.test_case "sandbox diff snapshot rejects ABA mutation" `Quick
+            test_sandbox_git_diff_snapshot_rejects_aba_mutation
+        ; Alcotest.test_case "sandbox diff falls back gracefully without python3" `Quick
+            test_sandbox_git_diff_falls_back_without_python3
         ] )
     ]

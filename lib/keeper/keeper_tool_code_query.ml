@@ -716,6 +716,8 @@ let lookup_refusal ~meta ~raw_path : Keeper_sandbox_code_lookup.refusal -> refus
   | Outside_root -> path_refusal "it leads outside your Keeper root"
   | Name_breaks_line ->
     path_refusal "Ctags cannot be given a file whose name holds a line break. Use Read"
+  | Confidential_path -> path_refusal "it names a confidential file or folder"
+  | Place_changed -> unproven "the place changed during the lookup. Ask again"
   | Enter_failed -> unproven "it could not be entered"
   | Unresolved -> unproven "the sandbox could not resolve it"
   | Root_moved -> unproven "the Keeper root no longer resolves to the folder it was configured as"

@@ -5835,6 +5835,8 @@
 
 (include stanzas/test_server_refusal.inc)
 
+(include stanzas/test_server_lsp_symbol_lookup.inc)
+
 (include stanzas/test_server_memory_log.inc)
 
 (include stanzas/test_nofile_poll_ceiling.inc)

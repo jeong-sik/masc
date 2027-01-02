@@ -460,6 +460,27 @@ type git_answer = {
   git_output : string;
 }
 
+type file_snapshot = {
+  snapshot_opened : string list;
+  snapshot_dev : int64;
+  snapshot_ino : int64;
+  snapshot_size : int;
+  snapshot_mtime_ns : int64;
+  snapshot_ctime_ns : int64;
+  snapshot_content : string;
+}
+
+type base_blob =
+  | Base_blob of string
+  | Base_absent
+  | Base_unreadable
+
+type git_diff_snapshot_answer = {
+  diff_git : git_answer;
+  diff_snapshot : file_snapshot option;
+  diff_base_blob : base_blob;
+}
+
 (* [$3] the bound, [$4] [none] or [file], [$5] a file's path below the
    directory, [$6] 1 when that file must exist; Git's own arguments follow.
    After the checkout the directory's physical path goes out too, so a
@@ -531,6 +552,336 @@ let git
   =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
   git_with ~run:(lane_run ~purpose ~config ~meta ~timeout_sec) ~root ~dir:path ~pathspec ~max_bytes args
+;;
+
+(* Single-invocation working-tree [git diff] paired with an atomic pre/post
+   file snapshot [(realpath, dev, ino, size, mtime_ns, ctime_ns, content)] and
+   immutable [<base_ref>:<path>] blob read. *)
+let git_diff_snapshot_py =
+  {|import os, stat, subprocess, sys
+root, target, diff_max, file_max, ps, base_ref, git_failed_exit = (
+    sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]),
+    sys.argv[5], sys.argv[6], int(sys.argv[7])
+)
+git_args = sys.argv[8:]
+root_prefix = "/" if root == "/" else root + "/"
+
+def read_snap():
+    try:
+        linfo = os.lstat(target)
+        if not stat.S_ISREG(linfo.st_mode):
+            return None
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+        )
+        fd = os.open(target, flags)
+        try:
+            finfo = os.fstat(fd)
+            if (
+                not stat.S_ISREG(finfo.st_mode)
+                or finfo.st_dev != linfo.st_dev
+                or finfo.st_ino != linfo.st_ino
+                or finfo.st_size > file_max
+            ):
+                return None
+            real = os.path.realpath(target)
+            if real != root and not real.startswith(root_prefix):
+                return None
+            if os.path.isdir("/proc/self/fd"):
+                fd_real = os.path.realpath(f"/proc/self/fd/{fd}")
+                if fd_real != real:
+                    return None
+            chunks = []
+            total = 0
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > file_max:
+                    return None
+                chunks.append(chunk)
+            content = b"".join(chunks)
+            if len(content) != finfo.st_size:
+                return None
+            after_read = os.fstat(fd)
+            if (
+                after_read.st_dev != finfo.st_dev
+                or after_read.st_ino != finfo.st_ino
+                or after_read.st_size != finfo.st_size
+                or after_read.st_mtime_ns != finfo.st_mtime_ns
+                or after_read.st_ctime_ns != finfo.st_ctime_ns
+            ):
+                return None
+            return (
+                real,
+                finfo.st_dev,
+                finfo.st_ino,
+                finfo.st_size,
+                finfo.st_mtime_ns,
+                finfo.st_ctime_ns,
+                content,
+            )
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+
+def read_base_blob():
+    obj = f"{base_ref}:{ps}"
+    base_cmd = ["git", "--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false"]
+    r_type = subprocess.run(base_cmd + ["cat-file", "-t", obj], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if r_type.returncode != 0:
+        return b"0\x00"
+    if r_type.stdout.strip() != b"blob":
+        return b"1\x00"
+    r_size = subprocess.run(base_cmd + ["cat-file", "-s", obj], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if r_size.returncode != 0:
+        return b"1\x00"
+    try:
+        sz = int(r_size.stdout.strip())
+    except ValueError:
+        return b"1\x00"
+    if sz < 0 or sz > file_max:
+        return b"1\x00"
+    r_blob = subprocess.run(base_cmd + ["cat-file", "blob", obj], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if r_blob.returncode != 0 or len(r_blob.stdout) > file_max:
+        return b"1\x00"
+    blob = r_blob.stdout
+    return b"2\x00" + str(len(blob)).encode("ascii") + b"\x00" + blob
+
+before = read_snap()
+cmd = ["git", "--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false"] + git_args + ["--", ps]
+proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+diff_chunks = []
+diff_len = 0
+overflow = False
+try:
+    while True:
+        need = diff_max - diff_len
+        if need <= 0:
+            overflow = True
+            proc.stdout.close()
+            break
+        chunk = proc.stdout.read(min(65536, need))
+        if not chunk:
+            break
+        diff_chunks.append(chunk)
+        diff_len += len(chunk)
+finally:
+    if proc.stdout and not proc.stdout.closed:
+        proc.stdout.close()
+    rc = proc.wait()
+if not overflow and rc != 0:
+    sys.exit(git_failed_exit)
+diff_out = b"".join(diff_chunks)
+after = read_snap() if (before is not None and not overflow) else None
+out = sys.stdout.buffer
+out.write(b"s\x00" + str(len(diff_out)).encode("ascii") + b"\x00" + diff_out)
+if before is not None and after is not None and before == after:
+    real, dev, ino, size, mtime_ns, ctime_ns, content = before
+    base_encoded = read_base_blob()
+    out.write(
+        b"1\x00"
+        + os.fsencode(real) + b"\x00"
+        + f"{dev}\x00{ino}\x00{size}\x00{mtime_ns}\x00{ctime_ns}\x00".encode("ascii")
+        + str(len(content)).encode("ascii") + b"\x00"
+        + content
+        + base_encoded
+    )
+else:
+    out.write(b"0\x00")
+out.flush()
+|}
+;;
+
+let git_diff_snapshot_script =
+  let git_failed_code = exit_of_refusal Git_failed in
+  String.concat
+    "\n"
+    [ checkout_prelude
+    ; {|printf '%s\0' "$d"|}
+    ; {|root_arg=$1; b=$3; fb=$4; f=$5; must=$6; base_ref=$7; py_body=$8; shift 8|}
+    ; {|if [ "$must" = 1 ] && [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ]; then |}
+      ^ exit_with File_missing
+      ^ {|; fi|}
+    ; {|case "$d" in "$c") ps=$f;; *) case "$c" in /) ps=${d#/}/$f;; *) ps=${d#"$c"/}/$f;; esac;; esac|}
+    ; {|if command -v python3 >/dev/null 2>&1; then|}
+    ; Printf.sprintf
+        {|  python3 -I -S -c "$py_body" "$root_arg" "$d/$f" "$b" "$fb" "$ps" "$base_ref" %d "$@"|}
+        git_failed_code
+    ; {|  py_rc=$?|}
+    ; Printf.sprintf {|  case "$py_rc" in 0|%d) exit "$py_rc" ;; esac|} git_failed_code
+    ; {|fi|}
+    ; {|printf 'p\0'|}
+    ; {|set -- "$@" -- "$ps"|}
+    ; "exec 4>&1"
+    ; {|st=$( { { { git --no-pager --literal-pathspecs -c core.fsmonitor=false "$@" 3>&- 4>&- 5>&-; echo "g$?" >&3; } 2>&1 1>&5 5>&- | { n=$(wc -c); echo "e${n##* }" >&3; }; } 5>&1 | head -c "$b" >&4; } 3>&1 )|}
+    ; read_statuses
+    ; git_ran
+    ]
+;;
+
+let git_diff_with_snapshot_argv ~root ~dir ~file_name ~must_exist ~base_ref ~max_bytes ~file_max_bytes args =
+  [ "sh"
+  ; "-c"
+  ; git_diff_snapshot_script
+  ; "sh"
+  ; root
+  ; dir
+  ; string_of_int (max 0 max_bytes)
+  ; string_of_int (max 0 file_max_bytes)
+  ; file_name
+  ; (if must_exist then "1" else "0")
+  ; base_ref
+  ; git_diff_snapshot_py
+  ]
+  @ args
+;;
+
+let take_length_prefixed ~what text =
+  let* raw_len, rest = split_place text in
+  match int_of_string_opt raw_len with
+  | Some len when len >= 0 && len <= String.length rest ->
+    Ok (String.sub rest 0 len, String.sub rest len (String.length rest - len))
+  | Some _ | None -> Error (Printf.sprintf "%s length is invalid: %S" what raw_len)
+;;
+
+let parse_base_blob text =
+  let* tag, rest = split_place text in
+  match tag with
+  | "0" -> Ok Base_absent
+  | "1" -> Ok Base_unreadable
+  | "2" ->
+    let* blob, _ = take_length_prefixed ~what:"base blob" rest in
+    Ok (Base_blob blob)
+  | other -> Error (Printf.sprintf "unknown base blob tag: %S" other)
+;;
+
+let parse_snapshot_and_base ~root text =
+  let* flag, rest = split_place text in
+  match flag with
+  | "0" -> Ok (None, Base_unreadable)
+  | "1" ->
+    let* real, rest = split_place rest in
+    let* raw_dev, rest = split_place rest in
+    let* raw_ino, rest = split_place rest in
+    let* raw_size, rest = split_place rest in
+    let* raw_mtime, rest = split_place rest in
+    let* raw_ctime, rest = split_place rest in
+    let* content, rest = take_length_prefixed ~what:"snapshot content" rest in
+    let* base_blob = parse_base_blob rest in
+    let* snapshot_opened = place_under ~root real in
+    (match
+       ( Int64.of_string_opt raw_dev
+       , Int64.of_string_opt raw_ino
+       , int_of_string_opt raw_size
+       , Int64.of_string_opt raw_mtime
+       , Int64.of_string_opt raw_ctime )
+     with
+     | Some snapshot_dev, Some snapshot_ino, Some snapshot_size, Some snapshot_mtime_ns, Some snapshot_ctime_ns
+       when snapshot_size = String.length content ->
+       Ok
+         ( Some
+             { snapshot_opened
+             ; snapshot_dev
+             ; snapshot_ino
+             ; snapshot_size
+             ; snapshot_mtime_ns
+             ; snapshot_ctime_ns
+             ; snapshot_content = content
+             }
+         , base_blob )
+     | (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None) ->
+       Error "invalid snapshot metadata")
+  | other -> Error (Printf.sprintf "unknown snapshot flag: %S" other)
+;;
+
+let git_diff_with_snapshot_with
+      ~(run : run)
+      ~root
+      ~dir
+      ~file_name
+      ~must_exist
+      ~base_ref
+      ~max_bytes
+      ~file_max_bytes
+      args
+  =
+  let* code, output =
+    run
+      (git_diff_with_snapshot_argv
+         ~root
+         ~dir
+         ~file_name
+         ~must_exist
+         ~base_ref
+         ~max_bytes
+         ~file_max_bytes
+         args)
+  in
+  let ran = code = 0 || code = exit_of_refusal Git_failed in
+  let parsed =
+    let* place, rest = split_place output in
+    let* directory, rest = split_place rest in
+    let* mode, rest = split_place rest in
+    match mode with
+    | "s" ->
+      let* diff_out, tail = take_length_prefixed ~what:"diff output" rest in
+      Ok (place, directory, diff_out, Some tail)
+    | "p" -> Ok (place, directory, rest, None)
+    | other -> Error (Printf.sprintf "unknown diff snapshot mode: %S" other)
+  in
+  match parsed with
+  | Ok (_, _, diff_out, _) when ran && String.length diff_out >= max_bytes ->
+    Error
+      (Keeper_sandbox_tree_read.Unreadable
+         (Printf.sprintf "git's output reached its bound of %d bytes" max_bytes))
+  | (Ok _ | Error _) when code <> 0 -> refused code
+  | Error detail -> Error (Keeper_sandbox_tree_read.Unreadable detail)
+  | Ok (place, directory, diff_out, tail_opt) ->
+    (let* git_checkout = place_under ~root place in
+     let* git_directory = place_under ~root directory in
+     let* diff_snapshot, diff_base_blob =
+       match tail_opt with
+       | None -> Ok (None, Base_unreadable)
+       | Some tail -> parse_snapshot_and_base ~root tail
+     in
+     Ok
+       { diff_git = { git_root = root; git_checkout; git_directory; git_output = diff_out }
+       ; diff_snapshot
+       ; diff_base_blob
+       })
+    |> unreadable
+;;
+
+let git_diff_with_snapshot
+      ?(purpose = Keeper_sandbox_remote.Keeper_command)
+      ~config
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~host_path
+      ~file_name
+      ~must_exist
+      ~base_ref
+      ~max_bytes
+      ~file_max_bytes
+      ~timeout_sec
+      args
+  =
+  let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
+  git_diff_with_snapshot_with
+    ~run:(lane_run ~purpose ~config ~meta ~timeout_sec)
+    ~root
+    ~dir:path
+    ~file_name
+    ~must_exist
+    ~base_ref
+    ~max_bytes
+    ~file_max_bytes
+    args
 ;;
 
 (* --- When each checkout was last worked in --- *)
@@ -629,5 +980,6 @@ module For_testing = struct
   let files_with = files_with
   let search_with = search_with
   let git_with = git_with
+  let git_diff_with_snapshot_with = git_diff_with_snapshot_with
   let last_worked_with = last_worked_with
 end

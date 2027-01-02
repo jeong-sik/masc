@@ -516,6 +516,12 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
 - `voices.json` (`chmod 600`, optional): Mapping of Keeper handles / `"station"`
   to ElevenLabs voice IDs.
 - `spots.json` (`chmod 600`, optional) supplies station bumpers and fictional spots.
+  Choose `kind` explicitly with `ad`, `promo` or `bumper`. The ID only identifies
+  the item. An older spot named `promo-cinema` needs `"kind": "promo"` to use
+  that mix. An omitted kind uses the packaged default (`bumper`). An explicit
+  unknown kind or mood rejects the edit and retains the last accepted list.
+  The package's `spot-mix.toml` lists aliases, moods and voice settings.
+  A different voice profile creates a new cached take on the next render.
   Each scheduled channel prepares a spot and an eligible Auto-DJ track while the
   current segment plays. A late DJ queue entry, an open panel or a stage cue takes
   precedence. A natural ending can hand off in the same clock tick. A slow voice

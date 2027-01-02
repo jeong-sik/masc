@@ -2759,6 +2759,31 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now + 60)
         self.assertIsNone(self.air._standby["cinema"].pending)
 
+    async def test_spot_ids_never_select_a_mix_or_change_the_announcer(self):
+        spots = self.data_dir / "spots.json"
+
+        def publish(*items):
+            spots.write_text(json.dumps([dict(title="Interlude", words="Next up", **row) for row in items]))
+            spots.chmod(0o600)
+            self.config.reload_strict()
+
+        publish({"id": "ad-intro"}, {"id": "promo-intro"}, {"id": "other"},
+                {"id": "ad-disguised", "kind": "promo"}, {"id": "promo-reversed", "kind": "cm"})
+        first, second, other, teaser, ad = self.config.spots
+        for item in (first, second, other):
+            self.assertEqual((item.kind, item.mood, item.voice), ("bumper", "soul", "station"))
+        self.assertEqual((teaser.kind, teaser.mood), ("promo", "jazz"))
+        self.assertEqual((ad.kind, ad.mood), ("ad", "funk"))
+        before = self.config.spots
+        for bad in ({"kind": "ad-maybe"}, {"kind": None}, {"mood": "unlisted"}, {"mood": None}):
+            with self.subTest(invalid=bad):
+                with self.assertRaises(ValueError):
+                    publish({"id": "promo-intro", **bad})
+                self.assertEqual(self.config.spots, before)
+        publish({"id": "promo-intro", "kind": "timecheck", "mood": "folk"})
+        current, = self.config.spots
+        self.assertEqual((current.kind, current.mood), ("bumper", "folk"))
+
     async def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):
         import math
         import struct
@@ -2780,6 +2805,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             },
             {
                 "id": "promo-cinema",
+                "kind": "promo",
                 "title": "영화음악 예고",
                 "words": "오후 네 시에 만나요!",
             },
@@ -2879,8 +2905,10 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test-key"}), \
              patch("urllib.request.urlopen", side_effect=answer):
             spot, _ = await synth.synthesize_spot("host-a", "Dumplings at midnight!", kind="ad")
+            alias, _ = await synth.synthesize_spot("host-a", "Dumplings at midnight!", kind="commercial")
             talk, _ = await synth.synthesize("host-a", "Dumplings at midnight!")
         self.assertIsNotNone(spot)
+        self.assertEqual(alias, spot)
         self.assertIsNotNone(talk)
         spot_request, talk_request = requests
         self.assertEqual(spot_request["model_id"], "set-by-the-station")

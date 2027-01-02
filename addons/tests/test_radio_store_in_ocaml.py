@@ -416,7 +416,9 @@ class QueuedChannel:
         return intro, song
 
     def request(self, song: dict) -> str:
-        request = self.store.add_listener_request(channel=self.channel, listener_name="Listener", query_text="Song",
+        from radio_fixture import seed_request
+
+        request = seed_request(self.store, channel=self.channel, listener_name="Listener", query_text="Song",
                                                   track_id=song["track_id"], now=self.at)
         self.store.attach_listener_request(request["id"], song)
         return request["id"]

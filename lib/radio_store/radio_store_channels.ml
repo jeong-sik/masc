@@ -43,12 +43,16 @@ let programme_columns =
 
 let number_of flag = Db.number (Bool.to_int flag)
 
-let pop_ups db =
+let pop_up_rows db read =
   Database.rows db
     (Printf.sprintf "SELECT %s FROM dynamic_channels ORDER BY updated_at, id" (selected pop_up_columns)) []
-    (fun row ->
-      let* entry = entry pop_up_columns row in
-      Lineup.pop_up entry)
+    read
+
+let read_pop_up row =
+  let* entry = entry pop_up_columns row in
+  Lineup.pop_up entry
+
+let pop_ups db = pop_up_rows db read_pop_up
 
 let open_pop_up db (channel : Lineup.pop_up) ~at =
   let* panelists = Radio_store_column.texts channel.panelists in
@@ -79,24 +83,30 @@ let timetable_size db id =
       (fun row -> Db.number_at row 0) in
   Db.only counts
 
-let timetables ?except db =
+let programme_rows ?except db read =
   let where, args = match except with
     | None -> "", []
     | Some id -> " WHERE channel_id <> ?", [ Db.text id ] in
-  let* programmes =
-    Database.rows db
-      (Printf.sprintf "SELECT channel_id, %s FROM channel_slots%s ORDER BY channel_id, start_hour"
-         (selected programme_columns) where) args
-      (fun row ->
-        let* id = Db.text_at row 0 in
-        let* programme = entry ~from:1 programme_columns row in
-        Ok (id, programme)) in
+  Database.rows db
+    (Printf.sprintf "SELECT channel_id, %s FROM channel_slots%s ORDER BY channel_id, start_hour"
+       (selected programme_columns) where) args read
+
+let read_programme row =
+  let* id = Db.text_at row 0 in
+  let+ programme = entry ~from:1 programme_columns row in
+  id, programme
+
+let timetables_of_programmes programmes =
   let ids = List.sort_uniq String.compare (List.map fst programmes) in
   Masc_result_list.map (fun id ->
     let own = List.filter_map (fun (channel, programme) ->
       if String.equal channel id then Some programme else None) programmes in
     let* timetable = Lineup.timetable id own in
     Ok (id, timetable)) ids
+
+let timetables ?except db =
+  let* programmes = programme_rows ?except db read_programme in
+  timetables_of_programmes programmes
 
 let set_timetable db id timetable ~at =
   let* (_ : int) = clear_timetable db id in
@@ -126,3 +136,24 @@ let assemble db station =
 
 let on_air db station =
   Result.map_error (function Records why | Incompatible why -> why) (assemble db station)
+
+let for_listener db ~current ~active =
+  (* Finish both reads before decoding. A bad row must never hide a later
+     SQLite failure, including one in the other group. *)
+  let* channels = pop_up_rows db Result.ok in
+  let* slots = programme_rows db Result.ok in
+  let pop_ups = Masc_result_list.map read_pop_up channels in
+  let timetables = Result.bind (Masc_result_list.map read_programme slots) timetables_of_programmes in
+  let open_channels station = Result.bind pop_ups (Lineup.with_pop_ups station) in
+  let retime station = Result.bind timetables (Lineup.with_timetables station) in
+  let updated =
+    let* base = current in
+    let* station = open_channels base in
+    retime station in
+  match updated with
+  | Ok _ -> updated
+  | Error _ ->
+    let+ base = active () in
+    let if_valid apply station =
+      match apply station with Ok changed -> changed | Error _ -> station in
+    base |> if_valid open_channels |> if_valid retime

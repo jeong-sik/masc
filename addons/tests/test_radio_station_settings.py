@@ -144,6 +144,33 @@ class OnAirStationReaderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(config.station.name, "Elm")
             self.assertIsNone(config.last_error)
 
+    async def test_a_failed_background_task_keeps_listening_for_a_later_edit(self):
+        config = LiveConfig(self.root)
+        fault, applied = asyncio.Event(), asyncio.Event()
+        refresh = config.refresh
+
+        async def fail_once():
+            if not fault.is_set():
+                fault.set()
+                raise RuntimeError("private diagnostics")
+            await refresh()
+            applied.set()
+
+        with patch.object(config, "refresh", side_effect=fail_once):
+            async with asyncio.timeout(10), config.on_air():
+                self.install("Birch")
+                self.assertEqual(config.station.name, "Alpha")
+                await fault.wait()
+                self.assertIn("RuntimeError", config.last_error)
+                self.assertFalse(config.settings_rejected)
+                self.assertNotIn("private diagnostics", config.last_error)
+                newest = self.install("Oak")
+                self.assertEqual(config.station.name, "Alpha")
+                await applied.wait()
+                self.assertEqual(config.station.name, "Oak")
+                self.assertEqual(config.active_document, newest)
+                self.assertIsNone(config.last_error)
+
     async def test_a_new_file_and_manual_reload_can_retry_before_the_reader_interval(self):
         with (ADDONS / "radio" / "station-reader.toml").open("rb") as source:
             times = tomllib.load(source)

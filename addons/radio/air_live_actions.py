@@ -25,7 +25,6 @@ from inputs import (
 )
 from models import (
     PRIVATE_NOTE_MAX,
-    REQUEST_RECEIVED,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -1646,29 +1645,6 @@ class AirLiveActionsMixin:
             await self.tick(now)
         return {"item": self.store.get_newsroom_item(updated["id"]) if updated else None,
                 "segment": keeper_segment(self.store.get_segment(seg["id"]))}
-
-    def notify_listener_request(self, channel_id: str, req: dict, now: float | None = None):
-        ts = float(self.clock()) if now is None else now
-        st = self.config.station
-        ch = st.channel(channel_id)
-        host, _, _, _ = self.effective_host(ch, ts, st.tz())
-        self.store.enqueue_signal(
-            binding=self._requests_binding(host),
-            kind=SignalKind.LISTENER_REQUEST,
-            payload={"channel": ch.id, "request_id": req["id"], "host": host},
-            dedup_key=f"req:{ch.id}:{req['id']}",
-            coalesce_key=f"requests:{ch.id}",
-            now=ts,
-        )
-        if REQUEST_RECEIVED in self.wired_outputs:
-            # One signal for each request. Nothing takes its place.
-            self.store.enqueue_signal(
-                binding=REQUEST_RECEIVED,
-                kind=SignalKind.LISTENER_REQUEST,
-                payload={"channel": ch.id, "request_id": req["id"]},
-                dedup_key=f"req:{ch.id}:{req['id']}",
-                now=ts,
-            )
 
     def public_channel_schedule(self, ch: ChannelConfig, now: float | None = None) -> list[dict]:
         """Single SSOT public schedule projection reflecting active/committed shift overrides."""

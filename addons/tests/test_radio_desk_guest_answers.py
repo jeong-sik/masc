@@ -3,7 +3,7 @@
 import json
 from unittest.mock import patch
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_script_desk_case import EDITOR, REVISION, STATION, ScriptDeskCase
 from models import (AskState, PlaybackMode, PresenterReview,
                     RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource)
@@ -101,7 +101,7 @@ class GuestAnswers(ScriptDeskCase):
         self.assertIsNone(self.air.return_ready(sig, payload, self.now))
         self.air.wired_outputs.add("return-host-a")
         self.assertTrue(self.air.return_ready(sig, payload, self.now))
-        self.store.add_listener_request(channel="main", listener_name="anonymous", query_text="바다", now=self.now)
+        seed_request(self.store, channel="main", listener_name="anonymous", query_text="바다", now=self.now)
         self.assertFalse(self.air.return_ready(sig, payload, self.now))
         self.assertFalse(self.air.signal_current(sig, payload, self.now))
         self.assertTrue((await self.story_break(discussion=True))["request_holds_fill"])
@@ -256,7 +256,7 @@ class GuestAnswers(ScriptDeskCase):
         await self._assert_main_can_call_guest()
 
     async def test_handled_request_no_longer_holds_a_guest_for_its_script(self):
-        request = self.store.add_listener_request(channel="cinema", listener_name="L", query_text="Hi", now=self.now)
+        request = seed_request(self.store, channel="cinema", listener_name="L", query_text="Hi", now=self.now)
         await self._queue_cinema_question(request_id=request["id"])
         self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED, now=self.now)
         await self._assert_main_can_call_guest()
@@ -585,7 +585,7 @@ class GuestAnswers(ScriptDeskCase):
 
     async def test_listener_comment_can_be_answered_in_a_revised_followup_without_a_song(self):
         speech, _, _ = await self.aired_panel_pair(finish=False)
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="main", listener_name="청취자", query_text="대담", note="발소리 얘기를 더 듣고 싶어요.",
             now=self.now,
         )
@@ -1137,7 +1137,7 @@ class GuestAnswers(ScriptDeskCase):
     async def test_comment_followup_waits_for_the_reviewed_answer_before_acknowledging_the_listener(self):
         speech, _, _ = await self.aired_panel_pair()
         self.review_window(opening=0, followup=10, review=60)
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="main", listener_name="청취자", query_text="대담", note="그 발소리 얘기 더 해 주세요.",
             now=self.now,
         )
@@ -1160,7 +1160,7 @@ class GuestAnswers(ScriptDeskCase):
     async def test_inviting_a_panelist_cannot_acknowledge_a_comment_without_an_answer(self):
         speech, _, _ = await self.aired_panel_pair()
         self.review_window(opening=0, followup=10, review=60)
-        request = self.store.add_listener_request(channel="main", listener_name="L", query_text="대담", now=self.now)
+        request = seed_request(self.store, channel="main", listener_name="L", query_text="대담", now=self.now)
         follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"],
                                   text="누구 발소리였을까요?", request_id=request["id"])
         await self.review(EDITOR, **follow, decision="approve", feedback="발소리의 주인을 찾습니다.")
@@ -1173,7 +1173,7 @@ class GuestAnswers(ScriptDeskCase):
     async def test_prepared_comment_wait_does_not_hold_a_request_for_a_specific_recording(self):
         speech, _, _ = await self.aired_panel_pair()
         self.review_window(opening=0, followup=30, review=60)
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="main", listener_name="L", query_text="먼 바다", track_id=self.track["id"], now=self.now,
         )
         follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"],

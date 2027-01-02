@@ -26,6 +26,7 @@ for p in (str(RADIO_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from radio_fixture import seed_request
 from air import AirEngine
 from models import LiveConfig, ShiftStatus, ShowSlot, SignalKind, SlotFormat, StationConfig
 from search import TrackSearcher
@@ -472,7 +473,7 @@ class ReadingSlotHttpTest(unittest.IsolatedAsyncioTestCase):
             (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
         self.station.air.breaks = StationBreaks(self.station.store.audio_dir, clips)
         # Accepted at 23:58 in the hosted hour. It waits for the 02:00 presenter.
-        self.station.store.add_listener_request(
+        seed_request(self.station.store,
             channel="main", listener_name="Min", query_text="Ryuichi Sakamoto", now=kst(13, 23, 58),
         )
         await self.station.air.tick()

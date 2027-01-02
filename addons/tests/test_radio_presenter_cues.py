@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts, seed_request, submit_request
 from radio_broadcast_case import BroadcastCase
 from models import (
     PlaybackMode,
@@ -50,12 +50,12 @@ class PresenterCues(BroadcastCase):
         await self.air.speak(actor="host-b", text="Looking at that scene", consent=True)
         ch = self.config.station.channel("cinema")
         self.assertIsNotNone(self.air.next_break(ch, self.now)["next_cue_at"])
-        req = self.store.add_listener_request(
-            channel="cinema", listener_name="L", query_text="Private listener message", now=self.now,
+        req = await submit_request(
+            self.air, channel="cinema", listener_name="L", query_text="Private listener message",
         )
-        self.air.notify_listener_request("cinema", req, self.now)
         sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
         self.assertEqual(sig["binding"], "mic-host-b")
+        self.assertEqual(json.loads(sig["payload_json"])["request_id"], req["id"])
         state = self.air.next_break(ch, self.now)
         self.assertEqual(state["state"], "listener_request")
         self.assertTrue(state["request_holds_fill"])
@@ -225,8 +225,8 @@ class PresenterCues(BroadcastCase):
         self.config.reload_strict()
         self.air.prepare_panel = True
         ch = self.config.station.channel("main")
-        old = self.store.add_listener_request(
-            channel="main", listener_name="Listener", query_text="Private mail", now=self.now - 180,
+        old = seed_request(
+            self.store, channel="main", listener_name="Listener", query_text="Private mail", now=self.now - 180,
         )
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         await self.air.tick(self.now)
@@ -242,7 +242,7 @@ class PresenterCues(BroadcastCase):
 
     async def test_request_hint_does_not_depend_on_panel_preparation_or_cross_channels(self):
         self.air.prepare_panel = False
-        self.store.add_listener_request(channel="cinema", listener_name="L", query_text="Private", now=self.now)
+        seed_request(self.store, channel="cinema", listener_name="L", query_text="Private", now=self.now)
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
         await self.air.tick(self.now)
@@ -256,11 +256,11 @@ class PresenterCues(BroadcastCase):
         self.air.prepare_panel = True
         ch = self.config.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
-        old = self.store.add_listener_request(
-            channel="main", listener_name="L", query_text="Private listener message", now=start - 1,
+        old = seed_request(
+            self.store, channel="main", listener_name="L", query_text="Private listener message", now=start - 1,
         )
-        self.store.add_listener_request(
-            channel="cinema", listener_name="L2", query_text="Other channel", now=start,
+        seed_request(
+            self.store, channel="cinema", listener_name="L2", query_text="Other channel", now=start,
         )
 
         def wake():
@@ -282,8 +282,8 @@ class PresenterCues(BroadcastCase):
 
         # A new request in this programme keeps the panel waiting.
         self.now = self.store.current_segment("main")["ends_at"] - 1
-        self.store.add_listener_request(
-            channel="main", listener_name="L3", query_text="New request", now=self.now,
+        seed_request(
+            self.store, channel="main", listener_name="L3", query_text="New request", now=self.now,
         )
         await self.air.tick(self.now)
         cue = wake()
@@ -298,8 +298,8 @@ class PresenterCues(BroadcastCase):
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
 
         def request(when):
-            return self.store.add_listener_request(
-                channel=ch.id, listener_name="L", query_text="Soundtrack", now=when,
+            return seed_request(
+                self.store, channel=ch.id, listener_name="L", query_text="Soundtrack", now=when,
             )["id"]
 
         async def page(**opts):

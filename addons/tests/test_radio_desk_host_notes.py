@@ -4,7 +4,7 @@ import asyncio
 import json
 from unittest.mock import patch
 
-from radio_fixture import _kst_ts
+from radio_fixture import seed_request, _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from models import (PRIVATE_NOTE_MAX, SegmentKind, SignalKind, TrackSource)
 import radio_mcp
@@ -222,7 +222,7 @@ class HostNotes(ScriptDeskCase):
 
     async def test_story_cue_yields_to_a_request_before_its_first_send(self):
         _, delivery = await self.pending_story_call()
-        self.store.add_listener_request(channel="main", listener_name="Listener", query_text="바다", note="",
+        seed_request(self.store, channel="main", listener_name="Listener", query_text="바다", note="",
                                         now=self.now)
         self.assertNotIn("prepare_story", await self.story_break())
         sent = await self.send_story_call(delivery, "received")
@@ -276,7 +276,7 @@ class HostNotes(ScriptDeskCase):
         self.air.stage_active_fn = lambda channel, now: True
         self.assertNotIn("prepare_story", await self.story_break())
         self.air.stage_active_fn = None
-        self.store.add_listener_request(listener_name="listener", query_text="바다", note="",
+        seed_request(self.store, listener_name="listener", query_text="바다", note="",
                                         channel="main", now=self.now)
         self.assertNotIn("prepare_story", await self.story_break())
 

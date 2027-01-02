@@ -43,7 +43,7 @@ from models import (
     StationConfig,
     TrackSource,
 )
-from radio_fixture import article_summary, publisher_page, read_summary
+from radio_fixture import article_summary, publisher_page, read_summary, submit_request
 from search import TrackSearcher
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from signal_delivery import SIGNAL_POLL_SECONDS, pump_signals_once, signal_loop
@@ -153,6 +153,7 @@ class FakeClock:
 class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.data_dir = self.root / "data"
         self.data_dir.mkdir(mode=0o700)
@@ -164,6 +165,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         ts = datetime(2026, 12, 13, 18, 10, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
         self.clock = FakeClock(ts)
         self.store = RadioStore(self.state_dir)
+        self.addCleanup(self.store.close)
         self.config = LiveConfig(
             self.data_dir,
             dynamic_provider=self.store.list_dynamic_channels,
@@ -183,6 +185,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
             stage_active_fn=lambda cid, now: self.hub.stage.active_cue(cid, now=now) is not None,
             clock=self.clock,
         )
+        self.addAsyncCleanup(self.air.shutdown)
         self.worker = RadioWorker(self.store, self.config, self.search, self.air, hub=self.hub)
         from radio_fixture import attach_station_host
         attach_station_host(self, self.worker)
@@ -194,10 +197,6 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
             seconds=260,
             channel="main",
         )
-
-    def tearDown(self):
-        self.store.close()
-        self._tmp.cleanup()
 
     def _write_station(self, text: str):
         p = self.data_dir / "station.toml"
@@ -3859,10 +3858,8 @@ panelists = ["guest-d"]
         current = self.store.current_segment("main")
         self.assertEqual(current["duration"], 170)
         self.clock.advance(5)
-        req = self.store.add_listener_request(
-            channel="main", listener_name="listener", query_text="song", now=self.clock(),
-        )
-        self.air.notify_listener_request("main", req, self.clock())
+        req = await submit_request(self.air, channel="main", listener_name="listener", query_text="song")
+        self.assertEqual(req["created_at"], self.clock())
         await self.air.tick()
         self.assertEqual(self.air.next_break(self.config.station.channel("main"), self.clock())["state"],
                          "listener_request")
@@ -4260,6 +4257,7 @@ panelists = ["guest-d"]
         await refresh_news(self.air, self.data_dir, offline)
         self.air = AirEngine(self.store, self.config, self.voice, local_playback=self.local,
                              wired_outputs=self.air.wired_outputs, clock=self.clock)
+        self.addAsyncCleanup(self.air.shutdown)
         sync_feeds(self.air, self.data_dir)
         self.assertFalse(await self._pump_news())
         self.assertEqual(self.store.pending_signals_count(), 1)

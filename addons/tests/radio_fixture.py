@@ -8,10 +8,12 @@ from datetime import datetime
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 from pathlib import Path
 import sys
+import time
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -31,6 +33,40 @@ RECORDINGS = (
     f'\n[[recordings]]\ntracks = ["{APPLE_SONG}", "{LOCAL_MASTER}", "ABCDEFGHIJK"]\n'
     f'[recordings.local_sha256]\n"{LOCAL_MASTER}" = "{hashlib.sha256(b"local-audio").hexdigest()}"\n'
 )
+
+
+def seed_request(store, *, listener_name, query_text, channel="main", note="", track_id=None,
+                 now=None, submission_id=None):
+    """Prepare an existing letter for a playout test, without posting a signal."""
+    from models import RequestStatus, identity
+
+    stamp = time.time() if now is None else now
+    request = (secrets.token_hex(32) if submission_id is None
+               else identity("radio-request-submission-v1", submission_id))
+    store.db.execute(
+        """INSERT INTO listener_requests(
+            id, channel, listener_name, query_text, note, track_id, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (request, channel, listener_name, query_text, note, track_id, RequestStatus.PENDING.value, stamp, stamp),
+    )
+    row = store.get_listener_request(request)
+    if row is None:
+        raise AssertionError("Seeded listener request missing")
+    return row
+
+
+async def submit_request(air, *, channel, listener_name, query_text):
+    """Exercise a real submission and read its committed request for delivery tests."""
+    status, reply, ready = await air.audience.submit(
+        {"channel": channel, "listener": listener_name, "query": query_text}, air.wired_outputs,
+    )
+    if status != 201 or not ready:
+        raise AssertionError("Expected a new listener request with a signal")
+    air.store.notify_signal_listeners()
+    row = air.store.get_listener_request(reply["request_id"])
+    if row is None:
+        raise AssertionError("Submitted listener request missing")
+    return row
 
 
 def _observed_edition(key, raw):

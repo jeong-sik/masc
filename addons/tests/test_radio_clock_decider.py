@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from clock_decider import Decider
 from clock_model import (Action, Air, Head, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
                          Unanswered, World, decode, names_line, same_names, song_ending)
@@ -242,7 +242,7 @@ class ArchivePlaybackTests(unittest.IsolatedAsyncioTestCase):
                               is_panel=True, speaker="guest", thread_id="main", now=at)
 
         # The reserved entry goes even before an announced listener request.
-        request = store.add_listener_request(channel="main", listener_name="listener", query_text="Song", now=at)
+        request = seed_request(store, channel="main", listener_name="listener", query_text="Song", now=at)
         store.enqueue_segment(channel="main", seg_id="intro", kind=SegmentKind.VOICE,
                               duration=5, speaker="host", now=at)
         store.attach_listener_request(request["id"], song("main", "requested"))
@@ -729,7 +729,7 @@ end_hour = 16
             store.set_meta("stopped_at:resumed", str(at - 10))
 
             def request(channel, submitted):
-                return store.add_listener_request(channel=channel, listener_name="listener",
+                return seed_request(store, channel=channel, listener_name="listener",
                                                   query_text="A song", now=submitted)["id"]
 
             expiry = at - REQUEST_HOLD_SECONDS
@@ -800,7 +800,7 @@ end_hour = 16
             heard("main", "earlier", at - 2)
             heard("main", "intro", at - 10)
             store.enqueue_segment(channel="main", seg_id="second", kind=SegmentKind.TRACK, duration=60, now=at - 31)
-            request = store.add_listener_request(channel="main", listener_name="listener", query_text="Song", now=at - 32)
+            request = seed_request(store, channel="main", listener_name="listener", query_text="Song", now=at - 32)
             store.attach_listener_request(request["id"], song("main", "announced", "intro"))
             heard("cinema", "film-intro", at - 2)
             heard("cinema", "intervening", at - 10)
@@ -1148,7 +1148,7 @@ review_panel_sources = {str(review).lower()}
         expired = at - air.config.station.request_hold_seconds
         song = air.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
                                       artist="Sky", title="Hills", seconds=140, now=expired - 2)
-        request = air.store.add_listener_request(channel=channel, listener_name="listener", query_text="Hills",
+        request = seed_request(air.store, channel=channel, listener_name="listener", query_text="Hills",
                                                  track_id=song["id"], now=expired - 1)
         draft = await air.speak(actor=host, channel=channel, text="Here is {song}.", consent=True,
                                 request_id=request["id"], track_id=song["id"], delivery=Delivery.SCRIPTED)
@@ -1199,7 +1199,7 @@ review_panel_sources = {str(review).lower()}
                 ("playing", "playing", SegmentStatus.PLAYING, False, Air.QUEUE),
                 ("finished", "finished", SegmentStatus.FINISHED, False, Air.NOTHING),
             ):
-                request = store.add_listener_request(channel=channel, listener_name="listener",
+                request = seed_request(store, channel=channel, listener_name="listener",
                                                      query_text="A dedication", now=old)
                 audio, seconds = await air.voice.synthesize("host-a", "For the listener")
                 reply = store.enqueue_segment(channel=reply_channel, kind=SegmentKind.VOICE, speaker="host-a",

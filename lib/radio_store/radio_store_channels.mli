@@ -35,3 +35,14 @@ val assemble : Radio_store_database.t -> Radio_station.Config.t -> (Radio_statio
 
 val on_air : Radio_store_database.t -> Radio_station.Config.t -> (Radio_station.Config.t, string) result
 (** The station of a settings file with all of these. *)
+
+val for_listener :
+  Radio_store_database.t ->
+  current:(Radio_station.Config.t, string) result ->
+  active:(unit -> (Radio_station.Config.t, string) result) ->
+  (Radio_station.Config.t, string) result
+(** In the caller's transaction, use [current] only if it accepts all
+    stored channels and timetables. Otherwise call [active] for the last
+    valid base station and apply the same rows, first the pop-ups and then
+    the timetables. Skip a whole group if it cannot be decoded or applied.
+    A failed database read always returns an error. *)

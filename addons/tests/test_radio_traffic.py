@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS / "tests"), str(ADDONS)]
 
+from radio_fixture import seed_request
 from air import AirEngine
 from fed_program import BulletinError, read_bulletin, run_fed
 from radio_traffic_fixture import observation, response, traffic_fetch
@@ -372,7 +373,7 @@ title = "Afternoon"
 {role}
 '''))
         self.air.config.reload_strict()
-        self.store.add_listener_request(channel="main", listener_name="Min", query_text="A song",
+        seed_request(self.store, channel="main", listener_name="Min", query_text="A song",
                                         now=self.now - 7200)
 
     async def test_waiting_requests_do_not_suppress_the_reading_slot_report(self):
@@ -385,7 +386,7 @@ title = "Afternoon"
     async def test_carryover_allows_the_hosted_report_but_current_requests_defer_it(self):
         self.start_show_with_old_request()
         await self.prepare()
-        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
+        seed_request(self.store, channel="main", listener_name="Lee", query_text="Another song",
                                         now=self.now)
         await self.air.tick()
         self.assertNotEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
@@ -395,7 +396,7 @@ title = "Afternoon"
         self.start_show_with_old_request()
         await self.refresh()
         self.assertIsNone(self.pick())
-        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
+        seed_request(self.store, channel="main", listener_name="Lee", query_text="Another song",
                                         now=self.now)
         await self.refresh()
         self.fetch.assert_not_called()

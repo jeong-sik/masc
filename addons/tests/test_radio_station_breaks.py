@@ -8,7 +8,7 @@ import json
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from air import AirEngine, LocalPlayback
 from models import (
@@ -804,7 +804,7 @@ class BreaksOnAir(BroadcastCase):
         await self.air.speak(actor="host-b", text="A theme", track_id=self.track["id"], consent=True)
         self.now += 6
         await self.air.tick(self.now)
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         await self.air.speak(actor="host-b", text="One last request", consent=True,
@@ -1183,7 +1183,7 @@ class BreaksOnAir(BroadcastCase):
         await self.air.tick(self.now)
         current = self.store.current_segment("cinema")
         self.assertEqual(current["ends_at"], signoff - 6)
-        request = self.store.add_listener_request(channel="cinema", listener_name="L", query_text="OST", now=self.now)
+        request = seed_request(self.store, channel="cinema", listener_name="L", query_text="OST", now=self.now)
         line = {"channel": "cinema", "text": "One last thing.", "consent": True, "queue_revision": revision}
         for followup in ({"track_id": self.track["id"], "request_id": request["id"]},
                          {"ask_guest": "guest-c"}):
@@ -1235,7 +1235,7 @@ class BreaksOnAir(BroadcastCase):
         self.now = _kst_ts(18, 0) - remaining - 8
         self._add_breaks()
         await self.air.tick(self.now)
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         result = await self._call_keeper("host-b", "radio_speak", {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from models import (
     SegmentKind,
@@ -16,7 +16,7 @@ from models import (
 class ListenerRequests(BroadcastCase):
     async def test_open_channel_cannot_credit_a_listener_for_one_second_of_music(self):
         self.now = _kst_ts(18, 0) - 1
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         sent = await self._call_keeper("host-b", "radio_play", {
@@ -32,7 +32,7 @@ class ListenerRequests(BroadcastCase):
             channel="cinema", speaker="host-b", kind=SegmentKind.TRACK, duration=185,
             track_id=self.track["id"], title="Yesterday", programme_key="expired", now=self.now,
         )
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         sent = await self._call_keeper("host-b", "radio_speak", {
@@ -51,7 +51,7 @@ class ListenerRequests(BroadcastCase):
         first = await self.air.speak(actor="host-b", channel="cinema", text="Goodnight", consent=True)
         self.now = end - 5
         self.assertEqual(self.store.current_segment("cinema")["ends_at"], self.now)
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         sent = await self._call_keeper("host-b", "radio_speak", {
@@ -67,7 +67,7 @@ class ListenerRequests(BroadcastCase):
     async def test_late_start_keeps_an_exact_fit_request_available_for_another_show(self):
         self.now = _kst_ts(18, 0) - 2 * self.track["seconds"]
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         booked = await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"],
@@ -82,7 +82,7 @@ class ListenerRequests(BroadcastCase):
         end = _kst_ts(18, 0)
         self.now = end - 2 * self.track["seconds"]
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
-        long = self.store.add_listener_request(
+        long = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         first = await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"],
@@ -90,7 +90,7 @@ class ListenerRequests(BroadcastCase):
         self.now = self.store.current_segment("cinema")["ends_at"] + 0.2
         short = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
                                         artist="저녁", title="밖으로", seconds=120)
-        next_request = self.store.add_listener_request(
+        next_request = seed_request(self.store,
             channel="cinema", listener_name="M", query_text="OST", track_id=short["id"], now=self.now,
         )
         result = await self._call_keeper("host-b", "radio_play", {
@@ -108,7 +108,7 @@ class ListenerRequests(BroadcastCase):
             await self.air.speak(actor="host-b", channel="cinema", text=words, consent=True)
 
         def request(track):
-            return self.store.add_listener_request(
+            return seed_request(self.store,
                 channel="cinema", listener_name="L", query_text="OST", track_id=track["id"], now=self.now,
             )["id"]
 
@@ -151,7 +151,7 @@ class ListenerRequests(BroadcastCase):
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
         current = self.store.current_segment("cinema")
         self.assertEqual(current["ends_at"], _kst_ts(18, 0))
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         for tool, payload in (("radio_play", {}), ("radio_speak", {"text": "For our listener", "consent": True})):
@@ -168,7 +168,7 @@ class ListenerRequests(BroadcastCase):
     async def test_requested_song_can_finish_exactly_at_handover_after_live_music(self):
         self.now = _kst_ts(18, 0) - 2 * self.track["seconds"] - 6
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         sent = await self._call_keeper("host-b", "radio_play", {
@@ -188,7 +188,7 @@ class ListenerRequests(BroadcastCase):
         self.now = _kst_ts(18, 0) - self.track["seconds"] - 1
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
         current = self.store.current_segment("cinema")
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         sent = await self._call_keeper("host-b", "radio_play", {
@@ -203,7 +203,7 @@ class ListenerRequests(BroadcastCase):
         self.now = _kst_ts(18, 0) - 2 * self.track["seconds"]
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
         older = await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         args = {"channel": "cinema", "request_id": request["id"], "track_id": self.track["id"]}
@@ -239,7 +239,7 @@ class ListenerRequests(BroadcastCase):
         await self.air.tick()
 
         async def request(track):
-            row = self.store.add_listener_request(
+            row = seed_request(self.store,
                 channel="cinema", listener_name="L", query_text=track["title"], track_id=track["id"], now=self.now,
             )
             await self.air.play_track(actor="host-b", channel="cinema", track_id=track["id"],
@@ -268,7 +268,7 @@ class ListenerRequests(BroadcastCase):
         await self.air.tick()
         notice = self.store.current_segment("cinema")
         self.assertEqual(notice["kind"], "spot")
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         args = {"channel": "cinema", "request_id": request["id"], "track_id": self.track["id"],
@@ -297,7 +297,7 @@ class ListenerRequests(BroadcastCase):
         self._with_campaign()
         self.air.prepare_panel = True
         ch = self.config.station.channel("main")
-        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+        request = seed_request(self.store, channel=ch.id, listener_name="L",
                                                   query_text="Still listening", now=self.now - 89)
         await self.air.tick()
         self.assertEqual(self.air._track_cue(ch, "host-a", self.now, self.now), {"check_requests": True})
@@ -316,11 +316,11 @@ class ListenerRequests(BroadcastCase):
         self._with_campaign()
         st = self.config.station
         ch = st.channel("main")
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 91)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 91)
         await self.air.tick()
         self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
         current = self.store.current_segment(ch.id)
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="New", now=self.now)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="New", now=self.now)
         self.assertIsNone(self.air.next_station_voice(ch, st, self.now, current))
         await self.finish_current()
         self.assertIsNone(self.store.last_station_slot(ch.id))
@@ -329,9 +329,9 @@ class ListenerRequests(BroadcastCase):
     async def test_request_hold_keeps_a_queued_reply_until_it_airs(self):
         self._request_wait(90)
         ch = self.config.station.channel("main")
-        stale = self.store.add_listener_request(channel=ch.id, listener_name="L2",
+        stale = seed_request(self.store, channel=ch.id, listener_name="L2",
                                                 query_text="Another old note", now=self.now - 200)
-        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+        request = seed_request(self.store, channel=ch.id, listener_name="L",
                                                   query_text="Earlier", now=self.now - 91)
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
@@ -353,7 +353,7 @@ class ListenerRequests(BroadcastCase):
         self._with_campaign()
         self.air.prepare_panel = True
         ch = self.config.station.channel("main")
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 90)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 90)
         self.assertTrue(self.air.listener_has_priority(ch, self.now - .01, for_fill=True))
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertEqual(self.air.next_break(ch, self.now - .01)["state"], "listener_request")
@@ -368,7 +368,7 @@ class ListenerRequests(BroadcastCase):
         self._with_campaign()
         ch = self.config.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
-        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+        request = seed_request(self.store, channel=ch.id, listener_name="L",
                                                   query_text="Last show", now=start - 1)
         await self.air.tick()
         self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
@@ -388,7 +388,7 @@ class ListenerRequests(BroadcastCase):
         self._request_wait(90)
         ch = self.config.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
-        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+        request = seed_request(self.store, channel=ch.id, listener_name="L",
                                                   query_text="Last show", now=start - 1)
         self.assertFalse(self.air.listener_has_priority(ch, self.now))
         synthesize = self.voice.synthesize
@@ -407,7 +407,7 @@ class ListenerRequests(BroadcastCase):
         self._with_campaign()
         await self.air.tick()
         self.now += 5
-        request = self.store.add_listener_request(channel="main", listener_name="L",
+        request = seed_request(self.store, channel="main", listener_name="L",
                                                   query_text="At the desk", now=self.now - 89)
         synthesize = self.voice.synthesize
 
@@ -425,7 +425,7 @@ class ListenerRequests(BroadcastCase):
         self._request_wait(90)
         self._add_breaks()
         await self.air.tick()
-        request = self.store.add_listener_request(channel="main", listener_name="L",
+        request = seed_request(self.store, channel="main", listener_name="L",
                                                   query_text="At the desk", now=self.now - 98)
         ch = self.config.station.channel("main")
         started = asyncio.Event()
@@ -449,15 +449,15 @@ class ListenerRequests(BroadcastCase):
     def test_a_request_at_the_programme_start_belongs_to_the_programme(self):
         ch = self.config.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
         self.assertFalse(self.air.listener_has_priority(ch, start + 60, for_fill=True))
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Handover", now=start)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Handover", now=start)
         self.assertTrue(self.air.listener_has_priority(ch, start + 60, for_fill=True))
 
     def test_an_expired_request_frees_only_the_fill_of_a_scheduled_programme(self):
         from dataclasses import replace
         ch = self.config.station.channel("main")
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Long ago", now=self.now - 900)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Long ago", now=self.now - 900)
         self.assertTrue(self.air.listener_has_priority(replace(ch, shows=()), self.now, for_fill=True))
         self.assertTrue(self.air.listener_has_priority(ch, self.now))
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
@@ -467,9 +467,9 @@ class ListenerRequests(BroadcastCase):
         self._with_campaign()
         ch = self.config.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
-        old = self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Yesterday",
+        old = seed_request(self.store, channel=ch.id, listener_name="L", query_text="Yesterday",
                                               now=start - 1)
-        self.store.add_listener_request(channel="cinema", listener_name="L", query_text="Other channel", now=start)
+        seed_request(self.store, channel="cinema", listener_name="L", query_text="Other channel", now=start)
         await self.air.tick(self.now)
         planned = self.air.breaks.upcoming[ch.id]
         self.assertEqual(planned.clip.title, "Campaign")
@@ -488,11 +488,11 @@ class ListenerRequests(BroadcastCase):
         st = self.config.station
         ch = st.channel("main")
         _, start, _ = ch.current_show(self.now, st.tz())
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
         await self.air.tick(self.now)
         current = self.store.current_segment("main")
         self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Fresh", now=self.now)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Fresh", now=self.now)
         self.assertIsNone(self.air.next_station_voice(ch, st, self.now, current))
         self.now = current["ends_at"]
         await self.air.tick(self.now)
@@ -502,7 +502,7 @@ class ListenerRequests(BroadcastCase):
     async def test_carryover_keeps_its_place_when_a_reply_is_queued(self):
         ch = self.config.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.config.station.tz())
-        earlier = self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
+        earlier = seed_request(self.store, channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         self.assertFalse(self.air.listener_has_priority(ch, self.now))
         await self.air.speak(actor="host-a", text="This one came in last night.", consent=True,
@@ -513,5 +513,5 @@ class ListenerRequests(BroadcastCase):
     def test_carryover_keeps_priority_without_a_scheduled_handover(self):
         from dataclasses import replace
         ch = replace(self.config.station.channel("main"), shows=())
-        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Overnight", now=self.now - 86400)
+        seed_request(self.store, channel=ch.id, listener_name="L", query_text="Overnight", now=self.now - 86400)
         self.assertTrue(self.air.listener_has_priority(ch, self.now))

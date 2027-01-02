@@ -44,7 +44,6 @@ from media_vault import MediaVault
 from models import (
     AIR_TICK_SECONDS,
     HANDOVER_SECONDS,
-    STANDALONE_ROSTER,
     ChannelConfig,
     LiveConfig,
     PlaybackMode,
@@ -130,9 +129,9 @@ class AirEngine(
         self.vault = vault
         self._on_track_queued = on_track_queued
         self._incarnation = ContextVar("radio_controller", default=secrets.token_hex())
-        self.clock = clock or time.time
-        self.audience = Audience(companion, store.state_dir, config.station_path or STANDALONE_ROSTER,
-                                 lambda: self.clock())
+        self.clock = time.time if clock is None else clock
+        # In production the writer reads the time after acquiring its database lock.
+        self.audience = Audience(companion, store.state_dir, config, None if clock is None else lambda: self.clock())
         self.installation = installation
         self.briefs = ProgrammeBriefs(self)
         self.show_songs = ShowSongs(self)

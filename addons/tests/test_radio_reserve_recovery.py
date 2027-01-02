@@ -7,6 +7,7 @@ from test_radio_reserve_desk import DeskStation
 import radio_mcp
 from editorial import brief
 from patchbay_signal import event_id
+from radio_fixture import seed_request
 from models import PlaybackMode, RequestStatus
 from signal_delivery import deliver_signal
 
@@ -125,7 +126,7 @@ class RequestRecovery(DeskStation):
         await self.ask()
         original = self.signals()[0]["id"]
         replacement = await self.reissue(original)
-        msg = self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        msg = seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         paused = self.signals()[-1]
         with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", paused)
@@ -163,7 +164,7 @@ class RequestRecovery(DeskStation):
 
     async def test_waiting_listener_holds_the_floor_even_after_a_receipt(self):
         await self.ask()
-        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         self.assertIsNone(await self.request())
         await self.reissue(self.signals()[0]["id"], refused=True)
         self.assertEqual(self.store.count_pending_requests("main"), 1)
@@ -227,7 +228,7 @@ class RequestRecovery(DeskStation):
         self.assertFalse(await visible())
         self.configure(curator="curator")
         self.assertTrue(await visible())
-        msg = self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        msg = seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         self.assertFalse(await visible())
         self.store.update_listener_request(msg["id"], status=RequestStatus.DISMISSED, now=self.now)
         self.assertTrue(await visible())

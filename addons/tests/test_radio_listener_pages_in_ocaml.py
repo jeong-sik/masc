@@ -27,9 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from models import REQUEST_RECEIVED, RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
+from radio_fixture import seed_request  # noqa: E402
 import search  # noqa: E402
 from store import RadioStore  # noqa: E402
-from store_panel import ListenerReceipt, ListenerSubmission
 import test_radio_asks_in_ocaml as asks  # noqa: E402
 import test_radio_searches_in_ocaml as searches  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
@@ -347,7 +347,7 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             {"query": "a song that is long", "track_id": "dQw4w9WgXcQ"},
             {"query": "x", "track_id": SPOTIFY}, {"query": "gone", "track_id": "goneVideo_1"},
             {"query": "gone", "track_id": "no id"}, {"query": "", "track_id": ""}, {"query": "", "track_id": None},
-            {"query": NEW_VIDEO, "video": NEW_VIDEO}, {"query": video}, {"query": f"  {video}  "}, {"video": NEW_VIDEO},
+            {"query": video}, {"query": f"  {video}  "}, {"video": NEW_VIDEO},
             {"video": f"https://www.youtube.com/watch?v={NEW_VIDEO}", "query": ""}, {"video": "no video"},
             {"query": "첫차", "video": NEW_VIDEO}, {"query": VIDEO, "video": NEW_VIDEO},
             {"query": "가" * 160, "video": NEW_VIDEO}, {"query": "가" * 161, "video": NEW_VIDEO},
@@ -384,6 +384,20 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 if not outputs:
                     self.assertEqual({row[2] for row in signals}, {*mics, "requests"})
                     self.assertEqual(statuses, {201, 400, 409})
+
+    async def test_only_a_link_to_the_selected_video_replaces_the_caption(self) -> None:
+        caption = f"Live version of {NEW_VIDEO} from Seoul"
+        another = f"https://www.youtube.com/watch?v={OTHER_VIDEO}&list={NEW_VIDEO}"
+        async with self.stations() as both:
+            for query, expected in (
+                (NEW_VIDEO, NEW_VIDEO),
+                (f"https://youtu.be/{NEW_VIDEO}", NEW_VIDEO),
+                (caption, f"{caption} ({NEW_VIDEO})"),
+                (another, f"{another} ({NEW_VIDEO})"),
+            ):
+                with self.subTest(query=query):
+                    outcome = await self.sends(both, "/request", {"query": query, "video": NEW_VIDEO})
+                    self.assertEqual(outcome, (201, {"accepted": True, "channel": "main", "query": expected}))
 
     async def woken(self, both: pages.Stations) -> object:
         """How often the OCaml station was told that a signal waits."""
@@ -498,12 +512,8 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
 
         def prepare(store: RadioStore) -> None:
             def submit(char: str) -> str:
-                post = ListenerSubmission("night", "Lee", "Song", "Private", None)
-                result = store.submit_listener_request(post, submission_id=char * 32, accepting=True, now=created)
-                assert isinstance(result, ListenerReceipt)
-                request = result.row["id"]
-                assert isinstance(request, str)
-                return request
+                return seed_request(store, channel="night", listener_name="Lee", query_text="Song",
+                                    note="Private", submission_id=char * 32, now=created)["id"]
 
             def queue(char: str, kind: SegmentKind) -> str:
                 request = submit(char)
@@ -574,7 +584,7 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
         def almost_full(store: RadioStore) -> None:
             catalog(store)
             for number in range(199):
-                store.add_listener_request(channel="main", listener_name="A", query_text=f"song {number}", now=1.0)
+                seed_request(store, listener_name="A", query_text=f"song {number}", now=1.0)
         async with self.stations(prepare=almost_full) as both:
             request = {"query": "a", "channel": "main", "submission_id": "a" * 32}
             attempts = (request, request, {**request, "submission_id": "c" * 32},

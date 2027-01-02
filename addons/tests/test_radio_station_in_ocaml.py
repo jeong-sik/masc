@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
+from radio_fixture import seed_request  # noqa: E402
 import test_radio_publication as publication  # noqa: E402
 import models  # noqa: E402
 from models import ChannelConfig, LiveConfig, MAX_CONFIG_BYTES, SlotFormat, StationConfig  # noqa: E402
@@ -887,7 +888,7 @@ default_host = "host-a"
         (native / "owner").chmod(0o600)
         self.state = native / "state"
         with closing(RadioStore(self.state)) as store:
-            request = store.add_listener_request(listener_name="Listener", query_text="Evening news", note="After work")
+            request = seed_request(store, listener_name="Listener", query_text="Evening news", note="After work")
             database = store.db_path
 
         def closed_database():

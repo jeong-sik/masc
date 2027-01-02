@@ -41,6 +41,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from radio_fixture import seed_request
 from air import AirEngine, LocalPlayback
 from hub import BroadcastHub
 from models import (
@@ -57,6 +58,7 @@ from models import (
     soundcloud_track_url,
 )
 from search import TrackSearcher, Videos
+from patchbay_signal import has_protocol
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from test_radio_publication import PublicationFixture, publisher
@@ -176,6 +178,9 @@ class StationProgramTests(PublicationFixture):
     def test_a_patchbay_worker_missing_a_reader_cannot_replace_an_installed_station(self):
         active = self.install()
         package = Path(active["manifest_path"]).parent
+        greeting = subprocess.check_output([package / "masc-addon-worker", "radio-audience", "--protocol"],
+                                           cwd=self.base, env=self.env, text=True, timeout=10)
+        self.assertTrue(has_protocol(greeting, "radio_audience", 2))
         self.git("fetch", "-q", "origin")
         files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker"]
 
@@ -186,8 +191,8 @@ class StationProgramTests(PublicationFixture):
 
         def audience_probes():
             yield "radio-audience", "exit 2"
-            for body in ('{"radio_audience":true}', '{"radio_audience":1,"radio_audience":1}',
-                         '{"radio_archive":1}', '{"radio_audience":2}'):
+            for body in ('{"radio_audience":true}', '{"radio_audience":2,"radio_audience":2}',
+                         '{"radio_archive":2}', '{"radio_audience":1}', '{"radio_audience":3}'):
                 yield "radio-audience", f"echo {shlex.quote(body)}\nexit 0"
 
         previous = list(installed())
@@ -4731,7 +4736,7 @@ default_host = "{host}"
         self.air.wired_outputs = {"cue", "requests"}
 
     def mail(self, *, track_id=None):
-        return self.store.add_listener_request(
+        return seed_request(self.store,
             listener_name="Private listener", query_text="My request", note="Not for the host response",
             track_id=track_id, now=self.air.clock())
 

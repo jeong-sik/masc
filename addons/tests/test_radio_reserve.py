@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, RequestStatus, SegmentStatus, TrackSource
 from reserve_music import Recording, _introduction_credit
@@ -222,7 +222,7 @@ class EmergencyMusic(ReserveStation):
     async def test_reserve_before_panel_yields_to_a_new_listener(self):
         await self.panel_gap()
         self.assertIn("main", self.air.reserve.prepared)
-        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertEqual(self.store.count_pending_requests("main"), 1)
 
@@ -503,7 +503,7 @@ sha256="{digest}"
         await self.history()
         signal = await self.instrumental_wait()
         self.add_brief_campaign()
-        self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
+        seed_request(self.store, listener_name="listener", query_text="신청", now=self.now)
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["ends_at"], signal["ends_at"])
         self.assertEqual(self.store.count_pending_requests("main"), 1)
@@ -773,7 +773,7 @@ sha256="{digest}"
         first = self.air.reserve.prepared["main"].clip
         for _ in range(3):
             # A listener's request closes the opening, and the station drops what it prepared.
-            request = self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+            request = seed_request(self.store, channel="main", listener_name="L", query_text="신청", now=self.now)
             await self.gap()
             self.assertNotIn("main", self.air.reserve.prepared)
             self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED, now=self.now)
@@ -830,7 +830,7 @@ sha256="{digest}"
         path = self.home / "station.toml"
         path.write_text(path.read_text().replace("[station]", "[station]\nrequest_hold_seconds = 45"))
         self.config.reload_strict()
-        request = self.store.add_listener_request(channel="main", listener_name="L", query_text="신청",
+        request = seed_request(self.store, channel="main", listener_name="L", query_text="신청",
                                                   now=self.now - 30)
         await self.boundary()
         await self.prepare()
@@ -849,7 +849,7 @@ sha256="{digest}"
         self.config.reload_strict()
         other = self.store.upsert_track(track_id="apple:123456789", source=TrackSource.APPLE_MUSIC,
                                         artist=self.track["artist"], title=self.track["title"], seconds=221)
-        self.store.add_listener_request(channel="main", listener_name="L", query_text="그 곡",
+        seed_request(self.store, channel="main", listener_name="L", query_text="그 곡",
                                         track_id=other["id"], now=self.now - 60)
         await self.gap()
         self.assertNotIn("main", self.air.reserve.prepared)
@@ -858,7 +858,7 @@ sha256="{digest}"
     async def test_new_request_before_the_cut_defers_the_station(self):
         await self.history()
         await self.gap()
-        self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+        seed_request(self.store, channel="main", listener_name="L", query_text="신청", now=self.now)
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertIsNone(self.store.next_queued("main"))
 

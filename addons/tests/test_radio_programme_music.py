@@ -1,14 +1,15 @@
 """Exercise the broadcast clock, not just the playlist reader."""
 import asyncio
 import hashlib
+import sqlite3
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
+from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
 from air import AirEngine
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
@@ -145,6 +146,29 @@ bpm = 120
             self.assertEqual((after["id"], after["ends_at"]), (first["id"], first["ends_at"]))
             self.assertEqual(self.store.get_segment(first["id"])["status"], SegmentStatus.PLAYING)
 
+    async def test_a_lineup_read_failure_cannot_revoke_a_playing_gap_song(self):
+        t = await self.gap_reel()
+        first = await self.at(t)
+        path = self.home / "station.toml"
+        accepted = path.read_bytes()
+        edit = path.read_text().replace("Two signals, one engine", "New ID")
+        async with self.config.on_air():
+            path.write_text(edit)
+            with patch.object(self.config, "for_broadcast", side_effect=sqlite3.OperationalError("temporarily busy")):
+                await self.config.refresh()
+            self.assertIsNotNone(self.config.last_error)
+            self.assertEqual(self.config.active_document, accepted)
+            self.assertIsNone(self.config.recording_access.same_recording_seconds)
+            self.assertEqual((await self.at(t + 1))["id"], first["id"])
+            await self.config.reload()
+            self.assertEqual(self.config.active_document, edit.encode())
+            self.assertIsNone(self.config.last_error)
+            self.assertEqual((await self.at(t + 2))["id"], first["id"])
+            path.write_text("[station")
+            await self.config.refresh()
+            await self.at(t + 3)
+            self.assertEqual(self.store.get_segment(first["id"])["status"], SegmentStatus.SKIPPED)
+
     async def test_gap_requires_consecutive_notices_and_restarts_the_wait_after_each_master(self):
         t = await self.gap_reel()
         first = await self.at(t)
@@ -181,13 +205,13 @@ bpm = 120
 
     async def test_pending_request_takes_priority_over_gap_music(self):
         t = await self.gap_reel()
-        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First", now=t - 1)
+        seed_request(self.store, channel="cinema", listener_name="Listener", query_text="First", now=t - 1)
         self.assertEqual((await self.at(t))["title"], "Usual")
 
     async def test_gap_observes_request_hold_and_preserves_the_inbox(self):
         t = await self.gap_reel()
         self.limit_songs("request_hold_seconds = 30")
-        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First", now=t - 24)
+        seed_request(self.store, channel="cinema", listener_name="Listener", query_text="First", now=t - 24)
         self.assertEqual((await self.at(t))["title"], "Usual")
         self.assertEqual((await self.at(t + 9))["title"], "First")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
@@ -199,7 +223,7 @@ bpm = 120
         self.air.wired_outputs |= {"script_review", "script-host-b"}
         self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다",
                                 seconds=seconds)
-        request = (self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="바다",
+        request = (seed_request(self.store, channel="cinema", listener_name="Listener", query_text="바다",
                                                    track_id="ABCDEFGHIJK", now=t - 45)["id"] if requested else None)
         draft = await self.talk(track_id="ABCDEFGHIJK", listen_for="첫 소절을 들어 보세요.", delivery="scripted",
                                 request_id=request)
@@ -230,7 +254,7 @@ bpm = 120
         self.limit_songs("request_hold_seconds = 30", "one_play_per_day = true")
         self.store.upsert_track(track_id="vault:" + self.first_master, source=TrackSource.VAULT,
                                 artist="Station", title="First", seconds=21)
-        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First",
+        seed_request(self.store, channel="cinema", listener_name="Listener", query_text="First",
                                         track_id="vault:" + self.first_master, now=t - 45)
         self.assertEqual((await self.at(t))["title"], "Second")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
@@ -714,7 +738,7 @@ sha256 = "{other}"
         signal = await self.at(_kst_ts(16, 5))
         track = self.store.upsert_track(track_id="REQ00000001", source=TrackSource.YOUTUBE,
                                         artist="마을", title="봄", seconds=96)
-        request = self.store.add_listener_request(channel="cinema", listener_name="listener",
+        request = seed_request(self.store, channel="cinema", listener_name="listener",
                                                   query_text="봄", track_id=track["id"], now=self.now)
         self.now += 1.1
         await self.talk(track_id=track["id"], request_id=request["id"])

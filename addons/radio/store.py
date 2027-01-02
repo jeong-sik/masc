@@ -47,7 +47,7 @@ from store_newsroom import (
     _signal_priority as _signal_priority,
     latest_by_feed,
 )
-from store_panel import DEFAULT_MAX_PENDING_REQUESTS, PanelStoreMixin
+from store_panel import PanelStoreMixin
 from store_readings import ReadingsStoreMixin
 from store_segments import SegmentsStoreMixin
 from store_session import UnreadReview
@@ -80,7 +80,6 @@ def _install_constraints(db):
 
 
 __all__ = [
-    "DEFAULT_MAX_PENDING_REQUESTS",
     "LIVE_CALLS",
     "LIVE_ONLY_SIGNALS",
     "LOG",

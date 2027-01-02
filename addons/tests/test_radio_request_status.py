@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import closing
+from datetime import datetime
 import json
 import math
 import sqlite3
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_radio_receiver_version as receiver
 from audio_files import MAX_VOICE_BYTES
 from models import NewsroomKind, NewsroomStatus, SegmentKind, SegmentStatus, ShiftStatus, TrackSource, programme_identity
-from stdio_decider import ExchangeFailure, StdioLineProcess
+from stdio_decider import ExchangeFailure, StdioLineProcess, exchange_line
 
 ORIGIN = "https://radio.example"
 ADDRESS = {"Host": "radio.example"}
@@ -27,6 +28,7 @@ PROGRAMME = "b" * 64
 SOUND = "reply_001.mp3"
 RECORDING = b"ID3reply"
 QUERY = "My song"
+MORNING = datetime.fromisoformat("2026-12-14T10:00:00+09:00")
 
 
 @unittest.skipIf(receiver.TestClient is None, "aiohttp required")
@@ -38,9 +40,9 @@ class FollowRequest(receiver.StationCase):
         await self.publish(receiver.RADIO)
         self.receiver = await self.listen(serve_site=True)
 
-    async def submit(self, proof: str = SUBMISSION) -> str:
+    async def submit(self, proof: str = SUBMISSION, *, channel: str = "main") -> str:
         response = await self.receiver.post("/request", headers=HEADERS, json={
-            "channel": "main", "query": QUERY, "submission_id": proof,
+            "channel": channel, "query": QUERY, "submission_id": proof,
             "listener": "Private listener", "note": "Private message",
         })
         self.assertEqual(response.status, 201)
@@ -577,6 +579,201 @@ exec masc-addon-worker "$@"
         self.assertEqual((await self.read(SUBMISSION))[0]["state"], "received")
         self.assertEqual(self.store.count_pending_requests(), 1)
         self.assertEqual(self.store.db.execute("PRAGMA data_version").fetchone()[0], before)
+
+    def request_alerts(self) -> list[tuple[str, dict]]:
+        return [(binding, json.loads(payload)) for binding, payload in self.store.db.execute(
+            "SELECT binding, payload_json FROM signals WHERE kind='radio_listener_request' ORDER BY rowid")]
+
+    async def submit_during_edit(self, *, missing: bool) -> None:
+        self.at = MORNING.timestamp()
+        self.air.wired_outputs.update({"mic-host-a", "mic-host-b", "requests"})
+        wakes = []
+
+        def notified() -> None:
+            wakes.append(self.request_alerts())
+
+        self.store.register_signal_listener(notified)
+        self.addCleanup(self.store.unregister_signal_listener, notified)
+        station = self.config.station_path
+        assert station is not None
+        if missing:
+            station.unlink()
+        else:
+            station.write_text("[station", encoding="utf-8")
+
+        async def react() -> None:
+            response = await self.receiver.post("/react", headers=HEADERS, json={"channel": "main", "kind": "music"})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(await response.json(), {
+                "channel": "main", "reactions": {"enjoy": 0, "music": 1, "talk": 0},
+            })
+
+        # No prior submission has given the audience process a usable station.
+        first = await self.submit()
+        self.assertEqual(await self.submit(), first)
+        await react()
+        original = ("mic-host-a", {"channel": "main", "host": "host-a", "request_id": first})
+        self.assertEqual(wakes, [[original]])
+        self.assertEqual(self.request_alerts(), [original])
+
+        station.write_text("""
+            [station]
+            name = "Morning FM"
+            timezone = "Asia/Seoul"
+            [participants]
+            hosts = ["host-a", "host-b"]
+            [[channels]]
+            id = "main"
+            name = "Main"
+            [[channels.shows]]
+            start_hour = 9
+            end_hour = 12
+            title = "Morning"
+            host = "host-b"
+        """, encoding="utf-8")
+        station.chmod(0o600)
+        second = await self.submit("b" * 32)
+        await react()
+        changed = ("mic-host-b", {"channel": "main", "host": "host-b", "request_id": second})
+        self.assertEqual(wakes, [[original], [original, changed]])
+        self.assertEqual(self.request_alerts(), [original, changed])
+        self.assertEqual([row[0] for row in self.store.db.execute("SELECT id FROM listener_requests ORDER BY rowid")],
+                         [first, second])
+        self.assertEqual([tuple(row) for row in self.store.db.execute(
+            "SELECT channel, slot_start, kind, count FROM reactions ORDER BY slot_start")],
+            [("main", MORNING.replace(hour=hour).timestamp(), "music", 1) for hour in (0, 9)])
+
+    async def test_the_first_request_during_an_invalid_edit_uses_the_accepted_station(self) -> None:
+        await self.submit_during_edit(missing=False)
+
+    async def test_the_first_request_with_a_missing_file_uses_the_accepted_station(self) -> None:
+        await self.submit_during_edit(missing=True)
+
+    async def test_a_bad_pop_up_or_timetable_does_not_discard_the_other_group(self) -> None:
+        self.at = MORNING.timestamp()
+        self.air.wired_outputs.update({"mic-host-a", "mic-host-b", "requests"})
+        db = self.store.db
+        db.executemany("""INSERT INTO dynamic_channels(id, name, frequency, start_hour, end_hour, updated_at)
+                          VALUES (?, ?, 'FM', ?, ?, ?)""",
+                       [("pop", "Live", 0, 24, self.at), ("broken", "Closed", 7, 7, self.at)])
+        slot = """INSERT INTO channel_slots(channel_id, slot_index, start_hour, end_hour, title, host, updated_at)
+                  VALUES (?, 0, ?, ?, 'Morning', 'host-b', ?)"""
+        db.execute(slot, ("main", 9, 12, self.at))
+        unavailable = await self.receiver.post("/request", headers=HEADERS, json={"query": QUERY, "channel": "pop"})
+        self.assertEqual(unavailable.status, 400)
+        scheduled = await self.submit()
+        self.assertEqual(self.request_alerts(), [
+            ("mic-host-b", {"channel": "main", "host": "host-b", "request_id": scheduled})])
+
+        db.execute("DELETE FROM dynamic_channels WHERE id='broken'")
+        db.execute(slot, ("cinema", 7, 7, self.at))
+        original = await self.submit("b" * 32)
+        pop = await self.submit("c" * 32, channel="pop")
+        self.assertEqual(self.request_alerts(), [
+            ("mic-host-b", {"channel": "main", "host": "host-b", "request_id": scheduled}),
+            ("mic-host-a", {"channel": "main", "host": "host-a", "request_id": original}),
+            ("requests", {"channel": "pop", "host": None, "request_id": pop}),
+        ])
+
+    async def test_an_invalid_popup_cannot_hide_a_failed_schedule_read(self) -> None:
+        db = self.store.db
+        # Open the real writer on a valid schema before making the next
+        # timetable query fail. A malformed row is a separate condition.
+        warm = await self.receiver.post("/react", headers=HEADERS, json={"channel": "main", "kind": "music"})
+        self.assertEqual(warm.status, 200)
+        db.execute("""INSERT INTO dynamic_channels(id, name, frequency, start_hour, end_hour, updated_at)
+                      VALUES ('broken', 'Closed', 'FM', 7, 7, ?)""", (self.at,))
+        db.execute("ALTER TABLE channel_slots RENAME TO unavailable_slots")
+        try:
+            with self.assertLogs("radio.audience", level="ERROR") as logs:
+                reply = await self.receiver.post("/request", headers=HEADERS, json={
+                    "channel": "main", "query": QUERY, "submission_id": SUBMISSION, "note": "Private message",
+                })
+            self.assertEqual(reply.status, 500)
+            self.assertNotIn("Private message", repr(logs.output))
+            self.assertEqual(self.store.count_pending_requests(), 0)
+            self.assertEqual(self.request_alerts(), [])
+        finally:
+            db.execute("ALTER TABLE unavailable_slots RENAME TO channel_slots")
+        submitted = await self.submit()
+        self.assertEqual([alert["request_id"] for _, alert in self.request_alerts()], [submitted])
+
+    async def test_listener_posts_reject_unpaired_surrogates_before_writing(self) -> None:
+        headers = {**HEADERS, "Content-Type": "application/json"}
+        for path, data in (("/request", br'{"query":"\ud800"}'),
+                           ("/request", br'{"query":"Song","note":"\udc00"}'),
+                           ("/react", br'{"kind":"talk","channel":"\udc00"}'),
+                           ("/react", br'{"kind":"music","label":"\ud800"}')):
+            with self.subTest(path=path, data=data):
+                response = await self.receiver.post(path, headers=headers, data=data)
+                self.assertEqual(response.status, 400)
+                self.assertEqual(set(await response.json()), {"error"})
+        self.assertEqual(list(self.store.db.execute("SELECT id FROM listener_requests")), [])
+        self.assertEqual(self.request_alerts(), [])
+        self.assertEqual(list(self.store.db.execute("SELECT * FROM reactions")), [])
+        valid = await self.receiver.post("/request", headers=headers, data=br'{"query":"Song \ud83c\udfb5"}')
+        self.assertEqual(valid.status, 201)
+        self.assertEqual((await valid.json())["query"], "Song \U0001f3b5")
+
+    async def recover_submission(self, change: dict | None) -> None:
+        body = {"channel": "main", "query": QUERY, "submission_id": SUBMISSION, "note": "Private message"}
+
+        async def damage_reply(process, line):
+            # The real station has committed the request before the pipe fails.
+            reply = await exchange_line(process, line)
+            if change is None:
+                return b""
+            frame = json.loads(reply)
+            frame["ok"]["body"].update(change)
+            return (json.dumps(frame) + "\n").encode()
+
+        with patch("stdio_decider.exchange_line", side_effect=damage_reply) as sent:
+            failed = await self.receiver.post("/request", headers=HEADERS, json=body)
+            sent.assert_awaited_once()
+        self.assertEqual(failed.status, 503)
+        self.assertEqual(await failed.json(), {"error": "Request submission unavailable"})
+
+        def saved():
+            (request,), = self.store.db.execute("SELECT id FROM listener_requests")
+            (signal, payload), = self.store.db.execute(
+                "SELECT id, payload_json FROM signals WHERE kind='radio_listener_request'")
+            self.assertEqual(json.loads(payload)["request_id"], request)
+            return request, signal
+
+        request, signal = saved()
+        recovered = await self.receiver.post("/request", headers=HEADERS, json={**body, "receipt_only": True})
+        self.assertEqual(recovered.status, 201)
+        self.assertEqual(await recovered.json(), {
+            "accepted": True, "repeated": True, "request_id": request, "channel": "main", "query": QUERY,
+        })
+        self.assertEqual((await self.read(SUBMISSION))[0]["state"], "received")
+        self.assertEqual(saved(), (request, signal))
+
+    async def test_no_resubmission_when_the_station_reply_is_lost(self) -> None:
+        await self.recover_submission(None)
+
+    async def test_no_resubmission_or_private_fields_when_the_station_reply_is_invalid(self) -> None:
+        await self.recover_submission({"note": "Private message"})
+
+    async def test_no_resubmission_on_a_valid_shaped_receipt_for_another_request(self) -> None:
+        await self.recover_submission({"request_id": "e" * 64})
+
+    async def test_receipt_lookup_cannot_report_a_new_request(self) -> None:
+        request = await self.submit()
+
+        async def report_new(process, line):
+            frame = json.loads(await exchange_line(process, line))
+            frame["ok"]["body"]["repeated"] = False
+            return (json.dumps(frame) + "\n").encode()
+
+        with patch("stdio_decider.exchange_line", side_effect=report_new) as checked:
+            result = await self.receiver.post("/request", headers=HEADERS, json={
+                "channel": "main", "query": QUERY, "submission_id": SUBMISSION, "receipt_only": True,
+                "listener": "Private listener", "note": "Private message",
+            })
+            checked.assert_awaited_once()
+        self.assertEqual(result.status, 503)
+        self.assertEqual([row[0] for row in self.store.db.execute("SELECT id FROM listener_requests")], [request])
 
     async def test_only_the_original_browser_can_follow_the_receipt(self) -> None:
         missing = "e" * 32

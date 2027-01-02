@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import _kst_ts
+from radio_fixture import seed_request, _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from models import (PlaybackMode, PresenterReview, RequestStatus,
                     SegmentKind, SegmentStatus, TrackSource)
@@ -527,7 +527,7 @@ class SongRotation(ScriptDeskCase):
         await self.air.tick()
         ch = self.cfg_live.station.channel("main")
         _, start, _ = ch.current_show(self.now, self.cfg_live.station.tz())
-        request = self.store.add_listener_request(
+        request = seed_request(self.store,
             channel="main", listener_name="Private name", query_text="Unmatched text", now=start - 1,
         )
         ref = await self.draft()
@@ -676,7 +676,7 @@ class SongRotation(ScriptDeskCase):
         await self.call("host-a", "radio_speak", channel="main", text="먼저 소식입니다.", consent=True,
                         delivery="ad_lib")
         await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib", request_id=self.request())
-        later = self.store.add_listener_request(listener_name="other", query_text="구름", track_id=second,
+        later = seed_request(self.store, listener_name="other", query_text="구름", track_id=second,
                                                 now=self.now)["id"]
         speech = {**self.speech, "track_id": second}
         result = await self.call("host-a", "radio_speak", **speech, delivery="ad_lib", request_id=later, rejected=True)
@@ -687,7 +687,7 @@ class SongRotation(ScriptDeskCase):
         await self.call("host-a", "radio_speak", **speech, delivery="ad_lib", request_id=later)
 
     def title_only_request(self):
-        return self.store.add_listener_request(channel="main", listener_name="listener",
+        return seed_request(self.store, channel="main", listener_name="listener",
                                                query_text="하늘 - 먼 바다", now=self.now)["id"]
 
     async def test_a_title_only_request_airs_unreviewed_ahead_of_the_presenters_pick(self):
@@ -980,7 +980,7 @@ class SongRotation(ScriptDeskCase):
 
     async def test_one_song_ahead_rechecks_during_synthesis_and_cleans_up_unaired_copy(self):
         second = self.next_song_policy()
-        rid, earlier = self.request(), self.store.add_listener_request(
+        rid, earlier = self.request(), seed_request(self.store,
             listener_name="another", query_text="아침", track_id=second, now=self.now)["id"]
 
         def another_listeners_song():

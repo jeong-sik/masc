@@ -7,7 +7,7 @@ from datetime import datetime
 import json
 from unittest.mock import patch
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from air import AirEngine
 from models import (
@@ -568,7 +568,7 @@ id = "cinema" """))
 
     async def test_confirming_the_presenter_keeps_the_live_intro_and_requested_song(self):
         book = {"action": "book", "channel": "cinema", "host": "host-b", "slot_index": 0}
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         await self.air.speak(actor="host-b", text="Your theme", consent=True,
@@ -669,7 +669,7 @@ id = "cinema" """))
 
     async def test_operator_play_outside_the_programme_never_reserves_a_request(self):
         self.now = _kst_ts(14)
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         args = {"channel": "cinema", "track_id": self.track["id"], "request_id": req["id"]}
@@ -841,7 +841,7 @@ id = "cinema" """))
     async def test_show_end_retires_intro_and_track_before_the_next_occurrence(self):
         self.now = _kst_ts(17, 59) + 56
         await self.air.tick(self.now)
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", now=self.now,
         )
         mark = await self._call_keeper("host-b", "radio_request_reply", {

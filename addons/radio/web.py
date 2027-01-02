@@ -43,14 +43,11 @@ from models import (
     VIDEO_RE,
     LiveConfig,
     PlaybackMode,
-    ReactionKind,
     SegmentKind,
-    SlotFormat,
     TrackSource,
     apple_song_id,
     identity,
     normalize_isrc,
-    plain,
     public_track,
     read_private_file,
     slug,
@@ -59,6 +56,7 @@ from models import (
     video_id,
 )
 from patchbay_signal import decode_reply, has_protocol
+from protocol import validate_json
 from receiver_version import PAGE_HEADER, STUDIO_PATH, ReceiverWatch, package_headers, site_digest
 import studio
 from studio_output import Output, Permit
@@ -69,7 +67,6 @@ from stdio_decider import ExchangeFailure, StdioLineProcess
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
-from store_panel import ListenerSubmission, RequestRefusal
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
 from voice_reads import VoiceReads
 
@@ -558,7 +555,8 @@ def build_app(
             raise exc
         try:
             parsed = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            validate_json(parsed)
+        except (ValueError, RecursionError):
             raise web.HTTPBadRequest(text=json.dumps({"error": "Invalid JSON body"}), content_type="application/json")
         if not isinstance(parsed, dict):
             raise web.HTTPBadRequest(text=json.dumps({"error": "Expected JSON object"}), content_type="application/json")
@@ -1807,102 +1805,13 @@ def build_app(
         if not req_limiter.allow(ip):
             return web.json_response({"error": "Too many requests; try again in a minute"}, status=429)
         body = await read_json_body(request)
-        cid = resolve_channel_id(body.get("channel"), require_enabled=True)
-        submission_id = body.get("submission_id")
-        if "submission_id" in body and not isinstance(submission_id, str):
-            raise ValueError("submission_id must be a string")
-        receipt_only = body.get("receipt_only", False)
-        if not isinstance(receipt_only, bool):
-            raise ValueError("receipt_only must be a boolean")
-        if receipt_only and submission_id is None:
-            raise ValueError("receipt_only requires a submission_id")
-        now = float(air.clock())
-        show, _, _ = config.station.channel(cid).current_show(now, config.station.tz())
-        accepting = show is None or show.format is not SlotFormat.READING
-
-        def reading_closed() -> web.Response:
-            # A waiting request also holds back the station's timed clips (RFC #59600).
-            return web.json_response(
-                {"error": "Requests are closed while the station reads a book", "reason": "reading_programme"},
-                status=409,
-            )
-
-        if not accepting and submission_id is None:
-            return reading_closed()
-        raw_listener = body.get("listener", "Listener")
-        listener = plain(raw_listener, 40) if isinstance(raw_listener, str) and raw_listener.strip() else "Listener"
-        raw_note = body.get("note", "")
-        if not isinstance(raw_note, str):
-            raise ValueError("note must be a string")
-        norm_note = re.sub(r"[\r\n\t ]+", " ", raw_note).strip()
-        note = plain(norm_note, 240) if norm_note else ""
-
-        raw_track_id = body.get("track_id")
-        if raw_track_id is not None and not isinstance(raw_track_id, str):
-            raise ValueError("track_id must be a string")
-        raw_video = body.get("video")
-        if raw_video is not None and not isinstance(raw_video, str):
-            raise ValueError("video must be a string")
-        raw_query = body.get("query", "")
-        if not isinstance(raw_query, str):
-            raise ValueError("query must be a string")
-
-        verified_track = store.get_track(raw_track_id) if raw_track_id else None
-        if verified_track is not None:
-            label = f"{verified_track['artist']} - {verified_track['title']}"[:160].strip()
-            query_text = plain(label, 160)
-            track_id = verified_track["id"]
-        else:
-            track_id = None
-            raw_q = raw_query.strip()
-            if len(raw_q) > 1024:
-                raise ValueError("query is too long")
-            vid_from_hidden = video_id(raw_video) if raw_video else None
-            vid_from_query = video_id(raw_q) if raw_q else None
-            sp_uri = spotify_track_uri(raw_q) if raw_q else None
-            ap_id = apple_song_id(raw_q) if raw_q else None
-            sc_url = soundcloud_track_url(raw_q) if raw_q else None
-            if sp_uri:
-                query_text = sp_uri
-            elif ap_id:
-                query_text = f"https://music.apple.com/us/song/{ap_id}"
-            elif sc_url:
-                query_text = plain(sc_url, 240)
-            elif vid_from_hidden:
-                q_clean = plain(raw_q, 160) if raw_q and len(raw_q) <= 160 else ""
-                if q_clean and vid_from_hidden not in q_clean:
-                    query_text = plain(f"{q_clean[:144].strip()} ({vid_from_hidden})", 160)
-                else:
-                    query_text = vid_from_hidden
-            elif vid_from_query:
-                query_text = vid_from_query
-            elif raw_q:
-                query_text = plain(raw_q, 160)
-            else:
-                raise ValueError("Provide a song query, verified track_id, or Spotify/Apple/YouTube/SoundCloud link")
-
-        result = store.submit_listener_request(
-            ListenerSubmission(cid, listener, query_text, note, track_id),
-            submission_id=submission_id, accepting=accepting and not receipt_only, now=now,
-            notify=lambda row: air.notify_listener_request(cid, row, now),
-        )
-        if result is RequestRefusal.CLOSED:
-            if receipt_only:
-                return web.json_response(
-                    {"error": "No receipt yet for this submission", "reason": "receipt_not_found"}, status=404,
-                )
-            return reading_closed()
-        if result is RequestRefusal.FULL:
-            return web.json_response({"error": "Listener request queue is full for this channel"}, status=429)
-        if result is RequestRefusal.MISMATCH:
-            return web.json_response(
-                {"error": "This submission is for another request", "reason": result.value}, status=409,
-            )
-        receipt = {"accepted": True, "request_id": result.row["id"], "channel": cid,
-                   "query": result.row["query_text"]}
-        if submission_id is not None:
-            receipt["repeated"] = result.repeated
-        return web.json_response(receipt, status=201)
+        try:
+            status, reply, signals_ready = await air.audience.submit(body, air.wired_outputs)
+        except OSError:
+            return web.json_response({"error": "Request submission unavailable"}, status=503)
+        if signals_ready:
+            store.notify_signal_listeners()
+        return web.json_response(reply, status=status)
 
     async def handle_request_status(request: web.Request) -> web.Response:
         # A read uses POST so submission IDs stay out of URLs and access logs.
@@ -1938,23 +1847,13 @@ def build_app(
         if not react_limiter.allow(ip):
             return web.json_response({"error": "Slow down"}, status=429)
         body = await read_json_body(request)
-        cid = resolve_channel_id(body.get("channel"), require_enabled=True)
-        raw_kind = body.get("kind")
-        if not isinstance(raw_kind, str) or raw_kind not in {k.value for k in ReactionKind}:
-            raise ValueError("Invalid reaction kind")
-        kind = ReactionKind(raw_kind)
-        st = config.station
-        ch = st.channel(cid)
-        _, slot_start, _ = ch.current_show(float(air.clock()), st.tz())
-        if "start" in body and body["start"] is not None:
-            if type(body["start"]) is not int:
-                raise ValueError("start must be an integer")
-            if body["start"] != slot_start:
-                # Ignore stale slot clicks cleanly and return current slot counts
-                return web.json_response({"channel": cid, "reactions": store.reaction_counts(cid, slot_start)})
-        counts = store.add_reaction(cid, slot_start, kind)
-        air.notify_change(cid, "reaction", category="reaction", data={"reactions": counts})
-        return web.json_response({"channel": cid, "reactions": counts})
+        try:
+            status, reply, counted = await air.audience.react(body)
+        except OSError:
+            return web.json_response({"error": "Reaction unavailable"}, status=503)
+        if counted:
+            air.notify_change(reply["channel"], "reaction", category="reaction", data={"reactions": reply["reactions"]})
+        return web.json_response(reply, status=status)
 
     async def handle_listening(request: web.Request) -> web.Response:
         # Operator-only counts. The reply carries nothing a listener can read back.

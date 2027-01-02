@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -26,25 +27,62 @@ from voice import VoiceSynthesizer
 
 
 class ModelAndConfigTests(unittest.TestCase):
-    def test_word_rules_accept_an_empty_list_and_reject_ambiguous_values(self):
-        from store_tracks import _catalogue_rules
+    def test_private_catalogue_ranker_rejects_bad_positions_and_failed_processes(self):
+        from inputs import Refusal
+        from store_tracks import _ranking_timeout
 
         with tempfile.TemporaryDirectory() as tmp:
             rules = Path(tmp) / "catalogue-search.toml"
-            lengths = "minimum_ascii_length=1\nwhole_ascii_through=4\n"
-            rules.write_text(lengths + "ignore_with_other_terms=[]\n")
-            self.assertEqual(_catalogue_rules(rules), (frozenset(), 1, 4))
-            rules.write_text(lengths + 'ignore_with_other_terms=["공연"]\n')
-            self.assertEqual(_catalogue_rules(rules), (frozenset({"공연"}), 1, 4))
-            for invalid in (lengths, lengths + "ignore_with_other_terms=true",
-                            lengths + 'ignore_with_other_terms=["Live"]',
-                            lengths + 'ignore_with_other_terms=["two words"]',
-                            lengths + "ignore_with_other_terms=[]\nother=1",
-                            "minimum_ascii_length=true\nwhole_ascii_through=2\nignore_with_other_terms=[]",
-                            "minimum_ascii_length=1\nwhole_ascii_through=-1\nignore_with_other_terms=[]"):
-                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                    rules.write_text(invalid)
-                    _catalogue_rules(rules)
+            rules.write_text("rank_timeout_seconds=8\n")
+            self.assertEqual(_ranking_timeout(rules), 8)
+            for bad in ("", "rank_timeout_seconds=true", "rank_timeout_seconds=0", "rank_timeout_seconds=-1"):
+                rules.write_text(bad)
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    _ranking_timeout(rules)
+            store = RadioStore(Path(tmp) / "state", catalogue_program="/station/reader")
+            self.addCleanup(store.close)
+            rows = [{"artist": "Band", "title": "Demo\nTake", "channel": "", "tags": ["live"],
+                     "local_path": "/private", "added_by": "speaker"}]
+            cases = (b'{"count":0,"positions":[]}', b'{"count":1,"positions":[true]}',
+                     b'{"count":1,"positions":[-1]}', b'{"count":1,"positions":[1]}',
+                     b'{"count":1,"positions":[0,0]}', b'{"count":1,"positions":[],"positions":[0]}',
+                     b'{"count":1,"positions":[0],"access":true}', b'\xff')
+            for body in cases:
+                result = subprocess.CompletedProcess([], 0, stdout=body)
+                with self.subTest(body=body), patch("store_tracks.run_fed", return_value=result):
+                    with self.assertRaises(Refusal):
+                        store.rank_tracks("Band", rows)
+            with patch("store_tracks.run_fed", side_effect=subprocess.TimeoutExpired("rank", 1)) as ask:
+                with self.assertRaises(Refusal) as stopped:
+                    store.rank_tracks("Band", rows)
+                self.assertEqual(stopped.exception.code, "unavailable")
+                command, lines = ask.call_args.args
+                self.assertEqual(command, ["/station/reader", "radio-discover", "--rank"])
+                self.assertEqual([json.loads(line) for line in lines.splitlines()], ["Band", "Band Demo\nTake  live"])
+
+    def test_native_ranking_accepts_escaped_lines_and_rejects_a_partial_reply(self):
+        import tomllib
+
+        settings = Path(__file__).resolve().parents[1] / "radio" / "catalogue-search.toml"
+        with settings.open("rb") as stream:
+            bound = tomllib.load(stream)["rank_line_bytes"]
+
+        def invoke(data):
+            return subprocess.run(["masc-addon-worker", "radio-discover", "--rank"],
+                                  input=data, capture_output=True, timeout=10)
+
+        reply = invoke(b'"IU"\n"Genius"\n"IU\\nLive"\n"IU"\n')
+        self.assertEqual(reply.returncode, 0)
+        self.assertEqual(json.loads(reply.stdout), {"count": 3, "positions": [1, 2]})
+        for body, failure in ((b"", "missing_query"), (b'"private"\nfalse\n', "invalid_request"),
+                              (b'"private"\n"\\uD800"\n', "invalid_request"),
+                              (b'"private"\n"' + b'a' * bound + b'"\n', "request_too_large")):
+            with self.subTest(failure=failure):
+                result = invoke(body)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr[:3], b"<3>")
+                self.assertEqual(json.loads(result.stderr[3:]), {"radio_discover": failure})
 
     def test_the_shared_standalone_roster_keeps_the_original_identity_and_access(self):
         from dataclasses import replace

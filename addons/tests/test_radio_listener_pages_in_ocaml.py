@@ -370,7 +370,8 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.discovery_requests, [])
 
     async def test_short_artist_names_match_across_punctuation_and_scripts(self) -> None:
-        artists = ("IU(아이유)", "방탄소년단(BTS)", "EXO-K", "SG워너비", "S.E.S.", "Genius", "IU9", "XSG")
+        artists = ("IU(아이유)", "방탄소년단(BTS)", "EXO-K", "SG워너비", "S.E.S.", "Mon", "Genius", "IU9", "XSG",
+                   "Pokémon", "Poke\u0301mon")
 
         def prepare(store: RadioStore) -> None:
             for number, artist in enumerate(artists):
@@ -378,7 +379,7 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                                    title="Concert", seconds=199, added_by="staff", now=pages.NOW + number)
 
         async with self.stations(prepare=prepare) as both:
-            for number, term in enumerate(("iu", "BTS", "EXO", "sg", "SES")):
+            for number, term in enumerate(("iu", "BTS", "EXO", "sg", "SES", "mon")):
                 with self.subTest(term=term):
                     expected = [artists[number]]
                     for query in (term, f"{term} missing"):

@@ -129,6 +129,22 @@ bpm = 120
             self.assertEqual(notice["title"], "Usual")
         return start + 18
 
+    async def test_checking_a_new_motto_keeps_the_same_gap_song_playing(self):
+        t = await self.gap_reel()
+        first = await self.at(t)
+        self.assertEqual(first["title"], "First")
+        path = self.home / "station.toml"
+        async with self.config.on_air():
+            path.write_text(path.read_text().replace("Two signals, one engine", "Edited"))
+            during = await self.at(t + 1)
+            self.assertEqual(during["id"], first["id"])
+            self.assertIsNone(self.config.last_error)
+            await self.config.refresh()
+            self.assertEqual(self.config.station.motto, "Edited")
+            after = await self.at(t + 4)
+            self.assertEqual((after["id"], after["ends_at"]), (first["id"], first["ends_at"]))
+            self.assertEqual(self.store.get_segment(first["id"])["status"], SegmentStatus.PLAYING)
+
     async def test_gap_requires_consecutive_notices_and_restarts_the_wait_after_each_master(self):
         t = await self.gap_reel()
         first = await self.at(t)

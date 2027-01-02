@@ -4,6 +4,7 @@ No live station, cloud APIs or device audio."""
 import asyncio
 import math
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,7 @@ class OnAirStationReaderTests(unittest.IsolatedAsyncioTestCase):
                     waiting[stale] = stale_ready, release_stale
                     self.assertEqual(config.station.name, "Alpha")
                     await stale_ready.wait()
+                    self.assertIsNone(config.last_error)
                     self.assertIsNone(config.recording_access.same_recording_seconds)
 
                     current = self.install("Delta")
@@ -117,6 +119,30 @@ class OnAirStationReaderTests(unittest.IsolatedAsyncioTestCase):
                     for _, release in waiting.values():
                         release.set()
             self.assertEqual([call.args[1] for call in reader.call_args_list], [stale, current])
+
+    async def test_a_busy_lineup_during_background_validation_does_not_cancel_playout(self):
+        failed = asyncio.Event()
+        checking = False
+
+        def channels():
+            if checking and not failed.is_set():
+                failed.set()
+                raise sqlite3.OperationalError("private row detail")
+            return []
+
+        config = LiveConfig(self.root, dynamic_provider=channels, monotonic=lambda: 10.0)
+        async with asyncio.timeout(10), config.on_air():
+            self.install("Birch")
+            self.assertEqual(config.station.name, "Alpha")
+            checking = True
+            await failed.wait()
+            self.assertEqual(config.station.name, "Alpha")
+            self.assertIn("OperationalError", config.last_error)
+            self.assertNotIn("private row detail", config.last_error)
+            self.install("Elm")
+            await config.refresh()
+            self.assertEqual(config.station.name, "Elm")
+            self.assertIsNone(config.last_error)
 
     async def test_a_new_file_and_manual_reload_can_retry_before_the_reader_interval(self):
         with (ADDONS / "radio" / "station-reader.toml").open("rb") as source:

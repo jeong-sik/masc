@@ -4526,7 +4526,9 @@ including an explicit refusal, so a broken edit does not start a new process
 on every tick. File ownership and permissions are checked before reuse.
 
 During a broadcast the receiver and clock keep the accepted settings
-while the worker reads a changed file outside the event loop. Keeper
+while the worker reads a changed file outside the event loop. A gap song
+already playing continues during validation. Optional recording alternatives
+wait for validation, and the existing file pins still apply. Keeper
 requests wait for the current roster check. The worker checks the file
 version again and applies dynamic channels on the owning loop. A late
 result cannot replace a newer edit. The package's `station-reader.toml`

@@ -22,11 +22,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 from time import monotonic as monotonic_time
 import tomllib
-from typing import Literal, TypeGuard
+from typing import Literal, NamedTuple, TypeGuard
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
@@ -1682,6 +1683,11 @@ class RejectedStation:
     reason: str
 
 
+class StationView(NamedTuple):
+    station: StationConfig
+    awaiting_validation: bool
+
+
 class LiveConfig:
     """Fail-closed hot-reloading wrapper around external operator station files."""
 
@@ -1827,6 +1833,13 @@ class LiveConfig:
             return
         try:
             self.for_broadcast(candidate)
+        except sqlite3.Error as exc:
+            # The reader succeeded, but a temporary database failure kept
+            # us from checking the live lineup. Leave the broadcast running.
+            self._warn(f"station.toml lineup unavailable: {type(exc).__name__}")
+            self._failed_stamp = stamp
+            self._retry_at = self._monotonic() + READER_RETRY
+            return
         except (ValueError, KeyError) as exc:
             self._warn(f"station.toml reload failed: {exc}")
             return
@@ -1866,27 +1879,30 @@ class LiveConfig:
                 self._wake_reader = None
                 reader.cancel()
 
-    @property
-    def station(self) -> StationConfig:
+    def _view(self) -> StationView:
+        pending = False
         if (stamp := self._pending()) is not None:
             if self._wake_reader is None:
                 self._accept(stamp, self._read_candidate())
             else:
-                # Until a new file is accepted, keep file pins and withdraw
-                # optional recording alternatives just as for a refused edit.
-                if self._file_error is None:
-                    self._file_error = "station.toml change awaiting validation"
+                pending = True
                 self._wake_reader()
-        return self._apply_dynamic(self._station)
+        return StationView(self._apply_dynamic(self._station), awaiting_validation=pending)
+
+    @property
+    def station(self) -> StationConfig:
+        return self._view().station
 
     @property
     def recording_access(self) -> RecordingAccess:
-        """A failed reload keeps file pins and exclusions while withdrawing alternatives."""
-        station = self.station
+        """Keep file pins and exclusions while an edit is pending or has failed."""
+        view = self._view()
+        station = view.station
+        withhold = view.awaiting_validation or self.last_error is not None
         pins = {tid: pin for group in station.recordings for tid, pin in group.local_sha256.items()}
-        return RecordingAccess(() if self.last_error else station.recordings, pins,
+        return RecordingAccess(() if withhold else station.recordings, pins,
                                frozenset(station.unavailable_youtube_embeds),
-                               None if self.last_error else station.same_recording_seconds)
+                               None if withhold else station.same_recording_seconds)
 
     @property
     def spots(self) -> list[Spot]:

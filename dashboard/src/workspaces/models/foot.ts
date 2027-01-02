@@ -13,8 +13,12 @@ function keepClear(lines: HTMLElement | null) {
   const foot = lines?.parentElement
   const screen = foot?.closest<HTMLElement>('.mdl')
   if (!lines || !foot || !screen) return undefined
-  const observer = new ResizeObserver(() => {
-    const taken = lines.offsetHeight === 0 ? 0 : foot.getBoundingClientRect().bottom - lines.getBoundingClientRect().top
+  // An empty foot is told from what the observer brings, without measuring. While a stylesheet is on its way WebKit has
+  // laid nothing out and brings 0x0. Measuring then lays the screen out, the lines change size inside this callback, and
+  // the browser reports a ResizeObserver loop.
+  const observer = new ResizeObserver(entries => {
+    const empty = entries.every(({ contentRect }) => contentRect.height === 0)
+    const taken = empty ? 0 : foot.getBoundingClientRect().bottom - lines.getBoundingClientRect().top
     screen.style.setProperty('--mdl-foot', `${taken}px`)
   })
   observer.observe(lines)

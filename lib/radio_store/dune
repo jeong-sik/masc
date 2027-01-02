@@ -16,6 +16,10 @@
    (cat notes.sql)
    (echo "|sql}\nlet recording_approval = {sql|")
    (cat ../../addons/radio/recording-approval.sql)
+   (echo "|sql}\nlet queue_songs = {sql|")
+   (cat ../../addons/radio/queue-songs.sql)
+   (echo "|sql}\nlet queue_order = {sql|")
+   (cat ../../addons/radio/queue-order.sql)
    (echo "|sql}\n"))))
 
 (library

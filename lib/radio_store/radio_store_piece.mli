@@ -45,6 +45,10 @@ val playing : Radio_store_database.t -> channel:string -> (kept option, string) 
 (** The single row marked playing. Its end may already have passed at the
     instant being observed. *)
 
+val waiting : Radio_store_database.t -> channel:string -> (kept list, string) result
+(** The whole queued timeline in broadcast order, before checking whether
+    the current programme may still play each item. No catalogue lookup. *)
+
 val heard_in :
   Radio_store_database.t -> channel:string -> thread:string -> words_only:bool -> most:int ->
   (kept list, string) result

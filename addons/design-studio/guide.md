@@ -7,6 +7,12 @@ comes of it is the screen as it is. Change that one with design_edit, and what n
 stays. Take the screen as full as it is on an ordinary day: nobody can judge a list without rows. If you
 cannot get at it, say so before you draw, and ask for its address, a sign-in or a screenshot.
 
+A PROJECT holds the designs that belong together, such as the screens of one site. Begin a screen of one
+with design_read {"project":"동네 빵집"}: it tells the foundation that most of its designs wear, their parts
+and every design. Give that foundation, and your new design comes into the project. What repeats on its
+screens is a part already: read it with "what":"parts" and send it in `parts`, with the styles that it has on
+its page. Without that foundation name the project in `project`. design_project moves what is there.
+
 BEFORE THE PAGE
 1. Write down what only this subject has: the place, the material, the hours, what is counted, what the
    people who come are doing there. Nouns and numbers from the brief, not adjectives.
@@ -84,9 +90,6 @@ faults that nothing looks for on any page: look for both yourself. e12 is the tw
 wrote, and day-row/e2 the second one in the part day-row: design_edit and design_read take both as places.
 Not counted are <body>, <style>, <br> and others that show nothing of their own, nor what stands inside
 an <svg>.
-When design_read lists elements with product code links, read the numbered element address it gives.
-Its view and behavior can live in different files. These addresses are private to the draft. Keep them
-out of the page and the release.
 After an edit read `also, not asked for` first: there an edit breaks what was right. When a promise
 breaks, change the page, not the promise. `what it shares with many pages` is no fault: models draw that
 whatever they are asked for. Keep of it what this subject asks for, and on a screen that exists all of it.
@@ -99,24 +102,6 @@ data-by-hand, over all that the page says of it. To give such an element another
 you write the element anew, keep its data-by-hand.
 To find a place in a long page, give design_read `find` beside `what`: of its page, outline, foundation or
 losses come only the lines that hold those words, each with the byte to read on from.
-
-FLOWS
-Give an interactive control a unique HTML id. Use a summary inside details, a checkbox or a radio with
-a label. A button or link can lead to another numbered draft of the same design at the same frame.
-The starting draft and every destination must have a finished page and a picture at that frame.
-If drawing failed or is still in progress, finish drawing the draft before saving a new revision.
-
-design_flow {"previous":0,"flow":{"format":"masc.design-flow/v1","design":"slow-bread","draft":1,"frame":"390","name":"Choose bread","steps":[{"kind":"open","target":{"kind":"id","id":"menu"},"label":"Open the menu"},{"kind":"go","target":{"kind":"id","id":"loaf"},"to":2,"motion":"fade","label":"Choose a loaf"}]}}
-
-Use open or close for a summary, check or uncheck for a checkbox, check for a radio and go for a
-button or link. A go step has a destination draft number and motion cut, fade or slide. Each step can
-have a comment. If the board recorded a target with kind control, keep its page hash and zero-based
-index together. The hash belongs to the rendered HTML. Do not guess the index from the source markup.
-The exported JSON wraps the flow with its revision. Keep the flow, including its comments, intact when
-passing a file on. JSON import does not write to the design until the person saves it.
-Read private revisions and their comments with design_read {"of":"slow-bread/1","what":"flows"}.
-Use the last revision for that name as previous to save an edit. Saving does not test the steps.
-Only the owner and invited Keepers can read or save these records. They stay out of releases.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at
@@ -133,15 +118,14 @@ THEN
 - Words that a person leaves on a draft while no question waits come as a message of their own. Each has the
   address of what it is about, such as slow-bread/4#e12, as the tools take it.
   design_read {"of":"slow-bread","what":"pins"} has all that still lie on the pictures.
-- Another Keeper can look at your draft, best one on another model. design_invite lets it in to the design, and
+- Another Keeper can look at your draft, best one on another model: design_invite lets it in, and
   masc_keeper_delegate asks it one question about what is to be seen. It leaves words at the elements with
-  design_pin, and design_read has them with those of the people, under its name. Look at each place yourself
-  before you change it.
-- design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
-  components, pictures and fonts, and the page as a screen for an app, in SwiftUI, Jetpack Compose, React
-  Native and Flutter, with a component for each part. They say when somebody chose it, or that nobody did.
+  design_pin. Look at each place yourself before you change it.
+- design_release packs a draft as files for whoever builds with it, on the web and in an app with SwiftUI,
+  Jetpack Compose, React Native or Flutter, with a component for each part.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 
 MORE is in the skill design-studio: directions when drafts come out alike, what gives a page its form, every
-line of a foundation, Korean type, cards, posters, slides and screens to work with.
+line of a foundation, Korean type, cards, posters, slides and screens to work with, and how design_flow
+records a path through drafts.

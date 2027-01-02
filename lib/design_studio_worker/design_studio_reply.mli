@@ -44,6 +44,11 @@ val longest_line : int
 val clipped : string -> string
 (** For a line of a list. *)
 
+val items : string -> string list -> from:int -> call:(int -> string) -> part list
+(** A list under its title, a line each, of which the first is the item [from].
+    Wherever the answer ends, the call goes on with the item that it ends in.
+    Nothing when there are none. *)
+
 val pictured : string list -> string list
 (** A line that names the pictures beside the text, if there are any. *)
 

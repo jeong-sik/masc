@@ -28,6 +28,7 @@ type font_file = {
 
 type draw = {
   design : string;
+  project : string option;  (** None: where it is, or where the design of its foundation is. *)
   page : string option;  (** None: as in [from], or else a foundation alone. *)
   brief : string option;
   foundation : given_foundation option;
@@ -58,7 +59,7 @@ type piece =
   | Found of { what : what; find : string }  (** The places where this text says these words. *)
   | File of string  (** Of a release. *)
 
-type read = { subject : Address.t option; piece : piece option; from : int }
+type read = { subject : Address.t option; piece : piece option; from : int option }
 
 type look = {
   subjects : Address.t list;
@@ -85,6 +86,7 @@ type given = Written_here of string | A_file of a_file
 (** Something that was made elsewhere. *)
 type import = {
   design : string;
+  project : string option;
   source : Lift.source;
   given : given;
   brief : string option;
@@ -107,6 +109,7 @@ type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
+  | Read_project of { project : string; from : int option }
   | Save_flow of Design_studio_flows.save
   | Look of look
   | Show of show
@@ -114,6 +117,7 @@ type asked =
   | Import of import * (string * Yojson.Safe.t) list
   | Colours of { design : string; picture : a_file }  (** For whoever begins this design. *)
   | Invite of { design : string; keeper : string }
+  | Put_into of { project : string option; designs : string list }  (** Into none, without a project. *)
   | Remark of remark
 
 val what_text : what -> string
@@ -130,11 +134,15 @@ val release_name : string
 val import_name : string
 val invite_name : string
 val pin_name : string
+val project_name : string
 
 val to_read : ?what:what -> ?find:string -> ?file:string -> ?from:int -> string -> string
 (** Of an address. *)
 
 val to_read_on : ?what:what -> from:int -> unit -> string
 (** In a list of all designs. *)
+
+val to_read_project : ?from:int -> string -> string
+(** [from] counts its designs. *)
 
 val to_look : ?frame:string -> string list -> string

@@ -4,6 +4,7 @@ module Designs = Design_studio_designs
 module Drawings = Design_studio_drawings
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
+module Projects = Design_studio_projects
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -28,6 +29,23 @@ let invite (kit : Kit.t) ~keeper ~design:name guest =
     | Came_in_before -> Ok (Reply.lines [ Printf.sprintf "%s comes into %s already." guest name ])
     | Taken_out ->
       wrong (Printf.sprintf "The operator took %s out of %s, so only the operator lets it in again." guest name)
+
+let put_into (kit : Kit.t) ~keeper ~project designs =
+  let now = kit.now () in
+  let* put = Kit.down (Store.write kit.store (fun db ->
+      let* doors = Masc_result_list.map (Kit.entered_in db ~keeper) designs in
+      match Masc_result_list.iter Fun.id doors with
+      | Error why -> Ok (Error why)
+      | Ok () ->
+        let+ () = Masc_result_list.iter (fun design ->
+            Projects.put db ~design ~by:(Some keeper) ~now project) designs in
+        Ok ())) in
+  let+ () = put in
+  Reply.lines (match project with
+      | None -> [ Printf.sprintf "In no project now: %s." (Reply.some designs) ]
+      | Some project ->
+        [ Printf.sprintf "In the project %s now: %s." project (Reply.some designs);
+          "All that is in it: " ^ Tools.to_read_project project ])
 
 let at_frame address (drawn : Protocol.drawn) frame =
   let is_it (shown : Protocol.shown) = Option.fold ~none:true ~some:(String.equal shown.frame) frame in

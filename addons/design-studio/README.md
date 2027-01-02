@@ -43,20 +43,22 @@ warning, where Node.js 22.18 or pnpm is missing.
 
 | Tool | What it does |
 | --- | --- |
-| `design_read` | Without arguments it begins with the drafts that people chose last and with the newest releases, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`, or `slow-bread/4#bread-day/e2` for one inside a part), what people were asked about a design and what they answered, or the words that they left at places of its pictures. A release (`slow-bread@1.0.0`) and its files are open to every Keeper. |
+| `design_read` | Without arguments it begins with the projects and with the designs in none that the Keeper may enter. Then come the drafts that people chose last and the newest releases, in whichever design, and how to write a page. With `project` it reads one project: the foundations that its designs wear, their parts, and the draft that stands for each design. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`, or `slow-bread/4#bread-day/e2` for one inside a part), what people were asked about a design and what they answered, or the words that they left at places of its pictures. A release (`slow-bread@1.0.0`) and its files are open to every Keeper. |
 | `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. A foundation can come before there is a page: a specimen is drawn then, which shows in use what it decides. |
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft or of a release. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. It also shows what a drawing at rest does not: an element under the pointer, with the focus or in another state, the page with longer texts or empty lists, several of these beside each other, and how it stands at instants after it has opened. |
 | `design_show` | Puts up to five drafts before a person with one question, the one thing that they decide and, if the Keeper says so, why it asks. Or it takes a question back. |
 | `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
 | `design_import` | Begins with something that was made elsewhere, such as a screen that exists: reads a foundation off it, and keeps it as a draft. It answers with what it found, and with what did not come along. Of a picture it tells the colours to choose from, and makes no draft. |
+| `design_project` | Puts designs into a project, or takes them out of theirs. |
 | `design_invite` | Lets another Keeper in to a design of the one that calls it. It tells that Keeper nothing: `masc_keeper_delegate` asks it. |
 | `design_pin` | Leaves words at an element of a draft, such as `slow-bread/4#e12`, under the name of the Keeper. Keepers read them with `design_read`, and people see them on the board. On a question they show only after its answer. |
 
 Only the Keeper that made a design can read or change it, and those that this
 Keeper or the operator lets in. A Keeper that the operator took out comes back
 only through the operator. What people were asked, what they answered and what
-was released is open to every Keeper.
+was released is open to every Keeper. So is which designs are in a project, and
+whose they are.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.
@@ -66,6 +68,23 @@ a call whose answer was lost can be sent again. A refused call has kept nothing.
 further: how to find a direction in the subject, what gives a page its form, the
 language of a foundation line by line, Korean type, and what is different about a
 card, a poster, a slide or a screen to work with.
+
+## Projects
+
+A project holds designs that belong together, such as the screens of one site. It
+is a name that they have, and it is there as long as one of them has it. A design
+belongs to one project at most.
+
+A new design that is given the foundation of another one comes into the project
+of that one. `project` in `design_draw` or `design_import` names another project,
+and `design_project` moves designs that are there already. Nothing is guessed from
+the name of a design or from who made it.
+
+What the designs of a project have in common is written down nowhere. It is read
+off the draft that stands for each design: the last one that a person chose, or
+the newest that was drawn from it since they were asked. Where nobody chose it is
+the newest of all. So the foundation that most of them wear, and the parts, are as
+new as the drafts are.
 
 ## Files that a Keeper hands over
 
@@ -182,7 +201,8 @@ Keepers of the design, each with its element, until the operator takes them away
 Use `design_flow` to save a named sequence of interactions and step comments for a numbered draft.
 Read the revisions with `design_read` and `"what":"flows"`. A Keeper needs access to the design
 to read or revise them. A release excludes these records. A JSON file exported separately from
-the board includes the comments. See the [example and file format](guide.md).
+the board includes the comments. See the
+[example and every kind of step](skills/design-studio/references/flows.md).
 
 ## What goes out
 
@@ -217,7 +237,7 @@ Everything lies in the state folder of the installation.
 
 | Name | What it holds |
 | --- | --- |
-| `design-1.sqlite3` | Designs, drafts and releases, what came of drawing them, what an import left out, and what people were asked and said. |
+| `design-1.sqlite3` | Designs, the projects that they belong to, drafts and releases, what came of drawing them, what an import left out, and what people were asked and said. |
 | `kept` | The texts, pictures and font files of the drafts, what was imported, the drawings that a person was shown, and the releases, each under its SHA-256. |
 | `names` | The last number and the last version that were given out for each design. Keep it: with it neither ever means two things. |
 | `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |

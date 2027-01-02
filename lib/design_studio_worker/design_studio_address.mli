@@ -19,6 +19,9 @@ type t =
 
 val of_text : string -> (t, string) result
 
+val design_in : t -> string
+(** The one that it points at, or into. *)
+
 val design_of_text : string -> (string, string) result
 val version_of_text : string -> Design_records_laws.version option
 

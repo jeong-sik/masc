@@ -9,6 +9,7 @@ module Imports = Design_studio_imports
 module Kit = Design_studio_kit
 module Lift = Design_studio_lift
 module Pictures = Design_studio_pictures
+module Projects = Design_studio_projects
 module Protocol = Design_studio_protocol
 module Receipt = Design_studio_receipt
 module Records = Design_records_laws
@@ -57,31 +58,70 @@ let made_before (kit : Kit.t) (design : Designs.t) call ~see =
     let+ see = seen kit (see draft.frames) ~frames:draft.frames in
     Some (Receipt.answer kit design draft ~is_kept:"is kept already" ~see ~remarks:[])
 
+(* -- Where a design belongs. -- *)
+
+(* What a call says of that. *)
+type belongs = {
+  project : string option;  (* By its name. *)
+  like : string option;  (* The design whose foundation this one is given. *)
+}
+
+let as_it_was = { project = None; like = None }
+
+type place =
+  | Stays
+  | Comes_into of string
+  | In_no_project
+
+(* Designs that wear one foundation belong together. So a new one comes into the
+   project of the one whose foundation it is given, unless its Keeper names
+   another. Where a design is that is there already, only a name moves it. *)
+let put_there db (design : Designs.t) ~keeper ~is_new ~now { project; like } =
+  let* project = match project, like with
+    | None, Some other when is_new -> Projects.of_design db other
+    | (Some _ | None) as project, (Some _ | None) -> Ok project in
+  match project with
+  | None -> Ok (if is_new then In_no_project else Stays)
+  | Some name ->
+    let+ moved = Projects.put db ~design:design.name ~by:(Some keeper) ~now project in
+    if moved then Comes_into name else Stays
+
+let place_said name = function
+  | Stays -> []
+  | Comes_into project ->
+    [ Printf.sprintf "%s belongs to the project %s now: %s" name project (Tools.to_read_project project) ]
+  | In_no_project ->
+    [ Printf.sprintf "%s belongs to no project. %s puts designs that go together into one." name Tools.project_name ]
+
 (* Recheck the door after engine calls, in the transaction that keeps the draft. *)
-let keep (kit : Kit.t) (design : Designs.t) ~keeper ~is_new call fresh ~see ~remarks =
+let keep (kit : Kit.t) (design : Designs.t) ~keeper ~is_new ~belongs call fresh ~see ~remarks =
+  let now = kit.now () in
   let* kept = Kit.down (Store.write kit.store (fun db ->
-      let save (design : Designs.t) =
-        let+ numbered = Drafts.keep db kit.names ~design:design.name ~now:(kit.now ()) call fresh in
-        Ok (design, numbered) in
+      let save (design : Designs.t) ~is_new =
+        let* numbered = Drafts.keep db kit.names ~design:design.name ~now call fresh in
+        let+ place = match numbered with
+          | Records.Next _ -> put_there db design ~keeper ~is_new ~now belongs
+          | Already _ -> Ok Stays in
+        Ok (design, numbered, place) in
       let* door = Designs.door db ~keeper design.name in
       match door with
-      | Designs.Open current -> save current
+      | Designs.Open current -> save current ~is_new:false
       | Closed current -> Ok (Error (Kit.not_let_in current))
       | Nothing_there when not is_new ->
         Ok (wrong (Printf.sprintf "There is no design %s." design.name))
       | Nothing_there ->
         let* made = Designs.make db kit.names design in
         match made with
-        | Designs.Made -> save design
+        | Designs.Made -> save design ~is_new:true
         | Used_before { draft; version = _ } ->
           Ok (wrong (Printf.sprintf "%s was the name of a design whose records are gone. Its drafts went up to %d, and a \
                                      number never means two of them. Take another name." design.name draft)))) in
-  let* design, numbered = kept in
+  let* design, numbered, place = kept in
   let n, is_kept = match numbered with
     | Records.Next n -> n, "is kept"
     | Already n -> n, "is kept already" in
   match found kit design n with
-  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks:(remarks design))
+  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks:(remarks design @ place_said design.name place))
   | Error (Wrong why | Down why) -> Ok (Reply.lines [ why ])
 
 let says_it_already draft = wrong (Kit.address draft ^ " says all of this already.")
@@ -192,7 +232,11 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~see ~r
   let came_from = Option.map (fun { draft; words = before } ->
       let edited = page_itself :: Foundation.changed before.foundation foundation in
       draft.n, { Drafts.marks = None; edited; stayed = [] }) base in
-  keep kit design ~keeper ~is_new call ~see ~remarks:(fun current -> brief_stays current asked.brief)
+  let like = match asked.foundation with
+    | Some (Worn at) -> Some at.design
+    | Some (Written _) | None -> None in
+  keep kit design ~keeper ~is_new ~belongs:{ project = asked.project; like } call ~see
+    ~remarks:(fun current -> brief_stays current asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note; read_off }
 
 let draw kit ~keeper ~files ((asked : Tools.draw), sent) =
@@ -233,7 +277,7 @@ let import kit ~keeper ~files ((asked : Tools.import), sent) =
   once kit call whose ~see (fun () ->
       let* { Lift.foundation; sheet; told; lost } = lifted kit asked whose bytes in
       let page = {
-        Tools.design = asked.design; page = sheet; brief = asked.brief;
+        Tools.design = asked.design; project = asked.project; page = sheet; brief = asked.brief;
         foundation = Some (Written foundation); parts = None; pictures = None; fonts = None; frames = asked.frames;
         lang = asked.lang; from = None; note = asked.note; see = asked.see } in
       draw_anew kit ~keeper page call None None whose ~see
@@ -328,4 +372,4 @@ let edit kit ~keeper ((asked : Tools.edit), sent) =
   | Some answer -> Ok answer
   | None ->
     let* see, remarks, fresh = Result.map_error nothing_changed (another kit ~keeper asked design parent) in
-    keep kit design ~keeper ~is_new:false call ~see ~remarks:(Fun.const remarks) fresh
+    keep kit design ~keeper ~is_new:false ~belongs:as_it_was call ~see ~remarks:(Fun.const remarks) fresh

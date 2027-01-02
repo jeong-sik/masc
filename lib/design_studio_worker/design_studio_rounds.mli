@@ -105,6 +105,12 @@ val newest : Store.db -> most:int -> (t list, string) result
 val newest_taken : Store.db -> most:int -> (t list, string) result
 (** The rounds in which a person took a draft, the last choice first. *)
 
+val last_taken : Store.db -> string -> ((int * float) option, string) result
+(** The draft of a design that a person took last, and when they were asked. *)
+
+val turned_down : Store.db -> string -> (int list, string) result
+(** The drafts of a design that a person was shown, and wanted none of. *)
+
 val taken : t -> (int * answer) option
 (** The draft that a person took, and what they said. *)
 

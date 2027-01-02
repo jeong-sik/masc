@@ -6,5 +6,7 @@
 module Kit = Design_studio_kit
 module Reply = Design_studio_reply
 
-val answer : Kit.t -> guide:string -> keeper:string -> from:int -> (Reply.answer, Reply.refusal) result
-(** From a later one on, only the designs. *)
+val answer : Kit.t -> guide:string -> keeper:string -> from:int option -> (Reply.answer, Reply.refusal) result
+(** With [from] it is the list of what is there alone, from that line on. The
+    beginning of the list is such a line, too: the guide can leave no room for
+    it. *)

@@ -349,17 +349,10 @@ let an_upgrade_during_a_comparison ~sw folder =
     [ 1, "differ"; 2, "draw"; 2, "draw"; 2, "differ" ] (requests ());
   numbers "the drafts were not edited" [ 2; 1 ] (kept run)
 
-let lines = String.split_on_char '\n'
-
 (* The call that an answer ends with, when there is more to read. *)
 let further text =
   let last = List.hd (List.rev (lines text)) in
-  match String_util.find_substring last "design_read {" with
-  | None -> None
-  | Some at ->
-    match Yojson.Safe.from_string (String.sub last (at + 12) (String.length last - at - 12)) with
-    | `Assoc arguments -> Some (last, arguments)
-    | _ -> Alcotest.fail "a call without arguments"
+  Option.map (fun arguments -> last, arguments) (call_in last)
 
 (* The text of a draft, put together from as many answers as it takes. *)
 let rec read_on run arguments ~from =
@@ -458,7 +451,8 @@ let declares_observation_effects ~sw folder =
   List.iter (fun (name, expected) ->
       Alcotest.(check bool) name true (List.assoc_opt name effects = Some expected))
     [ "design_draw", May_change; "design_edit", May_change; "design_show", May_change;
-      "design_release", May_change; "design_import", May_change; "design_read", Reads_only; "design_look", Reads_only ]
+      "design_release", May_change; "design_import", May_change; "design_project", May_change;
+      "design_read", Reads_only; "design_look", Reads_only ]
 
 let a_closed_design_is_not_told_of ~sw folder =
   let run = start ~sw folder in

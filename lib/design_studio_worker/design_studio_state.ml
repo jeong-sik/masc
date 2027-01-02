@@ -11,6 +11,7 @@ module Pack = Design_studio_pack
 module Ports = Design_studio_ports
 module Question = Design_studio_question
 module Read = Design_studio_read
+module Read_project = Design_studio_read_project
 module Reply = Design_studio_reply
 module Shape = Argument_shape
 module Show = Design_studio_show
@@ -36,6 +37,7 @@ let for_a_keeper kit ~guide ~keeper ~files ~max_reply_bytes = function
   | Tools.Draw (asked, sent) -> Make.draw kit ~keeper ~files (asked, sent)
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
+  | Read_project { project; from } -> Read_project.answer kit ~keeper project ~from
   | Save_flow change -> save_flow kit ~keeper ~max_reply_bytes change
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
@@ -43,6 +45,7 @@ let for_a_keeper kit ~guide ~keeper ~files ~max_reply_bytes = function
   | Import (asked, sent) -> Make.import kit ~keeper ~files (asked, sent)
   | Colours { design; picture } -> Colours.answer kit ~files ~design picture
   | Invite { design; keeper = guest } -> Others.invite kit ~keeper ~design guest
+  | Put_into { project; designs } -> Others.put_into kit ~keeper ~project designs
   | Remark remark -> Others.leave kit ~keeper remark
 
 let wrong why = Error (Reply.Wrong why)

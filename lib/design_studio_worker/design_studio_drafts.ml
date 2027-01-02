@@ -1,3 +1,4 @@
+module Address = Design_studio_address
 module Foundation = Design_studio_foundation
 module Imports = Design_studio_imports
 module Laws = Design_records_laws
@@ -130,6 +131,20 @@ let newest_of db design =
     (Store.first db "SELECT MAX(n) FROM drafts WHERE design = ?" [ Store.text design ]
        (fun row -> Store.number_or_null_at row 0))
 
+let standing db ~design ~chosen ~turned_down =
+  let* n = match chosen with
+    | None -> newest_of db design
+    | Some (chosen, asked) ->
+      let+ newest_first = Store.rows db "WITH RECURSIVE line(n) AS (VALUES (?) UNION \
+                                         SELECT drafts.n FROM drafts JOIN line ON drafts.parent = line.n \
+                                         WHERE drafts.design = ? AND drafts.at > ?) SELECT n FROM line ORDER BY n DESC"
+          [ Store.number chosen; Store.text design; Store.real asked ] (fun row -> Store.number_at row 0) in
+      let wanted = List.find_opt (fun n -> not (List.mem n turned_down)) newest_first in
+      Some (Option.value wanted ~default:chosen) in
+  match n with
+  | None -> Ok None
+  | Some n -> find db ~design n
+
 let newest db ~most = select db "ORDER BY seq DESC LIMIT ?" [ Store.number most ]
 
 let newest_of_each db =
@@ -141,6 +156,15 @@ let newest_of_each db =
       Ok (draft, count))
 
 let wearing db address = select db "WHERE wears = ? ORDER BY seq" [ Store.text address ]
+
+let worn_by_each db =
+  Store.rows db "SELECT design, wears FROM drafts WHERE seq IN (SELECT MAX(seq) FROM drafts WHERE wears IS NOT NULL \
+                 AND SUBSTR(wears, 1, LENGTH(design) + 1) NOT IN (design || '/', design || '@') GROUP BY design)" []
+    (fun row ->
+      let* design = Store.text_at row 0 in
+      let* wears = Store.text_at row 1 in
+      let+ came_from = Address.of_text wears in
+      design, Address.design_in came_from)
 
 let also_from db ~design ~parent n =
   Store.rows db "SELECT n FROM drafts WHERE design = ? AND parent = ? AND n <> ? ORDER BY n"

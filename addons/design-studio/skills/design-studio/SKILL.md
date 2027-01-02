@@ -10,7 +10,8 @@ spoil what is there.
 
 | Step | Call |
 |---|---|
-| See how to write, and your designs | `design_read` without arguments |
+| See how to write, the projects and your designs | `design_read` without arguments |
+| Begin a screen of a site that has others here | `design_read` with `project`, then `design_draw` with its `foundation` |
 | Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `artifact` or `text` |
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
@@ -19,18 +20,34 @@ spoil what is there.
 | Read a recorded interaction and its comments | `design_read` with `"of":"slow-bread/4","what":"flows"` |
 | Save the next revision | `design_flow` with the edited `flow` and the file's `revision` as `previous` |
 | Put drafts before a person | `design_show`, with what they decide; the answer comes as that person's message |
+| Put designs that belong together into a project | `design_project` |
 | Publish the page as an artifact | `design_release`, then `design_read` with `"of":"slow-bread@1.0.0","file":"page.html"`; `keeper_artifact_publish` takes the `sha256` of the file that comes with it as `artifact`, or a short page that comes as text as `content`, and the page looks there as it was drawn |
 
 ## Recording a path through a draft
 
-Give each interactive control a unique HTML `id`. Use `details` with a `summary`, a checkbox or a
-radio input for changes on the page. Draw a destination draft at the same frame for a button or
-link. Its number goes in `to`. Keep alternate outcomes in separately named flows. The board
+`design_flow` records how somebody gets from one thing to the next, such as from the menu to the page of a loaf, and
+`references/flows.md` has an example and every kind of step. Keep alternate outcomes in separately named flows. The board
 replays the controls without running scripts, following URLs or writing to the product.
 
 Read the numbered draft's flows before editing. Start a new name with `previous: 0`. The board
 and Keeper share the same revisions, including comments. If someone else has saved a revision,
-read it first. A release does not carry these private records.
+read it first.
+
+## A screen among others
+
+People see at once when one screen of a site is not of the same hand as the rest. A project holds the designs of such a
+site, and `design_read` with `"project": "동네 빵집"` tells what they have in common.
+
+1. The foundation that most of them wear. Give its address as `foundation` in the first `design_draw`: by that alone the
+   new design comes into the project.
+2. Their parts. `design_read` with the address of a draft and `"what": "parts"` has the markup, and the styles of a part
+   stand in the `<style>` of that page. Send what your screen needs under the same names. Where several designs have a part
+   that is not written alike, take the one of a draft that a person chose.
+3. The designs, each by the draft that stands for it: the last choice of a person or what was drawn from it since, or else
+   the newest. Put two of them beside each other with `design_look` before you draw.
+
+A design that has none of their foundations names its project in `project` of `design_draw` or `design_import`.
+`design_project` moves designs that are there already, or takes them out.
 
 ## Starting from a screen or an earlier drawing
 
@@ -259,3 +276,4 @@ than all of them, and "I saw first what the page is for" is an answer, too.
 | Before the first drawing of a page that is more than text, and when a drawing is right and still plain | `references/craft.md` |
 | There is Korean on the page | `references/hangul.md` |
 | A card, poster, slide, print, chart or app screen | `references/mediums.md` |
+| You record a path through drafts, or change one | `references/flows.md` |

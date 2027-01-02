@@ -109,8 +109,10 @@ let release kit ~keeper name version =
   let* design, (_ : bool) = Kit.known kit ~keeper name in
   Kit.release kit design version
 
-let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, piece with
-  | None, None -> Welcome.answer kit ~guide ~keeper ~from
+let answer kit ~guide ~keeper { Tools.subject; piece; from = goes_on } =
+  let from = Option.value goes_on ~default:0 in
+  match subject, piece with
+  | None, None -> Welcome.answer kit ~guide ~keeper ~from:goes_on
   | None, Some (Text Answers) -> choices kit ~from
   | None, Some (Text Releases) -> Went_out.everywhere kit ~from
   | (None | Some (Address.Design _ | Element _)), Some (Found _) ->

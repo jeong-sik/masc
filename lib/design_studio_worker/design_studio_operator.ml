@@ -18,6 +18,7 @@ module Pack = Design_studio_pack
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Ports = Design_studio_ports
+module Projects = Design_studio_projects
 module Protocol = Design_studio_protocol
 module Releases = Design_studio_releases
 module Reply = Design_studio_reply
@@ -40,6 +41,7 @@ type reading =
   | Flows of { design : string; draft : int; before : int option }
   | Flow of { design : string; draft : int; name : string; revision : int }
   | Front of { from : int }
+  | Project of { project : string }
   | Design of { design : string; from : int }
   | Release_files of { design : string; tar : string }
   | Code of { design : string; draft : int }
@@ -61,6 +63,7 @@ type act =
   | Set_sources of { design : string; draft : int; frame : string; picture : string; mark : string;
                      revision : int; next : Links.sources }
   | Reader of { design : string; keeper : string; enabled : bool }
+  | Arrange of { project : string; was : string option; into : string list; out : string list }
   | Mix_apply of Mix.mix_request
   | Hand_apply of { asked : Hand.asked; note : string }
 
@@ -110,6 +113,7 @@ let kinds = Argument_shape.(
          and+ note = Exports.note in
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
+      "project", reads (let+ project = need "project" Projects.name in Project { project });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
       "flows", reads (let+ design = design and+ draft = need "draft" from_one
                       and+ before = may "before" from_one in Flows { design; draft; before });
@@ -157,6 +161,11 @@ let kinds = Argument_shape.(
           Set_sources { design; draft; frame; picture; mark; revision; next });
       "reader", does (let+ design = design and+ keeper = need "keeper" Exports.a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
+      "arrange", does (
+          let designs = many Exports.of_a_design in
+          let+ project = need "project" Projects.name and+ was = may "was" Projects.name
+          and+ into = need "into" designs and+ out = need "out" designs in
+          Arrange { project; was; into; out });
       "mix_apply", does (let+ req = mix_fields in Mix_apply req);
       "hand_apply", does (let+ asked = Hand.fields and+ note = Exports.note in Hand_apply { asked; note }) ])
 
@@ -164,8 +173,8 @@ let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
   Ports.tool Lane_addon_call_context.operator_tool
-    "Read designs and measured elements, change a draft by hand, manage implementation and element links, leave notes \
-     or let a Keeper in."
+    "Read designs and measured elements, put designs into projects, change a draft by hand, manage implementation and \
+     element links, leave notes or let a Keeper in."
     (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
@@ -443,6 +452,33 @@ let reader (kit : Kit.t) name keeper enabled : (Yojson.Safe.t, refusal) result =
         Designs.readers db name)) in
     `Assoc [ "readers", `List (List.map (fun keeper -> `String keeper) readers) ]
 
+(* -- Projects. -- *)
+
+(* All that a person changes of a project in one go: its name, which designs
+   come into it and which leave it. Under another name it is another project, so
+   every design goes along that is in it by now. Keepers move designs, too, while
+   the person decides: one that went somewhere else meanwhile stays there. *)
+let arrange (kit : Kit.t) ~project ~was ~into ~out : (Yojson.Safe.t, refusal) result =
+  let* () =
+    if List.exists (fun design -> List.mem design out) into
+    then refused Invalid "한 디자인을 프로젝트에 넣으면서 뺄 수는 없습니다."
+    else Ok () in
+  let* (_ : Designs.t list) = Masc_result_list.map (design_called kit) (into @ out) in
+  let before = Option.value was ~default:project in
+  Result.join (was_written (Store.write kit.store (fun db ->
+      let* placed = Projects.placed db in
+      let in_it = List.filter_map (fun (design, there) ->
+          if String.equal there before then Some design else None) placed in
+      if Option.is_some was && List.is_empty in_it then
+        Ok (refused Missing "그 프로젝트는 이제 없습니다. 디자인이 모두 다른 곳으로 옮겨졌습니다.")
+      else
+        let leave, stay = List.partition (fun design -> List.mem design out) in_it in
+        let belong project = Masc_result_list.iter (fun design ->
+            Projects.put db ~design ~by:None ~now:(kit.now ()) project) in
+        let* () = belong (Some project) (stay @ into) in
+        let+ () = belong None leave in
+        Ok (`Assoc []))))
+
 (* -- Mixing foundations. -- *)
 
 let mix_code = function
@@ -487,6 +523,7 @@ let read kit ~max_reply_bytes = function
   | Flow { design; draft; name; revision } ->
     found kit (fun db -> Flows.revision db ~design ~draft ~name revision) ~none:"그 동작의 해당 판이 없습니다."
   | Front { from } -> was_read (Board.front kit ~from)
+  | Project { project } -> was_read (Board.project kit project)
   | Design { design; from } ->
     let* design = design_called kit design in
     (* Whoever opens a design points at its elements next, and after a rest the first press waited for the engine. *)
@@ -522,6 +559,7 @@ let act kit ~max_reply_bytes = function
   | Set_sources { design; draft; frame; picture; mark; revision; next } ->
     set_sources kit ~design ~draft ~frame ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
+  | Arrange { project; was; into; out } -> arrange kit ~project ~was ~into ~out
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
   | Hand_apply { asked; note } -> Result.map kept_json (by_hand (Hand.apply kit asked ~note))
 

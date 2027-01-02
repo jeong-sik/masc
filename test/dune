@@ -5987,6 +5987,7 @@
 (include stanzas/test_design_studio_trouble.inc)
 (include stanzas/test_design_studio_rounds.inc)
 (include stanzas/test_design_studio_board.inc)
+(include stanzas/test_design_studio_projects.inc)
 (include stanzas/test_design_studio_look.inc)
 (include stanzas/test_design_studio_releases.inc)
 (include stanzas/test_design_studio_went_out.inc)

@@ -4142,8 +4142,11 @@ the first request page carries `preparing: true` even if its list is empty.
 The host asks again during routine maintenance. Neither a new submission
 nor another tool call is needed. `radio_scripts`
 shows the requested round, question ID, times and outcome under `judgment`.
-If even the shortest complete question exceeds the reply limit, the round
-ends as `input_refused` so the author can revise it. If saving a question
+When a question is too long, what the channel said lately makes room first,
+then the oldest earlier versions, then a source. If even the shortest complete
+question exceeds the reply limit, the round
+ends as `input_refused` so the author can revise it. An answer that is too
+large for one call of the host ends it as `result_exceeds_frame`. If saving a question
 fails, the worker reports the failure and requests maintenance even when
 the script has no URL. It keeps any source read in memory for this script,
 revision, round and URL. The next pass retries the write after checking the

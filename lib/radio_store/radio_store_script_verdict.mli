@@ -23,6 +23,9 @@ type cause =
   | Invalid_output  (** No answer has the shape that was asked for. *)
   | Input_refused
   | Output_limit_reached
+  | Answer_too_large
+      (** The host keeps an answer that one call to the station cannot carry. It
+          would say the same each time, so the question ends. *)
   | Outcome_unknown
   | Not_allowed
   | Request_id_reused
@@ -109,6 +112,7 @@ val settle :
     from a direct model slot cannot decide a script. Its
     author is told unless the script was approved. [None]
     for a question that this station never asked. A result that is delivered
-    again, or that comes after the script went on, changes nothing. A result
-    that the host cannot have written is an [Error], and the question stays
-    open. *)
+    again, or that comes after the script went on, changes nothing. A status
+    that ends no request, or an answer without its walk, is an [Error], and the
+    question stays open. What the host adds to a refusal is kept and decides
+    nothing. *)

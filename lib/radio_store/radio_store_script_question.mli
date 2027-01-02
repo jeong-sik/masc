@@ -30,9 +30,11 @@ val write :
 
     The sources have their room in the order of the script. One that does not
     fit is left out whole and counts as not fetched: nobody should confirm a
-    text of which they saw the beginning. Of what was
-    said since the programme before this one began, the last lines that fit go
-    along. If the draft alone does not fit, [Reject] (the default)
+    text of which they saw the beginning. Then the last of the earlier
+    versions that fit go along, and then the last lines of what was said or
+    announced since the programme before this one began. On a channel without
+    programmes that is since yesterday began. If the draft does not fit without
+    any of these, [Reject] (the default)
     returns an error before admission. [Leave_to_listing] is for a
     revision the station has already accepted. It keeps the smallest
     complete question so the listing can check its actual request id and

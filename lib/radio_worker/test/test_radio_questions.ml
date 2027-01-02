@@ -116,6 +116,22 @@ let answers state =
     listed "nothing is asked any more" [] (ids (pages db));
     Alcotest.(check bool) "the host may bring it again" true (accepted db asked.request_id approval))
 
+(* The host keeps an answer that is too large for one call and sends this
+   instead, each time the same. *)
+let too_large_to_bring state =
+  opened state (fun db ->
+    let asked = ask db "script" "Judge this" in
+    let marker = `Assoc
+        [ "status", `String "result_exceeds_frame"; "original_request_id", `String asked.request_id;
+          "source_id", `Null; "retained_sha256", `String (String.make 64 'a'); "bytes", `Int (2 * roomy);
+          "encoding", `String "json-utf8"; "complete", `Bool false ] in
+    Alcotest.(check bool) "the station takes it" true (accepted db asked.request_id marker);
+    ended "nobody waits for the answer" (Some "result_exceeds_frame") (ending db asked.request_id);
+    listed "the host has nothing left to bring" [] (ids (pages db));
+    let script = Option.get (ok (Script.find db "script")) in
+    Alcotest.(check string) "its author has it back" "changes_requested"
+      (Script.state_to_string script.script.sc_state))
+
 let station = ok (Config.of_toml {|
 station = { timezone = "UTC" }
 [[channels]]
@@ -581,7 +597,8 @@ let () =
         Alcotest.test_case "an accepted draft too large to ask about ends once" `Quick (in_a_folder submitted_without_room);
         Alcotest.test_case "preparation cannot refuse a retained request" `Quick (in_a_folder preparing_page);
         Alcotest.test_case "a question that no answer can hold" `Quick (in_a_folder smaller_answers);
-        Alcotest.test_case "an answer is kept once" `Quick (in_a_folder answers) ];
+        Alcotest.test_case "an answer is kept once" `Quick (in_a_folder answers);
+        Alcotest.test_case "an answer too large to bring ends the question" `Quick (in_a_folder too_large_to_bring) ];
       "intake", [
         Alcotest.test_case "answers may arrive out of order but recordings wait" `Quick (in_a_folder intake);
         Alcotest.test_case "only a requested next round" `Quick (in_a_folder resubmit);

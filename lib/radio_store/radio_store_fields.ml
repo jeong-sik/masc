@@ -47,3 +47,13 @@ let as_list read key : Yojson.Safe.t -> ('a list, string) result = function
 let as_object read key : Yojson.Safe.t -> ('a, string) result = function
   | `Assoc fields -> read fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> refused key "an object"
+
+let station_outputs value =
+  let open Result.Syntax in
+  let port name value =
+    let* text = as_text name value in
+    if Addon_records.Json.is_blank text then Error "A station port needs a name" else Ok text in
+  let* outputs = as_list port "station_outputs" value in
+  match Addon_records.Json.repeated outputs with
+  | Some _ -> Error "The station reports a port twice"
+  | None -> Ok outputs

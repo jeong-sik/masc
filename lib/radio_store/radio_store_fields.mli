@@ -25,3 +25,6 @@ val as_real : string -> Yojson.Safe.t -> (float, string) result
 val as_choice : string -> Yojson.Safe.t -> (bool, string) result
 val as_list : (string -> Yojson.Safe.t -> ('a, string) result) -> string -> Yojson.Safe.t -> ('a list, string) result
 val as_object : (fields -> ('a, string) result) -> string -> Yojson.Safe.t -> ('a, string) result
+
+val station_outputs : Yojson.Safe.t -> (string list, string) result
+(** Unique output names supplied by the station, separate from caller input. *)

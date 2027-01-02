@@ -968,7 +968,11 @@ module Make (Mac : S) = struct
   let give_back run ~before ~window ~cursor () =
     (* They can go on to another app while it waits to be sure. *)
     let past_a_password = way_past_a_password run ~theirs:before in
-    let wait () = wait_at_a_password run ~theirs:before ~most:longest_at_a_password in
+    let wait () =
+      let who = wait_at_a_password run ~theirs:before ~most:longest_at_a_password in
+      (* They are in that app now. A run that is stopped can look once more before it ends. *)
+      if who = Somebody then run.before <- { run.before with in_front = Mac.app_in_front () };
+      who in
     let at_a_password = if has_the_screen run && Option.is_none past_a_password then wait () else Nobody in
     let now = Mac.app_in_front () in
     let stays =

@@ -46,6 +46,36 @@ let described id ~address (about : Tracks.details) =
 
 let from_catalog (kept : Tracks.kept) = described kept.id ~address:kept.address kept.about
 
+(* No tags, local path, uploader or import clock on public history reads.
+   A private catalog edit cannot hide an unrelated broadcast. *)
+let history_columns =
+  "t.id,t.source,t.artist,t.title,t.seconds,t.channel,t.url,t.isrc,t.album,t.release_year"
+
+let for_history row first =
+  let module Db = Addon_database in
+  let open Result.Syntax in
+  let label offset =
+    let+ value = Db.text_at row (first + offset) in
+    if String.equal value "" then None else Some value in
+  let* written = Db.text_or_null_at row first in
+  match written with
+  | None -> Ok None
+  | Some written ->
+    let* source = Db.text_at row (first + 1) in
+    match Tracks.identity written source with
+    | Error _ -> Ok None
+    | Ok id ->
+      let* artist = Db.text_at row (first + 2) in
+      let* title = Db.text_at row (first + 3) in
+      let* seconds = Db.number_at row (first + 4) in
+      let* channel = label 5 in
+      let* address = Db.text_at row (first + 6) in
+      let* code = Db.text_or_null_at row (first + 7) in
+      let* album = label 8 in
+      let+ year = Db.number_or_null_at row (first + 9) in
+      Some { id; artist; title; seconds = Some seconds; channel; address; album;
+             isrc = Option.bind code Radio_recording.isrc_of_string; year = Option.bind year Tracks.release }
+
 let keeper_fields song ~tags = fields song @ [ "tags", `List (List.map text tags) ]
 
 let for_a_keeper (kept : Tracks.kept) = keeper_fields (from_catalog kept) ~tags:kept.about.de_tags

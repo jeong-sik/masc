@@ -15,6 +15,13 @@ type t = {
 
 val described : Radio_station.Track.t -> address:string -> Radio_store_tracks.details -> t
 val from_catalog : Radio_store_tracks.kept -> t
+
+val history_columns : string
+val for_history : Addon_database.row -> int -> (t option, string) result
+(** Read only the public [tracks t] fields of a historical left join.
+    An unknown or mismatched identity supplies no recording. Optional
+    catalog codes and years that no longer parse are omitted. *)
+
 val fields : t -> (string * Yojson.Safe.t) list
 val keeper_fields : t -> tags:string list -> (string * Yojson.Safe.t) list
 val for_a_keeper : Radio_store_tracks.kept -> (string * Yojson.Safe.t) list

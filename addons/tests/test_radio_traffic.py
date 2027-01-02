@@ -1,4 +1,5 @@
 """City road reports share a station, never a slot with a booked segment."""
+import asyncio
 from dataclasses import replace
 from datetime import datetime
 from email.utils import formatdate
@@ -10,66 +11,69 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
-from fed_program import run_fed
+from fed_program import BulletinError, read_bulletin, run_fed
+from radio_traffic_fixture import observation, response, traffic_fetch
 import test_radio_store_in_ocaml as records
 from clock_state import world
 from models import LiveConfig, PlaybackMode, SegmentStatus
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
-from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
+from traffic import read_plan, traffic_loop
 from voice_buffer import VoiceBuffer
 from weather_audio import ObservationAudio
 from weather_desk import Edition
 from weather_desk import VALID_FOR as WEATHER_VALID_FOR, Report as WeatherReport
 
+KST = ZoneInfo("Asia/Seoul")
 AT = datetime(2026, 12, 15, 15, 47, 13, tzinfo=KST).timestamp()
-ROAD = {"val1": "20.2", "val2": "14.2", "trfClsCd1": "2", "trfClsCd2": "3"}
+BULLETIN = (ADDONS / "radio" / "traffic-bulletin.toml").read_text(encoding="utf-8")
+POLICY = tomllib.loads(BULLETIN)
+LIFETIME = POLICY["valid_seconds"]
+TITLE = "서울 교통 · 서울시 교통정보센터 15:47 확인"
+WORDS = ("오후 세 시 사십칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
+         "서울 전체는 시속 이십 점 이 킬로미터로 서행입니다. "
+         "도심 구간은 시속 십사 점 이 킬로미터로 정체입니다.")
 PLAN = {"version": 1, "source": "seoul_topis", "channels": ["main"], "interval_minutes": 15}
 
 
-def response(**overrides):
-    return json.dumps({"rows": [{**ROAD, **overrides}]}).encode()
-
-
-def current(at=AT):
-    return parse(response(), formatdate(at, usegmt=True), "0", at)
+def read_observation(at=AT, **fields):
+    return read_bulletin(["masc-addon-worker", "radio-traffic"], observation(at, **fields), timeout=15)
 
 
 class Source(unittest.TestCase):
+    def assert_refused(self, reason, **fields):
+        with self.assertRaises(BulletinError) as failure:
+            read_observation(**fields)
+        self.assertEqual(failure.exception.args, (f"Bulletin refused ({reason})",))
+
     def test_the_published_traffic_document_controls_the_source_and_each_time_limit(self):
-        raw = (ADDONS / "radio" / "traffic-bulletin.toml").read_text()
-        policy = tomllib.loads(raw)
         changed = dict(source="https://example.org/traffic", valid_seconds=127, ahead_seconds=0,
                        behind_seconds=47, retry_seconds=19, demand_seconds=23)
 
         def encode(fields):
             return "".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items())
 
-        wrong = [encode({k: v for k, v in policy.items() if k != key}) for key in policy]
-        wrong.extend(encode({**policy, key: value}) for key, value in (
+        wrong = [encode({k: v for k, v in POLICY.items() if k != key}) for key in POLICY]
+        wrong.extend(encode({**POLICY, key: value}) for key, value in (
             ("source", "http://example.org/data"), ("valid_seconds", 0), ("ahead_seconds", -1),
             ("behind_seconds", False), ("retry_seconds", 0), ("demand_seconds", -1), ("unknown", 4)))
         with tempfile.TemporaryDirectory() as folder:
             original, revised, *rejected = records.ask(Path(folder), [
-                ["traffic policy", text] for text in (raw, encode(changed), *wrong)])
-        self.assertEqual(original, {"ok": policy})
+                ["traffic policy", text] for text in (BULLETIN, encode(changed), *wrong)])
+        self.assertEqual(original, {"ok": POLICY})
         self.assertEqual(revised, {"ok": changed})
         for reply in rejected:
             self.assertEqual(set(reply), {"refused"})
 
     def test_two_distinct_measures_and_time_of_lookup(self):
-        report = current()
-        self.assertEqual((report.city, report.centre), (202, 142))
-        self.assertEqual((report.checked, report.expires), (AT, AT + LIFETIME))
-        self.assertEqual(report.title, "서울 교통 · 서울시 교통정보센터 15:47 확인")
-        self.assertEqual(report.words, "오후 세 시 사십칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
-                                      "서울 전체는 시속 이십 점 이 킬로미터로 서행입니다. "
-                                      "도심 구간은 시속 십사 점 이 킬로미터로 정체입니다.")
+        self.assertEqual(read_observation(), {"source": POLICY["source"], "checked": AT, "expires": AT + LIFETIME,
+                                              "city": 202, "centre": 142, "title": TITLE, "words": WORDS})
 
     def test_traffic_check_distinguishes_exact_noon_and_midnight_from_later_minutes(self):
         for hour, minute, spoken in (
@@ -78,30 +82,30 @@ class Source(unittest.TestCase):
         ):
             with self.subTest(hour=hour, minute=minute):
                 checked = datetime(2026, 12, 15, hour, minute, tzinfo=KST).timestamp()
-                self.assertEqual(current(checked).words,
+                self.assertEqual(read_observation(checked)["words"],
                                  f"{spoken}에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
                                  "서울 전체는 시속 이십 점 이 킬로미터로 서행입니다. "
                                  "도심 구간은 시속 십사 점 이 킬로미터로 정체입니다.")
 
     def test_never_reads_upstream_text_or_a_placeholder(self):
-        stamp = formatdate(AT, usegmt=True)
-        good = parse(response(val1="23", val2="23.0", trfClsCd1="1", trfClsCd2="1",
-                              more="not for air"), stamp, "0", AT)
-        self.assertEqual(good.words, "오후 세 시 사십칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
-                                    "서울 전체는 시속 이십삼 킬로미터, 도심은 시속 이십삼 킬로미터입니다. 두 곳 모두 원활입니다.")
-        for bad in [b"{}", b"[]", b'{"rows":[0]}', b'{"rows":[],"rows":[]}', b"broken",
+        good = read_observation(body=response(val1="23", val2="23.0", trfClsCd1="1", trfClsCd2="1",
+                                              more="not for air"))
+        self.assertEqual(good["words"], "오후 세 시 사십칠 분에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다. "
+                                       "서울 전체는 시속 이십삼 킬로미터, 도심은 시속 이십삼 킬로미터입니다. 두 곳 모두 원활입니다.")
+        for bad in ["{}", "[]", '{"rows":[0]}', '{"rows":[],"rows":[]}', "broken",
                     response(val1="0.0"), response(val2="5 km/h"), response(val1="88.99"),
                     response(val2="-2"), response(trfClsCd1=0), response(trfClsCd2="alert")]:
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                parse(bad, stamp, "0", AT)
+            with self.subTest(bad=bad):
+                self.assert_refused("traffic_observation", body=bad)
 
     def test_stale_and_undated_summaries(self):
-        for d, age in [(-61, "0"), (11, "0"), (0, "61"), (0, "-1"), (0, "bad")]:
-            with self.assertRaises(ValueError):
-                parse(response(), formatdate(AT+d, usegmt=True), age, AT)
+        too_old, too_early = POLICY["behind_seconds"] + 1, POLICY["ahead_seconds"] + 1
+        for d, age in [(-too_old, "0"), (too_early, "0"), (0, str(too_old)), (0, "-1"), (0, "bad")]:
+            with self.subTest(offset=d, age=age):
+                self.assert_refused("traffic_freshness", date=formatdate(AT + d, usegmt=True), age=age)
         for date in ["", "Tue, 15 Dec 2026 07:00:00"]:
-            with self.assertRaises(ValueError):
-                parse(response(), date, "0", AT)
+            with self.subTest(date=date):
+                self.assert_refused("traffic_freshness", date=date)
 
 
 class Inserts(unittest.IsolatedAsyncioTestCase):
@@ -132,7 +136,8 @@ name = "Other"
         self.addCleanup(self.store.close)
         self.now = AT
         self.voice = Mock(synthesize=AsyncMock(side_effect=self.render))
-        self.air = AirEngine(self.store, LiveConfig(self.home), self.voice, clock=lambda: self.now)
+        self.air = AirEngine(self.store, LiveConfig(self.home), self.voice, clock=lambda: self.now,
+                             companion="station-companion")
         self.addAsyncCleanup(self.air.shutdown)
         clips = []
         for key, music_at in [("bumper", None), ("original", 2)]:
@@ -141,7 +146,7 @@ name = "Other"
             clips.append(StationClip(key, "notice", name, 10, music_at, Rotation(key)))
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
         self.desk = self.air.traffic
-        self.fetch = AsyncMock(side_effect=lambda clock: current(clock()))
+        self.fetch = self.enterContext(traffic_fetch(self.air.clock, program="station-companion"))
 
     def write_plan(self, **overrides):
         self.config.write_text(json.dumps({**PLAN, **overrides}))
@@ -153,7 +158,6 @@ name = "Other"
     def render(self, speaker, words, **kw):
         self.assertTrue(kw["eligible"]())
         self.assertEqual(speaker, "station")
-        self.assertIn("교통정보센터", words)
         self.assertEqual(kw["language"], "ko")
         self.write_audio("sample-traffic.mp3")
         return "sample-traffic.mp3", 23
@@ -162,7 +166,7 @@ name = "Other"
         return self.desk.fill(self.store, channel, self.now, remaining)
 
     async def refresh(self):
-        await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        await self.desk.refresh(self.air, self.home)
 
     async def prepare(self):
         await self.refresh()
@@ -171,31 +175,25 @@ name = "Other"
         self.assertEqual(self.pick().rotation.kind, "traffic")
 
     async def test_traffic_only_fetches_when_requested_and_rechecks_the_result_before_recording(self):
-        data = json.dumps(["observe", self.now, response().decode(), formatdate(self.now, usegmt=True), "0"])
-        frame = run_fed(["masc-addon-worker", "radio-traffic"], (data + "\n").encode(), timeout=15, check=True)
-        command = ["station-companion", "radio-traffic", "--fetch"]
-        self.desk.program = command[0]
-        with patch("fed_program.run_fed", return_value=frame) as run:
-            await self.desk.refresh(self.air, self.home)
-            run.assert_not_called()
-            self.assertIsNone(self.pick())
-            await self.desk.refresh(self.air, self.home)
-            run.assert_called_once_with(command, b"", timeout=30)
-        report = current(self.now)
+        await self.refresh()
+        self.fetch.assert_not_called()
+        self.assertIsNone(self.pick())
+        await self.refresh()
+        self.fetch.assert_called_once_with(["station-companion", "radio-traffic", "--fetch"], b"", timeout=30)
         self.voice.synthesize.assert_awaited_once()
-        self.assertEqual(self.voice.synthesize.await_args.args, ("station", report.words))
-        self.assertEqual(self.pick().rotation.end, report.expires)
-        self.assertEqual(self.pick().title, report.title)
+        self.assertEqual(self.voice.synthesize.await_args.args, ("station", WORDS))
+        clip = self.pick()
+        self.assertEqual((clip.title, clip.notice, clip.rotation.start, clip.rotation.end),
+                         (TITLE, WORDS, AT, AT + LIFETIME))
 
     async def test_invalid_live_traffic_reply_never_reaches_the_synthesizer(self):
-        data = json.dumps(["observe", self.now, response().decode(), formatdate(self.now, usegmt=True), "0"])
-        raw = run_fed(["masc-addon-worker", "radio-traffic"], (data + "\n").encode(), timeout=15, check=True)
+        await self.refresh()
+        raw = run_fed(["masc-addon-worker", "radio-traffic"], observation(self.now), timeout=15, check=True)
         fields = json.loads(raw.stdout)["ok"]
         for invalid in ({"centre": True}, {"city": 0}, {"expires": None},
                         {"title": None}, {"source": "https://example.org"}, {"words": ""}):
             with self.subTest(keys=list(invalid)):
-                self.now += 61
-                await self.refresh()
+                self.now += POLICY["retry_seconds"]
                 self.assertIsNone(self.pick())
                 fresh = {**fields, "checked": self.now, "expires": self.now + LIFETIME}
                 result = subprocess.CompletedProcess([], 0, stdout=json.dumps({"ok": {**fresh, **invalid}}).encode())
@@ -203,6 +201,56 @@ name = "Other"
                     await self.desk.refresh(self.air, self.home)
                 self.voice.synthesize.assert_not_awaited()
                 self.assertIsNone(self.desk.latest)
+
+    async def test_future_or_expired_observations_do_not_reach_the_voice(self):
+        await self.refresh()
+        for offset in (0.25, -LIFETIME):
+            with self.subTest(offset=offset):
+                self.assertIsNone(self.pick())
+                with traffic_fetch(lambda: self.now + offset, program=self.desk.program) as fetch:
+                    await self.refresh()
+                fetch.assert_called_once()
+                self.voice.synthesize.assert_not_awaited()
+                self.assertIsNone(self.desk.latest)
+                self.now += POLICY["retry_seconds"]
+
+    async def test_failed_updates_protect_source_details_and_retry_at_the_station_deadline(self):
+        await self.refresh()
+        private = "private-road-copy"
+
+        def refused(reason):
+            return subprocess.CompletedProcess([], 0, json.dumps({"refused": reason}).encode(), private.encode())
+
+        for failure, detail in (
+            (refused("traffic_content_type"), "Bulletin refused (traffic_content_type)"),
+            (refused("traffic_source " + private), "Bulletin unavailable"),
+            (subprocess.CompletedProcess([], 1, private.encode(), private.encode()), "Bulletin command failed"),
+            (subprocess.TimeoutExpired(private, 30), "Bulletin command unavailable"),
+            (ValueError(private), "ValueError"),
+        ):
+            with self.subTest(detail=detail):
+                self.assertIsNone(self.pick())
+                with (patch("fed_program.run_fed", side_effect=[failure]) as command,
+                      patch("traffic.asyncio.sleep", side_effect=asyncio.CancelledError),
+                      self.assertLogs("radio.traffic", level="WARNING") as warnings,
+                      self.assertRaises(asyncio.CancelledError)):
+                    await traffic_loop(self.air, self.home)
+                command.assert_called_once_with(["station-companion", "radio-traffic", "--fetch"], b"", timeout=30)
+                warning, = warnings.records
+                self.assertEqual(warning.args, (detail,))
+                self.assertNotIn(private, warnings.output[0])
+                self.assertIsNone(self.desk.latest)
+                self.voice.synthesize.assert_not_awaited()
+                retry = self.now + POLICY["retry_seconds"]
+                self.now = retry - 0.25
+                self.assertIsNone(self.pick())
+                await self.refresh()
+                self.fetch.assert_not_called()
+                self.now = retry
+        await self.refresh()
+        self.fetch.assert_called_once()
+        self.voice.synthesize.assert_awaited_once()
+        self.assertEqual(self.pick().rotation.start, self.now)
 
     def prepare_weather(self):
         desk = self.air.weather
@@ -350,7 +398,7 @@ title = "Afternoon"
         self.store.add_listener_request(channel="main", listener_name="Lee", query_text="Another song",
                                         now=self.now)
         await self.refresh()
-        self.fetch.assert_not_awaited()
+        self.fetch.assert_not_called()
         self.voice.synthesize.assert_not_awaited()
 
     async def test_no_fetch_without_config_demand_or_live_station(self):
@@ -367,7 +415,7 @@ title = "Afternoon"
         self.store.set_mode(PlaybackMode.LIVE, now=self.now)
         self.air.breaks.suspended = True
         await self.refresh()
-        self.fetch.assert_not_awaited()
+        self.fetch.assert_not_called()
         self.voice.synthesize.assert_not_awaited()
 
     async def test_opt_in_rejects_external_urls_and_ambiguous_settings(self):
@@ -440,7 +488,7 @@ title = "Afternoon"
         self.add_ad(50)
         await self.prepare()
         await self.air.tick()
-        self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+        self.assertEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
         self.now += 23
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["title"], "ad")
@@ -457,7 +505,7 @@ title = "Afternoon"
         self.assertEqual(self.store.current_segment("main")["id"], planned.segment_id)
         self.now += 10
         await self.air.tick()
-        self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+        self.assertEqual(self.store.current_segment("main")["audio_file"], self.desk.latest.filename)
 
     async def check_two_cuts(self, window, delay):
         self.add_ad(window, lead=15)
@@ -576,7 +624,7 @@ title = "Afternoon"
         with patch.object(self.store, "panel_pickup",
                           return_value={"status": SegmentStatus.PLAYING, "ends_at": None}):
             await self.refresh()
-        self.fetch.assert_not_awaited()
+        self.fetch.assert_not_called()
 
     async def test_withdrawal_after_render_keeps_the_same_upcoming_id(self):
         await self.refresh()
@@ -593,13 +641,12 @@ title = "Afternoon"
         await self.refresh()
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["title"], "bumper")
-        self.fetch.assert_not_awaited()
+        self.fetch.assert_not_called()
         await self.refresh()
         self.now += 10
         await self.air.tick()
         spot = self.air.public_on_air("main")["playing"]
-        self.assertIn("15:47", spot["title"])
-        self.assertIn("교통정보센터", spot["text"])
+        self.assertEqual((spot["title"], spot["text"]), (TITLE, WORDS))
         self.assertFalse(self.store.weather_aired("main", self.now))
         self.assertIsNone(self.store.last_station_slot("main"))
         self.assertIsNone(self.pick(channel="cinema"))
@@ -611,11 +658,11 @@ title = "Afternoon"
         self.now += 899
         self.pick()
         await self.refresh()
-        self.fetch.assert_awaited_once()
+        self.fetch.assert_called_once()
         self.now += 1
         self.pick()
         await self.refresh()
-        self.assertEqual(self.fetch.await_count, 2)
+        self.assertEqual(self.fetch.call_count, 2)
         self.assertIsNotNone(self.pick())
 
     async def test_both_channels_can_use_the_same_render_and_have_their_own_history(self):
@@ -623,7 +670,7 @@ title = "Afternoon"
         await self.prepare()
         await self.air.tick()
         for ch in ["main", "cinema"]:
-            self.assertIn("서울 교통", self.store.current_segment(ch)["title"])
+            self.assertEqual(self.store.current_segment(ch)["audio_file"], self.desk.latest.filename)
             self.assertTrue(self.store.traffic_since(ch, self.now - 1))
         self.voice.synthesize.assert_awaited_once()
 
@@ -643,10 +690,10 @@ title = "Afternoon"
 
     async def test_late_source_and_withdrawal_during_render(self):
         await self.refresh()
-        self.pick()
-        self.now += 61
+        self.pick(remaining=None)
+        self.now += POLICY["demand_seconds"]
         await self.refresh()
-        self.fetch.assert_not_awaited()
+        self.fetch.assert_not_called()
         self.pick()
 
         def disable(*args, **kw):
@@ -656,6 +703,7 @@ title = "Afternoon"
             return made
         self.voice.synthesize.side_effect = disable
         await self.refresh()
+        self.voice.synthesize.assert_awaited_once()
         self.assertIsNone(self.desk.latest)
 
     async def test_weather_guest_intro_and_listener_take_priority(self):

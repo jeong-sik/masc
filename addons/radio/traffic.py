@@ -8,15 +8,13 @@ import logging
 import math
 from pathlib import Path
 import tomllib
-from zoneinfo import ZoneInfo
 
-from fed_program import distinct_fields, read_bulletin
+from fed_program import BulletinError, distinct_fields, read_bulletin
 from models import PlaybackMode, ReportUse, read_private_file, slug
 from station_breaks import Rotation, StationClip
 from voice import voice_stamp
 
 LOG = logging.getLogger("radio.traffic")
-KST = ZoneInfo("Asia/Seoul")
 with Path(__file__).resolve().with_name("traffic-bulletin.toml").open("rb") as _source:
     _policy = tomllib.load(_source)
 TOPIS = _policy["source"]
@@ -65,14 +63,6 @@ def _report(data: dict) -> Report:
     return Report(**{key: value for key, value in data.items() if key != "source"})
 
 
-def parse(body: bytes, date: str, age: str, now: float, *, program: str = "masc-addon-worker") -> Report:
-    supplied = json.dumps(["observe", now, body.decode(), date, age], allow_nan=False, ensure_ascii=False)
-    report = _report(read_bulletin([program, "radio-traffic"], (supplied + "\n").encode(), timeout=15))
-    if report.checked != now:
-        raise ValueError("Mismatched traffic receipt time")
-    return report
-
-
 class TrafficDesk:
     def __init__(self, *, program: str = "masc-addon-worker"):
         self.program = program
@@ -119,7 +109,7 @@ class TrafficDesk:
             self.demand[channel] = now + (window if remaining is None else min(window, remaining))
         return None
 
-    async def refresh(self, air, home: Path, *, fetch=None):
+    async def refresh(self, air, home: Path):
         self.home = home
         self._settings()
         plan = self.plan
@@ -141,11 +131,8 @@ class TrafficDesk:
         if not needed():
             return
         self.next_try = now + _policy["retry_seconds"]
-        if fetch is None:
-            data = await asyncio.to_thread(read_bulletin, [self.program, "radio-traffic", "--fetch"], b"", timeout=30)
-            report = _report(data)
-        else:
-            report = await fetch(air.clock)
+        data = await asyncio.to_thread(read_bulletin, [self.program, "radio-traffic", "--fetch"], b"", timeout=30)
+        report = _report(data)
         expires = report.expires
 
         def eligible():
@@ -176,5 +163,6 @@ async def traffic_loop(air, home):
         try:
             await air.traffic.refresh(air, home)
         except Exception as exc:
-            LOG.warning("Traffic update unavailable (%s)", type(exc).__name__)
+            detail = str(exc) if isinstance(exc, BulletinError) else type(exc).__name__
+            LOG.warning("Traffic update unavailable (%s)", detail)
         await asyncio.sleep(2 if air.traffic.plan else 15)

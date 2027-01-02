@@ -1,0 +1,35 @@
+<!doctype html><html lang="ko"><title>Order Desk</title><style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 Pretendard, sans-serif; color: #2b1a10; background: #faf3e6 }
+  main { display: grid; gap: 20px; padding: 24px 20px 40px }
+  h1 { font: 400 30px/1.15 Rye, Pretendard, serif }
+  .days { display: flex; flex-wrap: wrap; gap: 8px }
+  .both { display: flex; gap: 10px }
+  .small { width: 60% }
+  .row { display: flex; align-items: center; justify-content: space-between }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px }
+</style>
+<main>
+  <h1>Order Desk</h1>
+  <p>오늘은 <hot-mark>새로 구운</hot-mark> 빵이 있어요.</p>
+  <div class="days"><day-chip day="월"></day-chip><day-chip day="화"></day-chip><day-chip day="수" state="on"></day-chip><day-chip day="목요일"></day-chip><day-chip day="금" state="off"></day-chip></div>
+  <section>
+    <loaf-row to="#rye" name="Rye 호밀빵" note="밤새 부풀린 반죽을 새벽 네 시에 화덕에 넣어요. 오후 두 시까지 맡아 둡니다." price="7,200"></loaf-row>
+    <loaf-row to="#plain" name="식빵" note="아침 여덟 시에 나와요." price="4,500"></loaf-row>
+    <loaf-row to="#stick" name="Baguette" note="화요일과 목요일에만 구워요." price="3,800"></loaf-row>
+  </section>
+  <rise-bar name="호밀 반죽" value="62"></rise-bar>
+  <rise-bar name="바게트 반죽" value="100"></rise-bar>
+  <rise-bar name="내일 반죽" value="0"></rise-bar>
+  <note-card title="받는 분"><name-field name="이름" value="느린 화덕"></name-field><name-field name="전화" hint="숫자만 적어 주세요"></name-field><when-list name="받는 때" first="아침 여덟 시" second="낮 열두 시"></when-list><when-list name="맡길 곳" first="문 앞" second="가게"></when-list></note-card>
+  <note-card title="알아 두세요"><p>단체 주문은 사흘 전에 알려 주세요. 스무 개가 넘으면 화덕을 한 번 더 데워야 해요.</p></note-card>
+  <note-card title="한마디">남은 빵은 저녁에 반값으로 팝니다.</note-card>
+  <tick-row on="">종이로 싸 주세요</tick-row>
+  <tick-row>영수증은 빼 주세요</tick-row>
+  <loaf-offer text="바게트를 두 개 사면 버터를 드려요." word="담기"></loaf-offer>
+  <loaf-offer text="식빵과 호밀빵을 함께 사면 다음 주 화요일에 쓸 수 있는 반값 쿠폰을 드려요." word="쿠폰 받기"></loaf-offer>
+  <label class="row">포장 <select><option>종이봉투</option><option selected>종이 상자</option></select></label>
+  <dl><term-pair name="빵" value="15,500원"></term-pair><term-pair name="배송" value="3,000원"></term-pair></dl>
+  <div class="both"><pick-button kind="quiet">다음에 하기</pick-button><pick-button>더 담기</pick-button></div>
+  <pick-button class="small">예약하기</pick-button>
+</main></html>

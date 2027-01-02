@@ -864,6 +864,16 @@ class PresenterCalls(ScriptDeskCase):
     async def test_uncovered_after_song_restart_during_the_song(self):
         await self.uncovered_song_return(timed=True, restart="song")
 
+    async def test_a_wait_on_the_current_song_does_not_belong_to_another_call(self):
+        track, since = await self.before_song_end(timed=False)
+        self.now = track["ends_at"] - 20
+        self.store.save_mic_wait("main", "other-call", track["id"], since)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.assertNotIn("main", self.air._host_silent_since)
+        self.assertIsNone(self.store.get_meta("mic_wait:main"))
+
     async def test_uncovered_after_song_restart_during_the_spot(self):
         await self.uncovered_song_return(timed=True, restart="spot")
 

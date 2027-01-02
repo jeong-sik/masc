@@ -74,6 +74,137 @@ describe('area', () => {
   })
 })
 
+describe('notes on a line', () => {
+  type Noted = readonly [string, readonly number[], string?]
+  const WIDTH = { preview: 640, narrow: 320 } as const
+
+  function noted(rows: readonly Noted[], width: 'preview' | 'narrow', names: readonly string[] = ['건수']): SVGElement {
+    const head = `<tr>${['날짜', ...names].map((name) => `<th>${name}</th>`).join('')}</tr>`
+    const body = rows.map(([name, values, note]) => {
+      const said = note === undefined ? '' : ` data-masc-note="${note}"`
+      return `<tr${said}>${[name, ...values].map((cell) => `<td>${cell}</td>`).join('')}</tr>`
+    })
+    const doc = new DOMParser().parseFromString(
+      `<figure data-masc-chart="line"><figcaption>제목</figcaption><table>${head}${body.join('')}</table></figure>`,
+      'text/html',
+    )
+    enhanceMascChartFigures(doc)
+    return doc.querySelector<SVGElement>(`svg[data-masc-chart-${width}="line"]`)!
+  }
+
+  function boxes(svg: SVGElement, name: 'note' | 'noted-value') {
+    return Array.from(svg.querySelectorAll(`.masc-chart-${name}`)).map((el) => {
+      const text = el.firstChild!.textContent!
+      const size = Number(el.getAttribute('font-size'))
+      const length = estimateTextWidthPx(text, size)
+      const x = Number(el.getAttribute('x')) - (el.getAttribute('text-anchor') === 'middle' ? length / 2 : 0)
+      const y = Number(el.getAttribute('y'))
+      return { text, left: x, right: x + length, top: y - size, bottom: y }
+    })
+  }
+
+  const crowded: readonly Noted[] = [
+    ['12-18', [31250], '첫날'],
+    ...[28, 33, 30, 29, 34, 12, 11, 9, 13].map((value, i): Noted => [`12-${19 + i}`, [value * 1000]]),
+    ['12-28', [10250], '서버를 두 대로 늘림'],
+    ['12-29', [8250]],
+    ['12-30', [12250], '점검 공지를 미리 보냄'],
+    ['12-31', [9250], '요금제 변경'],
+  ]
+
+  it('writes the noted values with every digit, and no other value', () => {
+    const svg = noted([['1월', [31250], ''], ['2월', [12100]], ['3월', [-9250], '필터를 켬']], 'preview')
+    expect(boxes(svg, 'noted-value').map((box) => box.text)).toEqual(['31,250', '-9,250'])
+    expect(boxes(svg, 'note').map((box) => box.text)).toEqual(['필터를 켬'])
+    expect(svg.getAttribute('aria-label')).toContain('3월: 필터를 켬')
+  })
+
+  it.each(['preview', 'narrow'] as const)('stay inside the %s drawing, apart from each other and from the rules', (width) => {
+    const svg = noted(crowded, width)
+    const notes = boxes(svg, 'note')
+    const values = boxes(svg, 'noted-value')
+    expect([notes.length, values.length]).toEqual([4, 4])
+    for (const box of [...notes, ...values]) {
+      expect(box.left).toBeGreaterThanOrEqual(0)
+      expect(box.right).toBeLessThanOrEqual(WIDTH[width])
+      expect(box.top).toBeGreaterThanOrEqual(0)
+    }
+    for (const group of [notes, values]) {
+      group.forEach((one, i) => {
+        for (const other of group.slice(i + 1)) {
+          const apart =
+            one.right <= other.left || other.right <= one.left || one.bottom <= other.top || other.bottom <= one.top
+          expect(apart, `${one.text} touches ${other.text}`).toBe(true)
+        }
+      })
+    }
+    for (const rule of svg.querySelectorAll('.masc-chart-note-rule')) {
+      const x = Number(rule.getAttribute('x1'))
+      const top = Number(rule.getAttribute('y1'))
+      for (const note of notes) {
+        expect(x > note.left && x < note.right && top < note.bottom, `a rule runs through ${note.text}`).toBe(false)
+      }
+    }
+  })
+
+  it('puts the value of the higher line above it and the other below', () => {
+    const svg = noted([['1월', [120, 98]], ['2월', [90, 111], '리뉴얼'], ['3월', [188, 109]]], 'preview', ['올해', '작년'])
+    const [higher, lower] = boxes(svg, 'noted-value')
+    const point = (title: string) =>
+      Number(Array.from(svg.querySelectorAll('circle')).find((el) => el.textContent === title)!.getAttribute('cy'))
+    expect([higher!.text, lower!.text]).toEqual(['111', '90'])
+    expect(higher!.bottom).toBeLessThan(point('2월 · 작년: 111'))
+    expect(lower!.top).toBeGreaterThan(point('2월 · 올해: 90'))
+  })
+
+  it.each(['preview', 'narrow'] as const)('keeps each value beside its own point where the next row of the %s drawing is noted too', (width) => {
+    const before = Array.from({ length: 5 }, (_, i): Noted => [`${i + 1}월`, [1150 + i * 10, 470 + i * 10]])
+    const after = Array.from({ length: 5 }, (_, i): Noted => [`${i + 8}월`, [1200 + i * 5, 0]])
+    for (const failures of [0, 300]) {
+      const svg = noted(
+        [...before, ['6월', [1200, 480], ''], ['7월', [1180, failures], '재시도 추가'], ...after],
+        width,
+        ['요청', '실패'],
+      )
+      const values = boxes(svg, 'noted-value')
+      expect(values.map((value) => value.text)).toEqual(['1,200', '480', '1,180', String(failures)])
+      const titles = ['6월 · 요청: 1200', '6월 · 실패: 480', '7월 · 요청: 1180', `7월 · 실패: ${failures}`]
+      const points = titles.map((title) =>
+        Number(Array.from(svg.querySelectorAll('circle')).find((el) => el.textContent === title)!.getAttribute('cy')),
+      )
+      values.forEach((value, i) => {
+        const middle = (value.top + value.bottom) / 2
+        const other = i % 2 === 0 ? i + 1 : i - 1
+        expect(Math.abs(middle - points[i]!), `${titles[i]} reads as a value of the other line`).toBeLessThan(
+          Math.abs(middle - points[other]!),
+        )
+      })
+    }
+  })
+
+  it.each(['preview', 'narrow'] as const)('keeps two values near the floor of the %s drawing in the order of their lines', (width) => {
+    for (const rows of [
+      [['1주', [40, 60]], ['2주', [0, 3], '고침'], ['3주', [30, 50]]],
+      [['10월', [80, 70]], ['11월', [6, 2], '바꿈'], ['12월', [4, 1], '']],
+      [['1주', [60, 60]], ['2주', [55, 0], '고침'], ['3주', [60, 0]]],
+    ] as const satisfies readonly (readonly Noted[])[]) {
+      const values = boxes(noted(rows, width, ['오류', '경고']), 'noted-value')
+      expect(values.length).toBeGreaterThan(0)
+      for (let i = 0; i < values.length; i += 2) {
+        const [higher, lower] = [values[i]!, values[i + 1]!]
+        expect(Number(higher.text)).toBeGreaterThan(Number(lower.text))
+        expect(higher.bottom, `${higher.text} over ${lower.text}`).toBeLessThanOrEqual(lower.top)
+      }
+    }
+  })
+
+  it('leaves the room above a line without notes as it was', () => {
+    const plain = noted([['1월', [3]], ['2월', [5]]], 'preview').getAttribute('viewBox')
+    expect(plain).toBe(draw('line', [['날짜', '건수'], ['1월', 3], ['2월', 5]])!.getAttribute('viewBox'))
+    expect(noted([['1월', [3]], ['2월', [5], '켬']], 'preview').getAttribute('viewBox')).not.toBe(plain)
+  })
+})
+
 describe('heatmap', () => {
   it('makes higher values stronger and keeps a missing value apart from the lowest', () => {
     const svg = draw('heatmap', [

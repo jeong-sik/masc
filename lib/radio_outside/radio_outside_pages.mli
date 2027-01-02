@@ -1,7 +1,8 @@
 (** What others publish, as it is now. [Error] says who did not answer, or what
     was wrong with the answer. *)
 
-val weather : Radio_outside_web.send -> now:(unit -> float) -> (Radio_reports.Weather.t, string) result
+val weather :
+  Radio_outside_web.send -> now:(unit -> float) -> (Radio_reports.Weather.t, Radio_reports.Weather.refusal) result
 
 val traffic : Radio_outside_web.send -> now:(unit -> float) -> (Radio_reports.Traffic.t, string) result
 

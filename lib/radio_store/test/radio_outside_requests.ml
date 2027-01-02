@@ -26,7 +26,9 @@ let header = function name, `String value -> Ok (name, value) | _ -> Error "not 
 
 let answer send = function
   | `List [ `String "weather"; `Float now ] ->
-    Result.map (fun report -> Reports.weather report []) (Pages.weather send ~now:(fun () -> now))
+    Pages.weather send ~now:(fun () -> now)
+    |> Result.map_error Radio_reports.Weather.reason
+    |> Result.map (fun report -> Reports.weather report [])
   | `List [ `String "traffic"; `Float now ] -> Result.map Reports.traffic (Pages.traffic send ~now:(fun () -> now))
   | `List [ `String "articles"; `String id ] ->
     let* feed = Reports.feed_named id in

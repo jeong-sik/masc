@@ -35,30 +35,43 @@ let traffic (report : Traffic.t) : Yojson.Safe.t =
     "words", words (Traffic.words report);
   ]
 
+type refusal = Invalid_frame | No_traffic | No_weather of Weather.refusal
+
+let reason = function
+  | Invalid_frame -> "invalid_frame"
+  | No_traffic -> "traffic_unavailable"
+  | No_weather problem -> Weather.reason problem
+
+let from_weather result =
+  Result.map_error (fun error -> No_weather error) (Result.map weather result)
+
+let from_traffic result =
+  Result.map_error (fun _ -> No_traffic) (Result.map traffic result)
+
 let send env result =
   (* Network or JSON errors may quote input. Only fixed diagnostics leave
      the companion, including when someone replays a saved response. *)
   let answer = match result with
     | Ok edition -> `Assoc [ "ok", edition ]
-    | Error _ -> `Assoc [ "refused", words "No valid current bulletin" ] in
+    | Error problem -> `Assoc [ "refused", words (reason problem) ] in
   Eio.Flow.copy_string (Yojson.Safe.to_string answer ^ "\n") (Eio.Stdenv.stdout env)
 
-let receipt : Yojson.Safe.t -> (float, string) result = function
+let receipt : Yojson.Safe.t -> (float, refusal) result = function
   | `Int second -> Ok (float_of_int second)
   | `Float now -> Ok now
-  | _ -> Error "Expected receipt time"
+  | _ -> Error Invalid_frame
 
 let read source line =
   let open Result.Syntax in
-  let* request = Addon_records.Json.of_string line in
+  let* request = Result.map_error (fun _ -> Invalid_frame) (Addon_records.Json.of_string line) in
   match source, request with
   | Weather, `List [ `String "observe"; time; `String page ] ->
     let* now = receipt time in
-    Result.map weather (Weather.parse page ~now)
+    from_weather (Weather.observe page ~now)
   | Traffic, `List [ `String "observe"; time; `String body; `String date; `String age ] ->
     let* now = receipt time in
-    Result.map traffic (Traffic.parse body ~date ~age ~now)
-  | (Weather | Traffic), _ -> Error "Expected an observation"
+    from_traffic (Traffic.parse body ~date ~age ~now)
+  | (Weather | Traffic), _ -> Error Invalid_frame
 
 let supplied source env =
   (* Every byte of a JSON string could be escaped as \u00HH. Also allow
@@ -80,7 +93,7 @@ let fetch source env =
   let answer = Eio.Switch.run (fun sw ->
     Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
       match source with
-      | Weather -> Result.map weather (Pages.weather ask ~now)
-      | Traffic -> Result.map traffic (Pages.traffic ask ~now))) in
+      | Weather -> from_weather (Pages.weather ask ~now)
+      | Traffic -> from_traffic (Pages.traffic ask ~now))) in
   send env answer;
   0

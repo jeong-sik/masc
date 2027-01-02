@@ -12,8 +12,10 @@ let page ?(headers = []) (send : Web.send) who ~seconds ~kib url =
   if reply.status = 200 then Ok reply else Error (Printf.sprintf "%s answered with status %d" who reply.status)
 
 let weather send ~now =
-  let* reply = page send "the weather service" ~seconds:15. ~kib:Weather.most_kib Weather.source in
-  Weather.parse reply.body ~now:(now ())
+  let* reply =
+    page send "the weather service" ~seconds:15. ~kib:Weather.most_kib Weather.source
+    |> Result.map_error (fun _ -> Weather.Source) in
+  Weather.observe reply.body ~now:(now ())
 
 (* The traffic centre has a web page for its errors. *)
 let is_json reply = match Option.map (String.split_on_char ';') (Web.header "Content-Type" reply) with

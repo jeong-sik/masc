@@ -175,9 +175,9 @@ let test_meta_names_the_core_without_a_machine () =
 (* CI links the core at OCAML_DOS_SHA. This fails when the SHA moved without
    Dos_lane's pinned digest, and locally when the build linked another core
    (an older opam install, a vendored checkout on another branch). *)
-(* The pin lives in these two files. Naming them here, as the literals the
-   edited-tests selector reads, makes a PR that moves only OCAML_DOS_SHA run
-   this suite, so a digest left behind fails that PR and not a later main. *)
+(* The pin lives in these two files. The suite's stanza names them as deps, so
+   a PR that moves only OCAML_DOS_SHA runs this suite, and a digest left behind
+   fails that PR and not a later main. *)
 let pin_script = "scripts/opam-pin-external-deps.sh"
 
 let pin_lock = "masc.opam.locked"

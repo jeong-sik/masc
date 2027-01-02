@@ -244,8 +244,8 @@ class StationCase(unittest.IsolatedAsyncioTestCase):
         return await self.start(build_receiver(origin="https://radio.example", port=self.station.port,
                                                data=self.home, serve_site=serve_site))
 
-    def card(self) -> dict:
-        return self.worker.snapshot({"binding": {}, "sources": []})["rows"][0]["fields"]
+    async def card(self) -> dict:
+        return (await self.worker.snapshot({"binding": {}, "sources": []}))["rows"][0]["fields"]
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")
@@ -257,8 +257,8 @@ class LiveReportTests(StationCase):
         search = TrackSearcher(self.store, allow_youtube=False)
         watch = ReceiverWatch(RADIO)
         self.worker = RadioWorker(self.store, self.config, search, self.air, receiver=watch)
-        self.assertNotIn("receiver_url", self.card())
-        self.assertNotIn("studio_url", self.card())
+        self.assertNotIn("receiver_url", (await self.card()))
+        self.assertNotIn("studio_url", (await self.card()))
         async with ClientSession() as session:
             for mirror in (False, True):
                 port = unused_port()
@@ -269,7 +269,7 @@ class LiveReportTests(StationCase):
                 close = await start_web_servers(self.store, self.config, search, self.air,
                                                 port=port, origin=origin, local_port=local, receiver=watch)
                 try:
-                    row = self.worker.snapshot({"binding": {}, "sources": []})["rows"][0]
+                    row = (await self.worker.snapshot({"binding": {}, "sources": []}))["rows"][0]
                     self.assertEqual(row["lane_id"], pages["receiver_url"])
                     self.assertEqual(row["lane_id"], pages["studio_url"])
                     url = row["fields"]["receiver_url"]
@@ -288,8 +288,8 @@ class LiveReportTests(StationCase):
                         self.assertEqual(context.status, 200)
                 finally:
                     await close()
-                self.assertNotIn("receiver_url", self.card())
-                self.assertNotIn("studio_url", self.card())
+                self.assertNotIn("receiver_url", (await self.card()))
+                self.assertNotIn("studio_url", (await self.card()))
 
     async def test_no_shortcut_for_a_public_or_mismatched_origin(self):
         search = TrackSearcher(self.store, allow_youtube=False)
@@ -299,17 +299,17 @@ class LiveReportTests(StationCase):
             close = await start_web_servers(self.store, self.config, search, self.air,
                                             port=unused_port(), origin=origin, receiver=watch)
             try:
-                self.assertNotIn("receiver_url", self.card())
-                self.assertNotIn("studio_url", self.card())
+                self.assertNotIn("receiver_url", (await self.card()))
+                self.assertNotIn("studio_url", (await self.card()))
             finally:
                 await close()
 
     async def test_a_receiver_from_this_package_reads_the_same_on_the_operator_card(self):
         await self.publish(RADIO)
-        self.assertEqual((self.card()["receiver_site"], self.card()["receiver_code"]), ("unseen", "unseen"))
+        self.assertEqual(((await self.card())["receiver_site"], (await self.card())["receiver_code"]), ("unseen", "unseen"))
         await self.listen(serve_site=True)
         self.assertEqual(self.watch.last[0].site, site_digest(site_files()))
-        fields = self.card()
+        fields = (await self.card())
         self.assertEqual((fields["receiver_site"], fields["receiver_code"], fields["receiver_seen_age_s"]),
                          ("same", "same", 0))
 
@@ -334,7 +334,7 @@ class LiveReportTests(StationCase):
         (newer / "web.py").write_bytes((newer / "web.py").read_bytes() + b"\n# a newer line\n")
         await self.publish(newer)
         await self.listen(serve_site=True)
-        self.assertEqual(self.card()["receiver_code"], "different")
+        self.assertEqual((await self.card())["receiver_code"], "different")
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")
@@ -385,9 +385,9 @@ class FollowTests(StationCase):
         self.assertEqual(await self.page(client), ("site", newer))
         # The poll that carried the old report brought the new page; the
         # next poll, five seconds on, reports the page now held.
-        self.assertEqual(self.card()["receiver_site"], "different")
+        self.assertEqual((await self.card())["receiver_site"], "different")
         async with asyncio.timeout(8):
-            while self.card()["receiver_site"] != "same":
+            while (await self.card())["receiver_site"] != "same":
                 await asyncio.sleep(0.1)
         # The page was fetched once; a poll naming the held page fetches nothing.
         self.assertEqual(sorted(self.reads), sorted({name for name, _ in STATIC_FILES.values()}))
@@ -410,7 +410,7 @@ class FollowTests(StationCase):
         self.assertEqual(sorted(self.reads), sorted({name for name, _ in STATIC_FILES.values()}))
         self.assertIn("differ from the page the station named", refusals[0])
         self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
-        self.assertEqual(self.card()["receiver_site"], "different")
+        self.assertEqual((await self.card())["receiver_site"], "different")
 
     async def test_a_page_with_a_missing_file_is_not_taken_or_fetched_again(self):
         await self.publish(RADIO, port=self.port)
@@ -690,7 +690,7 @@ class HandOverTests(StationCase):
             while not seen or seen[-1] != "same":
                 await asyncio.sleep(0.1)
                 self.assertIsNone(receiver.returncode)
-                if (now := self.card()["receiver_code"]) not in seen:
+                if (now := (await self.card())["receiver_code"]) not in seen:
                     seen.append(now)
                 if now == "unseen":
                     continue

@@ -225,15 +225,15 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertTrue(self.store.open_standby_offers(channel="main"))
 
-    def _channels_quiet(self) -> int:
-        return self.worker.snapshot({"binding": {}, "sources": []})["rows"][0]["fields"]["channels_quiet"]
+    async def _channels_quiet(self) -> int:
+        return (await self.worker.snapshot({"binding": {}, "sources": []}))["rows"][0]["fields"]["channels_quiet"]
 
     async def test_a_channel_with_nothing_on_the_air_is_reported_once_and_again_when_it_returns(self):
         await self.air.tick()
         with self.assertNoLogs("radio.air", "WARNING"):
             self.clock.advance(59)
             await self.air.tick()
-        self.assertEqual(self._channels_quiet(), 0)
+        self.assertEqual(await self._channels_quiet(), 0)
         with self.assertLogs("radio.air", "WARNING") as quiet:
             for _ in range(2):
                 self.clock.advance(1)
@@ -241,13 +241,13 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([line for line in quiet.output if "Nothing on the air" in line],
                          ["WARNING:radio.air:Nothing on the air on main for 60 s",
                           "WARNING:radio.air:Nothing on the air on lounge for 60 s"])
-        self.assertEqual(self._channels_quiet(), 2)
+        self.assertEqual(await self._channels_quiet(), 2)
         with self.assertLogs("radio.air", "INFO") as back:
             response = await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": self.track["id"]})
             self.assertFalse(response.get("isError"), response)
             await self.air.tick()
         self.assertTrue(any("On the air again on main" in line for line in back.output))
-        self.assertEqual(self._channels_quiet(), 1)
+        self.assertEqual(await self._channels_quiet(), 1)
 
     async def test_a_quiet_channel_leaves_the_count_when_it_is_closed_or_removed(self):
         opened = await self._operator("radio_configure", {
@@ -258,17 +258,17 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(2):
             await self.air.tick()
             self.clock.advance(61)
-        self.assertEqual(self._channels_quiet(), 3)
+        self.assertEqual(await self._channels_quiet(), 3)
 
         closed = await self._operator("radio_configure", {"action": "close_channel", "channel_id": "popup"})
         self.assertFalse(closed.get("isError"), closed)
         await self.air.tick()
-        self.assertEqual(self._channels_quiet(), 2)
+        self.assertEqual(await self._channels_quiet(), 2)
 
         self._write_station(STATION_TOML[:STATION_TOML.index('[[channels]]\nid = "lounge"')])
         self.config.reload_strict()
         await self.air.tick()
-        self.assertEqual(self._channels_quiet(), 1)
+        self.assertEqual(await self._channels_quiet(), 1)
 
     async def test_a_channel_with_no_programme_is_not_reported(self):
         self.clock.now = datetime(2026, 12, 13, 3, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
@@ -276,7 +276,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(3):
                 await self.air.tick()
                 self.clock.advance(300)
-        self.assertEqual(self._channels_quiet(), 0)
+        self.assertEqual(await self._channels_quiet(), 0)
 
     def test_every_log_line_names_its_priority_for_the_host(self):
         formatter = HostLogFormatter("%(name)s %(message)s")

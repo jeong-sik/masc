@@ -1010,6 +1010,11 @@ module Make (Mac : S) = struct
   let during (shared : Looks.shared) desk turns ~front ~longest work =
     let all () =
       let before = as_it_is shared.clock (Mac.app_in_front ()) in
+      (* It can be for a field that they are in themselves. They can leave that one before the run comes to the front, and
+         what macOS hides from then on is for the app of the run. *)
+      let hides_for_one_in_the_back () =
+        front && Mac.hides_what_is_typed ()
+        && not (Option.fold before.in_front ~none:false ~some:asks_for_a_password) in
       let run =
         { shared; desk; turns; front; touched = Hashtbl.create 8; missing = ref None; pressed = ref None;
           known = None; been_in = []; there = []; changed = neg_infinity; turn = None; waited = 0.; brought = [];
@@ -1017,7 +1022,7 @@ module Make (Mac : S) = struct
           running = List.map (fun (window : window) -> window.pid) before.windows; before;
           tops = (if front then on_top () else []); opened = [];
           did = (neg_infinity, neg_infinity); step_began = shared.clock.now (); came = [];
-          hid_before = Mac.hides_what_is_typed (); was_at_a_password = false; longest;
+          hid_before = hides_for_one_in_the_back (); was_at_a_password = false; longest;
           began = shared.clock.now () } in
       let they = they_are_in run in
       if they <> before.in_front then run.before <- as_it_is shared.clock they;

@@ -111,6 +111,10 @@ class HostExchange(NamedTuple):
     signals_ready: bool
 
 
+class HostReplyLost(OSError):
+    """The private pipe timed out or closed before returning a reply."""
+
+
 class StationHost(StdioLineProcess[str]):
     """Serialized requests to the native host. Never replay a lost reply."""
 
@@ -131,7 +135,7 @@ class StationHost(StdioLineProcess[str]):
         if reply in (ExchangeFailure.REFUSED, ExchangeFailure.CLOSED):
             raise Refusal("unavailable", "Republish the station with its matching host program.")
         if isinstance(reply, ExchangeFailure):
-            raise OSError("The station lost its host connection")
+            raise HostReplyLost("The station lost its host connection")
         try:
             envelope = decode_reply(reply)
             validate_json(envelope)
@@ -789,6 +793,7 @@ class RadioWorker:
                    host_ready: Callable[[], None] | None = None) -> dict:
         operator = name == "lane_operator"
         effect_started = False
+        press = False
 
         def mark_effect():
             nonlocal effect_started
@@ -865,9 +870,13 @@ class RadioWorker:
             return response
         except (Refusal, ValueError, InvalidInput, OSError, sqlite3.Error, TypeError, KeyError, OverflowError) as exc:
             is_rejection = isinstance(exc, (Refusal, ValueError, InvalidInput))
-            unknown = effect_started or (not is_rejection)
-            code = exc.code if isinstance(exc, Refusal) else ("unavailable" if unknown else "refused")
-            message = "Radio service temporarily unavailable" if unknown else str(exc)[:240]
+            runtime_failure = effect_started or not is_rejection
+            # Losing a read cannot leave an unconfirmed write. A host
+            # that actually reports an unexpected edit is a different failure.
+            lost_read = press and isinstance(exc, HostReplyLost)
+            unknown = effect_started or (not is_rejection and not lost_read)
+            code = exc.code if isinstance(exc, Refusal) else ("unavailable" if runtime_failure else "refused")
+            message = "Radio service temporarily unavailable" if runtime_failure else str(exc)[:240]
             payload = {"code": code, "message": message}
             if not unknown and isinstance(exc, GuestQuestionFields):
                 payload["question_fields"] = exc.question_fields
@@ -880,7 +889,7 @@ class RadioWorker:
                 payload,
                 error=True,
                 effect="effect_outcome_unknown" if unknown else "proven_pre_effect",
-                error_class="runtime_failure" if unknown else "workflow_rejection",
+                error_class="runtime_failure" if runtime_failure else "workflow_rejection",
             )
 
 

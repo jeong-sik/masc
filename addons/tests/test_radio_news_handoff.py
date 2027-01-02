@@ -120,9 +120,33 @@ class DeadlineTests(NewsDeskCase):
                     exchange.assert_awaited_once()
                 self.assertTrue(lost["isError"], lost)
                 self.assertEqual(lost["structuredContent"]["code"], "unavailable")
+                self.assertEqual(lost["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                                 {"class": "runtime_failure", "effect": "proven_pre_effect"})
+                with patch.object(host, "request_until", return_value=ExchangeFailure.LATE) as exchange:
+                    late = await self.worker.call("lane_operator", {"tool": "radio_newsroom", "arguments": args})
+                    exchange.assert_awaited_once()
+                self.assertEqual(late["structuredContent"]["status"], "failed_before_effect")
+                self.assertEqual(late["structuredContent"]["result"]["code"], "unavailable")
                 recovered = await self.call(args=args)
                 self.assertIsInstance(recovered, HostResult)
                 self.assertFalse(recovered["isError"], recovered)
+
+    async def test_a_reported_edit_and_a_lost_write_are_not_read_failures(self):
+        host = self.worker.station_host
+        contradictory = json.dumps({
+            "reply": {"isError": False, "structuredContent": {}},
+            "settings_changed": True, "signals_ready": False,
+        }).encode()
+        for tool, arguments, result in (
+            ("radio_newsroom", self.request, contradictory),
+            ("radio_shifts", {"action": "book", "channel": "main"}, ExchangeFailure.EXITED),
+        ):
+            with self.subTest(tool=tool), patch.object(host, "request_until", return_value=result) as exchange:
+                lost = await self.call(tool=tool, args=arguments)
+                exchange.assert_awaited_once()
+                self.assertTrue(lost["isError"], lost)
+                self.assertEqual(lost["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                                 {"class": "runtime_failure", "effect": "effect_outcome_unknown"})
 
     async def test_wire_lookup_is_local_channel_scoped_and_never_confirms_the_source(self):
         article = self.store.get_newsroom_item(self.item)

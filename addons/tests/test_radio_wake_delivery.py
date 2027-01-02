@@ -20,7 +20,7 @@ from models import (
     ShiftStatus,
     SignalKind,
 )
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts, submit_request
 from store import MAX_SIGNAL_ATTEMPTS
 from panel_inbox import inbox_payload
 
@@ -1078,9 +1078,8 @@ class WakeDelivery(BroadcastCase):
         await self.air.tick(self.now)
         requests = []
         for name in ("A", "B"):
-            item = self.store.add_listener_request(channel="main", listener_name=name, query_text=name)
+            item = await submit_request(self.air, channel="main", listener_name=name, query_text=name)
             requests.append(item)
-            self.air.notify_listener_request("main", item, self.now)
 
         async def pending():
             result = await self._call_op("radio_status", {"channel": "main"})
@@ -1093,14 +1092,14 @@ class WakeDelivery(BroadcastCase):
         observations = []
 
         async def reply(_base, _port, station, wire, delivery, *_args, **_options):
-            self.store.update_listener_request(requests[0]["id"], status=RequestStatus.DISMISSED)
+            self.store.update_listener_request(requests[0]["id"], status=RequestStatus.DISMISSED, now=self.now)
             observations.append(await pending())
             return patchbay_signal.event_id(station, wire, delivery), False
 
         with self.assertLogs("radio.store", level="INFO") as logs:
             with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
                 await deliver_signal(self.air, self.root, 8935, "radio", signal())
-            self.store.update_listener_request(requests[1]["id"], status=RequestStatus.DISMISSED)
+            self.store.update_listener_request(requests[1]["id"], status=RequestStatus.DISMISSED, now=self.now)
             self.assertEqual(await pending(), 1)
             self.now += 3
             with patch("signal_delivery.deliver", reply):
@@ -1114,8 +1113,7 @@ class WakeDelivery(BroadcastCase):
         from signal_delivery import deliver_signal
 
         await self.air.tick(self.now)
-        request = self.store.add_listener_request(channel="main", listener_name="A", query_text="One song")
-        self.air.notify_listener_request("main", request, self.now)
+        request = await submit_request(self.air, channel="main", listener_name="A", query_text="One song")
         alert, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
 
         async def pending():
@@ -1196,16 +1194,14 @@ class WakeDelivery(BroadcastCase):
                 await pump_signals_once(self.store, self.root, 8935, "radio", now=self.now, air=self.air)
         return sent
 
-    def _ask_for(self, song):
-        request = self.store.add_listener_request(channel="main", listener_name="A", query_text=song, now=self.now)
-        self.air.notify_listener_request("main", request, self.now)
-        return request
+    async def _ask_for(self, song):
+        return await submit_request(self.air, channel="main", listener_name="A", query_text=song)
 
     async def test_each_listener_request_goes_out_once_while_a_presenter_is_on_air(self):
         self.air.wired_outputs.add(REQUEST_RECEIVED)
         await self.air.tick(self.now)
-        self._ask_for("One song")
-        self._ask_for("Another song")
+        await self._ask_for("One song")
+        await self._ask_for("Another song")
         sent = await self._request_calls()
         self.assertEqual(sent.count("mic-host-a"), 1)
         self.assertEqual(sent.count(REQUEST_RECEIVED), 2)
@@ -1213,13 +1209,13 @@ class WakeDelivery(BroadcastCase):
     async def test_a_request_answered_before_delivery_still_arrived(self):
         self.air.wired_outputs.add(REQUEST_RECEIVED)
         await self.air.tick(self.now)
-        request = self._ask_for("One song")
+        request = await self._ask_for("One song")
         self.store.set_mode(PlaybackMode.OFF)
-        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED)
+        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED, now=self.now)
         self.assertEqual(await self._request_calls(), [])
         self.store.set_mode(PlaybackMode.LIVE)
         self.assertEqual(await self._request_calls(), [REQUEST_RECEIVED])
-        self._ask_for("Another song")
+        await self._ask_for("Another song")
         self.air.wired_outputs.discard(REQUEST_RECEIVED)
         self.assertEqual(await self._request_calls(), ["mic-host-a"])
 
@@ -1283,9 +1279,8 @@ class WakeDelivery(BroadcastCase):
         import signal_delivery
         await self.air.tick(self.now)
         for name in ("A", "B"):
-            request = self.store.add_listener_request(channel="main", listener_name=name, query_text=name)
-            self.air.notify_listener_request("main", request, self.now)
-        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED)
+            request = await submit_request(self.air, channel="main", listener_name=name, query_text=name)
+        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED, now=self.now)
         sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
         self.store.set_mode(PlaybackMode.OFF)
         with patch("signal_delivery.deliver", return_value=("webhook:example", False)) as delivery:

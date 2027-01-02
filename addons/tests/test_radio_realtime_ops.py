@@ -43,7 +43,7 @@ from models import (
     StationConfig,
     TrackSource,
 )
-from radio_fixture import article_summary, publisher_page, read_summary
+from radio_fixture import article_summary, publisher_page, read_summary, submit_request
 from search import TrackSearcher
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from signal_delivery import SIGNAL_POLL_SECONDS, pump_signals_once, signal_loop
@@ -3859,10 +3859,8 @@ panelists = ["guest-d"]
         current = self.store.current_segment("main")
         self.assertEqual(current["duration"], 170)
         self.clock.advance(5)
-        req = self.store.add_listener_request(
-            channel="main", listener_name="listener", query_text="song", now=self.clock(),
-        )
-        self.air.notify_listener_request("main", req, self.clock())
+        req = await submit_request(self.air, channel="main", listener_name="listener", query_text="song")
+        self.assertEqual(req["created_at"], self.clock())
         await self.air.tick()
         self.assertEqual(self.air.next_break(self.config.station.channel("main"), self.clock())["state"],
                          "listener_request")

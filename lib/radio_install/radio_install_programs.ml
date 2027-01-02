@@ -41,7 +41,8 @@ let news = {
 
 let discovery = {
   command = "radio-discover"; field = "radio_discover"; version = Radio_web.Discovery.version;
-  documents = [ "public-search.toml", Radio_data.Public_search.text ];
+  documents = [ "public-search.toml", Radio_data.Public_search.text;
+                "catalogue-search.toml", Radio_data.Catalogue_search.text ];
 }
 
 let bulletin_reply bulletin hashes : Yojson.Safe.t =

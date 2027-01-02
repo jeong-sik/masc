@@ -220,8 +220,8 @@ class StationProgramTests(PublicationFixture):
                             documents=("traffic-bulletin.toml",))
         self.check_bulletin(package, "radio-news", field="radio_news", version=2,
                             documents=("news-sources.toml",))
-        self.check_bulletin(package, "radio-discover", field="radio_discover", version=1,
-                            documents=("public-search.toml",))
+        self.check_bulletin(package, "radio-discover", field="radio_discover", version=2,
+                            documents=("public-search.toml", "catalogue-search.toml"))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
 
     def test_a_published_change_to_news_sources_requires_a_matching_reader_on_upgrade(self):
@@ -274,7 +274,7 @@ class StationProgramTests(PublicationFixture):
                 "printf '\\n# another edition\\n' >> news-sources.toml",
             ),
             "radio-discover": (
-                answer({"radio_discover": 1, "sha256": {}}),
+                answer({"radio_discover": 2, "sha256": {}}),
                 "printf '\\n# another edition\\n' >> public-search.toml",
             ),
         }
@@ -309,7 +309,7 @@ fi"""):
         self.assertTrue(has_protocol(greeting, "radio_audience", 2))
         self.git("fetch", "-q", "origin")
         files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker",
-                 package / "public-search.toml"]
+                 package / "public-search.toml", package / "catalogue-search.toml"]
 
         def installed():
             for path in files:
@@ -347,10 +347,10 @@ fi"""):
                                                        cwd=self.base, env=self.env, timeout=10))
             yield command, "exit 2"
             # A pipe greeting alone cannot attest to the packaged search settings.
-            for invalid in ({"radio_discover": 1}, {"sha256": reply["sha256"]},
-                            *({**reply, "radio_discover": version} for version in (0, 2, True))):
+            for invalid in ({"radio_discover": 2}, {"sha256": reply["sha256"]},
+                            *({**reply, "radio_discover": version} for version in (0, 1, 3, True))):
                 yield command, f"echo {shlex.quote(json.dumps(invalid))}\nexit 0"
-            duplicate = '{"radio_discover":1,"radio_discover":1,"sha256":' + json.dumps(reply["sha256"]) + "}"
+            duplicate = '{"radio_discover":2,"radio_discover":2,"sha256":' + json.dumps(reply["sha256"]) + "}"
             yield command, f"echo {shlex.quote(duplicate)}\nexit 0"
 
         for command, response in (*probes(), *audience_probes(), *discovery_probes()):

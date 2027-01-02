@@ -792,7 +792,7 @@ fi"""):
         # policy and roster. Use its on-disk digest contract as an independent
         # input to the new publisher, with all other package bytes intact.
         omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
-                   "public-search.toml",
+                   "public-search.toml", "catalogue-search.toml",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",
                    "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml",
                    "station-reader.toml", "spot-mix.toml", "script-guidance.toml", "tool-guidance.toml")

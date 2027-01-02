@@ -117,6 +117,25 @@ let parse_html source = trees ~element:html_element (html_signals source)
 let parse_html_text text =
   trees ~element:html_element (html_signals ~encoding:Markup.Encoding.utf_8 text)
 
+(* Bound the open element stack while the parser is still producing
+   signals. A deeply nested input can take minutes to recover at EOF. *)
+let deepest_element = 100
+exception Depth_limit
+
+let bounded_depth signals =
+  let depth = ref 0 in
+  let check signal =
+    (match signal with
+     | `Start_element _ ->
+       incr depth;
+       if !depth > deepest_element then raise Depth_limit
+     | `End_element -> decr depth
+     | `Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _ -> ());
+    signal in
+  Markup.map check signals
+
+let depth_problem () = Error (Printf.sprintf "elements stand more than %d deep" deepest_element)
+
 (* A recovered DOM also contains elements the parser closed at EOF. Pair a
    parser error with its own start tag, never with another element of the
    same name. An error can be emitted before the last buffered signal. *)
@@ -139,9 +158,10 @@ let parse_html_text_with_closed_element ~name ~id text =
        selected := Locations.add (Markup.location parser) !selected
      | _ -> ());
     signal in
-  let nodes = trees ~element:html_element (Markup.map remember (Markup.signals parser)) in
-  if Locations.disjoint !selected !unmatched then Ok nodes
-  else Error "The selected HTML element has an unmatched start tag"
+  match Markup.signals parser |> bounded_depth |> Markup.map remember |> trees ~element:html_element with
+  | exception Depth_limit -> depth_problem ()
+  | nodes when Locations.disjoint !selected !unmatched -> Ok nodes
+  | _ -> Error "The selected HTML element has an unmatched start tag"
 
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of
@@ -195,7 +215,6 @@ let rec has_xml_text = function
    podcast feeds looked at on 28 December 2026 have 6 attributes and 4 levels at
    most. Root fix: Markup looks both up in a map. *)
 let most_attributes = 100
-let deepest_element = 100
 
 (* Before the parser runs. An attribute has one [=] outside its quotes and no [<]
    in them: the parser reports any other, and [parse_xml] ends at the first
@@ -234,23 +253,13 @@ let has_crowded_element source =
 let parse_xml source =
   let exception Refused of string in
   let report location error = raise (Refused (Markup.Error.to_string ~location error)) in
-  let depth = ref 0 in
-  let not_too_deep signal =
-    (match signal with
-     | `Start_element _ ->
-       incr depth;
-       if !depth > deepest_element then
-         raise (Refused (Printf.sprintf "elements stand more than %d deep" deepest_element))
-     | `End_element -> decr depth
-     | `Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _ -> ());
-    signal
-  in
   let bad_number = "a character number is not an XML character" in
   if has_crowded_element source then
     Error (Printf.sprintf "an element has more than %d attributes" most_attributes)
   else
     match source |> Markup.string |> Markup.parse_xml ~report ~encoding:Markup.Encoding.utf_8
-      |> Markup.signals |> Markup.map not_too_deep |> trees ~element:node_of_element with
+      |> Markup.signals |> bounded_depth |> trees ~element:node_of_element with
+    | exception Depth_limit -> depth_problem ()
     | exception Assert_failure _ -> Error bad_number
     | exception Refused why -> Error why
     | document -> if List.for_all has_xml_text document then Ok document else Error bad_number

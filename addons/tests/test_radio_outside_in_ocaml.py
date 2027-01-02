@@ -346,6 +346,17 @@ class OutsideInOcaml(unittest.TestCase):
             self.addCleanup(end)
         return server
 
+    def test_weather_rejects_invalid_utf8_in_the_http_body_before_markup_recovery(self) -> None:
+        stamp, text = reports.january("2027.1.2.9:00")
+        rows = text.encode()
+        # These bytes go over HTTP, outside the JSON requests to the driver.
+        pages = [Page(rows + b"<!--\xff-->"), Page(rows)]
+        steps = [Step(["weather", stamp], page) for page in pages]
+        server = self.everybody(pages)
+        bad, good = said_by_ocaml(self.folder(), server, steps)
+        self.assertIsNone(bad)
+        self.assertEqual({row["id"] for row in good["readings"]}, set(reports.POINTS))
+
     def test_the_same_answers_are_taken(self) -> None:
         made = steps(random.Random(71_000))
         server = self.everybody([step.page for step in made])

@@ -20,7 +20,8 @@ val parse_html_text : string -> t list
 val parse_html_text_with_closed_element : name:string -> id:string -> string -> (t list, string) result
 (** Like {!parse_html_text}, refusing an unmatched start tag reported by the
     HTML parser for an element with this name and ID. The caller checks its
-    presence and uniqueness. Other elements retain HTML5 error recovery. *)
+    presence and uniqueness. Other elements retain HTML5 error recovery.
+    As for {!parse_xml}, the nesting limit is a hundred open elements. *)
 
 val root_html_attribute : string -> string -> string option
 (** [root_html_attribute key html] is the unqualified attribute [key] on the

@@ -61,8 +61,9 @@ class Page:
         self.first_cell = lambda station: self.name(station, POINTS[station][0])
 
     def name(self, station: int, name: str, *, time: str | None = None, page: str = "city-obs.do", again: str = "") -> str:
-        hour = self.rng.choice((f"{self.at:%H}", str(self.at.hour)))
-        query = f"tm={time or f'{self.at:%Y.%m.%d}.{hour}:00'}&type=t99&mode=0&reg=100&auto_man=m&stn={station}{again}"
+        at = self.at
+        stamp = self.rng.choice((f"{at:%Y.%m.%d.%H}:00", f"{at.year}.{at.month}.{at.day}.{at.hour}:00"))
+        query = f"tm={time or stamp}&type=t99&mode=0&reg=100&auto_man=m&stn={station}{again}"
         link = f"{self.rng.choice(('', '/w/weather/land/', 'https://www.weather.go.kr/w/'))}{page}?{query}"
         return f'<a href="{html.escape(link) if self.rng.random() < 0.5 else link}">{name}</a>'
 
@@ -95,6 +96,16 @@ class Page:
         other = '<table id="weather_table2"><tr><td><a href="city-obs.do">지난 표</a></td></tr></table>'
         return (f"<!DOCTYPE html>\n<html lang=\"ko\"><head><title>도시별 관측</title></head><body>{headings}"
                 f"{table * self.tables}{other}<script>$('#weather_table').tablesorter();</script></body></html>")
+
+
+def january(time: str, *, ending: str = "</table>") -> tuple[float, str]:
+    # All stations report in this edition. Only the link time varies.
+    stamp = datetime(2027, 1, 2, 9, tzinfo=weather_kma.KST).timestamp()
+    header = '<div class="cmp-table-topinfo">기상실황표 2027.01.02.09:00</div>'
+    columns = '<table id="weather_table"><tr id="table_header2"><th>이름</th><th>현재기온</th><th>습도%</th><th>현재일기</th></tr>'
+    rows = "".join(f'<tr><td><a href="city-obs.do?tm={time}&amp;stn={code}">{name}</a></td>'
+                   '<td>-0.3</td><td>51</td><td>흐림</td></tr>' for code, (name, _, _) in POINTS.items())
+    return stamp, header + columns + rows + ending
 
 
 def without_an_area(page: Page) -> None:
@@ -308,6 +319,24 @@ class ReportsInOcaml(unittest.TestCase):
                         self.assertEqual(records.comparable(next(bulletins)), worker_answer(wanted))
         self.assertGreater(min(done.values()), 40, done)
 
+    def test_row_dates_identify_the_heading_and_only_the_selected_table_must_close(self) -> None:
+        cases = [january(f"2027.{month}.{day}.{hour}:00")
+                 for month in ("1", "01") for day in ("2", "02") for hour in ("9", "09")]
+        cases.append(january("2027.1.2.9:00", ending='</table><table id="another">'))
+        bad = [january(value) for value in ("2027.001.2.9:00", "2027.1.002.9:00", "2027.1.2.009:00",
+                                           "2027.1.2.9:01", "2027.1.3.9:00", "2027.2.2.9:00", "2026.1.2.9:00")]
+        bad.extend(january("2027.1.2.9:00", ending=tail)
+                   for tail in ("", "<!-- </table> -->", '<script>const end = "</table>";</script>'))
+        replies = self.worker([frame("observe", stamp, text) for stamp, text in cases + bad])
+        for index, ((stamp, text), result) in enumerate(zip(cases + bad, replies, strict=True)):
+            with self.subTest(case=index):
+                expected = worker_answer(answer(["weather", text, stamp, []]))
+                self.assertEqual(records.comparable(result), expected)
+                if index < len(cases):
+                    self.assertEqual({row["id"] for row in result["ok"]["readings"]}, set(POINTS))
+                else:
+                    self.assertEqual(set(result), {"refused"})
+
     def test_bad_frames_are_private_and_do_not_consume_the_next_observation(self) -> None:
         at = datetime(2026, 12, 15, 12, tzinfo=weather_kma.KST)
         stamp = int(at.timestamp())
@@ -325,6 +354,7 @@ class ReportsInOcaml(unittest.TestCase):
         good = frame("observe", stamp, valid)
         page.first_cell = lambda code: page.name(code, POINTS[code][0], page="other-city-obs.do")
         bad = {
+            "excess nesting": frame("observe", stamp, valid + "<div>" * 200_000),
             "different page with matching suffix": frame("observe", stamp, page.text()),
             "truncated": good[:-1],
             "unexpected field": frame("observe", stamp, valid, True),

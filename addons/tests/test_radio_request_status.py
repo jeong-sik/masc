@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import closing
 from datetime import datetime
 import json
@@ -29,6 +30,39 @@ SOUND = "reply_001.mp3"
 RECORDING = b"ID3reply"
 QUERY = "My song"
 MORNING = datetime.fromisoformat("2026-12-14T10:00:00+09:00")
+
+
+@unittest.skipIf(receiver.TestClient is None, "aiohttp required")
+class WaitingForSettings(receiver.StationCase):
+    initial_station = None
+
+    async def test_first_boot_takes_listener_posts_without_opening_the_microphone(self) -> None:
+        await self.publish(receiver.RADIO)
+        client = await self.listen(serve_site=True)
+        path = self.config.station_path
+        self.assertFalse(path.exists())
+        self.assertTrue(self.config.settings_rejected)
+        self.assertFalse(self.config.station.is_host("host-a"))
+        post = {"channel": "main", "query": QUERY, "submission_id": SUBMISSION}
+        answer = await client.post("/request", headers=HEADERS, json=post)
+        self.assertEqual(answer.status, 201)
+        receipt = await answer.json()
+        self.assertEqual(receipt["channel"], "main")
+        click = await client.post("/react", headers=HEADERS, json={"channel": "main", "kind": "music"})
+        self.assertEqual(click.status, 200)
+        self.assertEqual((await click.json())["reactions"]["music"], 1)
+        self.assertFalse(self.config.station.allow_open_hosting)
+        self.assertTrue(self.config.settings_rejected)
+        self.assertFalse(path.exists())
+
+        path.write_text(receiver.SAMPLE_STATION_TOML, encoding="utf-8")
+        path.chmod(0o600)
+        repeat = await client.post("/request", headers=HEADERS, json=post)
+        self.assertEqual(repeat.status, 201)
+        self.assertEqual((await repeat.json())["request_id"], receipt["request_id"])
+        self.assertEqual(self.store.count_pending_requests(), 1)
+        self.assertFalse(self.config.settings_rejected)
+        self.assertTrue(self.config.station.is_host("host-a"))
 
 
 @unittest.skipIf(receiver.TestClient is None, "aiohttp required")
@@ -649,6 +683,26 @@ exec masc-addon-worker "$@"
     async def test_the_first_request_with_a_missing_file_uses_the_accepted_station(self) -> None:
         await self.submit_during_edit(missing=True)
 
+    async def test_a_removed_channel_cannot_redirect_a_live_channels_request(self) -> None:
+        self.at = MORNING.timestamp()
+        self.air.wired_outputs.update({"mic-host-a", "mic-host-b", "requests"})
+        db = self.store.db
+        db.executemany("""INSERT INTO channel_slots(channel_id, slot_index, start_hour, end_hour, title, host, updated_at)
+                          VALUES (?, 0, 9, ?, 'Morning', 'host-b', ?)""",
+                       [("main", 12, self.at), ("gone", 9, self.at)])
+        first = await self.submit()
+        # An invalid edit uses the accepted roster. Its live programme
+        # must still be selected before reading any removed channel.
+        self.config.station_path.write_text("[station", encoding="utf-8")
+        db.execute("UPDATE channel_slots SET panelists_json='invalid' WHERE channel_id='gone'")
+        second = await self.submit("b" * 32)
+        self.assertEqual(self.request_alerts(), [
+            ("mic-host-b", {"channel": "main", "host": "host-b", "request_id": key}) for key in (first, second)
+        ])
+        absent = await self.receiver.post("/request", headers=HEADERS, json={"query": QUERY, "channel": "gone"})
+        self.assertEqual(absent.status, 400)
+        self.assertEqual(self.store.count_pending_requests(), 2)
+
     async def test_a_bad_pop_up_or_timetable_does_not_discard_the_other_group(self) -> None:
         self.at = MORNING.timestamp()
         self.air.wired_outputs.update({"mic-host-a", "mic-host-b", "requests"})
@@ -674,6 +728,34 @@ exec masc-addon-worker "$@"
             ("mic-host-a", {"channel": "main", "host": "host-a", "request_id": original}),
             ("requests", {"channel": "pop", "host": None, "request_id": pop}),
         ])
+
+    async def test_only_the_private_error_stream_identifies_the_failed_submission_stage(self) -> None:
+        self.store.db.execute("""CREATE TRIGGER reject_request BEFORE INSERT ON listener_requests
+                                 BEGIN SELECT RAISE(ABORT, 'private storage detail'); END""")
+        # This child has no station file. Only the request has a last
+        # accepted document and can reach the failing write.
+        child = await asyncio.create_subprocess_exec(
+            "masc-addon-worker", "radio-audience", "--state", str(self.store.state_dir),
+            "--station", str(self.root / "absent.toml"),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        accepted = base64.b64encode(self.config.active_document).decode("ascii")
+        messages = [
+            ["react", {"channel": "main", "kind": "music"}, None],
+            ["submit", {"channel": "main", "query": QUERY, "note": "Private message"}, [], accepted],
+        ]
+        out, err = await child.communicate(b"".join(json.dumps([self.at, msg]).encode() + b"\n" for msg in messages))
+        self.assertEqual(child.returncode, 0)
+        self.assertEqual([json.loads(line) for line in err.splitlines()], [
+            {"radio_listener": "reaction", "failed_at": "read_station"},
+            {"radio_listener": "request", "failed_at": "apply_submission"},
+        ])
+        _, click, request = [json.loads(line) for line in out.splitlines()]
+        for receipt, key in ((click, "counted"), (request, "signals_ready")):
+            self.assertEqual(receipt, {"ok": {"status": 500, "body": {"error": "Something went wrong here"},
+                                              key: False}})
+        self.assertEqual(self.store.count_pending_requests(), 0)
+        self.assertEqual(self.request_alerts(), [])
 
     async def test_an_invalid_popup_cannot_hide_a_failed_schedule_read(self) -> None:
         db = self.store.db

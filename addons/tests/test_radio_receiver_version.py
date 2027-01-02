@@ -208,6 +208,8 @@ class ReportTests(unittest.TestCase):
 class StationCase(unittest.IsolatedAsyncioTestCase):
     """A worker web app and public receivers in one process."""
 
+    initial_station: str | None = SAMPLE_STATION_TOML
+
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -215,8 +217,9 @@ class StationCase(unittest.IsolatedAsyncioTestCase):
         data = root / "data"
         data.mkdir(mode=0o700)
         cfg = data / "station.toml"
-        cfg.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
-        os.chmod(cfg, 0o600)
+        if self.initial_station is not None:
+            cfg.write_text(self.initial_station, encoding="utf-8")
+            os.chmod(cfg, 0o600)
         self.root = root
         self.store = RadioStore(root / "state")
         self.addCleanup(self.store.close)

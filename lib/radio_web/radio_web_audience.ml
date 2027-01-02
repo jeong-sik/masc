@@ -99,18 +99,17 @@ let connection db path =
       (* A failed observation alone is not a reporting gap. *)
       Option.iter (fun (_, tally) -> Tally.interrupt_sampling tally) !meter;
       Error (Command.Failed why) in
-  let warn action _ = prerr_endline ("Radio listener " ^ action ^ " transaction failed") in
   let answer (read_time, request) =
     (* Capture one instant per message. A listener write first asks for it
        inside Command.in_one_piece, after obtaining the writer lock. *)
     clock := lazy (read_time ());
     match request with
     | Submit (sent, outputs, document) ->
-      let response = Submissions.submit db ~now ~load:(listener path document) ~warn:(warn "request")
+      let response = Submissions.submit db ~now ~load:(listener path document) ~warn:prerr_endline
           ~outputs:(fun () -> outputs) sent in
       Ok (receipt "signals_ready" response)
     | React (sent, document) ->
-      let response = Submissions.react db ~now ~load:(listener path document) ~warn:(warn "reaction") sent in
+      let response = Submissions.react db ~now ~load:(listener path document) ~warn:prerr_endline sent in
       Ok (receipt "counted" response)
     | Hours (by, args, limit) ->
       let fits body = String.length (encode (success body)) <= limit in

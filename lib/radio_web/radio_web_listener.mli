@@ -20,6 +20,9 @@ val tally : t -> Radio_store.Tally.t
 (** Use this same tally to sample listener hours and to answer
     the station's private listener report. *)
 
+val record : Radio_store.Tally.t -> Yojson.Safe.t -> (Radio_store.Tally.outcome, string) result
+(** Check an untrusted report against the receiver's enabled channels. *)
+
 val page : t -> string list -> Radio_web_server.page
 (** [/playlist], [/notes/:segment], [/notes/pictures/:key], [/scripts],
     [/discover], [/request], [/request/status], [/react] and [/listening].

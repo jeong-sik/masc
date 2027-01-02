@@ -345,12 +345,15 @@ let react t _ sent =
 (* Every page of a home or an office can come from one address. *)
 let reports_a_minute (limits : Config.listener_limits) = 2 * limits.tabs
 
-let report t _ sent =
+let record tally body =
   let channel config name =
     let+ (channel : Config.channel) = Radio_web_pages.channel config (Some name) in
     channel.id in
+  Tally.report tally ~channel body
+
+let report t _ sent =
   Reply.either
-    (let+ counted = own t (Tally.report t.tally ~channel (`Assoc sent)) in
+    (let+ counted = own t (record t.tally (`Assoc sent)) in
      match counted with
      | Tally.Recorded -> Reply.done_
      | Tally.Full -> Reply.problem 503 "Listener count is full"

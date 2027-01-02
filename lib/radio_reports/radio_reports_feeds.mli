@@ -34,6 +34,9 @@ val catalog : string -> (t list * int, string) result
 val all : t list
 val refresh_seconds : int
 
+val preview_concurrency : int
+(** Maximum concurrent article requests for the station. *)
+
 val request_timeout_seconds : int
 (** Time allowed for one feed or article page request. *)
 

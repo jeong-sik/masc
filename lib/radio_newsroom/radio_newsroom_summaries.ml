@@ -27,7 +27,6 @@ type t = {
 
 type found = Checking | Unavailable | Summary of string
 
-let at_once = 4
 let create ~sw ~fetch ~warn = { sw; fetch; warn; pages = [] }
 
 let lookup page =
@@ -63,7 +62,7 @@ let look t (story : Story.kept) ~now =
     let edition =
       { address = source.url; published = Instant.parts source.published_at;
         words = String.concat " " (Json.words story.title); replaces = story.replaces } in
-    match Laws.looks (fun page -> same_edition page.edition edition) at_once (List.map lookup t.pages) with
+    match Laws.looks (fun page -> same_edition page.edition edition) Feeds.preview_concurrency (List.map lookup t.pages) with
     | Has { lk_job = page; _ } ->
       (match Eio.Promise.peek page.answer with
        | None -> Checking

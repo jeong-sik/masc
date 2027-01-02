@@ -128,6 +128,7 @@ let unique field values =
 
 type settings = {
   feeds : t list;
+  preview_concurrency : int;
   refresh_seconds : int;
   request_timeout_seconds : int;
   edition_timeout_seconds : int;
@@ -138,8 +139,8 @@ let settings text =
   let* root = Table.table "news-sources.toml" document in
   let* () = Table.only [ "refresh_seconds"; "request_timeout_seconds"; "edition_timeout_seconds";
                          "reader_timeout_seconds"; "preview_concurrency"; "publishers"; "feeds" ] root in
-  let* () = match Option.bind (Table.find root "preview_concurrency") Table.whole_of with
-    | Some slots when slots > 0 -> Ok ()
+  let* preview_concurrency = match Option.bind (Table.find root "preview_concurrency") Table.whole_of with
+    | Some slots when slots > 0 -> Ok slots
     | Some _ | None -> Table.error "%s.preview_concurrency must be a positive integer" root.place in
   let* refresh_seconds = seconds root "refresh_seconds" in
   let* request_timeout_seconds = seconds root "request_timeout_seconds" in
@@ -156,13 +157,13 @@ let settings text =
   let* feeds = rows root "feeds" (feed publishers) in
   let* () = unique "Feed id" (List.map (fun f -> f.id) feeds) in
   let+ () = unique "Feed URL" (List.map (fun f -> f.address) feeds) in
-  { feeds; refresh_seconds; request_timeout_seconds; edition_timeout_seconds }
+  { feeds; preview_concurrency; refresh_seconds; request_timeout_seconds; edition_timeout_seconds }
 
 let catalog text =
   let+ parsed = settings text in
   parsed.feeds, parsed.refresh_seconds
 
-let { feeds = all; refresh_seconds; request_timeout_seconds; edition_timeout_seconds } =
+let { feeds = all; preview_concurrency; refresh_seconds; request_timeout_seconds; edition_timeout_seconds } =
   match settings Radio_data.News_sources.text with
   | Ok bundled -> bundled
   | Error reason -> invalid_arg ("news-sources.toml: " ^ reason)

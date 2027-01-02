@@ -410,7 +410,7 @@
 (executable
  (name masc_addon_worker)
  (modules masc_addon_worker masc_radio_heard masc_radio_patchbay masc_radio_plan masc_radio_routes masc_radio_signal
-  masc_radio_archive masc_radio_reports)
+  masc_radio_archive masc_radio_reports masc_radio_research)
  (public_name masc-addon-worker)
  (package masc)
  (libraries radio_install masc.radio_reports masc.radio_newsroom masc.addon_worker masc.camera_worker masc.operator_quiz_worker masc.signal_bridge
@@ -418,7 +418,7 @@
   masc.vst_phrase_worker masc.music_studio_worker masc.design_studio_worker masc.theme_studio_worker
   masc.mac_apps_worker masc.madeof_worker masc.radio_station masc.radio_heard masc.radio_outside masc.http_client
   masc.addon_records masc.lane_worker_reply masc.page_text masc.radio_calls masc.radio_store masc.radio_worker masc.radio_daily
-  masc.radio_web
+  masc.radio_web masc.radio_search
   masc.patchbay masc.patchbay_stage masc.otoml_strings masc.result_list otoml digestif mcp_protocol yojson cmdliner unix eio eio_main))
 
 (executable

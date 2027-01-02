@@ -18,6 +18,8 @@
    (cat ../../addons/radio/recording-approval.sql)
    (echo "|sql}\nlet queue_songs = {sql|")
    (cat ../../addons/radio/queue-songs.sql)
+   (echo "|sql}\nlet playout_tail = {sql|")
+   (cat ../../addons/radio/playout-tail.sql)
    (echo "|sql}\nlet queue_order = {sql|")
    (cat ../../addons/radio/queue-order.sql)
    (echo "|sql}\n"))))

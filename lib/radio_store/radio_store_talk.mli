@@ -13,6 +13,9 @@ val stopped_at : Radio_store_database.t -> channel:string -> (float option, stri
 
 (** {1 What may go on the air} *)
 
+val introduction : Radio_store_database.t -> string -> (string option, string) result
+(** The recorded introduction linked to a particular queued song. *)
+
 val context_holds : Radio_store_database.t -> string -> now:float -> (bool, string) result
 (** Whether what a piece builds on is still there. An answer builds on what its
     question does, and a song on what its introduction does. *)

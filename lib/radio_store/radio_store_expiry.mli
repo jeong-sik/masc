@@ -1,5 +1,8 @@
-(** Expiry of queued audio and the notices that depend on it. These run
-    within the caller's write transaction, before it chooses the next piece. *)
+(** Expiry of queued audio and the notices that depend on it. *)
+
+val check : Radio_store_database.t -> channel:string -> now:float -> (unit, string) result
+(** Read only one channel. Refuse a snapshot taken before its expired
+    recordings and the songs they introduce have left the queue. *)
 
 val queue : Radio_store_database.writing -> now:float -> (string list, string) result
 (** Removes expired pieces on all channels, including songs introduced by

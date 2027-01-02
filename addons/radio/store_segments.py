@@ -23,8 +23,9 @@ from reading_clock import ReadingEnd
 from store_session import StoreSession
 
 QUEUE_SONGS = Path(__file__).with_name("queue-songs.sql").read_text(encoding="utf-8")
+PLAYOUT_TAIL = Path(__file__).with_name("playout-tail.sql").read_text(encoding="utf-8")
 _QUEUE_ORDER = Path(__file__).with_name("queue-order.sql").read_text(encoding="utf-8")
-_QUEUED_SEGMENTS = f"{QUEUE_SONGS}\nSELECT s.*\n{_QUEUE_ORDER}"
+_QUEUED_SEGMENTS = f"{QUEUE_SONGS},\n{PLAYOUT_TAIL}\nSELECT s.*\n{_QUEUE_ORDER}"
 
 
 class SegmentsStoreMixin(StoreSession):

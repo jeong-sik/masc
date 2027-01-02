@@ -49,6 +49,14 @@ val waiting : Radio_store_database.t -> channel:string -> (kept list, string) re
 (** The whole queued timeline in broadcast order, before checking whether
     the current programme may still play each item. No catalogue lookup. *)
 
+val first : Radio_store_database.t -> channel:string -> (kept option, string) result
+(** First of {!waiting}, without reading the rest into memory. *)
+
+val last_finished : Radio_store_database.t -> channel:string -> at:float -> (string option, string) result
+(** The single last start, only if it ended normally and started by [at].
+    A tail on another channel, in the future, or still playing cannot be
+    replaced by an earlier song that happens to have finished. *)
+
 val heard_in :
   Radio_store_database.t -> channel:string -> thread:string -> words_only:bool -> most:int ->
   (kept list, string) result

@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import sys
 import tempfile
@@ -755,6 +756,13 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
     def test_subprocess_stdio_worker_handshake_and_observe(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"
+            # Start with the real settings reader but leave the desk offline.
+            reader = publication_companion(Path(tmp))
+            companion = Path(tmp) / "settings-only"
+            companion.write_text("#!/bin/sh\n"
+                                 f'if [ "$1" = radio-settings ]; then exec {shlex.quote(reader)} "$@"; fi\n'
+                                 "exit 2\n", encoding="utf-8")
+            companion.chmod(0o700)
             reqs = [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                     "protocolVersion": "2025-06-18", "clientInfo": {"name": "test", "version": "1"}, "capabilities": {},
@@ -779,7 +787,7 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
             ]
             proc = run_stdio(
                 [sys.executable, "-B", str(RADIO_DIR / "worker.py"), "--state-dir", str(state_dir), "--no-youtube",
-                 "--patchbay-worker", str(Path(tmp) / "absent-worker")],
+                 "--patchbay-worker", str(companion)],
                 input="".join(json.dumps(r) + "\n" for r in reqs),
                 text=True, capture_output=True, check=True, timeout=15,
             )

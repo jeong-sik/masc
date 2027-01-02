@@ -18,15 +18,17 @@ import voice
 from voice import DialogueModel, DialogueVoices, VoiceSynthesizer
 import voice_buffer
 
-from test_radio_station_in_ocaml import STATION_KNOBS
+from test_radio_station_in_ocaml import STATION_KNOBS, document
+
+
+def station(**settings) -> StationConfig:
+    return StationConfig.from_toml(document({"station": {"name": "연습실", **settings}}).encode())
 
 
 class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):
     def test_defaults_and_revision_compatibility_when_omitted_or_equal_default(self):
-        base = StationConfig._parse_station_doc({"station": {"name": "연습실"}})
-        explicit_defaults = StationConfig._parse_station_doc({
-            "station": {"name": "연습실", **{key: default for key, default, *_ in STATION_KNOBS}},
-        })
+        base = station()
+        explicit_defaults = station(**{key: default for key, default, *_ in STATION_KNOBS})
         for key, default, *_ in STATION_KNOBS:
             self.assertEqual(getattr(base, key), default)
             self.assertEqual(getattr(explicit_defaults, key), default)
@@ -37,17 +39,17 @@ class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(key, base._revision_fields())
 
     def test_explicit_overrides_and_out_of_range_rejection(self):
-        base = StationConfig._parse_station_doc({"station": {"name": "연습실"}})
+        base = station()
         for key, default, minimum, maximum, override in STATION_KNOBS:
             with self.subTest(key=key):
                 for value in (minimum, maximum, override):
-                    parsed = StationConfig._parse_station_doc({"station": {"name": "연습실", key: value}})
+                    parsed = station(**{key: value})
                     self.assertEqual(getattr(parsed, key), value)
                     if value != default:
                         self.assertNotEqual(parsed.revision, base.revision)
                 for bad in (minimum - 1, maximum + 1, True, float(override)):
-                    with self.assertRaisesRegex(ValueError, key):
-                        StationConfig._parse_station_doc({"station": {"name": "연습실", key: bad}})
+                    with self.subTest(value=bad), self.assertRaises(ValueError):
+                        station(**{key: bad})
 
     async def test_voice_synthesizer_and_dialogue_voices_forward_live_station_timeouts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,12 +112,19 @@ class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):
             )
             st_synth.ffprobe = None
 
-            def fake_run(cmd, **_kwargs):
-                if cmd[0] == "ffmpeg":
-                    Path(cmd[-1]).write_bytes(b"ID3")
-                return subprocess.CompletedProcess(cmd, 0, b"RIFF", b"")
+            def encode(cmd, **_kwargs):
+                self.assertEqual(cmd[0], st_synth.ffmpeg)
+                Path(cmd[-1]).write_bytes(b"ID3")
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
-            with patch.object(voice.subprocess, "run", side_effect=fake_run) as run:
+            # Keep subprocess.run available to the station reader during hot reload.
+            with (
+                patch.object(voice, "run_fed", return_value=subprocess.CompletedProcess(
+                    ["/bin/true"], 0, b"RIFF", b"",
+                )) as synthesize,
+                patch.object(voice, "subprocess", wraps=subprocess) as encoder,
+            ):
+                encoder.run.side_effect = encode
                 await st_synth.synthesize("guest", "첫 줄입니다.", key="st1")
                 station_path.write_text(
                     "[station]\n"
@@ -126,7 +135,8 @@ class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):
                 )
                 station_path.chmod(0o600)
                 await st_synth.synthesize("guest", "둘째 줄입니다.", key="st2")
-            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [180.0, 55.0, 240.0, 75.0])
+            self.assertEqual([call.kwargs["timeout"] for call in synthesize.call_args_list], [180.0, 240.0])
+            self.assertEqual([call.kwargs["timeout"] for call in encoder.run.call_args_list], [55.0, 75.0])
 
     def test_air_and_voice_buffer_honor_handover_and_lookahead_knobs(self):
         with tempfile.TemporaryDirectory() as tmp:

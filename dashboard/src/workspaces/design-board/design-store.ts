@@ -30,10 +30,16 @@ export interface Design {
   readonly readers: readonly string[]
   /** By number, newest first. */
   readonly drafts: readonly Draft[]
+  /** By number, newest first. */
   readonly rounds: readonly Round[]
   readonly pins: readonly Pin[]
   readonly releases: readonly Release[]
 }
+
+/** The latest round in which a person chose this draft. */
+export const choiceOf = ({ rounds }: Pick<Design, 'rounds'>, draft: number): Round | undefined =>
+  rounds.find(({ answer }) => answer?.answer === 'this' && answer.draft === draft)
+export const isChosen = (design: Pick<Design, 'rounds'>, draft: number) => choiceOf(design, draft) !== undefined
 
 /** Reads all pages of one answer. A first reading shows each page as it comes. A later one replaces the old at its end,
  *  unless somebody changed it meanwhile. */

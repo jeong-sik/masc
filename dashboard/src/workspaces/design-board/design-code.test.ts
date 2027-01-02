@@ -1,4 +1,5 @@
-// 「코드 받기」 hands over a draft as code: what each kind of it needs, the lines to write, and every file to read.
+// 「코드 받기」 hands over a draft as code: what each kind of it needs, the lines to write, and every file to read. It can
+// also leave all of that to a Keeper.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -6,10 +7,12 @@ import { tar as tarOf } from '../../../../tools/design/src/carry/tar.ts'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
-import { designDraftLink, designStoryLink } from '../../routes/paths'
+import { designDraftLink, designStoryLink, keeperPath } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
+import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
+import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
+import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Release, ReleasedFile, Shot, Start } from './design-answers'
@@ -26,6 +29,11 @@ const shot = (n: number): readonly Shot[] =>
 let board: string
 let count = 0
 let bread: KeptDesign
+/** What the Keepers were asked, and who was in the design by then. */
+let asked: { readonly name: unknown; readonly message: unknown; readonly readers: readonly string[] }[]
+/** What the server says to that. */
+let heard: (operationId: string) => Response
+let keepers: { readonly name: string; readonly ownership: unknown }[]
 let between: Between
 let pack: () => string | undefined
 const files = new Map<string, KeptFile>()
@@ -34,6 +42,8 @@ beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
   board = `code-${count += 1}`
   files.clear()
+  asked = []
+  heard = operationId => chatResponse([chatFrame(runStarted({ operationId, state: 'Queued', queuedCount: 1 }))])
   between = () => undefined
   pack = () => undefined
   bread = {
@@ -44,12 +54,24 @@ beforeEach(() => {
     designs: [bread], files, installation: board, piece: 40,
     between: (path, body) => between(path, body), pack: () => pack(),
   })
+  const session = makeSignedInSession()
+  keepers = [
+    { name: 'bakery', ownership: 'operator' }, { name: 'mist', ownership: 'operator' },
+    { name: 'mine', ownership: { kind: 'person', owner_account_id: session.accountId } },
+  ]
   const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    return isLaneAddonsRelayUrl(url) ? reply(studio.addons()) : await studio.fetch(url, init) ?? reply({})
+    if (isLaneAddonsRelayUrl(url)) return reply(studio.addons())
+    if (isKeepersRosterGqlUrl(url, init)) return reply(makeKeepersRosterGqlEnvelope({ keepers }))
+    if (new URL(url, 'https://dashboard.invalid').pathname === '/api/v1/keepers/chat/stream') {
+      const { name, message, request_id } = JSON.parse(String(init?.body)) as Record<string, unknown>
+      asked.push({ name, message, readers: bread.readers ?? [] })
+      return heard(String(request_id))
+    }
+    return await studio.fetch(url, init) ?? reply({})
   }) as typeof fetch
-  authSession.value = makeSignedInSession()
+  authSession.value = session
 })
 
 afterEach(() => {
@@ -145,6 +167,155 @@ it('hands over a draft at one press, tells what an app needs and where its lines
   expect((await opened('시안 2')).getByRole('radio', { name: 'Android' }).getAttribute('aria-checked')).toBe('true')
 })
 
+const recipient = (dialog: Dialog) => dialog.queryByRole<HTMLSelectElement>('combobox', { name: '받는 Keeper' })
+const place = (dialog: Dialog) => dialog.getByRole<HTMLInputElement>('textbox', { name: '넣을 곳' })
+const leave = (dialog: Dialog) => dialog.getByRole<HTMLButtonElement>('button', { name: '맡기기' })
+const byKeeper = (dialog: Dialog) => within(dialog.getByRole('region', { name: 'Keeper에게 맡기기' }))
+const keepersIn = (dialog: Dialog) => Array.from(recipient(dialog)?.options ?? [], ({ value }) => value)
+/** Somebody wants this Keeper to do it. */
+async function chooseKeeper(dialog: Dialog, name: string) {
+  await waitFor(() => expect(keepersIn(dialog)).toContain(name))
+  fireEvent.change(recipient(dialog)!, { target: { value: name } })
+}
+
+const answer = { answer: 'this', draft: 2, because: [], words: '', who: 'operator', at: START } as const
+
+it('leaves a chosen draft to any Keeper, once for each kind of app', async () => {
+  const { tar } = await packed({ 'sheet.html': '<h1>느린빵</h1>', 'DESIGN.md': '# slow-bread', 'swift/SlowBreadScreen.swift': swift }, begins)
+  pack = () => tar
+  bread.rounds = [aRound('slow-bread', 1, {}, [2, 1], { answer })]
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  fireEvent.click(await screen.findByRole('button', { name: '코드 받기' }))
+  const dialog = await opened('시안 2')
+  fireEvent.click(dialog.getByRole('radio', { name: 'iOS' }))
+  await dialog.findByRole('option', { name: 'mine' })
+  expect(leave(dialog).disabled).toBe(true)
+  await chooseKeeper(dialog, 'mist')
+  fireEvent.input(place(dialog), { target: { value: '주문 앱의 첫 화면' } })
+  fireEvent.click(leave(dialog))
+  await dialog.findByText(/서버가 접수했습니다/)
+  expect(asked).toMatchObject([{ name: 'mist', readers: [] }])
+  for (const said of ['slow-bread/2', 'iOS', '주문 앱의 첫 화면', 'design_release']) expect(asked[0]!.message).toContain(said)
+  expect(dialog.getByRole('link', { name: '대화 보기' }).getAttribute('href')).toBe('#' + keeperPath('mist', 'chat'))
+
+  fireEvent.click(dialog.getByRole('radio', { name: 'Android' }))
+  expect([recipient(dialog)?.value, place(dialog).value]).toEqual(['', ''])
+  close(dialog)
+  fireEvent.click(await screen.findByRole('button', { name: '코드 받기' }))
+  const again = await opened('시안 2')
+  expect(leave(again).disabled).toBe(true)
+  fireEvent.click(again.getByRole('radio', { name: 'iOS' }))
+  expect(again.getByText(/서버가 접수했습니다/)).toBeTruthy()
+  expect(asked).toHaveLength(1)
+})
+
+it('lets a Keeper in to a draft that nobody chose before it is asked, and asks nothing where that fails', async () => {
+  const { tar } = await packed({ 'sheet.html': '<h1>느린빵</h1>', 'DESIGN.md': '# slow-bread' }, [page])
+  pack = () => tar
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  fireEvent.click(await screen.findByRole('button', { name: '코드 받기' }))
+  const dialog = await opened('시안 2')
+  await chooseKeeper(dialog, 'bakery')
+  expect(dialog.queryByText(/이 디자인을 고칠 수 있습니다/)).toBeNull()
+  await chooseKeeper(dialog, 'mist')
+  expect(dialog.getByText(/mist도 이 디자인을 고칠 수 있습니다/)).toBeTruthy()
+  // That of a person is for that person alone.
+  expect(keepersIn(dialog)).not.toContain('mine')
+  fireEvent.input(place(dialog), { target: { value: '가게 소개 페이지' } })
+
+  const cannot = { status: 'failed_before_effect', result: { code: 'refused', message: '명단을 고치지 못했습니다.' } }
+  between = (_, body) => (JSON.stringify(body).includes('"kind":"reader"') ? Promise.resolve(Response.json(cannot)) : undefined)
+  fireEvent.click(leave(dialog))
+  expect((await dialog.findByRole('alert')).textContent).toContain('명단을 고치지 못했습니다.')
+  expect(asked).toEqual([])
+  expect(place(dialog).value).toBe('가게 소개 페이지')
+
+  between = () => undefined
+  fireEvent.click(leave(dialog))
+  await dialog.findByText(/서버가 접수했습니다/)
+  expect(asked).toMatchObject([{ name: 'mist', readers: ['mist'] }])
+})
+
+/** The window over a draft that nobody chose. */
+async function openDraft() {
+  const { tar } = await packed({ 'sheet.html': '<h1>느린빵</h1>', 'DESIGN.md': '# slow-bread' }, [page])
+  pack = () => tar
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  fireEvent.click(await screen.findByRole('button', { name: '코드 받기' }))
+  return opened('시안 2')
+}
+const lost = () => chatResponse([])
+
+it.each([
+  ['turns away', () => chatResponse([chatFrame({ type: 'RUN_ERROR', message: '쉬는 중입니다.', code: 'owner_unavailable' })])],
+  ['may have lost', lost],
+])('still tells who came in when the server %s the message', async (_, says) => {
+  heard = says
+  const dialog = await openDraft()
+  await chooseKeeper(dialog, 'mist')
+  fireEvent.click(leave(dialog))
+  await byKeeper(dialog).findByRole('alert')
+  expect(asked).toMatchObject([{ name: 'mist', readers: ['mist'] }])
+  expect(byKeeper(dialog).getByRole('status').textContent).toContain('mist')
+  close(dialog)
+  fireEvent.click(await screen.findByRole('button', { name: '코드 받기' }))
+  expect(byKeeper(await opened('시안 2')).getByRole('status').textContent).toContain('mist')
+})
+
+it('sends nothing to a Keeper that was taken out of the design in another tab, neither at first nor again', async () => {
+  bread.readers = ['mist']
+  const dialog = await openDraft()
+  await chooseKeeper(dialog, 'mist')
+  bread.readers = []
+  fireEvent.click(leave(dialog))
+  expect((await byKeeper(dialog).findByRole('alert')).textContent).toContain('mist')
+  expect([asked, bread.readers]).toEqual([[], []])
+
+  // Now the form knows, and lets it in once more.
+  heard = lost
+  fireEvent.click(leave(dialog))
+  const again = await dialog.findByRole('button', { name: '같은 요청 다시 보내기' })
+  expect(asked).toMatchObject([{ name: 'mist', readers: ['mist'] }])
+  bread.readers = []
+  fireEvent.click(again)
+  await waitFor(() => expect(byKeeper(dialog).queryByRole('status')).toBeNull())
+  expect([asked.length, bread.readers]).toEqual([1, []])
+})
+
+it('says so when no Keeper could have the draft', async () => {
+  keepers = keepers.filter(({ name }) => name === 'mine')
+  const dialog = await openDraft()
+  await byKeeper(dialog).findByRole('alert')
+  expect(keepersIn(dialog)).toEqual([''])
+})
+
+it.each([
+  ['offers no Keeper a draft that it would get from before there was code for apps', null, null, false],
+  ['offers none the same draft where a person had chosen it', 1, 1, false],
+  ['offers it again once a person chose it after it went out', null, 1, true],
+] as const)('%s', async (_, before, now, offered) => {
+  const { release } = await released('1.0.0', 2, { 'DESIGN.md': '# 그때 나간 그대로' })
+  bread.releases = [{ ...release, chosen: before && { who: 'operator', round: before, at: START } }]
+  bread.rounds = now ? [aRound('slow-bread', now, {}, [2, 1], { answer })] : []
+  const dialog = await openDraft()
+  await dialog.findByRole('link', save)
+  expect(recipient(dialog) !== null).toBe(offered)
+  expect(dialog.queryByRole('button', { name: '1.0.0 그대로 보기' }) !== null).toBe(!offered)
+})
+
+it('sends a Keeper to the version itself, which any Keeper can read', async () => {
+  const { release } = await released('1.0.0', 2, { 'sheet.html': '<h1>느린빵</h1>', 'DESIGN.md': '# slow-bread' }, [page])
+  bread.releases = [release]
+  openAt(designStoryLink(board, 'slow-bread'))
+  await openVersion('1.0.0')
+  const dialog = await opened('1.0.0')
+  await chooseKeeper(dialog, 'mist')
+  fireEvent.click(leave(dialog))
+  await dialog.findByText(/서버가 접수했습니다/)
+  expect(asked).toMatchObject([{ name: 'mist', readers: [] }])
+  for (const said of ['slow-bread@1.0.0', 'design_read']) expect(asked[0]!.message).toContain(said)
+})
+
 it.each([
   ['does not say how to begin', undefined],
   ['says how to begin in words of another time', [{ kit: 'web', opens: 'sheet.html' }] as unknown as readonly Start[]],
@@ -174,6 +345,8 @@ it.each([
   const anew = await opened('시안 2')
   await anew.findByRole('link', save)
   expect(shown()).toBe('<h1>느린빵</h1>')
+  // A Keeper that asks for this draft gets what went out then.
+  expect(recipient(anew)).toBeNull()
 
   fireEvent.click(anew.getByRole('button', { name: '1.0.0 그대로 보기' }))
   const asItWent = await opened('1.0.0')

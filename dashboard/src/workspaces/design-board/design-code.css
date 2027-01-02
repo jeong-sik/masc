@@ -34,13 +34,17 @@
   line-height: 1.6;
 }
 
-.db-code-panel :is(h2, p, ol, pre) {
+.db-code-panel :is(h2, h3, p, ol, pre) {
   margin: 0;
 }
 
 .db-code-panel h2 {
   font-size: var(--fs-20);
   overflow-wrap: anywhere;
+}
+
+.db-code-panel h3 {
+  font-size: var(--fs-16);
 }
 
 .db-code-panel > header {
@@ -57,7 +61,7 @@
   border-bottom: 1px solid var(--line-quiet);
 }
 
-.db-code-panel :is(header, p, li, .db-code-file) > :is(button, a),
+.db-code-panel :is(header, p, li, .db-code-file, .db-reference-row) > :is(button, a),
 .db-code-main {
   display: inline-flex;
   align-items: center;
@@ -71,7 +75,11 @@
   cursor: pointer;
 }
 
-.db-code-panel :is(li, div) > .db-code-main {
+.db-code-panel .db-key {
+  font: inherit;
+}
+
+.db-code-panel :is(li, div, form) > .db-code-main {
   justify-self: start;
   padding-inline: var(--sp-5);
   background: var(--fg-1);
@@ -81,8 +89,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+.db-code-main:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .db-code-panel button[aria-disabled="true"] {
   cursor: progress;
+}
+
+.db-code-panel :is(select, input) {
+  min-height: 44px;
+  /* The colour alone: the arrow that every select has is a background too. */
+  background-color: var(--bg-1);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-16);
+}
+
+.db-code-panel select {
+  cursor: pointer;
 }
 
 .db-code-panel [role="alert"] {
@@ -109,6 +135,35 @@
 
 .db-code-needs {
   color: var(--fg-2);
+}
+
+/* ── Two ways to put it into an app ── */
+
+.db-code-way {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.db-code-way + .db-code-way {
+  margin-top: var(--sp-3);
+}
+
+.db-code-order {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-code-order > select {
+  flex: 1 1 14rem;
+}
+
+.db-code-order > input {
+  flex: 3 1 11rem;
+  min-width: 0;
+  padding-inline: var(--sp-3);
+  text-overflow: ellipsis;
 }
 
 /* ── What to do with it ── */
@@ -192,13 +247,6 @@
 
 .db-code-file > select {
   flex: 1 1 16rem;
-  min-height: 44px;
-  /* The colour alone: the arrow that every select has is a background too. */
-  background-color: var(--bg-1);
-  border: 1px solid var(--input-edge-border);
-  border-radius: var(--radius-md);
-  font-size: var(--fs-16);
-  cursor: pointer;
 }
 
 .db-code-file > [role="alert"] {

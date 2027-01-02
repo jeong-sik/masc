@@ -535,6 +535,24 @@ describe('design-board UX interactions', () => {
     expect(screen.getByRole('button', { name: '같은 요청 다시 보내기' })).toBeTruthy()
   })
 
+  it('tells that the critic came in although the request was lost, until somebody takes it out again', async () => {
+    const seen = setupBoard([{ ...draftWithReader(), readers: [] }], { chatReply: () => chatResponse([]) })
+    resetRouterForTests(designDraftLink(seen.installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${seen.installation} />`)
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /bakery/ }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'bakery' } })
+    fireEvent.change(screen.getByLabelText('의견을 줄 Keeper'), { target: { value: 'flour' } })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+    const retry = await screen.findByRole('button', { name: '같은 요청 다시 보내기' })
+    const request = within(screen.getByRole('group', { name: '시안 수정 요청' }))
+    expect(request.getByRole('status').textContent).toContain('flour')
+    await removeCritic(seen)
+    fireEvent.click(retry)
+    await screen.findByText(/다시 보내지 않았습니다/)
+    expect(request.queryByRole('status')).toBeNull()
+  })
+
   it('does not repeat an unconfirmed revision to a reader removed from this design', async () => {
     const messages: Record<string, unknown>[] = []
     const { installation } = setupBoard([draftWithReader()], {

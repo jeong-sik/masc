@@ -24,6 +24,8 @@
    (cat ../../addons/radio/playout-tail.sql)
    (echo "|sql}\nlet queue_order = {sql|")
    (cat ../../addons/radio/queue-order.sql)
+   (echo "|sql}\nlet playlist = {sql|")
+   (cat ../../addons/radio/playlist.sql)
    (echo "|sql}\n"))))
 
 (library

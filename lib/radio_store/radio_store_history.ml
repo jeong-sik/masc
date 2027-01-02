@@ -42,26 +42,12 @@ type song = {
   duration : float;
 }
 
-(* Each ordered stream need only supply as many rows as fit in the
-   answer. Join the catalogue after combining them. A change to a song
-   never changes the name under which it aired. *)
+(* A change to the catalogue never changes the name under which a song aired. *)
 let playlist_sql =
-  Printf.sprintf
-    "WITH catalogue AS (\
-       SELECT s.rowid AS seq, s.track_id AS tid, NULL AS music, s.started_at AS at_time \
-       FROM segments s WHERE s.channel = ?1 AND s.kind = 'track' AND s.started_at < ?2 \
-       ORDER BY at_time DESC, tid, seq LIMIT ?3), \
-     originals AS (\
-       SELECT s.rowid AS seq, s.track_id AS tid, i.music_at AS music, i.music_at AS at_time \
-       FROM interludes i CROSS JOIN segments s ON s.id = i.segment_id \
-       WHERE s.channel = ?1 AND s.started_at IS NOT NULL AND i.music_at <= ?4 \
-         AND i.music_at < ?2 AND i.music_at < s.ends_at \
-       ORDER BY at_time DESC, tid, seq LIMIT ?3), \
-     played AS (\
-       SELECT * FROM catalogue UNION ALL SELECT * FROM originals ORDER BY at_time DESC, tid, seq LIMIT ?3) \
-     SELECT %s, p.music, %s FROM played p JOIN segments s ON s.rowid = p.seq %s\
-       ORDER BY p.at_time DESC, p.tid, p.seq"
-    (Piece.columns "s") track_columns track_links
+  Radio_store_ddl.playlist ^
+  "\nSELECT " ^ Piece.columns "s" ^ ", p.music_at, " ^ track_columns ^
+  " FROM played p JOIN segments s ON s.rowid = p.insertion" ^ track_links ^
+  "ORDER BY p.position"
 
 let playlist db ~channel ~now ~before ~most =
   let* () = if most > 0 then Ok () else Error "playlist size must be positive" in
@@ -74,7 +60,8 @@ let playlist db ~channel ~now ~before ~most =
     | Some started, Some ends -> Ok { piece; credit; recording; original = true; started; duration = ends -. started }
     | Some _, None -> Error "a station recording has no end" in
   Database.rows db playlist_sql
-    [ Db.text channel; Db.real (Option.value before ~default:infinity); Db.number most; Db.real now ] read
+    [ Db.text channel; Db.text (Piece.sort_to_string Laws.Track);
+      Db.real (Option.value before ~default:infinity); Db.number most; Db.real now ] read
 
 (* Who was speaking. A relief booking names just the introduction. Include
    both pieces without changing either of their saved credits. *)

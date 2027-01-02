@@ -33,6 +33,9 @@ CODE_FONTS = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="맑은
 A4 = '<w:pgSz w:w="11906" w:h="16838"/>'
 MARGINS = '<w:pgMar w:top="1361" w:right="1304" w:bottom="1247" w:left="1304" w:header="709" w:footer="624" w:gutter="0"/>'
 BODY_SIZE, TABLE_SIZE, NOTE_SIZE, CODE_SIZE = 21, 19, 18, 18
+# Word counts a line in heights of the font, and a letter of this font stands in a line of 1.33 times its size.
+FONT_HEIGHT = 1.33
+SINGLE_LINE = 240
 
 
 def paragraph(name: str, title: str, layout: str = "", letters: str = "", base: str = "Normal", then: str = "") -> str:
@@ -58,8 +61,9 @@ def ink(color: str) -> str:
     return f'<w:color w:val="{color}"/>'
 
 
-def space(before: int, after: int, line: int | None = None) -> str:
-    height = f' w:line="{line}" w:lineRule="auto"' if line else ""
+def space(before: int, after: int, line: float | None = None) -> str:
+    """[line] is from one line of words to the next, in the size of the letters."""
+    height = f' w:line="{round(line / FONT_HEIGHT * SINGLE_LINE)}" w:lineRule="auto"' if line else ""
     return f'<w:spacing w:before="{before}" w:after="{after}"{height}/>'
 
 
@@ -72,7 +76,7 @@ def fill(color: str) -> str:
 
 
 def heading(level: int, half_points: int, color: str, before: int, after: int, border: str = "") -> str:
-    layout = f'<w:keepNext/><w:keepLines/>{border}{space(before, after, 288)}<w:outlineLvl w:val="{level - 1}"/>'
+    layout = f'<w:keepNext/><w:keepLines/>{border}{space(before, after, 1.35)}<w:outlineLvl w:val="{level - 1}"/>'
     return paragraph(f"Heading{level}", f"heading {level}", layout, f"<w:b/><w:bCs/>{ink(color)}{size(half_points)}", then="BodyText")
 
 
@@ -86,15 +90,15 @@ def styles(accent: Color = ACCENT) -> str:
     return "".join((
         f'<w:docDefaults><w:rPrDefault><w:rPr>{FONTS}{ink(INK)}{size(BODY_SIZE)}'
         '<w:lang w:val="en-US" w:eastAsia="ko-KR" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>'
-        f"<w:pPrDefault><w:pPr>{space(0, 140, 324)}</w:pPr></w:pPrDefault></w:docDefaults>",
+        f"<w:pPrDefault><w:pPr>{space(0, 140, 1.6)}</w:pPr></w:pPrDefault></w:docDefaults>",
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>',
         '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont">'
         '<w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>',
         '<w:style w:type="numbering" w:default="1" w:styleId="NoList"><w:name w:val="No List"/><w:semiHidden/></w:style>',
         paragraph("BodyText", "Body Text"),
         paragraph("FirstParagraph", "First Paragraph", base="BodyText", then="BodyText"),
-        paragraph("Compact", "Compact", space(20, 40, 300), base="BodyText"),
-        paragraph("Title", "Title", f"{KEEP}<w:keepLines/>{space(0, 120, 276)}", f"<w:b/><w:bCs/>{ink(INK)}{size(48)}", then="BodyText"),
+        paragraph("Compact", "Compact", space(20, 40, 1.5), base="BodyText"),
+        paragraph("Title", "Title", f"{KEEP}<w:keepLines/>{space(0, 120, 1.3)}", f"<w:b/><w:bCs/>{ink(INK)}{size(48)}", then="BodyText"),
         paragraph("Subtitle", "Subtitle", f"{KEEP}{space(0, 200)}", f"{ink(MUTED)}{size(26)}", then="BodyText"),
         paragraph("Author", "Author", space(0, 40), ink(MUTED), then="BodyText"),
         paragraph("Date", "Date", space(0, 240), ink(MUTED), then="BodyText"),
@@ -108,17 +112,17 @@ def styles(accent: Color = ACCENT) -> str:
         paragraph("BlockText", "Block Text", f"<w:pBdr>{edge('left', line, 24, 10)}</w:pBdr>{fill(accent.tint(QUOTE_SHARE))}{space(80, 160)}"
                   '<w:ind w:left="284" w:right="142"/>', base="BodyText"),
         paragraph("SourceCode", "Source Code", "<w:pBdr>" + "".join(edge(side, LINE, 4, 6) for side in ("top", "left", "bottom", "right"))
-                  + f'</w:pBdr>{fill(band)}<w:wordWrap w:val="0"/>{space(120, 200, 276)}<w:ind w:left="142" w:right="142"/>',
+                  + f'</w:pBdr>{fill(band)}<w:wordWrap w:val="0"/>{space(120, 200, 1.5)}<w:ind w:left="142" w:right="142"/>',
                   f"{CODE_FONTS}{size(CODE_SIZE)}"),
         paragraph("DefinitionTerm", "Definition Term", f"{KEEP}{space(120, 20)}", "<w:b/><w:bCs/>", then="Definition"),
         paragraph("Definition", "Definition", '<w:ind w:left="284"/>'),
-        paragraph("FootnoteText", "footnote text", space(0, 40, 264), size(NOTE_SIZE)),
+        paragraph("FootnoteText", "footnote text", space(0, 40, 1.45), size(NOTE_SIZE)),
         paragraph("Caption", "caption", space(60, 160), f"{ink(MUTED)}{size(NOTE_SIZE)}"),
         paragraph("TableCaption", "Table Caption", f"{KEEP}{space(200, 80)}", "<w:b/><w:bCs/>", base="Caption"),
         paragraph("ImageCaption", "Image Caption", base="Caption"),
         # A Word table has no space of its own below it.
         paragraph("AfterTable", "After Table", space(200, 140), base="BodyText", then="BodyText"),
-        paragraph("CompactAfterTable", "Compact After Table", space(200, 40, 300), base="Compact", then="Compact"),
+        paragraph("CompactAfterTable", "Compact After Table", space(200, 40, 1.5), base="Compact", then="Compact"),
         paragraph("Figure", "Figure", space(120, 60)),
         paragraph("CaptionedFigure", "Captioned Figure", KEEP, base="Figure"),
         paragraph("Footer", "footer", f'{space(0, 0)}<w:jc w:val="center"/>', f"{ink(MUTED)}{size(NOTE_SIZE)}"),

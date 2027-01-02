@@ -614,6 +614,20 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(len(dressed.namelist()), len(set(dressed.namelist())))
             self.assertIn("A & <B>", "".join(ET.fromstring(dressed.read("word/footer1.xml")).itertext()))
 
+    def test_lines_of_a_word_file_stand_apart_but_not_far(self) -> None:
+        # The ascent, the descent and the size that Malgun Gothic itself says.
+        height = (2229 + 495) / 2048
+        styles = ET.fromstring(f'<w:styles xmlns:w="{word_reference.W}">{word_reference.styles()}</w:styles>')
+        steps = []
+        for spacing in styles.iter(WORD + "spacing"):
+            if (line := spacing.get(WORD + "line")) is not None:
+                self.assertEqual(spacing.get(WORD + "lineRule"), "auto")
+                steps.append(int(line) / 240 * height)
+        self.assertGreater(len(steps), 1)
+        for step in steps:
+            self.assertGreater(step, 1.2, "the lines run into each other")
+            self.assertLess(step, 1.7, "the lines fall apart")
+
     def test_a_word_heading_takes_only_a_color_that_can_be_read(self) -> None:
         def colors(said: str) -> tuple[str, str]:
             accent = page_color.read(said)

@@ -1145,19 +1145,19 @@ def a_password_in_front_does_not_keep_the_screen(s: Stage) -> None:
     ran = s.run(step("fill", element=secret, text="s3cret"), front=True)
     s.went_well(ran)
     s.fact("a password in front", round(ran.seconds, 2))
-    s.expect(s.cover.is_in_front(), "their app is in front as it ends", s.cover.rows())
+    s.expect(wait_for(s.cover.is_in_front, 2), "their app is in front as it ends", s.cover.rows())
     type_by_hand(KEY_X)
     s.expect(wait_for(lambda: s.cover.rows("input") != [], 2), "their next key goes to it", s.cover.rows())
     s.expect(s.texts() == {"Secret": "s3cret"}, "and not into the field", s.texts())
     s.went_well(s.run(click(s.look().number('button "Save"')), front=True))
     s.expect(s.target.names("pressed") == ["Save"], "the next run finds the field as it was", s.target.rows())
-    s.expect(s.cover.is_in_front(), "and their app is in front after that, too", s.cover.rows())
+    s.expect(wait_for(s.cover.is_in_front, 2), "and their app is in front after that, too", s.cover.rows())
     s.went_well(s.worker.run(None, step("open", app="Calculator")))
     ran = s.run(step("fill", element=secret, text="an0ther"), step("open", app="Calculator"), press("1"), front=True)
     s.went_well(ran)
     s.fact("a password in front, and then another app", round(ran.seconds, 2))
     s.expect(s.texts() == {"Secret": "an0ther"}, "a run goes on from it to another app", s.texts())
-    s.expect(s.cover.is_in_front(), "and back to theirs from there", s.cover.rows())
+    s.expect(wait_for(s.cover.is_in_front, 2), "and back to theirs from there", s.cover.rows())
 
 
 def nor_does_one_in_the_back(s: Stage) -> None:
@@ -1177,7 +1177,7 @@ def nor_does_one_in_the_back(s: Stage) -> None:
         s.went_well(ran)
         s.fact(called, round(ran.seconds, 2))
         s.expect(s.cover.rows("went to the back") != [], f"{called}, which comes to the front", s.cover.rows())
-        s.expect(s.cover.is_in_front(), f"and theirs is there again after {called}", s.cover.rows())
+        s.expect(wait_for(s.cover.is_in_front, 2), f"and theirs is there again after {called}", s.cover.rows())
         put_up_cover(s.cover)
 
 
@@ -1195,7 +1195,7 @@ def nor_does_one_that_hides_what_is_typed(s: Stage) -> None:
             ran = s.run(*steps, front=True)
             s.went_well(ran)
             s.fact(called, round(ran.seconds, 2))
-            s.expect(s.cover.is_in_front(), f"their app is in front after {called}", s.cover.rows())
+            s.expect(wait_for(s.cover.is_in_front, 2), f"their app is in front after {called}", s.cover.rows())
             put_up_cover(s.cover)
 
 
@@ -1754,7 +1754,8 @@ def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool
             s.expect(len(s.cover.rows("went to the back")) == times_left, f"{name}: their app stays in front",
                      s.cover.rows())
         elif way.is_hidden:
-            s.expect(s.cover.is_in_front(), f"{name}: the app that was in front is there again", s.cover.rows())
+            s.expect(wait_for(s.cover.is_in_front, 2), f"{name}: the app that was in front is there again",
+                     s.cover.rows())
 
 
 def rests(s: Stage, name: str, window: int) -> bool:

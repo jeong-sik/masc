@@ -3333,7 +3333,12 @@ changing either file. To compare a saved observation offline, give
 `["observe", receipt_unix_seconds, page_text]`. It returns the reporting
 hour, readings, expiry and exact national and regional scripts in `ok`, or
 a `refused` reason. This command never fetches a page or plays a recording.
-The station still calls the Python reader during the comparison.
+The weather desk sends each fetched table to the companion bundled with
+its station, off the playout loop. The reader has 15 seconds to respond.
+On failure the desk does not start synthesis and can retry. Its last audio
+remains subject to the original expiry and channel settings. The publisher
+requires `radio-weather --protocol` to identify both embedded TOML files by
+the SHA-256 of the staged bytes, including comments.
 
 Open **전국 날씨** and choose a station or request a one-time location
 lookup with **내 위치로 찾기**. Coordinates stay in the browser. It compares

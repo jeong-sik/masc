@@ -36,7 +36,6 @@ import traffic  # noqa: E402
 import voice  # noqa: E402
 import weather_audio  # noqa: E402
 import weather_desk  # noqa: E402
-import weather_kma  # noqa: E402
 
 type Json = voices.Json
 type Step = list[Json]
@@ -162,7 +161,7 @@ class Station(voices.Station):
             path = self.files / name
             path.touch(mode=0o600)
         words = {"@LOG@": self.log.path, "@FILES@": self.files, "@SOUNDS@": sounds, "@PYTHON@": sys.executable,
-                 "@FRAME@": voices.size(PLAIN), "@ROUND@": len(weather_kma.AREAS)}
+                 "@FRAME@": voices.size(PLAIN), "@ROUND@": len(reports.AREAS)}
         for name, program in {"ffmpeg": FFMPEG + voices.FFMPEG.split("\n", 1)[1], "preset": MODEL}.items():
             for word, meaning in words.items():
                 program = program.replace(word, str(meaning))
@@ -215,19 +214,19 @@ def some_plan(rng: random.Random, observed: int, codes: list[str]) -> dict[str, 
     match rng.choice(("whole", "whole", "whole", "late", "never", "broken", "some", "dies", "withdrawn")):
         case "late":
             # In a round with nothing new the program cannot see when the station has looked.
-            plan["closing_at"] = rng.randint(1, min(len(codes), 2 * len(weather_kma.AREAS) - 1))
+            plan["closing_at"] = rng.randint(1, min(len(codes), 2 * len(reports.AREAS) - 1))
         case "never":
             plan["closing"] = rng.choice(("none", "short", "long"))
         case "broken":
             # Before the station has published anything, or after that.
-            plan |= {"closing": "broken", "closing_at": rng.choice((0, len(weather_kma.AREAS) + 1))}
+            plan |= {"closing": "broken", "closing_at": rng.choice((0, len(reports.AREAS) + 1))}
         case "some":
             plan |= {name: rng.sample(codes, rng.randint(1, 5)) for name in ("skipped", "odd")}
         case "dies":
             plan["stops_at"] = rng.randint(0, 14)
         case "withdrawn":
             plan |= {"stops_at": rng.randint(0, 14), "then": rng.choice((
-                wants(), wants("reading"), plays(live=False), clock(observed + weather_kma.VALID_FOR)))}
+                wants(), wants("reading"), plays(live=False), clock(observed + reports.VALID_FOR)))}
     return plan
 
 
@@ -240,12 +239,12 @@ def weather(rng: random.Random, at: float, last: bool) -> list[Step]:
     observed = int(at) // HOUR * HOUR
     if at - observed < 800 and rng.random() < 0.4:
         observed -= HOUR
-    page = reports.Page(rng, datetime.fromtimestamp(observed, weather_kma.KST))
-    page.stations = [code for area in weather_kma.AREAS for code in rng.sample(area, 2)]
+    page = reports.Page(rng, datetime.fromtimestamp(observed, reports.KST))
+    page.stations = [code for area in reports.AREAS for code in rng.sample(area, 2)]
     page.stations += rng.sample(sorted(set(reports.POINTS) - set(page.stations)), rng.randint(0, 12))
     if rng.random() < 0.05:
         reports.without_an_area(page)
-    then = meanwhile(rng, [wants(), wants(*CHANNELS), plays(live=False), clock(observed + weather_kma.VALID_FOR)])
+    then = meanwhile(rng, [wants(), wants(*CHANNELS), plays(live=False), clock(observed + reports.VALID_FOR)])
     plan = some_plan(rng, observed, [str(code) for code in page.stations])
     intro = "whole"
     if rng.random() < 0.15:
@@ -281,7 +280,7 @@ def looks(rng: random.Random) -> list[Step]:
 
 
 def some_day(rng: random.Random) -> list[Step]:
-    hour = int(datetime(2026, 12, rng.randint(1, 28), rng.randrange(24), tzinfo=weather_kma.KST).timestamp())
+    hour = int(datetime(2026, 12, rng.randint(1, 28), rng.randrange(24), tzinfo=reports.KST).timestamp())
     steps, hours = written({**wants(*CHANNELS[1:]), **asks(*CHANNELS[:2]), **plays()}), rng.randint(3, 4)
     for number in range(hours):
         at = hour + rng.choice((60.0, 700.25, 1800.5, 3400.0))
@@ -300,7 +299,7 @@ def some_day(rng: random.Random) -> list[Step]:
                 case "later":
                     at += rng.choice((61.0, 121.0, 290.0, 1200.0, 3700.0))
                 case "played":
-                    until = hour + weather_kma.VALID_FOR + rng.choice((-1.0, 0.0))
+                    until = hour + reports.VALID_FOR + rng.choice((-1.0, 0.0))
                     steps += [["plays", "weather", rng.choice(CHANNELS), until],
                               ["plays", "traffic", rng.choice(CHANNELS), at - rng.choice((0.0, 300.0, 1799.5, 1800.5))]]
                 case _:
@@ -568,9 +567,9 @@ class BulletinsInOcaml(unittest.TestCase):
                 seen["page"] += 1
 
     def test_the_country_does_not_wait_for_its_cities(self) -> None:
-        station, at = self.station("held"), datetime(2026, 12, 26, 9, 10, tzinfo=weather_kma.KST)
+        station, at = self.station("held"), datetime(2026, 12, 26, 9, 10, tzinfo=reports.KST)
         page = reports.Page(random.Random(68_200), at)
-        page.stations = [code for area in weather_kma.AREAS for code in area]
+        page.stations = [code for area in reports.AREAS for code in area]
         start = [*written({**wants("main"), **plays(), **clock(at.timestamp()), "intro": "whole",
                            "voice": json.dumps({"kind": "good", "then": {}})})]
         steps: list[Step] = [

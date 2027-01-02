@@ -75,6 +75,7 @@ export function transitionTask(taskId: string, action: Action, workspace: Expect
     if (typeof data !== 'string' || !data.trim() || !isRecord(receipt)
       || receipt.task_id !== taskId || receipt.action !== action || typeof receipt.noop !== 'boolean'
       || !matchesWorkspace(receipt.workspace, workspace) || 'error' in receipt || 'error_code' in receipt
+      || 'effect_disposition' in receipt || 'failure_class' in receipt
       || ('ok' in receipt && receipt.ok !== true) || ('success' in receipt && receipt.success !== true)) {
       return err(decodeFailed('요청한 작업의 상태 변경 결과를 확인할 수 없습니다.'))
     }

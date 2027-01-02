@@ -78,7 +78,8 @@ function rejectedEdit() {
     retryable: false, body: {
       isError: true, content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed,
       _meta: { 'com.github.yousleepwhen.masc/call': {
-        tool, failure_class: 'workflow_rejection', envelope: { kind: 'tool_call', tool, status: 'error' },
+        tool, failure_class: 'workflow_rejection', effect_disposition: 'proven_pre_effect',
+        envelope: { kind: 'tool_call', tool, status: 'error' },
       } },
     } })
 }

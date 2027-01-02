@@ -1,7 +1,7 @@
 import { classifyOutboxApiError } from '../../core/mutation-outbox'
 import type { ApiError } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
-import { callDetails } from './tool-receipt'
+import { provenWriteRefusal } from './tool-receipt'
 import type { ExpectedWorkspace } from './types'
 
 export { confirmedToolCall as taskCall } from './tool-receipt'
@@ -10,8 +10,7 @@ export { confirmedToolCall as taskCall } from './tool-receipt'
  * follow an attempted write. A typed refusal says it never ran. */
 export function taskErrorKind(name: string, error: ApiError): 'rejected' | 'reconciling' {
   if (error.status !== 200) return classifyOutboxApiError(error) === 'rejected' ? 'rejected' : 'reconciling'
-  const refusal = error.code === 'tool_rejected' && callDetails(error.body, name, 'error')
-  return refusal && (refusal.failure_class === 'policy_rejection' || refusal.failure_class === 'workflow_rejection')
+  return error.code === 'tool_rejected' && provenWriteRefusal(name, error.body)
     ? 'rejected' : 'reconciling'
 }
 

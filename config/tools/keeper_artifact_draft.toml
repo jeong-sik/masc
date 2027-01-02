@@ -45,8 +45,8 @@ or in a table inside a cell.
 takes_any_answer comes with a page that has a question in a .masc-quiz whose
 field takes whatever is written for the right answer: count says how many, and
 listed gives the words around the first of them and their pattern. The browser
-could not read that pattern, or the field is of a type that has none, such as
-number. Correct it in the next revision, because each reader is told that a
+could not read that pattern, the field is of a type that has none, such as
+number, or the pattern lets everything through, as .* does. Correct it in the next revision, because each reader is told that a
 wrong answer is right.
 Scripts do not run, and a stored picture that you may not open shows as broken
 although its reader may see it. look reads the stored revision, so publish the

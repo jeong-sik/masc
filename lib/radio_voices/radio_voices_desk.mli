@@ -38,9 +38,9 @@ type page
     No renderer, service credentials or voice numbers cross this boundary. *)
 
 val page : equipment:Yojson.Safe.t -> Yojson.Safe.t -> (page, string) result
-(** The equipment names the [default_model] (null when unset), [local_running]
-    engines and Supertonic [presets]. The [supertonic], [runtime] and
-    [elevenlabs_key] flags describe the worker's capabilities. *)
+(** The worker reports [default_model] (null when unset), Supertonic [presets]
+    and the [ffmpeg], [supertonic], [runtime] and [elevenlabs_key] flags.
+    The host checks each configured local engine itself, without a render. *)
 
 val page_edit : page -> Radio_worker_laws.edit
 

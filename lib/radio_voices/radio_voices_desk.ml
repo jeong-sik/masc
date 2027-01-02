@@ -18,6 +18,7 @@ type preview = { id : string; mutable heard : heard }
 
 type source = {
   path : string;
+  local_directory : string option;
   on_air : Config.t -> (Config.t, Station.problem) result;
   load_numbers : unit -> ((string * string) list, string) result;
   most_bytes : int;
@@ -33,7 +34,8 @@ type t = {
 }
 
 let create env ~sw studio ~live ~station ~on_air ~most_bytes =
-  let source = { path = station; on_air = (fun config -> Station.internal (on_air config));
+  let source = { path = station; local_directory = (Reading.voices studio).local_directory;
+                 on_air = (fun config -> Station.internal (on_air config));
                  load_numbers = (Reading.voices studio).numbers; most_bytes } in
   { env; sw; studio; live; source; preview = None }
 
@@ -100,7 +102,7 @@ let reads_only request = Radio_worker_laws.after_edit (edit request) = Radio_wor
 
 type equipment = {
   default_model : Config.route option;
-  local_running : string list;
+  ffmpeg : bool;
   supertonic : bool;
   presets : string list;
   runtime : bool;
@@ -111,16 +113,13 @@ type page = { action : page_action; equipment : equipment }
 
 let parse_equipment fields =
   let* () = Fields.only
-      [ "default_model"; "local_running"; "supertonic"; "presets"; "runtime"; "elevenlabs_key" ] fields in
+      [ "default_model"; "ffmpeg"; "supertonic"; "presets"; "runtime"; "elevenlabs_key" ] fields in
   let builtin name = Config.route [] "default_model" (Otoml.TomlString name) in
   let default key = function
     | `Null -> Ok None
     | value ->
       let* name = Fields.as_text key value in
       Result.map Option.some (builtin name) in
-  let local name =
-    let* name = Text.slug name in
-    if Result.is_ok (builtin name) then Error "a built-in model cannot be a local engine" else Ok name in
   let names check key =
     let read key value = Result.bind (Fields.as_text key value) check in
     let* names = Fields.need (Fields.as_list read) key fields in
@@ -128,12 +127,12 @@ let parse_equipment fields =
     | Some _ -> Fields.refused key "a list of distinct names"
     | None -> Ok (List.sort String.compare names) in
   let* default_model = Fields.need default "default_model" fields in
-  let* local_running = names local "local_running" in
+  let* ffmpeg = Fields.need Fields.as_choice "ffmpeg" fields in
   let* supertonic = Fields.need Fields.as_choice "supertonic" fields in
   let* presets = names Text.supertonic_voice "presets" in
   let* runtime = Fields.need Fields.as_choice "runtime" fields in
   let+ elevenlabs_key = Fields.need Fields.as_choice "elevenlabs_key" fields in
-  { default_model; local_running; supertonic; presets; runtime; elevenlabs_key }
+  { default_model; ffmpeg; supertonic; presets; runtime; elevenlabs_key }
 
 let page ~equipment:reported asked =
   let* request = request asked in
@@ -229,7 +228,7 @@ let presets (preset : Machine.preset) =
 let native_equipment t =
   let voices = Reading.voices t.studio in
   { default_model = Option.map Reading.route_of t.live;
-    local_running = []; (* Reading does not run the station's local engines. *)
+    ffmpeg = Option.is_some voices.ffmpeg;
     supertonic = Option.is_some voices.ffmpeg && Option.is_some voices.preset;
     presets = Option.fold ~none:[] ~some:presets voices.preset;
     runtime = Option.is_some voices.masc;
@@ -241,12 +240,14 @@ let model_json model label ~available ~charge ~required ~by_speaker voices : Yoj
       "may_charge", `Bool charge; "voice_required", `Bool required; "speaker_mapping", `Bool by_speaker;
       "voices", `List (List.map (fun (id, label) -> `Assoc [ "id", text id; "label", text label ]) voices) ]
 
-let models equipment { station; numbers; _ } =
+let models source equipment { station; numbers; _ } =
   let same names = List.map (fun name -> name, name) names in
   let named = same (List.filter_map (fun (name, _) -> Result.to_option (Text.handle name)) numbers) in
   let eleven = named <> [] && equipment.elevenlabs_key in
   let own (model, (engine : Config.voice_engine)) =
-    model_json model engine.label ~available:(List.mem model equipment.local_running)
+    let available = equipment.ffmpeg && Option.exists
+        (fun directory -> Radio_voices_local.running ~directory ~model engine) source.local_directory in
+    model_json model engine.label ~available
       ~charge:false ~required:true ~by_speaker:false engine.voices in
   let builtin (route : Config.route) label ~available voices =
     let by_speaker = match route with
@@ -268,16 +269,13 @@ let bounded source ~fits answer =
   else Error (Station.Invalid "the voices of this station do not fit in one answer")
 
 let status source equipment ~fits now =
-  let* () =
-    if List.for_all (fun model -> List.mem_assoc model now.station.local_voices) equipment.local_running
-    then Ok () else Error (Station.Private "the running engines do not match the station's settings") in
   let live = Option.map (fun model -> text (Config.route_name model)) equipment.default_model in
   bounded source ~fits
     (`Assoc
       [ "revision", text now.revision; "language", text now.station.language;
         "default_model", Option.value live ~default:`Null;
         "speakers", `List (List.map (speaker_json now.station) (speakers now.station));
-        "models", `List (models equipment now) ])
+        "models", `List (models source equipment now) ])
 
 (* -- Changing how somebody speaks. -- *)
 
@@ -331,7 +329,7 @@ let run_page source ~fits writes { equipment; action } =
   | Save { revision; speaker; profile } -> save source equipment writes ~fits ~revision ~speaker profile
 
 let perform_page ~station ~on_air ~numbers ~most_bytes ~fits writes page =
-  let source = { path = station; on_air; load_numbers = numbers; most_bytes } in
+  let source = { path = station; local_directory = Some (Filename.dirname station); on_air; load_numbers = numbers; most_bytes } in
   run_page source ~fits writes page
 
 (* -- Hearing a voice. -- *)

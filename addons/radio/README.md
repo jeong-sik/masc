@@ -2695,6 +2695,22 @@ listener hears them through their own music account.
 Starting a replay turns live listening off, so it adds nothing to the listener
 counts. Live listening comes back at the end if it was on.
 
+**Copy link to this exchange** is available while listening to a host,
+a guest and the same host again in one discussion. The archive sets
+`starts_exchange` on the first line only if all three speech recordings
+are public and consecutive in the station log. A start on another channel
+also breaks that sequence. The link names the channel, programme and all
+three public lines. It carries no script, request receipt or recording.
+
+Opening the link leaves live listening alone. **Play this exchange** reads
+the programme again. If a line has expired, changed order or been withdrawn,
+the player cannot substitute another line. If a recording disappears during
+the exchange, the player clears the script and restores the earlier listening
+state. Closing an invitation removes it from the current page address.
+**View stage** keeps the invitation available. If the browser refuses
+clipboard access, a selected link remains available through the exchange
+and after its last recording ends. Press **Done** to dismiss the field.
+
 ### Read about the song on air
 
 Beside the player the page shows the song's cover, what its host said about it,

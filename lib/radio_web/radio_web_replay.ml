@@ -56,11 +56,12 @@ let programmes t (channel : Config.channel) =
              "started_at", `Float item.first; "seconds", `Float item.duration ] in
   Ok (Reply.json (`Assoc [ "channel", text channel.id; "programmes", `List (List.map show entries) ]))
 
-let item covers : Archive.item -> Yojson.Safe.t = function
+let item covers ~starts_exchange : Archive.item -> Yojson.Safe.t = function
   | Laws.Speech take ->
     `Assoc [ "id", text take.segment; "kind", text "voice"; "title", optional text take.title;
              "started_at", `Float take.started; "duration", `Float take.seconds;
              "speaker", optional text take.speaker; "is_panel", `Bool take.panel; "text", text take.words;
+             "starts_exchange", `Bool starts_exchange;
              "audio_url", text ("/replays/voice/" ^ take.segment ^ ".mp3") ]
   | Laws.Music played ->
     let id = played.piece.piece.pc_id in
@@ -92,7 +93,12 @@ let lines t programme (channel : Config.channel) =
   match items with
   | [] -> Ok Reply.nothing_here
   | _ :: _ ->
-    Ok (Reply.json (`Assoc [ "channel", text channel.id; "items", `List (List.map (item covers) items) ]))
+    let rec entries acc = function
+      | [] -> List.rev acc
+      | head :: tail as rest ->
+        let entry = item covers ~starts_exchange:(Archive.starts_exchange rest) head in
+        entries (entry :: acc) tail in
+    Ok (Reply.json (`Assoc [ "channel", text channel.id; "items", `List (entries [] items) ]))
 
 let list_page t respond (asked : Server.asked) =
   if not (Visits.allows t.requests ~most:30 asked.client ~now:(t.elapsed ())) then

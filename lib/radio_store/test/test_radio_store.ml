@@ -866,9 +866,12 @@ let () =
         case "publish only a complete, distinct set of album pages" Radio_credit_cases.albums;
         case "article language and excerpts count whole characters" Radio_credit_cases.article;
         case "only keep a photograph with reusable credits and an allowed address" Radio_credit_cases.photograph ];
-      "note pictures", [
+      "replay", [
+        case "link only three public turns from the same discussion" (fun ~state ~file:_ ->
+          using state (Radio_replay_cases.exchange ~state));
         case "withdraw speech during a failed replay cover lookup" (fun ~state ~file:_ ->
-          using state (Radio_replay_cases.withdraw ~state ~change_file));
+          using state (Radio_replay_cases.withdraw ~state ~change_file)) ];
+      "note pictures", [
         case "the listener keeps the aired title with and without a notes shelf" (fun ~state ~file:_ ->
           using state (Radio_picture_cases.playlist ~directory:state));
         case "the song page uses public speech and matching credits after artwork lookup" (fun ~state ~file ->

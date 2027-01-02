@@ -6,8 +6,20 @@
   // One missing recording is skipped. Two in a row mean the station cannot be reached.
   const MISSES = 2;
   const LIST_FRESH_MS = 60000;
+  const publicId = id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
 
-  function create({ parts, words, fetchJson, channel, level, fillRow, songRow, face, onStart, onEnd }) {
+  // Anchor every line. A withdrawal must not slide the next speaker into a link.
+  function three(items, at) {
+    if (at < 0 || at + 2 >= items.length || items[at]?.starts_exchange !== true) return null;
+    const lines = items.slice(at, at + 3);
+    if (!lines.every((item, i) => item?.kind === "voice" && item.is_panel === (i === 1)
+        && publicId(item.id) && item.audio_url === `/replays/voice/${item.id}.mp3`)) return null;
+    if (new Set(lines.map(item => item.id)).size !== 3) return null;
+    return lines;
+  }
+
+  function create({ parts, words, fetchJson, channel, level, fillRow, songRow, face, onStart, onEnd,
+                    busy = () => false, dismiss = () => {} }) {
     const { audio, deck, title, status, lines, pause, back, next, close, card, list, picks } = parts;
     let run = null;
     let misses = 0;
@@ -15,6 +27,7 @@
     let known = null;
     let chosen = null;
     let openDay = null;
+    let invitation = null;
 
     const query = () => (channel() ? `?ch=${encodeURIComponent(channel())}` : "");
     const spoken = (from, step) => {
@@ -32,6 +45,7 @@
 
     function show() {
       deck.hidden = !run;
+      if (parts.share) parts.share.hidden = !excerptLink();
       if (!run) return;
       title.textContent = words.programme(run.programme);
       pause.textContent = audio.paused ? words.play : words.pause;
@@ -52,6 +66,8 @@
       const mine = run;
       const item = mine.items[at];
       mine.at = at;
+      // A listener selecting a URL must not race the next voice.
+      if (parts.link?.value && parts.link.value !== excerptLink()) clearLink();
       status.textContent = "";
       relevel();
       audio.src = item.audio_url;
@@ -65,24 +81,31 @@
       show();
     }
 
-    function move(step) {
+    function move(step, automatic = false) {
       if (!run) return;
+      if (!automatic) asked += 1;
       const at = spoken(run.at + step, step);
       if (at >= 0) start(at);
-      else if (step > 0) stop();
+      else if (step > 0) stop({ keepCopy: automatic });
     }
 
     function toggle() {
       if (!run) return;
+      asked += 1;
       // A recording that failed to load may still say it is playing.
       if (audio.error) start(run.at);
       else if (!audio.paused) audio.pause();
       else Promise.resolve(audio.play()).catch(() => { status.textContent = words.tap; });
     }
 
-    function stop({ rejoin = true, tune = false } = {}) {
+    function stop({ rejoin = true, tune = false, keepCopy = false } = {}) {
       asked += 1;
       if (!run) return;
+      if (!keepCopy) clearLink();
+      if (run.excerpt && run.excerpt === invitation) {
+        parts.invite.hidden = false;
+        if (rejoin && deck.contains?.(document.activeElement)) parts.listen.focus({ preventScroll: true });
+      }
       run = null;
       audio.pause();
       audio.removeAttribute("src");
@@ -123,18 +146,105 @@
       button.append(meta, element("span", "script-body", item.text));
       const mark = item.speaker && face(item.speaker);
       if (mark) button.append(mark);
-      button.addEventListener("click", () => { misses = 0; start(i); });
+      button.addEventListener("click", () => { asked += 1; misses = 0; start(i); });
       li.append(button);
       return li;
     }
 
-    function play(programme, items, reply = false) {
+    function play(programme, items, reply = false, excerpt = null) {
       const wasOn = Boolean(run);
-      run = { programme, items, at: -1, rows: items.map(row), reply };
+      if (run?.excerpt && invitation && !excerpt) parts.invite.hidden = false;
+      run = { programme, items, at: -1, rows: items.map(row), reply, excerpt };
       misses = 0;
       lines.replaceChildren(...run.rows);
       if (!wasOn) onStart();
       start(spoken(0, 1));
+    }
+
+    function clearLink() {
+      if (!parts.link) return;
+      parts.link.value = "";
+      parts.link.hidden = true;
+      parts.manual.hidden = true;
+    }
+
+    function excerptLink() {
+      if (!run || run.reply || !publicId(run.programme.id) || !channel()) return "";
+      for (let i = run.at - 2; i <= run.at; i++) {
+        const group = three(run.items, i);
+        if (!group) continue;
+        const path = [run.programme.id, ...group.map(item => item.id)].join("/");
+        // Do not copy other request parameters or the current page fragment.
+        return `${window.location.origin}/${query()}#talk/${path}`;
+      }
+      return "";
+    }
+
+    async function copyLink() {
+      clearLink();
+      const url = excerptLink();
+      if (!url) return;
+      const mine = run;
+      const current = () => run === mine && url === excerptLink();
+      try {
+        await window.navigator.clipboard.writeText(url);
+        if (current()) status.textContent = words.copied;
+      } catch (_) {
+        if (!current()) return;
+        parts.link.value = url;
+        parts.manual.hidden = false;
+        parts.link.hidden = false;
+        parts.link.focus();
+        parts.link.select();
+        status.textContent = "";
+      }
+    }
+
+    // An incoming link never tunes out the live channel. Wait for a listener
+    // to press Play and read the current public list, even on a second try.
+    function offer(fragment) {
+      if (!parts.invite) return;
+      clearLink();
+      const ids = typeof fragment === "string" && fragment.startsWith("#talk/")
+        ? fragment.slice(6).split("/") : [];
+      invitation = channel() && ids.length === 4 && ids.every(publicId) && new Set(ids.slice(1)).size === 3
+        ? { channel: channel(), programme: ids[0], lines: ids.slice(1) } : null;
+      parts.result.textContent = "";
+      parts.invite.hidden = !invitation;
+    }
+
+    async function listen() {
+      const choice = invitation;
+      if (!choice || choice.channel !== channel()) return;
+      if (busy()) {
+        parts.result.textContent = words.busy;
+        return;
+      }
+      parts.result.textContent = "";
+      const mine = ++asked;
+      const current = () => choice === invitation && mine === asked && channel() === choice.channel;
+      let page;
+      try {
+        page = await fetchJson(`/replays/${choice.programme}${query()}`);
+      } catch (err) {
+        if (current()) parts.result.textContent = err?.status === 404 ? words.missing : words.failed;
+        return;
+      }
+      if (!current()) return;
+      if (busy()) {
+        parts.result.textContent = words.busy;
+        return;
+      }
+      const items = page?.channel === choice.channel && Array.isArray(page.items) ? page.items : [];
+      const group = three(items, items.findIndex(item => item?.id === choice.lines[0]));
+      if (!group || !group.every((line, i) => line.id === choice.lines[i])) {
+        parts.result.textContent = words.missing;
+        return;
+      }
+      parts.invite.hidden = true;
+      play({ id: choice.programme, title: words.excerpt, started_at: group[0].started_at }, group, false, choice);
+      pause.focus({ preventScroll: true });
+      deck.scrollIntoView({ block: "nearest" });
     }
 
     async function open(programme) {
@@ -148,6 +258,8 @@
       }
       if (mine !== asked) return;
       play(programme, items);
+      pause.focus({ preventScroll: true });
+      deck.scrollIntoView({ block: "start" });
     }
 
     // The inbox selects one public line. A withdrawn answer may have vanished
@@ -248,11 +360,20 @@
       picks.hidden = false;
     }
 
-    audio.addEventListener("ended", () => move(1));
+    audio.addEventListener("ended", () => move(1, true));
     audio.addEventListener("playing", () => { misses = 0; show(); });
     audio.addEventListener("pause", show);
     audio.addEventListener("error", () => {
       if (!run) return;
+      if (run.excerpt) {
+        const choice = run.excerpt;
+        stop();
+        if (choice === invitation) {
+          parts.result.textContent = words.failed;
+          parts.listen.focus({ preventScroll: true });
+        }
+        return;
+      }
       if (run.reply) {
         // The station checks a second time when it serves the recording.
         // Never substitute an adjacent line or leave a withdrawn script up.
@@ -262,7 +383,7 @@
         return;
       }
       misses += 1;
-      if (misses < MISSES) return move(1);
+      if (misses < MISSES) return move(1, true);
       status.textContent = words.failed;
       show();
     });
@@ -270,13 +391,22 @@
     back.addEventListener("click", () => move(-1));
     next.addEventListener("click", () => move(1));
     close.addEventListener("click", () => stop({ tune: run?.reply === true }));
+    parts.share?.addEventListener("click", copyLink);
+    parts.done?.addEventListener("click", () => {
+      clearLink();
+      if (run) pause.focus();
+      else if (invitation) parts.listen.focus();
+    });
+    parts.listen?.addEventListener("click", listen);
+    parts.dismiss?.addEventListener("click", () => { offer(""); dismiss(); });
     card.addEventListener("toggle", () => { if (card.open) fill(); });
 
     return {
       get active() { return run !== null; },
-      stop, relevel, pick, reply,
+      stop, relevel, pick, reply, offer,
       // Another channel has its own past.
       forget() {
+        offer("");
         stop();
         known = null;
         openDay = null;

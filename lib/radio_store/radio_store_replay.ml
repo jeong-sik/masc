@@ -18,6 +18,8 @@ type t = Database.t
 let open_ = Database.archive
 let close = Database.close
 
+type discussion = { thread : string; participant : string }
+
 type take = {
   segment : string;
   channel : string;
@@ -28,6 +30,7 @@ type take = {
   seconds : float;
   speaker : string option;
   panel : bool;
+  discussion : discussion option;
   words : string;
   file : string;
 }
@@ -47,6 +50,21 @@ type marker = {
 }
 
 type item = (take, marker) Radio_aircheck_laws.replay_item
+
+let starts_exchange (items : item list) =
+  match items with
+  | Laws.Speech a :: Speech b :: Speech c :: _ ->
+    not a.panel && b.panel && not c.panel &&
+    a.position + 1 = b.position && b.position + 1 = c.position &&
+    String.equal a.channel b.channel && String.equal b.channel c.channel &&
+    String.equal a.programme b.programme && String.equal b.programme c.programme &&
+    (match a.discussion, b.discussion, c.discussion with
+     | Some x, Some y, Some z ->
+       String.equal x.thread y.thread && String.equal y.thread z.thread &&
+       String.equal x.participant z.participant && not (String.equal x.participant y.participant)
+     | _ -> false)
+  | [] | [ Speech _ ] | [ Speech _; Speech _ ]
+  | Music _ :: _ | Speech _ :: Music _ :: _ | Speech _ :: Speech _ :: Music _ :: _ -> false
 
 (* Read the planned duration as well as the elapsed time in Piece.
    The assignment can end early without changing 'finished'. *)
@@ -70,10 +88,14 @@ let recording_in ~now ~keep row (kept : Piece.kept) =
     let scheduled = Option.is_some turn.pc_programme in
     let replay = Laws.replayable whole recent recorded scheduled (not (Json.is_blank words)) news in
     if keep replay turn then
+      let discussion = match turn.pc_thread, turn.pc_speaker with
+        | Some thread, Some participant when not (Json.is_blank thread || Json.is_blank participant) ->
+          Some { thread; participant }
+        | _ -> None in
       let take =
         { segment = turn.pc_id; channel = turn.pc_channel; programme; position = turn.pc_order;
           title = kept.title; started; seconds = ended -. started; speaker = kept.speaker_name;
-          panel = turn.pc_panel; words; file } in
+          panel = turn.pc_panel; discussion; words; file } in
       Ok (Some take)
     else Ok None
   | None, _, _, _, _ | _, None, _, _, _ | _, _, None, _, _

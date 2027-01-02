@@ -64,11 +64,25 @@ def airings(path: Path, channel: str, since: float) -> list[dict]:
         )]
 
 
+def _starts_exchange(rows: list[sqlite3.Row], at: int) -> bool:
+    """Only a marker goes to the listener. Keep thread and participant IDs private."""
+    if at + 2 >= len(rows):
+        return False
+    a, b, c = rows[at:at + 3]
+    return (a["kind"] == b["kind"] == c["kind"] == "voice"
+            and not a["is_panel"] and bool(b["is_panel"]) and not c["is_panel"]
+            and a["start_seq"] + 1 == b["start_seq"] and b["start_seq"] + 1 == c["start_seq"]
+            and bool((a["thread_id"] or "").strip()) and a["thread_id"] == b["thread_id"] == c["thread_id"]
+            and bool((a["speaker"] or "").strip()) and bool((b["speaker"] or "").strip())
+            and a["speaker"] == c["speaker"] != b["speaker"])
+
+
 def lines(path: Path, channel: str, programme: str, since: float, covers: dict[str, str]) -> list[dict]:
     """One airing in the order it aired: speech to play, and the songs between."""
     with archive(path) as db:
         rows = db.execute(
             f"""SELECT s.id, s.kind, s.speaker_name, s.is_panel, s.text, {CREDIT}, s.started_at,
+                       s.start_seq, s.speaker, s.thread_id,
                        s.ends_at - s.started_at AS duration, {LINKED_VIDEO} AS video
                   FROM segments s {AIRING} {LINKS}
                  WHERE s.channel=:channel AND s.programme_key=:programme AND s.started_at >= :since
@@ -81,17 +95,18 @@ def lines(path: Path, channel: str, programme: str, since: float, covers: dict[s
         tracks = [row["recording_id"] for row in rows if row["recording_id"]]
         songs = {track["id"]: public_track({**track, "video": None}) for track in db.execute(
             "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(tracks),))}
-    def item(row: sqlite3.Row) -> dict:
+    def item(at: int, row: sqlite3.Row) -> dict:
         entry = {"id": row["id"], "kind": row["kind"], "title": row["song_title"],
                  "started_at": row["started_at"], "duration": row["duration"]}
         if row["kind"] == "voice":
             return {**entry, "speaker": row["speaker_name"], "is_panel": bool(row["is_panel"]),
-                    "text": row["text"], "audio_url": f"/replays/voice/{row['id']}.mp3"}
+                    "text": row["text"], "starts_exchange": _starts_exchange(rows, at),
+                    "audio_url": f"/replays/voice/{row['id']}.mp3"}
         cover = covers.get(row["video"])
         return {**entry, "performer": row["performer"], "track": songs.get(row["recording_id"]),
                 **({"cover": cover} if cover else {})}
 
-    return [item(row) for row in rows]
+    return [item(at, row) for at, row in enumerate(rows)]
 
 
 def recording(db: sqlite3.Connection, segment: str, since: float) -> tuple[str, str] | None:

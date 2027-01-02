@@ -14,7 +14,8 @@ const programmes = [
   { id: "evening", title: "Evening", started_at: 5 * HOUR, seconds: 60 },
 ];
 
-function page({ items = [song("s0", 1), talk("a", 2), song("s1", 3), talk("b", 4), talk("c", 5)], live = true } = {}) {
+function page({ items = [song("s0", 1), talk("a", 2), song("s1", 3), talk("b", 4), talk("c", 5)], live = true,
+                airings = programmes } = {}) {
   class Node {
     constructor(tag) {
       Object.assign(this, { tag, children: [], listeners: {}, attributes: {}, dataset: {}, textContent: "", className: "", hidden: false, disabled: false, offsetTop: 0, clientHeight: 0 });
@@ -30,6 +31,7 @@ function page({ items = [song("s0", 1), talk("a", 2), song("s1", 3), talk("b", 4
     addEventListener(name, fn) { this.listeners[name] = fn; }
     fire(name) { return this.listeners[name]?.(); }
     focus() { this.focused = true; }
+    select() { this.selected = true; }
     scrollIntoView() { this.scrolled = true; }
     get text() { return this.textContent + this.children.map((node) => node.text).join(" "); }
   }
@@ -44,23 +46,31 @@ function page({ items = [song("s0", 1), talk("a", 2), song("s1", 3), talk("b", 4
     },
     pause() { this.paused = true; }, load() {},
   });
-  const parts = Object.fromEntries(["deck", "title", "status", "lines", "pause", "back", "next", "close", "card", "list", "picks"].map((id) => [id, new Node(id)]));
+  const parts = Object.fromEntries(["deck", "title", "status", "lines", "pause", "back", "next", "close", "card",
+    "list", "picks", "invite", "share", "listen", "link", "dismiss", "result", "manual", "done"].map((id) => [id, new Node(id)]));
   const state = { live, volume: 0.5, channel: "main", asked: [], down: false };
-  const window = { navigator: {} };
+  const window = { location: { origin: "https://radio.test", search: "?ch=main&private=secret" },
+    navigator: { clipboard: { async writeText(url) {
+      if (state.denied) throw new Error("unavailable");
+      state.clipboard = url;
+    } } } };
   vm.runInNewContext(code, { window, document: { createElement: (tag) => new Node(tag) }, Map, Date, Promise, encodeURIComponent });
   const replay = window.RadioReplay.create({
     parts: { audio, ...parts },
     words: {
       replay: "Past", reply: "Reply", play: "Play", pause: "Pause", tap: "Tap", none: "None", failed: "Failed",
+      excerpt: "Excerpt", missing: "Missing", copied: "Copied", busy: "Busy",
       day: (at) => `day ${Math.floor(at / 86400)}`, clock: (at) => `${at / HOUR}h`, length: (s) => `${s / 60}m`,
       programme: (one) => one.title,
     },
     fetchJson: async (url) => {
       state.asked.push(url);
+      if (state.expired) throw Object.assign(new Error("expired"), { status: 404 });
       if (state.down) throw new Error("down");
-      return url.startsWith("/replays?") ? { programmes } : { channel: state.replyChannel ?? state.channel, items };
+      return url.startsWith("/replays?") ? { programmes: airings } : { channel: state.replyChannel ?? state.channel, items };
     },
     channel: () => state.channel, level: () => state.volume,
+    busy: () => Boolean(state.busy), dismiss: () => { state.dismissed = true; },
     fillRow: (row, { title, sub }) => { row.append(title); row.sub = sub; return row; },
     songRow: (row, item) => { row.textContent = item.title; return row; },
     face: () => null,
@@ -262,4 +272,181 @@ test("withdrawing the file after opening the programme never advances to another
   parts.close.fire("click");
   assert.equal(state.live, true);
   assert.equal(audio.src, "");
+});
+
+const programme = "d".repeat(64);
+const triplet = ["a", "b", "c"].map(key => key.repeat(64));
+const fragment = "#talk/" + [programme, ...triplet].join("/");
+const replayUrl = "https://radio.test/?ch=main" + fragment;
+const exchange = () => triplet.map((id, i) => ({
+  ...talk(id, 10 + i), is_panel: i === 1, speaker: i === 1 ? "Guest" : "Host", starts_exchange: i === 0,
+}));
+
+test("opening a link waits for a press and plays only the three named turns in order", async () => {
+  for (const live of [false, true]) {
+    const turns = exchange();
+    const items = [talk("before", 1), song("music", 4), ...turns, talk("after", 13)];
+    const { replay, audio, state, parts } = page({ items, live });
+    replay.offer(fragment);
+    assert.equal(parts.invite.hidden, false);
+    assert.deepEqual(state.asked, []);
+    assert.equal(state.live, live);
+    await parts.listen.fire("click");
+    assert.deepEqual(state.asked, ["/replays/" + programme + "?ch=main"]);
+    assert.equal(state.live, false);
+    assert.equal(parts.pause.focused && parts.deck.scrolled, true);
+    assert.equal(parts.invite.hidden, true);
+    assert.equal(parts.lines.children.length, 3);
+    for (const turn of turns) {
+      assert.equal(audio.src, turn.audio_url);
+      assert.equal(parts.share.hidden, false);
+      audio.fire("ended");
+    }
+    assert.deepEqual(audio.played, turns.map(turn => turn.audio_url));
+    assert.equal(audio.src, "");
+    assert.equal(replay.active, false);
+    assert.equal(state.live, live);
+    assert.equal(parts.invite.hidden, false);
+    state.expired = true;
+    await parts.listen.fire("click");
+    assert.equal(parts.result.textContent, "Missing");
+    assert.equal(state.asked.length, 2);
+    assert.equal(audio.played.length, 3);
+  }
+});
+
+test("only current public exchanges can be copied, without inbox or page parameters", async () => {
+  const items = [talk("before", 1), ...exchange(), song("s", 13), talk("after", 14)];
+  const { parts, state, play, audio, replay } = page({ items, airings: [{ ...programmes[0], id: programme }] });
+  await play();
+  assert.equal(parts.share.hidden, true);
+  audio.fire("ended");
+  await parts.share.fire("click");
+  assert.equal(state.clipboard, replayUrl);
+  assert.equal(parts.status.textContent, "Copied");
+  audio.fire("ended");
+  state.denied = true;
+  await parts.share.fire("click");
+  assert.equal(parts.link.hidden, false);
+  assert.equal(parts.link.focused && parts.link.selected, true);
+  assert.equal(parts.link.value, replayUrl);
+  audio.fire("ended");
+  assert.equal(parts.link.value, replayUrl);
+  assert.equal(parts.manual.hidden, false);
+  assert.equal(parts.share.hidden, false);
+  audio.fire("ended");
+  assert.equal(parts.manual.hidden, true);
+  assert.equal(parts.link.value, "");
+  assert.equal(parts.share.hidden, true);
+  const line = { programme_id: programme, segment_id: triplet[0] };
+  assert.equal(await replay.reply(line, new AbortController().signal), true);
+  assert.equal(parts.share.hidden, true);
+});
+
+test("malformed links and duplicated IDs make no request", async () => {
+  const { replay, parts, state } = page({ items: exchange() });
+  for (const link of [fragment + "/", fragment.slice(0, -1), fragment.replace(programme, ".."),
+    fragment.replace(triplet[0], triplet[1]), "#other", fragment + "?ch=elsewhere"]) {
+    replay.offer(link);
+    assert.equal(parts.invite.hidden, true);
+    await parts.listen.fire("click");
+  }
+  assert.deepEqual(state.asked, []);
+});
+
+test("manual copy can finish after the last voice, and clears on Done or channel change", async () => {
+  const { replay, parts, audio, state } = page({ items: exchange() });
+  state.denied = true;
+  for (const finish of [() => parts.done.fire("click"), () => replay.forget()]) {
+    replay.offer(fragment);
+    await parts.listen.fire("click");
+    audio.fire("ended");
+    audio.fire("ended");
+    await parts.share.fire("click");
+    audio.fire("ended");
+    assert.equal(parts.manual.hidden, false);
+    assert.equal(parts.link.value, replayUrl);
+    assert.equal(state.live, true);
+    finish();
+    assert.equal(parts.manual.hidden, true);
+    assert.equal(parts.link.value, "");
+  }
+});
+
+test("a different channel, order, role, file or discussion never replaces a missing turn", async () => {
+  const [first, middle, last] = exchange();
+  const wrongFile = { ...middle, audio_url: "https://elsewhere.test" + middle.audio_url };
+  for (const items of [[first, last], [first, middle, song("s", 1), last], [first, wrongFile, last],
+    [{ ...first, starts_exchange: undefined }, middle, last], [first, { ...middle, is_panel: false }, last],
+    [first, { ...middle, ...talk("e".repeat(64), 11) }, last], [first, last, middle], []]) {
+    const { replay, parts, state, audio } = page({ items });
+    replay.offer(fragment);
+    await parts.listen.fire("click");
+    assert.equal(parts.result.textContent, "Missing");
+    assert.equal(state.live, true);
+    assert.deepEqual(audio.played, []);
+  }
+  const { replay, parts, state } = page({ items: exchange() });
+  state.replyChannel = "second";
+  replay.offer(fragment);
+  await parts.listen.fire("click");
+  assert.equal(state.live, true);
+  assert.equal(parts.result.textContent, "Missing");
+});
+
+test("a lost guest recording stops the exchange, clears the transcript and never jumps to the host", async () => {
+  const { replay, parts, audio, state } = page({ items: exchange() });
+  replay.offer(fragment);
+  await parts.listen.fire("click");
+  audio.fire("ended");
+  audio.fire("error");
+  assert.equal(parts.lines.children.length, 0);
+  assert.equal(parts.result.textContent, "Failed");
+  assert.equal(parts.listen.focused, true);
+  assert.equal(state.live, true);
+  assert.deepEqual(audio.played, exchange().slice(0, 2).map(turn => turn.audio_url));
+});
+
+test("dismissal, channel changes, a new link and the live mic supersede a pending invitation", async () => {
+  const { replay, parts, state, audio } = page({ items: exchange() });
+  for (const cancel of [() => parts.dismiss.fire("click"), () => replay.forget(), () => replay.stop(),
+    () => replay.offer("#other"), () => { state.busy = true; }]) {
+    replay.offer(fragment);
+    const pending = parts.listen.fire("click");
+    cancel();
+    await pending;
+    assert.equal(state.live, true);
+    assert.deepEqual(audio.played, []);
+  }
+  assert.equal(state.dismissed, true);
+  assert.equal(parts.result.textContent, "Busy");
+  await parts.listen.fire("click");
+  assert.equal(state.asked.length, 5);
+  state.busy = false;
+  state.down = true;
+  await parts.listen.fire("click");
+  assert.equal(parts.result.textContent, "Failed");
+  assert.deepEqual(audio.played, []);
+});
+
+test("another choice within a playing programme takes precedence over a pending exchange", async () => {
+  const { play, parts, audio, replay } = page({ items: [...exchange(), talk("later", 14)] });
+  await play();
+  replay.offer(fragment);
+  const pending = parts.listen.fire("click");
+  parts.lines.children[3].children[0].fire("click");
+  await pending;
+  assert.equal(audio.src, "/replays/voice/later.mp3");
+  assert.equal(parts.lines.children.length, 4);
+});
+
+test("an error from a previous exchange cannot mark a new invitation as lost", async () => {
+  const { replay, parts, audio, state } = page({ items: exchange() });
+  replay.offer(fragment);
+  await parts.listen.fire("click");
+  replay.offer(fragment.replace(programme, "f".repeat(64)));
+  audio.fire("error");
+  assert.equal(parts.result.textContent, "");
+  assert.equal(parts.invite.hidden, false);
+  assert.equal(state.live, true);
 });

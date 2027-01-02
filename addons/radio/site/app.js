@@ -276,6 +276,7 @@
     inbox?.configure();
     updateRequestState();
     const url = new URL(window.location.href);
+    if (url.hash.startsWith("#talk/") && url.searchParams.get("ch") !== activeChannel) url.hash = "";
     if (activeChannel) {
       url.searchParams.set("ch", activeChannel);
     } else {
@@ -446,10 +447,17 @@
       audio: $("replay-audio"), deck: $("replay"), title: $("replay-title"), status: $("replay-status"),
       lines: $("replay-lines"), pause: $("replay-pause"), back: $("replay-back"), next: $("replay-next"),
       close: $("replay-close"), card: $("replay-card"), list: $("replay-list"), picks: $("replay-picks"),
+      share: $("replay-share"), link: $("replay-link"), invite: $("replay-invite"),
+      manual: $("replay-manual"), done: $("replay-done"),
+      listen: $("replay-listen"), dismiss: $("replay-dismiss"), result: $("replay-result"),
     },
     words: {
       get replay() { return requestText("Past broadcasts", "지난 방송 다시 듣기"); },
       get reply() { return requestText("Reply to my request", "내 사연에 대한 답변"); },
+      get excerpt() { return requestText("Host and guest", "진행자와 패널의 대화"); },
+      get missing() { return requestText("The full exchange is no longer available.", "지금은 이 대화를 온전히 들을 수 없어요."); },
+      get busy() { return requestText("Finish using the mic first.", "마이크 사용을 마친 뒤 눌러 주세요."); },
+      get copied() { return requestText("Link copied. Available for up to seven days after broadcast.", "링크를 복사했습니다. 방송 후 최대 7일간 들을 수 있습니다."); },
       get play() { return requestText("Play", "이어 듣기"); },
       get pause() { return requestText("Pause", "잠깐 멈춤"); },
       get tap() { return requestText("Press Play to start.", "이어 듣기를 눌러 주세요."); },
@@ -467,6 +475,12 @@
     face: (name) => window.RadioNacre?.stamp("face", name),
     channel: () => activeChannel,
     level: () => window.RadioPlayer.outputLevel(),
+    busy: () => Boolean(liveRoom?.busy()),
+    dismiss() {
+      if (!window.location.hash.startsWith("#talk/")) return;
+      try { window.history.replaceState(window.history.state ?? null, "", window.location.href.split("#")[0]); }
+      catch (_) { /* The invitation still closes in a restricted frame. */ }
+    },
     onStart() {
       liveBeforeReplay = window.RadioPlayer.isTuned();
       if (liveBeforeReplay) toggleListening();
@@ -476,6 +490,14 @@
     },
   });
   if (replay) window.RadioReplay.session = replay;
+  if (replay && !isMiniPopup) {
+    const incoming = () => {
+      const hash = window.location.hash;
+      if (hash !== "#broadcast-stage") replay.offer?.(hash);
+    };
+    incoming();
+    window.addEventListener?.("hashchange", incoming);
+  }
   const notes = $("notes") && window.RadioNotes?.create({
     parts: {
       box: $("notes"), cover: $("notes-cover"), title: $("notes-title"),
@@ -1997,6 +2019,14 @@
       "replay-back": requestText("Previous line", "이전 말"),
       "replay-next": requestText("Next line", "다음 말"),
       "replay-close": requestText("Back to live", "생방송으로 돌아가기"),
+      "replay-invite-title": requestText("A moment from a past broadcast", "지난 방송에서 나눈 대화"),
+      "replay-invite-note": requestText("Hear the host, the guest and the host’s response. Available for up to seven days after broadcast.",
+        "진행자가 건넨 말부터 패널의 답, 다시 진행자가 받은 말까지 이어집니다. 방송 후 최대 7일간 들을 수 있어요."),
+      "replay-listen": requestText("Play this exchange", "대화 이어 듣기"),
+      "replay-dismiss": requestText("Dismiss", "닫기"),
+      "replay-share": requestText("Copy link to this exchange", "대화 링크 복사"),
+      "replay-copy-label": requestText("Copy the selected link.", "선택된 대화 링크를 복사해 주세요."),
+      "replay-done": requestText("Done", "완료"),
       "replay-heading": requestText("Past broadcasts", "지난 방송 다시 듣기"),
       "replay-about": requestText("Talk from the last seven days. Songs show their titles only.",
         "최근 7일 동안 방송에서 한 이야기입니다. 노래는 제목만 보여 드립니다."),

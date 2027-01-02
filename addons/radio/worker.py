@@ -974,10 +974,7 @@ async def serve(args):
 
     path = getattr(args, "station_socket", None)
     if path and not args.station_service:
-        # A controller never opens the broadcast database, audio device or
-        # HTTP ports, including when the station is down.
-        await station_service.bridge(args)
-        return
+        raise ValueError("Start the native controller from the published lane.toml")
     if not path and getattr(args, "station_service", False):
         raise ValueError("--station-service requires --station-socket")
     hold_clock_priority()
@@ -1297,4 +1294,7 @@ if __name__ == "__main__":
     host_log.setFormatter(HostLogFormatter("%(asctime)s %(name)s %(message)s"))
     logging.basicConfig(handlers=[host_log], level=logging.INFO)
     with contextlib.suppress(asyncio.CancelledError):
-        asyncio.run(serve(build_parser().parse_args()))
+        settings = build_parser().parse_args()
+        if settings.station_service:
+            settings.station_command = sys.orig_argv
+        asyncio.run(serve(settings))

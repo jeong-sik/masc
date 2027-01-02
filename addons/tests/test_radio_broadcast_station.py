@@ -4429,6 +4429,63 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("local_path", song)
         self.assertNotIn("added_by", song)
 
+    async def test_discovery_skips_an_unreadable_record_before_ranking_and_limiting(self):
+        for track_id in ("validSong01", "wrongSong01", "wrongSong02"):
+            self.store.upsert_track(track_id=track_id, source=TrackSource.YOUTUBE, seconds=123,
+                                    artist="Morning", title="Quartet", added_by="host-a")
+        self.store.db.execute("UPDATE tracks SET seconds = 5.5 WHERE id = 'wrongSong01'")
+        self.store.db.execute("UPDATE tracks SET release_year = 'private' WHERE id = 'wrongSong02'")
+
+        async def found(query):
+            response = await self.pub_client.get("/discover", params={"q": query, "limit": 1},
+                                                 headers={"Host": "radio.example.org"})
+            self.assertEqual(response.status, 200)
+            return [song["id"] for song in (await response.json())["items"]]
+
+        for bad in ("wrongSong01", "wrongSong02"):
+            self.assertEqual(await found("https://www.youtube.com/watch?v=" + bad), [])
+        self.assertEqual(await found("Morning Quartet"), ["validSong01"])
+        self.assertEqual(await found("https://www.youtube.com/watch?v=validSong01"), ["validSong01"])
+        self.store.db.execute("UPDATE tracks SET release_year = 2024 WHERE id = 'wrongSong02'")
+        self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), ["wrongSong02"])
+
+    async def test_discovery_distinguishes_protocol_and_query_failures_without_echoing_private_data(self):
+        child = await asyncio.create_subprocess_exec(
+            "masc-addon-worker", "radio-discover", "--state", str(self.store.state_dir),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+        async def frame(value):
+            child.stdin.write((json.dumps(value) + "\n").encode())
+            await child.stdin.drain()
+            return json.loads(await child.stdout.readline())
+
+        try:
+            async with asyncio.timeout(15):
+                self.assertEqual(json.loads(await child.stdout.readline()), {"radio_discover": 1})
+                unavailable = {"unavailable": "reader"}
+                self.assertEqual(await frame(["private draft"]), unavailable)
+                self.assertEqual(await frame(["private country", False, "private draft", None]), unavailable)
+                query = ["KR", False, "private draft", None]
+                self.store.db.execute("ALTER TABLE tracks RENAME COLUMN seconds TO missing_seconds")
+                try:
+                    self.assertEqual(await frame(query), unavailable)
+                finally:
+                    self.store.db.execute("ALTER TABLE tracks RENAME COLUMN missing_seconds TO seconds")
+                self.assertEqual(await frame(query), {"items": []})
+                child.stdin.close()
+                stdout, stderr = await child.communicate()
+                self.assertEqual((child.returncode, stdout), (0, b""))
+                notices = []
+                for line in stderr.splitlines():
+                    self.assertEqual(line[:3], b"<3>")
+                    notices.append(json.loads(line[3:]))
+                self.assertEqual(notices, [{"radio_discover": stage} for stage in
+                                           ("invalid_request", "invalid_country", "catalogue_read")])
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.communicate()
+
     async def test_discover_bare_word_falls_through_on_a_cached_miss_but_a_link_stops(self):
         self.store.upsert_track(
             track_id="tchTrack999", source=TrackSource.YOUTUBE,

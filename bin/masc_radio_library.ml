@@ -20,7 +20,10 @@ let exchange env ~state inputs =
   (* Measure before taking any database lock. The owner checks the other
      settings before it commits this exact batch. EOF discards the batch. *)
   match Library.prepare inputs with
-  | Error _ -> send "refused" (`String "library"); 1
+  | Error reason ->
+    prerr_endline reason;
+    send "refused" (`String "library");
+    1
   | Ok library ->
     let input = Eio.Buf_read.of_flow ~max_size:4096 (Eio.Stdenv.stdin env) in
     send "prepared" (`Assoc [ "seeded_tracks", `Int (Library.seeded library);

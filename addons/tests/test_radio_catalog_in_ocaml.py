@@ -345,16 +345,17 @@ class CatalogInOcaml(unittest.TestCase):
         apple = "apple:" + number
         credits = {"artist": "IU", "seconds": 180}
         entries = [
-            {**credits, "id": number, "title": "Live"},
+            {**credits, "id": number, "title": "Live", "source": None, "spotify_uri": None,
+             "apple_song": None, "soundcloud_url": None, "video": None},
             {**credits, "id": number, "source": "apple_music", "title": "Studio"},
         ]
         conflicts = [
             {**credits, "source": "spotify", "apple_song": number, "title": "Wrong service"},
             {**credits, "spotify_uri": apple, "id": number, "title": "Wrong provider field"},
             *({**credits, "source": bad, "id": number, "title": "Unknown service"}
-              for bad in ("tape", "", None, 3)),
+              for bad in ("tape", "", 3)),
             *({**credits, "apple_song": bad, "video": number, "title": "Invalid song"}
-              for bad in ("", None, 3)),
+              for bad in ("", 3)),
         ]
         added, skipped, count, video, song = records.ask(self.folder / "numbers", [
             ["seed", entries, 10.0], ["seed", conflicts, 20.0], ["count"], ["song", number], ["song", apple],

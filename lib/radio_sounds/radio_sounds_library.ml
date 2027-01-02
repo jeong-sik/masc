@@ -34,8 +34,12 @@ let files inputs =
       Error "the music folder is not a readable directory"
 
 let prepare inputs =
-  let* seeds = Seed.read inputs.seed_file in
-  let+ files, omitted = files inputs in
+  let at_input kind path reason =
+    match path with
+    | None -> Printf.sprintf "%s (%S)" kind reason
+    | Some path -> Printf.sprintf "%s %S (%S)" kind path reason in
+  let* seeds = Result.map_error (at_input "Station song list" inputs.seed_file) (Seed.read inputs.seed_file) in
+  let+ files, omitted = Result.map_error (at_input "Station music folder" inputs.music_dir) (files inputs) in
   { seeds; files; omitted }
 
 let install writer t ~at =

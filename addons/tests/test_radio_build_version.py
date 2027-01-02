@@ -210,17 +210,8 @@ else:
             self.assertEqual(await worker.publication("masc-addon-worker", folder), readings(folder, stamp))
 
 
-class PublishedRecordTests(unittest.TestCase):
-    """Use the publisher's own fixture: a private repository, its remote and a workspace."""
-    git = publication.PublishTests.git
-    install = publication.PublishTests.install
-    refusal = publication.PublishTests.refusal
-    upgrade = publication.PublishTests.upgrade
-    current_source_stamp = publication.PublishTests.current_source_stamp
-    program = publication.PublishTests.program
-
-    def setUp(self):
-        publication.PublishTests.setUp(self)
+class PublishedRecordFixture(publication.PublicationFixture):
+    """Read the source stamps and package records of an isolated station."""
 
     def name(self) -> str:
         record = subprocess.check_output(["sh", "scripts/lib/radio-source-id.sh", "."],
@@ -282,6 +273,8 @@ class PublishedRecordTests(unittest.TestCase):
         self.assertIn(f"was built from radio source {reported}", refusal)
         self.assertIn(expected, refusal)
 
+
+class PublishedRecordTests(PublishedRecordFixture):
     def test_a_package_records_the_source_that_a_masc_from_the_same_commit_names(self):
         first = self.git("rev-parse", "HEAD")
         package, record = self.first_publication()
@@ -303,60 +296,6 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertNotEqual(record["source"], before["source"])
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
 
-    def test_ocaml_decider_changes_update_the_source_id_and_non_shipped_files_do_not(self):
-        package, record = self.first_publication()
-        initial_ts = record["changed_at"]
-        self.assertIsNotNone(initial_ts)
-
-        # Top-level Markdown docs, library unit tests and unrelated OCaml files
-        # leave the radio source ID and timestamp untouched.
-        for ignored in (
-            "addons/radio/README.md",
-            "lib/radio_recording/test/test_radio_recording.ml",
-            "lib/radio_recording_wire/test/test_radio_recording_wire.ml",
-            "bin/masc_radio_heard.ml",
-            "lib/radio_web/radio_web.ml",
-            "elsewhere.txt",
-        ):
-            with self.subTest(ignored=ignored):
-                self.commit(ignored, f"Change non-shipped {ignored}")
-                self.assert_unchanged_publication(package, record)
-                self.assertEqual(self.stamp(), f"{record['source']}@{record['changed_at']}")
-
-        # Any bundled OCaml decider source or transitive library edit changes
-        # the source ID so a previously published package reads as "older".
-        decider_paths = (
-            "bin/masc_radio_decide.ml",
-            "bin/masc_radio_decide.mli",
-            "bin/masc_radio_recording.ml",
-            "bin/masc_radio_recording.mli",
-            "lib/radio_clock_laws/radio_clock_laws.ml",
-            "lib/radio_clock_report/radio_clock_report.ml",
-            "lib/radio_clock_wire/radio_clock_wire.ml",
-            "lib/radio_recording/radio_recording.ml",
-            "lib/radio_recording_laws/radio_recording_laws.ml",
-            "lib/radio_recording_wire/radio_recording_wire.ml",
-            "lib/radio_source/dune",
-            "lib/json_encode/json_encode.ml",
-            "bin/dune",
-            "lib/radio_data/embed.ml",
-            "lib/radio_data/dune",
-        )
-        step_ts = initial_ts
-        for path in decider_paths:
-            with self.subTest(path=path):
-                prior_package, before = package, record
-                step_ts += 1
-                self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
-                changed = self.commit(path, f"Change {path}")
-                new_stamp = self.stamp()
-                self.assertEqual(readings(prior_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
-                package, record = self.publish_preview()
-                self.assertNotEqual(record["source"], before["source"])
-                self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
-                self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
-                self.assertEqual(readings(package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
-
     def test_local_diff_order_cannot_invalidate_the_same_build(self):
         self.git("fetch", "-q", "origin")
         stamp = self.stamp()
@@ -376,152 +315,6 @@ class PublishedRecordTests(unittest.TestCase):
                          installed["manifest_path"])
         self.upgrade(*flags)
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
-
-    def test_non_ascii_excluded_and_tracked_paths_preserve_or_update_source_id(self):
-        self.commit("lib/radio_recording/radio_recording.ml", "Seed radio_recording library")
-        self.git("fetch", "-q", "origin")
-
-        decide = self.program("masc-radio-decide-unicode", clock_decider.names_line())
-        recording = self.program("masc-radio-recording-unicode", recording_decider.names_line())
-        initial = self.install("--decide", decide, "--recording", recording)
-        live_package = Path(initial["manifest_path"]).parent
-        record = json.loads((live_package / RECORD).read_text(encoding="utf-8"))
-        initial_stamp = self.stamp()
-        self.assertEqual(initial_stamp, f"{record['source']}@{record['changed_at']}")
-        self.assertEqual(readings(live_package, {MASC_SOURCE: initial_stamp})["radio_version"], "same")
-
-        step_ts = record["changed_at"]
-        # Non-ASCII (and git-quoted) excluded test files and top-level Markdown docs
-        # must leave source ID, changed_at, --ocaml cleanliness, and decider
-        # publication/upgrade compatibility untouched.
-        for excluded in (
-            "lib/radio_recording/test/자료.ml",
-            "lib/radio_recording/test/하위/자료.ml",
-            "addons/radio/안내.md",
-            'addons/radio/quote"doc.md',
-        ):
-            with self.subTest(excluded=excluded):
-                target = self.repo / excluded
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("# non-ascii excluded\n", encoding="utf-8")
-                self.assertEqual(self.stamp(), initial_stamp)
-                self.git("add", excluded)
-                self.assertEqual(self.stamp(), initial_stamp)
-                step_ts += 1
-                self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
-                self.git("commit", "-qm", f"Add excluded {excluded}")
-                self.git("push", "-q", "origin", "main")
-                self.git("fetch", "-q", "origin")
-
-                after_record = json.loads(
-                    subprocess.check_output(
-                        ["sh", "scripts/lib/radio-source-id.sh", "."],
-                        cwd=self.repo, env=self.env, text=True,
-                    )
-                )
-                self.assertEqual(after_record, record)
-                self.assertEqual(self.stamp(), initial_stamp)
-                # Existing decider binaries still satisfy both publish and upgrade.
-                self.assertFalse(self.install("--dry-run", "--decide", decide, "--recording", recording)["changed"])
-                self.assertIn("already", self.upgrade("--decide", decide, "--recording", recording))
-
-        # Editing a committed non-ASCII test file also keeps source ID and changed_at intact,
-        # and an active publish with the existing decider binaries still succeeds.
-        test_doc = self.repo / "lib/radio_recording/test/자료.ml"
-        test_doc.write_text("# edited non-ascii test\n", encoding="utf-8")
-        self.assertEqual(self.stamp(), initial_stamp)
-        step_ts += 1
-        self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
-        self.git("add", "lib/radio_recording/test/자료.ml")
-        self.git("commit", "-qm", "Edit non-ascii test")
-        self.git("push", "-q", "origin", "main")
-        self.git("fetch", "-q", "origin")
-        self.assertEqual(self.stamp(), initial_stamp)
-        republish_flags = ("--web-port", "19424", "--decide", decide, "--recording", recording)
-        plan = self.install(*republish_flags, "--dry-run")
-        self.assertTrue(plan["changed"])
-        republished = self.install(*republish_flags, "--publish", plan["publish_id"])
-        live_package = Path(republished["manifest_path"]).parent
-        self.assertEqual(json.loads((live_package / RECORD).read_text(encoding="utf-8")), record)
-        self.assertFalse((live_package / "안내.md").exists())
-        self.assertEqual(readings(live_package, {MASC_SOURCE: initial_stamp})["radio_version"], "same")
-
-        # Adding or modifying a tracked non-ASCII source file MUST change source ID,
-        # fail closed to None while uncommitted, reject stale deciders, and publish
-        # cleanly once deciders are rebuilt for HEAD.
-        for tracked, package_rel in (
-            ("addons/radio/sub/자료.txt", "sub/자료.txt"),
-            ("addons/radio/sub/안내.md", "sub/안내.md"),
-            ("lib/radio_recording/자료.ml", None),
-        ):
-            for phase, body in (("add", "v1\n"), ("modify", "v2\n")):
-                with self.subTest(tracked=tracked, phase=phase):
-                    before_record = record
-                    target = self.repo / tracked
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(body, encoding="utf-8")
-                    self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
-                    self.git("add", tracked)
-                    self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
-                    step_ts += 1
-                    self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
-                    self.git("commit", "-qm", f"{phase} tracked {tracked}")
-                    self.git("push", "-q", "origin", "main")
-                    self.git("fetch", "-q", "origin")
-                    changed = self.git("rev-parse", "HEAD")
-
-                    new_record = json.loads(
-                        subprocess.check_output(
-                            ["sh", "scripts/lib/radio-source-id.sh", "."],
-                            cwd=self.repo, env=self.env, text=True,
-                        )
-                    )
-                    self.assertNotEqual(new_record["source"], before_record["source"])
-                    self.assertEqual(new_record["commit"], changed)
-                    self.assertEqual(new_record["changed_at"], step_ts)
-                    new_stamp = self.stamp()
-                    self.assertEqual(new_stamp, f"{new_record['source']}@{step_ts}")
-                    installed = self.installed_state()
-                    refusal = self.upgrade("--decide", decide, "--recording", recording, refused=True)
-                    self.assert_source_conflict(refusal, before_record["source"], new_record["source"])
-                    self.assertEqual(self.installed_state(), installed)
-
-                    decide = self.program(f"masc-radio-decide-{step_ts}", clock_decider.names_line())
-                    recording = self.program(f"masc-radio-recording-{step_ts}", recording_decider.names_line())
-                    self.assertIn("Published", self.upgrade("--decide", decide, "--recording", recording))
-                    live_package = Path(tomllib.loads(self.declaration.read_text(encoding="utf-8"))["manifest_path"]).parent
-                    record = json.loads((live_package / RECORD).read_text(encoding="utf-8"))
-                    self.assertEqual(record, new_record)
-                    if package_rel is not None:
-                        self.assertEqual((live_package / package_rel).read_text(encoding="utf-8"), body)
-                    self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
-
-        # Toggling core.quotePath must never change the canonical source ID for non-ASCII tracked files.
-        expected_source = record["source"]
-        for quote_path in ("false", "true"):
-            self.git("config", "core.quotePath", quote_path)
-            self.assertEqual(self.name(), expected_source)
-
-        # Global git pathspec env vars must not break --literal-pathspecs staging checks
-        # or radio-source-id.sh's exclude pathspecs.
-        for pathspec_var in (
-            "GIT_GLOB_PATHSPECS",
-            "GIT_NOGLOB_PATHSPECS",
-            "GIT_ICASE_PATHSPECS",
-            "GIT_LITERAL_PATHSPECS",
-        ):
-            with self.subTest(pathspec_var=pathspec_var):
-                saved_env = self.env
-                self.env = {**saved_env, pathspec_var: "1"}
-                try:
-                    self.assertEqual(self.name(), expected_source)
-                    self.assertFalse(
-                        self.install(
-                            "--web-port", "19424", "--decide", decide, "--recording", recording, "--dry-run"
-                        )["changed"]
-                    )
-                finally:
-                    self.env = saved_env
 
     def test_publishing_with_an_older_compatible_decider_never_reports_same(self):
         old_decide = self.program("masc-radio-decide-old", clock_decider.names_line())

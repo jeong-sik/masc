@@ -103,13 +103,13 @@ let cue req song =
   else Ok None
 
 let without_song req =
-  if Option.is_some req.listen_for || Option.is_some req.note || req.music = Some true then
-    invalid "Listening cues, music notes and alternatives require a song"
+  if Option.is_some req.listen_for || req.music = Some true then
+    invalid "Listening cues and alternatives require a song"
   else Ok None
 
 let new_selection (ctx : context) req (song : Copy.song) ~changed =
   match req.replacement, req.note with
-  | Some chosen, Some note when changed ->
+  | Some chosen, Some _ when changed ->
     if ctx.requires_choice && Option.is_none req.music then
       Command.refused "station_music_choice_required" "Say whether the station may substitute a recording"
     else
@@ -117,8 +117,7 @@ let new_selection (ctx : context) req (song : Copy.song) ~changed =
       if recording.track <> chosen || recording.track = song.recording.track then
         invalid "Select another recording from the verified catalogue"
       else
-        Ok { Copy.recording; listen_for = req.listen_for; station_music = req.music;
-             note = Some note; offer = None }
+        Ok { Copy.recording; listen_for = req.listen_for; station_music = req.music; offer = None }
   | Some _, _ | None, _ -> invalid "Reselection needs a new song, introduction and private break_note"
 
 let selection ctx req (change : Laws.adjustment) copy ~changed =
@@ -135,11 +134,16 @@ let selection ctx req (change : Laws.adjustment) copy ~changed =
         else
           let station_music =
             if requested then song.station_music else inherit_if_omitted req.music song.station_music in
-          let note = inherit_if_omitted req.note song.note in
-          Ok { song with station_music; note; listen_for } in
+          Ok { song with station_music; listen_for } in
     let+ offer = Command.failed (ctx.origin next) in
     Some { next with offer }
   | (Drop_music | New_music), None | Refuse_music, _ -> invalid "The draft has no song to change"
+
+(* The reason for a song stays with the revision that had it. *)
+let note req (change : Laws.adjustment) copy =
+  match change with
+  | Keep_music -> inherit_if_omitted req.note (Copy.note copy)
+  | Drop_music | New_music | Refuse_music -> req.note
 
 let stale () = Command.refused "stale_self_review" "Choose your own current completed line"
 
@@ -155,7 +159,7 @@ let references ~today (prior : Copy.presenter) (given : Form.references) =
     | Some fresh -> Masc_result_list.map by fresh in
   report, sources
 
-let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~words ~song =
+let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~words ~note ~song =
   let* report, sources = references ~today:ctx.today prior req.references in
   let* invites =
     if not req.drop_invitation then Ok prior.invites
@@ -163,13 +167,13 @@ let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~wo
     else Ok None in
   let+ reflection = match req.reflection with
     | None -> Ok (if Laws.keep_observation req.drop_invitation change then reflection else None)
-    | Some note ->
-      let* heard = Command.failed (ctx.heard note.heard) in
-      if heard then Ok (Some note) else stale () in
+    | Some own ->
+      let* heard = Command.failed (ctx.heard own.heard) in
+      if heard then Ok (Some own) else stale () in
   let about = { prior with song; report; checked = sources; invites; repeats = None } in
-  Copy.Presents { words; reflection; about }
+  Copy.Presents { words; reflection; note; about }
 
-let guest ctx req (prior : Copy.answer) reflection ~words =
+let guest ctx req (prior : Copy.answer) reflection ~words ~note =
   let* () = match prior.aside with
     | None -> Ok ()
     | Some aside ->
@@ -177,13 +181,13 @@ let guest ctx req (prior : Copy.answer) reflection ~words =
       if String.equal phrase.says aside.says then Ok ()
       else invalid "The aside must still fit the revised reply" in
   let* more, latest = ctx.answer prior in
-  let fresh (note : Copy.reflection) = Option.equal String.equal latest (Some note.heard) in
+  let fresh (own : Copy.reflection) = Option.equal String.equal latest (Some own.heard) in
   let+ reflection = match req.reflection with
-    | Some note -> if fresh note then Ok (Some note) else stale ()
-    | None -> Ok (Option.bind reflection (fun note -> if fresh note then Some note else None)) in
+    | Some own -> if fresh own then Ok (Some own) else stale ()
+    | None -> Ok (Option.bind reflection (fun own -> if fresh own then Some own else None)) in
   let append ids id = if List.mem id ids then ids else id :: ids in
   let sources = List.rev (List.fold_left append (List.rev prior.sources) more) in
-  Copy.Answers { words = Some words; reflection; about = { prior with sources } }
+  Copy.Answers { words = Some words; reflection; note; about = { prior with sources } }
 
 (* No editorial credit, private source newly visible to the writer, or
    disappearance of an old observation can itself justify another turn. *)
@@ -193,23 +197,24 @@ let revise ctx (kept : Script.kept) req =
   let* words = words copy req in
   let changed_words = not (Option.equal String.equal (Copy.words copy) (Some words)) in
   let* song = selection ctx req changed copy ~changed:changed_words in
+  let note = note req changed copy in
   let* revised = match copy with
-    | Presents { about; reflection; _ } -> presenter ctx req changed about reflection ~words ~song
+    | Presents { about; reflection; _ } -> presenter ctx req changed about reflection ~words ~note ~song
     | (Answers _ | Reads _) when req.drop_invitation || Form.supplied req.references ->
       invalid "Guest invitations and private references belong to the presenter"
     | Answers { words = None; _ } -> invalid "The guest withdrew the answer"
-    | Answers { about; reflection; words = Some _ } -> guest ctx req about reflection ~words
+    | Answers { about; reflection; words = Some _ } -> guest ctx req about reflection ~words ~note
     | Reads { story; _ } ->
       if Option.is_some req.reflection then invalid "A bulletin cannot carry a personal review"
-      else Ok (Copy.Reads { words; story }) in
+      else Ok (Copy.Reads { words; note; story }) in
   let editing = function
     | Copy.Presents { about; reflection; _ } ->
-      let music = Option.map (fun (s : Copy.song) -> s.recording, s.listen_for, s.note, s.station_music) about.song in
+      let music = Option.map (fun (s : Copy.song) -> s.recording, s.listen_for, s.station_music) about.song in
       music, about.invites, (about.report, about.checked), reflection
     | Answers { reflection; _ } -> None, None, (None, []), reflection
     | Reads _ -> None, None, (None, []), None in
   let comparable version =
-    let music, invitation, cited, note = editing version in
-    music, invitation, cited, (if Option.is_some req.reflection then note else None) in
+    let music, invitation, cited, own = editing version in
+    music, invitation, cited, Copy.note version, (if Option.is_some req.reflection then own else None) in
   if changed_words || comparable copy <> comparable revised then Ok revised
   else invalid "Change the wording or editorial choices before resubmitting"

@@ -272,7 +272,7 @@ let requested db =
   let recording : Copy.recording = {
     track = row.id; artist = row.about.de_artist; title = row.about.de_title; seconds = row.about.de_seconds;
   } in
-  let song : Copy.song = { recording; listen_for = None; station_music = None; note = None; offer = None } in
+  let song : Copy.song = { recording; listen_for = None; station_music = None; offer = None } in
   let request = match write db (fun w ->
       Requests.add w ~channel:"main" ~listener:"listener" ~query:"Catalogue entry"
         ~note:"" ~song:track ~accepting:true ~at:100. ()) with
@@ -392,7 +392,7 @@ let follow_up db =
 
 let guest db =
   let reply = Copy.Answers {
-    words = Some "Good evening"; reflection = None;
+    words = Some "Good evening"; reflection = None; note = None;
     about = { ask = "question"; in_thread = "discussion"; callout = None; aside = None;
               shared = false; sources = [] } } in
   conversation db ~author:"guest" ~panel:true reply
@@ -419,7 +419,7 @@ let wire db =
   same ~feeds:(Some []) now Retired_copy;
   same 150. Retired_copy;
   let programme = require "no programme" (context db).programme in
-  let copy = Copy.Reads { words = "Morning bulletin"; story } in
+  let copy = Copy.Reads { words = "Morning bulletin"; note = None; story } in
   let notice = Draft.submit db ~programme ~author:"rin" copy in
   Radio_author_cases.received db notice;
   let station = Retakes.create db in

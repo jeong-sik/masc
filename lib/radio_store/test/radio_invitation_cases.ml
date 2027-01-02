@@ -248,7 +248,7 @@ let reviewed db =
   deliver_event db notice event;
   let ask = item.ask.ak_id and id = require "review id" item.review in
   let copy words = Copy.Answers {
-    words = Some words; reflection = None;
+    words = Some words; reflection = None; note = None;
     about = { ask; in_thread = thread; callout = None; aside = None; shared = false; sources = [] } } in
   let pointer revision state =
     let script = Json.member "reply_script" (final (read ~outputs:[] db event)) in

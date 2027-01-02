@@ -24,7 +24,7 @@ let entry page = Json.to_string (Json.member "script_id" page)
 
 let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const true)
     ?(curator = "first") ?(offered = true) ?(delivery = Radio_station.Config.Scripted)
-    ?reflection ?(about = blank) ?(consent = true) ?(at = now) db =
+    ?reflection ?note ?(about = blank) ?(consent = true) ?(at = now) db =
   let effects = ref 0 and retired = ref 0 in
   let invoke writer ~now =
     let open Result.Syntax in
@@ -51,7 +51,7 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
     } in
     Submission.present writer ctx ~desk ~author:by
       ~delivery ~consent ~mark_effect:(fun () -> incr effects)
-      ~fits ~words ~reflection about in
+      ~fits ~words ~reflection ~note about in
   let result = Command.in_one_piece db ~now:(fun () -> at) invoke in
   let count = match result with
     | Ok (Submission.Filed _) | Error (Command.Failed _) -> 1
@@ -123,8 +123,7 @@ let introduction db =
   let recording : Copy.recording = {
     track = row.id; artist = row.about.de_artist; title = row.about.de_title; seconds = row.about.de_seconds;
   } in
-  let song : Copy.song = { recording; listen_for = None; station_music = Some false;
-                           note = None; offer = None } in
+  let song : Copy.song = { recording; listen_for = None; station_music = Some false; offer = None } in
   { blank with song = Some song }
 
 let recredited db =
@@ -134,7 +133,7 @@ let recredited db =
   let reflection : Copy.reflection = {
     heard = String.make 64 'e'; observation = "private observation"; change = "a different pause"
   } in
-  repeated id (submit ~about ~reflection ~curator:"second" db);
+  repeated id (submit ~about ~reflection ~note:"another reason" ~curator:"second" db);
   let next = require "lost first copy" (ok (Script.find db id)) in
   Alcotest.(check bool) "neither the credit nor the private observation was overwritten" true
     (next.version.copy = original.version.copy);

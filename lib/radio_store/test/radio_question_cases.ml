@@ -198,7 +198,7 @@ let answer db =
     Radio_store.Panel.ask w ~question:"question" ~guest:"guest" ~prompt:"Private" ~review:true ~at:104.) in
   let id = require "missing review" item.review in
   let words = Copy.Answers {
-    words = Some "Nurses, on weekdays"; reflection = None;
+    words = Some "Nurses, on weekdays"; reflection = None; note = None;
     about = { ask = item.ask.ak_id; in_thread = "bus"; callout = None; aside = None; shared = false; sources = [] } } in
   let kept = write db (fun w ->
     Script.add w ~id ~channel:"main" ~author:"guest" ~programme:"show" ~context:[] words ~at:105.) in

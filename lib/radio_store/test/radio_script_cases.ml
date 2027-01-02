@@ -214,7 +214,7 @@ let revision db =
 
 let guest db =
   let reply = Copy.Answers {
-    words = Some "Good evening"; reflection = None;
+    words = Some "Good evening"; reflection = None; note = None;
     about = { ask = "question"; in_thread = "discussion"; callout = None; aside = None;
               shared = false; sources = [] } } in
   let changes = send_back db (submit db ~author:"guest" reply) in

@@ -416,7 +416,7 @@ class SongChoice(ScriptDeskCase):
             await self.call(actor, "radio_script_revise", **args, rejected=True)
         for extra in ({"consent": False}, {"revision": 2}, {"drop_track": "true"}, {"drop_track": 1},
                       {"replacement_track_id": self.track["id"]}, {"allow_station_music": True},
-                      {"listen_for": "첫 소리"}, {"break_note": "잘 어울려요."}, {"drop_invitation": True}):
+                      {"listen_for": "첫 소리"}, {"drop_invitation": True}):
             with self.subTest(extra=extra):
                 await self.call("host-a", "radio_script_revise", **{**args, **extra}, rejected=True)
         self.assertTrue(self.air.scripts.next_song_reserved("main"))

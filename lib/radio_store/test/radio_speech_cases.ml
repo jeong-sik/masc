@@ -133,10 +133,13 @@ let spoken_comment db =
     refused "invalid_input" (receive ~inviting:false db ~at:now (solo ~delivery first) filed))
     [[]; [ "delivery", `String "ad_lib" ]];
   refused "stale_reply" (receive ~inviting:false db ~at:now (solo second) filed);
-  let id = accepted (receive ~inviting:false ~writes:true db ~at:now (solo first) filed) in
+  let reason = "He asked about silence, so this answers him" in
+  let explained = solo first ~delivery:[ "delivery", `String "scripted"; "break_note", `String reason ] in
+  let id = accepted (receive ~inviting:false ~writes:true db ~at:now explained filed) in
   let draft = require "the comment was filed" (ok (Script.find db id)) in
   match draft.version.copy with
-  | Copy.Presents { about; words; _ } ->
+  | Copy.Presents { about; words; note; _ } ->
+    Alcotest.(check (option string)) "the reason, without a song" (Some reason) note;
     Alcotest.(check string) "the host's own words" "I would leave the silence in." words;
     Alcotest.(check (option string)) "the answer" (Some first) about.continues;
     Alcotest.(check bool) "no song or follow-up" true

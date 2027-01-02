@@ -41,7 +41,7 @@ let failed detail = function
   | Error (Command.Refused _) | Ok _ -> Alcotest.fail "the writer should have rolled back"
 
 let bulletin = Radio_store.Copy.Reads {
-  words = "The morning bulletin";
+  words = "The morning bulletin"; note = None;
   story = { origin = Private { created_at = 90. }; channel = "main"; title = "Morning"; kind = Bulletin;
             author = "newsroom"; priority = 1 } }
 

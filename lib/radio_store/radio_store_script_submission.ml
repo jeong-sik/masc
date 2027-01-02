@@ -126,8 +126,8 @@ let check_follow desk (about : Copy.presenter) =
   | Some reply -> desk.follow about ~reply
 
 let submit writer (ctx : Clock.context) ~desk ~author ~scripted ~planned ~mark_effect ~fits
-    (about : Copy.presenter) ~reflection ~words =
-  let copy = Copy.Presents { about; words; reflection } in
+    (about : Copy.presenter) ~reflection ~note ~words =
+  let copy = Copy.Presents { about; words; reflection; note } in
   let db = Database.reading writer and channel = ctx.place.channel.id in
   let* assigned = Command.failed (Programme.assigned db ctx ~outputs:desk.outputs ~reader:false author) in
   if not assigned then Command.refused "not_authorized" "This programme cannot accept a draft from this presenter"
@@ -180,7 +180,7 @@ let check_break db ~channel ~scripted ~has_note ~question (about : Copy.presente
     invalid "Submit a planned music break with a script and a private reason, after the guest has answered"
 
 let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_effect ~fits
-    ~words ~reflection (about : Copy.presenter) =
+    ~words ~reflection ~note (about : Copy.presenter) =
   let db = Database.reading writer and station = ctx.station in
   let scripted = delivery = Config.Scripted in
   let by = Some author in
@@ -192,7 +192,7 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
     | None -> false, false in
   let question = Option.is_some about.invites in
   let needs_report = Laws.needs_report review question (Option.is_some about.thread) in
-  let has_note = Option.is_some (Option.bind about.song (fun song -> song.note)) in
+  let has_note = Option.is_some note in
   if not consent then invalid "Explicit consent is required for spoken audio"
   else if not (desk.actions.current_settings && ctx.place.channel.air.ch_enabled && Option.is_some ctx.programme) then
     Command.refused "queue_changed" "Read the current station and programme again"
@@ -206,14 +206,14 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
       | Ok () -> Ok () in
     let* about = credit db desk about in
     let offered = Option.is_some (Option.bind about.song (fun song -> song.offer)) in
-    let draft = Copy.Presents { about; words; reflection } in
+    let draft = Copy.Presents { about; words; reflection; note } in
     let* words = Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason })
         (Form.spoken draft words) in
-    let* about = Command.failed (Receipts.prepare db ctx ~author ~words ~reflection about) in
+    let* about = Command.failed (Receipts.prepare db ctx ~author ~words about) in
     match Laws.destination_for scripted offered (Copy.cites about) (Option.is_some about.repeats) with
     | Microphone ->
       let+ () = check_follow desk about in
       No_review
     | Needs_script -> Command.refused "review_required" "An offered recording needs independent review"
     | Editor -> submit writer ctx ~desk ~author ~scripted ~planned ~mark_effect ~fits
-        about ~reflection ~words
+        about ~reflection ~note ~words

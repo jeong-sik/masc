@@ -200,6 +200,7 @@ def _submitted_copy(version: dict) -> dict:
     submitted.pop("repeat_of_ask_id", None)
     # A retry with a different private observation must not queue another take.
     submitted.pop("self_review", None)
+    submitted.pop("break_note", None)
     # Compare the spoken proposal first, then check its private sources for a conflict.
     submitted.pop("script_sources", None)
     # Attribution can change without changing what the author submitted.
@@ -871,7 +872,8 @@ class ScriptDesk:
         return context
 
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
-        if not (copy.get("thread_id") or copy.get("break_note")):
+        music_break = copy.get("break_note") and copy.get("track_id")
+        if not (copy.get("thread_id") or music_break):
             return None
         station = self.air.config.station
         ch = station.channel(row["channel"])
@@ -1566,7 +1568,7 @@ class ScriptDesk:
             if drop_track:
                 if replacing or not copy["track_id"] or copy["request_id"]:
                     raise ValueError("Only a regular rewrite of a presenter pick may drop its song")
-                if replacement_track_id is not None or listen_for is not None or break_note is not None or allow_station_music:
+                if replacement_track_id is not None or listen_for is not None or allow_station_music:
                     raise ValueError("Omit song options when setting drop_track=true")
                 copy = _without_track(copy)
                 cue = None
@@ -1599,8 +1601,6 @@ class ScriptDesk:
                 copy["music_offer"] = proposal
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
-            if break_note is not None and not copy["track_id"]:
-                raise ValueError("A private break_note requires a song introduction")
             note = plain(break_note, PRIVATE_NOTE_MAX) if break_note is not None else copy.get("break_note")
             # A presenter can first designate the original during revision.
             # Keep an omitted choice distinct from an explicit refusal of music.

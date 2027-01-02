@@ -54,7 +54,7 @@ let song () =
     track = ok (Radio_station.Track.of_string "apple:1220001003");
     title = "Example"; artist = "Example"; seconds = 30 } in
   let check ?offer requested limit =
-    let song : Copy.song = { recording; listen_for = None; station_music = None; note = None; offer } in
+    let song : Copy.song = { recording; listen_for = None; station_music = None; offer } in
     Window.check ~now:100. ~start:105. ~until:(Some limit) ~tick:1. ~seconds:(Some 2.)
       (Window.Introduction { song; requested }) in
   capacity "a request ends on the boundary" Fits (check true 137.);

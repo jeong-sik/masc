@@ -404,10 +404,7 @@ class AirLiveActionsMixin:
             opener = clean_guest and not thread_id and show and show.review_panel_sources
             missing_report = approval is None and opener and report is None
             extra_report = report is not None and not opener
-            # Show both rules together. A question may need a source even
-            # when a music editor also reviews this programme's songs.
-            if (actor and approval is None and clean_guest and not track
-                    and (break_note is not None or missing_report or extra_report)):
+            if actor and approval is None and clean_guest and not track and (missing_report or extra_report):
                 raise GuestQuestionFields(report_required=bool(opener))
             if missing_report:
                 raise ValueError("This programme opens a panel with a checked report. Check radio_newsroom leads. "
@@ -477,8 +474,8 @@ class AirLiveActionsMixin:
             if approval is not None:
                 return None
             check_music_break(station, current, at)
-            if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
-                raise ValueError("A private break_note belongs to a scripted song introduction")
+            if break_note is not None and delivery != Delivery.SCRIPTED:
+                raise ValueError("A private break_note belongs to scripted delivery")
             if self_review is not None and delivery != Delivery.SCRIPTED:
                 raise ValueError("A private self_review belongs to a scripted presenter draft")
             copy = {

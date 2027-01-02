@@ -41,9 +41,11 @@ type line = {
   delivery : Config.delivery;
   about : Copy.presenter;
   reflection : Copy.reflection option;
+  note : string option;
 }
 
-let copy line = Copy.Presents { words = line.words; reflection = line.reflection; about = line.about }
+let copy line =
+  Copy.Presents { words = line.words; reflection = line.reflection; note = line.note; about = line.about }
 
 type plan = {
   channel : string;
@@ -134,19 +136,19 @@ let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) sele
   if said.alternative = Some true && not alternative then
     invalid "Station alternatives require a scripted song without a listener request"
   else if not scripted && (Option.is_some said.note || Option.is_some said.reflection) then
-    invalid "Use a script to include private observations or a music note"
+    invalid "Use a script to include private observations or a private note"
   else
     let station_music = if Option.is_some r.listener then None else said.alternative in
     let selected = Option.map Copy.of_track selected in
     let song = Option.map (fun recording ->
-      { Copy.recording; listen_for = said.cue; station_music; note = said.note; offer = None }) selected in
+      { Copy.recording; listen_for = said.cue; station_music; offer = None }) selected in
     let previous () =
       let* last, waiting = Command.failed (checks.before ()) in
       checked (Intro.previous ~channel:ctx.place.channel.id ~waiting last) in
     let+ words, follows = Intro.expand ~selected ~previous said.original in
     let about = { Copy.song; follows; request = r.listener; thread = said.thread; invites; report; checked = sources;
                   excerpt = said.excerpt; continues = said.reply; repeats = None } in
-    { words; consent = said.consent; intention; delivery; about; reflection = said.reflection }
+    { words; consent = said.consent; intention; delivery; about; reflection = said.reflection; note = said.note }
 
 let select db = function
   | None -> Ok None
@@ -213,7 +215,7 @@ let receive writer ctx ~checks ~actor ~desk ~mark_effect ~fits ~recorded request
     let song = match plan.speech with
       | Some line -> line.about.song
       | None -> Option.map (fun row ->
-          { Copy.recording = Copy.of_track row; listen_for = None; note = None;
+          { Copy.recording = Copy.of_track row; listen_for = None;
             station_music = None; offer = None }) plan.selected in
     let* () = Submission.unreserved db desk ~channel:plan.channel ~listener:plan.listener in
     let* () = match song with
@@ -231,7 +233,7 @@ let receive writer ctx ~checks ~actor ~desk ~mark_effect ~fits ~recorded request
       else immediate ()
     | Some line, Some author ->
       let* result = Submission.present writer ctx ~desk ~author ~delivery:line.delivery
-          ~consent:line.consent ~mark_effect ~fits ~words:line.words ~reflection:line.reflection line.about in
+          ~consent:line.consent ~mark_effect ~fits ~words:line.words ~reflection:line.reflection ~note:line.note line.about in
       match result with
       | No_review -> immediate ()
       | Filed page -> Ok (Filed page)

@@ -37,7 +37,7 @@ val present :
   Radio_store_database.writing -> Radio_store_clock.context -> desk:desk ->
   author:string -> delivery:Radio_station.Config.delivery -> consent:bool ->
   mark_effect:(unit -> unit) -> fits:(Yojson.Safe.t -> bool) ->
-  words:string -> reflection:Radio_store_copy.reflection option -> Radio_store_copy.presenter ->
+  words:string -> reflection:Radio_store_copy.reflection option -> note:string option -> Radio_store_copy.presenter ->
   (outcome, Radio_store_command.trouble) result
 (** Supply the authenticated presenter and a checked proposal, including
     permission to quote, the invitation and any report. Recheck the

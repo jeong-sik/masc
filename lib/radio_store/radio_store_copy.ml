@@ -59,7 +59,6 @@ type song = {
   recording : recording;
   listen_for : string option;
   station_music : bool option;
-  note : string option;
   offer : offer option;
 }
 
@@ -109,13 +108,16 @@ type story = {
 }
 
 type t =
-  | Presents of { words : string; reflection : reflection option; about : presenter }
-  | Answers of { words : string option; reflection : reflection option; about : answer }
-  | Reads of { words : string; story : story }
+  | Presents of { words : string; reflection : reflection option; note : string option; about : presenter }
+  | Answers of { words : string option; reflection : reflection option; note : string option; about : answer }
+  | Reads of { words : string; note : string option; story : story }
 
 let words = function
   | Presents { words; _ } | Reads { words; _ } -> Some words
   | Answers { words; _ } -> words
+
+let note = function
+  | Presents { note; _ } | Answers { note; _ } | Reads { note; _ } -> note
 
 let presenter = function
   | Presents { about; _ } -> Some about
@@ -192,7 +194,9 @@ let offer_json { proposals; deadline } =
   let proposal { edition; curator } = `Assoc [ "edition", text edition; "curator", text curator ] in
   `Assoc [ "proposals", `List (List.map proposal proposals); "deadline", `Int deadline ]
 
-let presents words reflection about =
+let private_note note = if_there "break_note" text note
+
+let presents words reflection note about =
   let of_song read = Option.map read about.song in
   let of_song_or_nothing read = Option.bind about.song read in
   let invited read = Option.bind about.invites read in
@@ -204,7 +208,7 @@ let presents words reflection about =
     "thread_id", or_null text about.thread; "request_id", or_null text about.request ]
   @ references about
   @ if_there "allow_station_music" (fun may -> `Bool may) (of_song_or_nothing (fun song -> song.station_music))
-  @ if_there "break_note" text (of_song_or_nothing (fun song -> song.note))
+  @ private_note note
   @ if_there "self_review" reflection_json reflection
   @ if_there "excerpt_id" text about.excerpt
   @ if_there "previous_segment_id" text about.follows
@@ -215,11 +219,12 @@ let presents words reflection about =
 
 let without keys = List.map (fun key -> key, `Null) keys
 
-let answers words reflection about =
+let answers words reflection note about =
   let aside { says; at_ms } = `Assoc [ "text", text says; "at_ms", `Int at_ms ] in
   if_there "text" text words
   @ without [ "track_id"; "recording"; "listen_for"; "ask_guest"; "request_id" ]
   @ [ "thread_id", text about.in_thread ]
+  @ private_note note
   @ if_there "self_review" reflection_json reflection
   @ [ "panel_reply",
       `Assoc
@@ -227,7 +232,7 @@ let answers words reflection about =
           "backchannel", or_null aside about.aside; "share_for_review", `Bool about.shared;
           "sources", `List (List.map text about.sources) ] ]
 
-let reads words story =
+let reads words note story =
   let id, more = match story.origin with
     | Of_the_desk { id; edition } -> [ "id", text id ], if_there "edition" text edition
     | Private { created_at } -> [], [ "created_at", `Float created_at ] in
@@ -239,11 +244,12 @@ let reads words story =
              "author", text story.author; "priority", `Int story.priority ]
          @ more);
       "recording", `Null ]
+  @ private_note note
 
 let to_json = function
-  | Presents { words; reflection; about } -> `Assoc (presents words reflection about)
-  | Answers { words; reflection; about } -> `Assoc (answers words reflection about)
-  | Reads { words; story } -> `Assoc (reads words story)
+  | Presents { words; reflection; note; about } -> `Assoc (presents words reflection note about)
+  | Answers { words; reflection; note; about } -> `Assoc (answers words reflection note about)
+  | Reads { words; note; story } -> `Assoc (reads words note story)
 
 let written copy =
   Result.map_error Json.describe
@@ -297,7 +303,7 @@ let offer_of fields =
 
 let offer_of_json = as_object offer_of "music_offer"
 
-let of_a_song = [ "track_id"; "listen_for"; "allow_station_music"; "break_note"; "music_offer" ]
+let of_a_song = [ "track_id"; "listen_for"; "allow_station_music"; "music_offer" ]
 
 let song_of (fields : fields) =
   let* recording = may (as_object recording_of) "recording" fields in
@@ -311,10 +317,9 @@ let song_of (fields : fields) =
     let* track = need as_text "track_id" fields in
     let* listen_for = may as_text "listen_for" fields in
     let* station_music = may as_choice "allow_station_music" fields in
-    let* note = may as_text "break_note" fields in
     let* offer = may (as_object offer_of) "music_offer" fields in
     if String.equal track (Track.to_string recording.track) then
-      Ok (Some { recording; listen_for; station_music; note; offer })
+      Ok (Some { recording; listen_for; station_music; offer })
     else refused "track_id" "that of the recording"
 
 let invites_of fields =
@@ -325,8 +330,11 @@ let invites_of fields =
   | None, None -> Ok None
   | None, Some _ -> refused "question" "for a guest"
 
+let note_of fields = may as_text "break_note" fields
+
 let presenter_of fields =
   let* words = need as_text "text" fields in
+  let* note = note_of fields in
   let* reflection = may (as_object reflection_of) "self_review" fields in
   let* song = song_of fields in
   let* follows = may as_text "previous_segment_id" fields in
@@ -338,7 +346,7 @@ let presenter_of fields =
   let* continues = may as_text "panel_reply_id" fields in
   let* repeats = may as_text "repeat_of_ask_id" fields in
   Ok (Presents
-        { words; reflection;
+        { words; reflection; note;
           about = { song; follows; request; thread; invites; report; checked = Option.value checked ~default:[];
                   excerpt; continues; repeats } })
 
@@ -349,6 +357,7 @@ let aside_of fields =
 
 let answer_of fields reply =
   let* words = may as_text "text" fields in
+  let* note = note_of fields in
   let* reflection = may (as_object reflection_of) "self_review" fields in
   let* in_thread = need as_text "thread_id" fields in
   let* ask = need as_text "ask_id" reply in
@@ -356,7 +365,7 @@ let answer_of fields reply =
   let* aside = may (as_object aside_of) "backchannel" reply in
   let* shared = need as_choice "share_for_review" reply in
   let* sources = need (as_list as_text) "sources" reply in
-  Ok (Answers { words; reflection; about = { ask; in_thread; callout; aside; shared; sources } })
+  Ok (Answers { words; reflection; note; about = { ask; in_thread; callout; aside; shared; sources } })
 
 let as_kind key value =
   let* name = as_text key value in
@@ -366,6 +375,7 @@ let as_kind key value =
 
 let story_of fields newsroom =
   let* words = need as_text "text" fields in
+  let* note = note_of fields in
   let* id = may as_text "id" newsroom in
   let* origin = match id with
     | Some id -> Result.map (fun edition -> Of_the_desk { id; edition }) (may as_text "edition" newsroom)
@@ -375,7 +385,7 @@ let story_of fields newsroom =
   let* kind = need as_kind "kind" newsroom in
   let* author = need as_text "author" newsroom in
   let* priority = need as_whole "priority" newsroom in
-  Ok (Reads { words; story = { origin; channel; title; kind; author; priority } })
+  Ok (Reads { words; note; story = { origin; channel; title; kind; author; priority } })
 
 let of_json : Yojson.Safe.t -> (t, string) result = function
   | `Assoc fields ->

@@ -55,8 +55,8 @@ ALLOW_STATION_MUSIC = {
 }
 BREAK_NOTE = {
     **STR, "maxLength": PRIVATE_NOTE_MAX,
-    "description": "Private note to the script reviewer. What changed in the conversation, "
-                   "what remains open, and why switch to music now? Explain if the panel is unavailable.",
+    "description": "Private note to whoever judges the script, with or without a song. Never aired. "
+                   "Say what you changed after feedback, or why music belongs here now.",
 }
 SELF_REVIEW = closed({
     "voice_segment_id": {**STR, "description": "Use recent_host_lines.lines for a host, last_reply_review "
@@ -365,7 +365,7 @@ TOOL_SPECS = {
         "Send a prepared follow-up for review if you want another turn from the guest. "
         "Keep unanswered material private. If leaving for music, use next_break.panel_song_intro if available. "
         "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
-        "playback in a separate ad lib. Omit break_note without a track_id. "
+        "playback in a separate ad lib. "
         f"{MUSIC_BREAK_GUIDANCE} "
         "For scripted speech use self_review to show the editor how you improved on an earlier on-air line. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "

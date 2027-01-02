@@ -80,8 +80,8 @@ let parse tool fields =
       let* reflection = read (Fields.as_object Form.reflection) "self_review" in
       let* references = Form.references fields in
       let* excerpt = token "excerpt_id" in
-      if Option.is_none track && (Option.is_some cue || Option.is_some note) then
-        Error "Listening cues and music notes require a track"
+      if Option.is_none track && Option.is_some cue then
+        Error "A listening cue requires a track"
       else
         Ok (finish (Some { original; consent; delivery; cue; note; alternative; reflection; guest; prompt;
                            closing = Option.value closing ~default:false; thread; reply; references; excerpt }))

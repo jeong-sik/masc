@@ -9,7 +9,7 @@ import { findRecordedOperationReply, parseChatMessageBlocks, summarizeCompact } 
 import { chatInstant } from './chat-message-labels'
 import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
 import type { ReplyEvidenceTarget } from './keeper-reply-evidence'
-import type { ChatTranscriptEntry, KeeperRosterItem } from './types'
+import type { ChatTranscriptEntry, DebugCompanionTab, KeeperRosterItem } from './types'
 import './keeper-code-side-panel.css'
 
 const debugCompanion = createPreloadableLazy(async () => (await import('./keeper-debug-companion')).KeeperDebugCompanion)
@@ -53,7 +53,7 @@ export interface ChatSidePanel {
   /** Opens `view`, and closes it when it is the one open. */
   readonly toggleCompanion: (view: CompanionSideView) => void
   readonly closeCompanion: () => void
-  readonly openCompanionForTurn: (turnRef: string) => void
+  readonly openCompanionForTurn: (turnRef: string | null, tab?: DebugCompanionTab) => void
   readonly focusComposer: () => void
 }
 
@@ -126,11 +126,11 @@ export function useChatSidePanel(owner: {
     setCompanionTurn(null)
     setCompanionView((open) => (open === view ? null : view))
   }, [])
-  const openCompanionForTurn = useCallback((turnRef: string) => {
+  const openCompanionForTurn = useCallback((turnRef: string | null, tab: DebugCompanionTab = 'context') => {
     companionTurnSeq.current += 1
     setOpened(null)
     setCompanionView('debug')
-    setCompanionTurn({ turnRef, tab: 'context', seq: companionTurnSeq.current })
+    setCompanionTurn({ turnRef, tab, seq: companionTurnSeq.current })
   }, [])
   const focusComposer = useCallback(() => {
     const mobile = isMobileViewport.peek()
@@ -193,12 +193,14 @@ export function useSidePanelWidth() {
 export function KeeperChatSidePanel(props: {
   readonly panel: ChatSidePanel
   readonly keeper: KeeperRosterItem
+  readonly visibleKeepers?: ReadonlySet<string>
   readonly canOpenSourceTurn: boolean
   readonly shellRef: RefObject<HTMLDivElement | null>
   readonly width: number
   readonly onWidth: (px: number) => void
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onMutated: () => void
+  readonly onOpenKeeperTurn?: (keeper: string, turnRef: string) => void
 }) {
   const { panel, keeper } = props
   const { evidence } = panel
@@ -284,10 +286,12 @@ export function KeeperChatSidePanel(props: {
                     <${debugCompanion.Component}
                       keeperName=${keeper.name}
                       ownership=${keeper.ownership}
+                      visibleKeepers=${props.visibleKeepers}
                       focusTurn=${panel.companionTurn}
                       onClose=${panel.closeCompanion}
                       onInspect=${props.onInspect}
                       onMutated=${props.onMutated}
+                      onOpenKeeperTurn=${props.onOpenKeeperTurn}
                     />
                   </${Suspense}>
                 </${ErrorBoundary}>

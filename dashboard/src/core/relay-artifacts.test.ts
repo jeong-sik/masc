@@ -525,4 +525,31 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(false)
     expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
   })
+
+  it('classifies single typed UNAVAILABLE GraphQL errors as retryable graphql_unavailable while keeping code-less errors non-retryable', async () => {
+    const unavailable = {
+      message: 'Causal history unavailable',
+      path: ['causalWaterfall'],
+      extensions: { code: 'UNAVAILABLE' },
+    }
+    const codeless = { message: 'invalid turnRef', path: ['causalWaterfall'] }
+    const forbidden = {
+      message: 'Access denied',
+      path: ['causalWaterfall'],
+      extensions: { code: 'FORBIDDEN' },
+    }
+
+    for (const [payload, expected] of [
+      [{ data: null, errors: [unavailable] }, { kind: 'server', code: 'graphql_unavailable', retryable: true }],
+      [{ data: null, errors: [codeless] }, { kind: 'server', code: 'graphql_error', retryable: false }],
+      [{ data: { causalWaterfall: null }, errors: [unavailable] }, { kind: 'server', code: 'graphql_error', retryable: false }],
+      [{ data: null, errors: [unavailable, unavailable] }, { kind: 'server', code: 'graphql_error', retryable: false }],
+      [{ data: null, errors: [unavailable, forbidden] }, { kind: 'forbidden', code: 'forbidden', retryable: false }],
+    ] as const) {
+      const result = await fetchRelayQuery<TaskSourcesPlanningQuery>(testPlanningQuery, {}, {
+        fetchImpl: async () => jsonResponse(payload),
+      })
+      expect(result).toMatchObject({ ok: false, error: expected })
+    }
+  })
 })

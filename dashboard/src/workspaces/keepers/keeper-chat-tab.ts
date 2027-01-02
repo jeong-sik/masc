@@ -90,6 +90,7 @@ import { isWaitingUnavailable } from './turn-context'
 import type {
   ChatToolBlock,
   ChatTranscriptEntry,
+  DebugCompanionTab,
   KeeperRosterItem,
   KeeperWaitingInventoryData,
   QueuedChatOperation,
@@ -159,9 +160,11 @@ const UNREAD: Readonly<Record<ChatReadProblem['read'], { readonly name: string; 
 export interface KeeperChatTabProps {
   readonly picture?: ChatPictureChoice
   readonly keeper: KeeperRosterItem
+  readonly visibleKeepers?: ReadonlySet<string>
   readonly turnSnapshot?: TurnSnapshot
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onSelectKeeper?: (name: string) => void
+  readonly onOpenKeeperTurn?: (keeper: string, turnRef: string) => void
   readonly onMutated: () => void
 }
 
@@ -393,22 +396,42 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const isStripShown = needsWaitingStrip(waiting.inventory, keeper.waiting_summary, mobile)
 
   // Global shortcuts: ⌘. / Ctrl+. (Debug Companion) and Alt+T (Thinking block visibility)
-  const { toggleCompanion } = panel
+  const { toggleCompanion, openCompanionForTurn } = panel
   const toggleDebug = useCallback(() => toggleCompanion('debug'), [toggleCompanion])
   const companionViewRef = useRef(panel.companionView)
   companionViewRef.current = panel.companionView
   useEffect(() => {
+    const parseDebugTab = (raw: string | undefined): DebugCompanionTab | undefined => {
+      switch (raw) {
+        case 'trace':
+        case 'context':
+        case 'causal':
+        case 'memory':
+        case 'config-diff':
+          return raw
+        default:
+          return undefined
+      }
+    }
     const consumeDebugPanelQuery = (route: ResolvedRoute) => {
       if (route.workspace !== 'keepers' || route.query.panel !== 'debug') return
       if (route.entityId !== undefined && route.entityId !== keeperName) return
-      if (companionViewRef.current !== 'debug') toggleDebug()
+      const requestedTab = parseDebugTab(route.query.debugTab)
+      const requestedTurnRef = route.query.turnRef?.trim() || null
+      if (requestedTurnRef !== null || requestedTab !== undefined) {
+        openCompanionForTurn(requestedTurnRef, requestedTab ?? (requestedTurnRef !== null ? 'context' : 'trace'))
+      } else if (companionViewRef.current !== 'debug') {
+        toggleDebug()
+      }
       const nextQuery = { ...route.query }
       delete nextQuery.panel
+      delete nextQuery.debugTab
+      delete nextQuery.turnRef
       navigate(routeAddress({ path: route.path, query: nextQuery }), { replace: true })
     }
     consumeDebugPanelQuery(currentRoute.peek())
     return currentRoute.subscribe(consumeDebugPanelQuery)
-  }, [keeperName, toggleDebug])
+  }, [keeperName, toggleDebug, openCompanionForTurn])
 
   useShortcutHandler(
     'workspace',
@@ -914,12 +937,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
       <${KeeperChatSidePanel}
         panel=${panel}
         keeper=${keeper}
+        visibleKeepers=${props.visibleKeepers}
         canOpenSourceTurn=${canReadChat}
         shellRef=${shellRef}
         width=${panelWidth.size}
         onWidth=${panelWidth.setSize}
         onInspect=${props.onInspect}
         onMutated=${onMutated}
+        onOpenKeeperTurn=${props.onOpenKeeperTurn}
       />
     </div>
   `

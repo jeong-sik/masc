@@ -15,7 +15,9 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 
 import { html } from '../../lib/html'
 import { GOAL_PHASE_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
 import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, isKeeperPathResting, keeperOperatorAction } from '../../api/keeper-diagnostics'
@@ -31,7 +33,7 @@ import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
-import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
 import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { prefersReducedMotion } from '../../components/common/pan-zoom'
@@ -108,6 +110,10 @@ import {
   orderAttentionRows,
 } from './pulse-model'
 import type {
+  PulseReliabilityScorecardProps,
+  ReliabilitySafetyObservation,
+} from './pulse-reliability-scorecard'
+import type {
   PulseAttentionItem,
   PulseGoalSummary,
   PulseKeeperRow,
@@ -122,6 +128,116 @@ const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
   active_keepers: 'keepers',
   tasks_24h: 'work',
   turns_24h: 'pulse',
+}
+
+const pulseReliabilityScorecard = createPreloadableLazy<PulseReliabilityScorecardProps>(
+  async () => (await import('./pulse-reliability-scorecard')).PulseReliabilityScorecard,
+)
+
+function pulseScorecardSessionKey(session: AuthSession, epoch: number): string {
+  if (session.kind === 'signed_in') {
+    return `${epoch}:signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}`
+  }
+  return `${epoch}:${session.kind}`
+}
+
+function PulseReliabilityScorecardStrip({ initialOpen }: { readonly initialOpen: boolean }) {
+  const panelId = useId()
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const canRead = canAccessMemberWorkspace(session)
+  const sessionKey = pulseScorecardSessionKey(session, epoch)
+  const [isOpen, setIsOpen] = useState(initialOpen)
+  const [observedSafety, setObservedSafety] = useState<{
+    readonly sessionKey: string
+    readonly observation: ReliabilitySafetyObservation
+  } | null>(null)
+  const activeSessionKeyRef = useRef(sessionKey)
+  activeSessionKeyRef.current = sessionKey
+
+  useEffect(() => {
+    if (initialOpen) setIsOpen(true)
+  }, [initialOpen])
+
+  useEffect(() => {
+    // Drop cached safety badges immediately whenever account, permission, or sessionEpoch changes.
+    setObservedSafety(null)
+  }, [sessionKey, canRead])
+
+  const handleSafetyObserved = useCallback((observation: ReliabilitySafetyObservation | null) => {
+    const key = activeSessionKeyRef.current
+    if (observation === null) {
+      setObservedSafety(null)
+      return
+    }
+    setObservedSafety({ sessionKey: key, observation })
+  }, [])
+
+  const activeSafety = canRead && observedSafety !== null && observedSafety.sessionKey === sessionKey
+    ? observedSafety.observation
+    : null
+  const officialViolations = activeSafety !== null && (activeSafety.officialExternalViolations ?? 0) > 0
+    ? activeSafety.officialExternalViolations!
+    : 0
+  const smokeViolations = activeSafety !== null && (activeSafety.internalSmokeViolations ?? 0) > 0
+    ? activeSafety.internalSmokeViolations!
+    : 0
+
+  const preload = () => { void pulseReliabilityScorecard.preload().catch(() => {}) }
+  return html`
+    <section
+      className="ap-disclosure"
+      data-testid="pulse-reliability-scorecard-strip"
+      aria-label="신뢰성 점수표"
+    >
+      <button
+        type="button"
+        className="ap-disclosure-trigger"
+        data-testid="pulse-reliability-scorecard-toggle"
+        aria-expanded=${isOpen ? 'true' : 'false'}
+        aria-controls=${panelId}
+        onPointerEnter=${preload}
+        onFocus=${preload}
+        onClick=${() => setIsOpen((open) => !open)}
+      >
+        <span>신뢰성 점수표</span>
+        ${officialViolations > 0 && html`
+          <span
+            className="pulse-pill"
+            data-tone="bad"
+            data-testid="pulse-reliability-collapsed-official-violation"
+          >
+            공식 외부 안전 위반 ${officialViolations}건
+          </span>
+        `}
+        ${smokeViolations > 0 && html`
+          <span
+            className="pulse-pill"
+            data-tone="bad"
+            data-testid="pulse-reliability-collapsed-smoke-violation"
+          >
+            내부 스모크 안전 위반 ${smokeViolations}건
+          </span>
+        `}
+      </button>
+      <div id=${panelId} hidden=${!isOpen}>
+        ${isOpen && html`
+          <div className="ap-disclosure-body">
+            <${ErrorBoundary}
+              label="신뢰성 점수표"
+              fallback=${() => html`
+                <div className="ap-error" role="alert">신뢰성 점수표 화면을 불러오지 못했습니다.</div>
+              `}
+            >
+              <${Suspense} fallback=${html`<div className="pulse-empty" role="status">신뢰성 점수표 불러오는 중…</div>`}>
+                <${pulseReliabilityScorecard.Component} onSafetyObserved=${handleSafetyObserved} />
+              <//>
+            <//>
+          </div>
+        `}
+      </div>
+    </section>
+  `
 }
 
 function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
@@ -1344,6 +1460,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           })()}
         </div>
       </div>
+
+      <${PulseReliabilityScorecardStrip} initialOpen=${props.route?.query?.section === 'reliability'} />
 
       <${KeeperForksFleetStrip} />
     </div>

@@ -2,8 +2,10 @@ module Digits = Radio_reports_digits
 module Document = Markup_document
 module Json = Addon_records.Json
 module Laws = Radio_reports_laws
+module Numbers = Set.Make (Int)
 module Points = Radio_reports_points
 module Spoken = Radio_reports_spoken
+module Table = Radio_station.Table
 module Text = Radio_station.Text
 
 open Result.Syntax
@@ -21,15 +23,57 @@ type t = {
   cities : reading list;
 }
 
-let source = "https://www.weather.go.kr/w/weather/land/city-obs.do"
+(* -- Which station can represent each area, in broadcast order. -- *)
 
-(* The capital region, Gangwon, the inland centre, Honam, Yeongnam and Jeju. The
-   first place of an area with a reading speaks for it. *)
-let areas =
-  [ [ 108; 112; 119 ]; [ 105; 101; 114 ]; [ 133; 131; 239 ]; [ 156; 146; 165 ]; [ 159; 143; 152 ]; [ 184; 189; 188 ] ]
+let candidates index =
+  let point value = match Table.whole_of value with
+    | None -> Table.error "Area %d needs integer station numbers" (index + 1)
+    | Some number ->
+      match Points.find number with
+      | None -> Table.error "Area %d names unknown station %d" (index + 1) number
+      | Some point -> Ok point.number in
+  function
+  | Otoml.TomlArray (_ :: _ as values) -> Masc_result_list.map point values
+  | Otoml.(TomlArray [] | TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _
+          | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _ | TomlTable _ | TomlInlineTable _
+          | TomlTableArray _) -> Table.error "Area %d needs a nonempty list of stations" (index + 1)
 
-(* It measures every hour, and the next table takes a while to appear. *)
-let lasts = 75 * 60
+let rec unique seen = function
+  | [] -> Ok ()
+  | number :: rest ->
+    if Numbers.mem number seen then Table.error "Station %d occurs twice in areas" number
+    else unique (Numbers.add number seen) rest
+
+(* A linked row may omit the directory, but must name the same page. *)
+let page_name uri =
+  match List.rev (String.split_on_char '/' (Uri.path uri)) with
+  | ("" | "." | "..") :: _ | [] -> None
+  | page :: _ -> Some page
+
+let coverage text =
+  let* root = Otoml_strings.parse text in
+  let* table = Table.table "weather-bulletin.toml" root in
+  let* () = Table.only [ "source"; "valid_seconds"; "areas" ] table in
+  let* source = Table.required Text.https_address table "source" in
+  let* () = match page_name (Uri.of_string source) with
+    | Some _ -> Ok ()
+    | None -> Error "The observation source must name a page" in
+  (* Adding the lifetime must fit even at the end of the observation calendar. *)
+  let latest = int_of_float (Ptime.to_float_s Ptime.max) in
+  let* lasts = match Option.bind (Table.find table "valid_seconds") Table.whole_of with
+    | Some seconds when seconds > 0 && seconds <= max_int - latest -> Ok seconds
+    | Some _ | None -> Table.error "valid_seconds must be an integer from 1 to %d" (max_int - latest) in
+  let* groups = Table.items table "areas" in
+  if List.is_empty groups then Error "The bulletin needs at least one area"
+  else
+    let* areas = Masc_result_list.mapi candidates groups in
+    let+ () = unique Numbers.empty (List.concat areas) in
+    source, lasts, areas
+
+let source, lasts, areas = match coverage Radio_data.Weather_bulletin.text with
+  | Ok bulletin -> bulletin
+  | Error reason -> invalid_arg ("weather-bulletin.toml: " ^ reason)
+
 let expires report = report.observed + lasts
 let holds report ~at = Laws.holds lasts report.observed at
 
@@ -130,13 +174,16 @@ let asked name link =
   List.filter_map (fun (key, values) -> if String.equal key name then Some (String.concat "," values) else None)
     (Uri.query link)
 
+let observation_page = page_name (Uri.of_string source)
+
 (* The point that a row is of, when its link leads to the table of this hour. *)
 let point_of times cell =
   let open Option.Syntax in
   let* anchor = List.nth_opt (List.rev (Document.elements_named "a" [ cell ])) 0 in
-  let link = Uri.of_string (Option.value (Document.attribute "href" anchor) ~default:"") in
+  let* href = Document.attribute "href" anchor in
+  let link = Uri.of_string href in
   match asked "tm" link, asked "stn" link with
-  | [ time ], [ number ] when List.mem time times && String.ends_with ~suffix:"city-obs.do" (Uri.path link) ->
+  | [ time ], [ number ] when List.mem time times && Option.equal String.equal observation_page (page_name link) ->
     Option.bind (Digits.read ~least:2 ~most:3 number) Points.find
   | ([] | _ :: _), ([] | _ :: _) -> None
 
@@ -156,14 +203,14 @@ let add columns times readings row =
 let place reading = reading.point.number
 let named readings number = List.find_opt (fun reading -> Int.equal (place reading) number) readings
 
-let parse page ~now =
+let table_at page ~now =
   let document = Document.parse_html page in
   let tables = List.filter (is ~id:"weather_table") (Document.elements_named "table" document) in
   let headings = List.filter (has_class "cmp-table-topinfo") (Document.elements_named "div" document) in
   let* table = the_only "table of the cities" tables in
   let* hour = the_only "hour of the table" (List.filter_map hour_of headings) in
   let* observed = second hour in
-  if not (Laws.holds lasts observed (int_of_float (Float.floor now))) then
+  if observed < 0 || not (Laws.holds lasts observed (int_of_float (Float.floor now))) then
     Error "the table is of another hour"
   else
     let rows = Document.elements_named "tr" [ table ] in
@@ -175,6 +222,15 @@ let parse page ~now =
     match Laws.one_of_each (List.map place readings) areas with
     | Some cities -> Ok { observed; readings; cities = List.filter_map (named readings) cities }
     | None -> Error "an area of the country has no reading"
+
+let most_kib = 1024
+
+let parse page ~now =
+  if String.length page > most_kib * 1024 then Error "The observation page is too large"
+  else if not (String.is_valid_utf_8 page) then Error "The observation page is not UTF-8"
+  else if Float.is_finite now && now >= 0. && Option.is_some (Ptime.of_float_s now)
+  then table_at page ~now
+  else Error "The observation clock is outside its calendar"
 
 (* -- Words. -- *)
 

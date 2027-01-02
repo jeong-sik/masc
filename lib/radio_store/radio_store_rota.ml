@@ -8,7 +8,7 @@ module Report = Radio_store_shift_report
 module Schedule = Radio_station.Schedule
 module Shifts = Radio_store_shifts
 module Signals = Radio_store_signals
-module Table = Radio_station.Table
+module Fields = Radio_store_fields
 module Text = Radio_station.Text
 
 open Result.Syntax
@@ -29,42 +29,44 @@ type request =
   | Change of { change : change; id : string; note : string option }
   | Review of Report.request
 
-let booking asked =
-  let* asked = Table.of_json asked in
-  let* asked = Table.table "the request" asked in
-  let* () = Table.only [ "action"; "channel"; "host"; "slot_index"; "date"; "shift_id"; "note" ] asked in
-  let* action = Table.required Result.ok asked "action" in
-  let* channel = Table.given Text.slug asked "channel" in
-  let* host = Table.given Text.handle asked "host" in
-  let* date = Table.given Date.of_string asked "date" in
-  let* note = Table.given Shifts.a_note asked "note" in
+let booking action fields =
+  let given name parse =
+    match List.assoc_opt name fields with
+    | None -> Ok None
+    | Some value ->
+      let* text = Fields.as_text name value in
+      let+ checked = parse text in
+      Some checked in
+  let* channel = given "channel" Text.slug in
+  let* host = given "host" Text.handle in
+  let* date = given "date" Date.of_string in
+  let* note = given "note" Shifts.a_note in
   let changes change =
-    let+ id = Table.required Result.ok asked "shift_id" in
+    let+ id = Fields.need Fields.as_text "shift_id" fields in
     Change { change; id; note } in
   match action with
   | "list" -> Ok (Day { channel; host; date })
   | "book" ->
-    let+ index =
-      Option.to_result ~none:"to book needs the slot_index of a programme"
-        (Option.bind (Table.find asked "slot_index") Table.whole_of) in
+    let+ index = Fields.need Fields.as_whole "slot_index" fields in
     Book { channel; host; index; date; note }
   | "accept" -> changes Accept
   | "decline" -> changes Decline
   | "release" -> changes Release
   | _ -> Error "the action must be list, book, accept, decline or release"
 
-let invalid result = Result.map_error (fun reason -> Refused { code = "invalid_input"; reason }) result
-
 let request asked =
-  let* fields = invalid (Radio_store_fields.as_object Result.ok "radio_shifts" asked) in
-  let* action = invalid (Radio_store_fields.need Radio_store_fields.as_text "action" fields) in
+  let check code result = Result.map_error (fun reason -> Refused { code; reason }) result in
+  let* fields = check "invalid_input" (Fields.as_object Result.ok "radio_shifts" asked) in
+  let* action = check "invalid_fields" (Fields.need (fun _ value -> Ok value) "action" fields) in
+  let* action = check "invalid_input" (Fields.as_text "action" action) in
   match action with
   | "report" | "reflect" ->
     let+ report = Report.request fields in
     Review report
-  | _ when List.mem_assoc "self_review" fields || List.mem_assoc "reflection_revision" fields ->
-    refused "invalid_fields" "Only reflect accepts self_review and reflection_revision"
-  | _ -> invalid (booking asked)
+  | _ ->
+    let* () = check "invalid_fields"
+        (Fields.only [ "action"; "channel"; "host"; "slot_index"; "date"; "shift_id"; "note" ] fields) in
+    check "invalid_input" (booking action fields)
 
 let reads_only = function
   | Day _ -> true

@@ -4430,7 +4430,11 @@ host = "host-a"
         for who in ("host-a", None):
             await self.ask(who, self.book, previous=True, refusal="controller_busy")
         self.assertEqual((db.total_changes, db.execute("PRAGMA data_version").fetchone()[0]), before)
-        for bad in ({"slot_index": True}, {"date": "2027-02-30"}, {"station_outputs": [self.mic]}):
+        for who in ("host-a", None):
+            await self.ask(who, {"action": "list", "chanel": "main"}, refusal="invalid_fields")
+            await self.ask(who, self.book | {"station_outputs": [self.mic]}, refusal="invalid_fields")
+            await self.ask(who, {"channel": "main"}, refusal="invalid_fields")
+        for bad in ({"slot_index": True}, {"date": "2027-02-30"}):
             await self.ask("host-a", self.book | bad, refusal="invalid_input")
         self.air.wired_outputs = {" "}
         await self.ask("host-a", self.book, refusal="invalid_input")

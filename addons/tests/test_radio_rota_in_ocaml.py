@@ -94,7 +94,10 @@ MISTAKES: tuple[Fields, ...] = (
     {"action": "book", "channel": "main"}, {"action": "accept"}, {"action": "list", "channel": "nowhere"},
     {"action": "list", "date": "2027-02-30"}, {"action": "book", "slot_index": 0, "host": "a..b"},
     {"action": "list", "host": 7}, {"action": "release", "shift_id": 7}, booking("main", note=" "), {"action": "sing"},
-    {"action": "list", "date": "2027-1-5"}, {"action": "list", "chanel": "main"},
+    {"action": "list", "date": "2027-1-5"}, {"action": "list", "host": None})
+
+BAD_FIELDS: tuple[Fields, ...] = (
+    {}, {"action": "list", "chanel": "main"}, {**booking("main"), "station_outputs": []},
     {"action": "list", "limit": 10}, {**booking("main"), "offset": 1})
 
 
@@ -408,6 +411,8 @@ class RotaInOcaml(unittest.TestCase):
             try:
                 for asked in MISTAKES:
                     self.assertEqual(days.tool("ann", asked), "invalid_input", asked)
+                for asked in BAD_FIELDS:
+                    self.assertEqual(days.tool("ann", asked), "invalid_fields", asked)
                 self.assertEqual(days.tool("ann", {"action": "release", "shift_id": "f" * 64}), "not_found")
                 self.assertEqual(days.rows("python")["now"], [])
                 days.compare_records()

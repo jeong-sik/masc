@@ -33,6 +33,27 @@ val request : Yojson.Safe.t -> (request, string) result
 val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
 
+type page
+(** A status or save request with the worker's equipment at this instant.
+    No renderer, service credentials or voice numbers cross this boundary. *)
+
+val page : equipment:Yojson.Safe.t -> Yojson.Safe.t -> (page, string) result
+(** The equipment names the [default_model] (null when unset), [local_running]
+    engines and Supertonic [presets]. The [supertonic], [runtime] and
+    [elevenlabs_key] flags describe the worker's capabilities. *)
+
+val page_edit : page -> Radio_worker_laws.edit
+
+val perform_page :
+  station:string ->
+  on_air:(Radio_station.Config.t -> (Radio_station.Config.t, Radio_station.Desk.problem) result) ->
+  numbers:(unit -> ((string * string) list, string) result) ->
+  most_bytes:int ->
+  fits:(Yojson.Safe.t -> bool) ->
+  Addon_records.Writes.t -> page -> (Yojson.Safe.t, Radio_station.Desk.problem) result
+(** Use the same page as {!perform}. Read the private numbers locally and
+    recheck their mapping during a save. Their order is immaterial. *)
+
 val perform :
   fits:(Yojson.Safe.t -> bool) -> t -> Addon_records.Writes.t -> request ->
   (Yojson.Safe.t, Radio_station.Desk.problem) result

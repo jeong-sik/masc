@@ -1,5 +1,6 @@
 module Config = Radio_station.Config
 module Eleven = Radio_voices_eleven
+module Fields = Radio_store.Fields
 module Json = Addon_records.Json
 module Laws = Radio_voices_laws
 module Machine = Radio_voices_machine
@@ -15,28 +16,38 @@ open Result.Syntax
 type heard = Pending | Ready of { sound : string; seconds : float } | Failed of string
 type preview = { id : string; mutable heard : heard }
 
+type source = {
+  path : string;
+  on_air : Config.t -> (Config.t, Station.problem) result;
+  load_numbers : unit -> ((string * string) list, string) result;
+  most_bytes : int;
+}
+
 type t = {
   env : Eio_unix.Stdenv.base;
   sw : Eio.Switch.t;
   studio : Reading.t;
   live : Laws.choice option;
-  path : string;  (* station.toml *)
-  on_air : Config.t -> (Config.t, string) result;
-  most_bytes : int;
+  source : source;
   mutable preview : preview option;
 }
 
 let create env ~sw studio ~live ~station ~on_air ~most_bytes =
-  { env; sw; studio; live; path = station; on_air; most_bytes; preview = None }
+  let source = { path = station; on_air = (fun config -> Station.internal (on_air config));
+                 load_numbers = (Reading.voices studio).numbers; most_bytes } in
+  { env; sw; studio; live; source; preview = None }
 
 (* -- What is asked. -- *)
 
 type wanted = { route : Otoml.t; words : string; allow_paid : bool; short : bool }
 
-type request =
+type page_action =
   | Status
-  | Health
   | Save of { revision : string; speaker : string; profile : Otoml.t }
+
+type request =
+  | Page of page_action
+  | Health
   | Preview of { revision : string; speaker : string; wanted : wanted }
   | Preview_result of string
 
@@ -55,7 +66,7 @@ let request asked =
   match action with
   | "status" ->
     let+ () = only [] in
-    Status
+    Page Status
   | "health" ->
     let+ () = only [] in
     Health
@@ -63,7 +74,7 @@ let request asked =
     let* () = only [ "revision"; "speaker"; "profile" ] in
     let* revision, speaker = about_a_speaker () in
     let+ profile = there "profile" in
-    Save { revision; speaker; profile }
+    Page (Save { revision; speaker; profile })
   | "preview" ->
     let* () = only [ "revision"; "speaker"; "route"; "text"; "allow_paid"; "backchannel" ] in
     let* revision, speaker = about_a_speaker () in
@@ -79,27 +90,83 @@ let request asked =
   | _ -> Error "the action must be status, health, save, preview or preview_result"
 
 let edit = function
-  | Status | Health | Preview_result _ -> Radio_worker_laws.No_edit
-  | Save _ -> Radio_worker_laws.Save
+  | Page Status | Health | Preview_result _ -> Radio_worker_laws.No_edit
+  | Page (Save _) -> Radio_worker_laws.Save
   | Preview _ -> Radio_worker_laws.Preview
 
 let reads_only request = Radio_worker_laws.after_edit (edit request) = Radio_worker_laws.Reads_only
+
+(* -- Equipment facts, without the renderer or its private files. -- *)
+
+type equipment = {
+  default_model : Config.route option;
+  local_running : string list;
+  supertonic : bool;
+  presets : string list;
+  runtime : bool;
+  elevenlabs_key : bool;
+}
+
+type page = { action : page_action; equipment : equipment }
+
+let parse_equipment fields =
+  let* () = Fields.only
+      [ "default_model"; "local_running"; "supertonic"; "presets"; "runtime"; "elevenlabs_key" ] fields in
+  let builtin name = Config.route [] "default_model" (Otoml.TomlString name) in
+  let default key = function
+    | `Null -> Ok None
+    | value ->
+      let* name = Fields.as_text key value in
+      Result.map Option.some (builtin name) in
+  let local name =
+    let* name = Text.slug name in
+    if Result.is_ok (builtin name) then Error "a built-in model cannot be a local engine" else Ok name in
+  let names check key =
+    let read key value = Result.bind (Fields.as_text key value) check in
+    let* names = Fields.need (Fields.as_list read) key fields in
+    match Json.repeated names with
+    | Some _ -> Fields.refused key "a list of distinct names"
+    | None -> Ok (List.sort String.compare names) in
+  let* default_model = Fields.need default "default_model" fields in
+  let* local_running = names local "local_running" in
+  let* supertonic = Fields.need Fields.as_choice "supertonic" fields in
+  let* presets = names Text.supertonic_voice "presets" in
+  let* runtime = Fields.need Fields.as_choice "runtime" fields in
+  let+ elevenlabs_key = Fields.need Fields.as_choice "elevenlabs_key" fields in
+  { default_model; local_running; supertonic; presets; runtime; elevenlabs_key }
+
+let page ~equipment:reported asked =
+  let* request = request asked in
+  match request with
+  | Page action ->
+    let+ equipment = Fields.as_object parse_equipment "equipment" reported
+        |> Result.map_error (fun _ -> "invalid voice equipment") in
+    { action; equipment }
+  | Health | Preview _ | Preview_result _ -> Error "the voice page accepts only status and save"
+
+let page_edit page = edit (Page page.action)
 
 (* -- The station and the numbers at one moment. -- *)
 
 type now = { text : string; station : Config.t; numbers : (string * string) list; revision : string }
 
-let with_text t numbers text =
-  let* station = Result.bind (Config.of_toml text) t.on_air in
+let with_text source numbers text =
+  let* config = Station.internal (Config.of_toml text) in
+  let* station = source.on_air config in
   let numbered = List.map (fun (name, number) -> name, `String number) numbers in
-  let+ revision =
-    Json.digest_of_values [ `String "voice-desk-v1"; `String (Station.revision text); `Assoc numbered ] in
+  let values = [ `String "voice-desk-v1"; `String (Station.revision text); `Assoc numbered ] in
+  let+ revision = Station.internal (Json.digest_of_values values) in
   { text; station; numbers; revision }
 
-let now t =
-  let* text = Station.read t.path in
-  let* numbers = (Reading.voices t.studio).numbers () in
-  with_text t numbers text
+let aliases source =
+  match source.load_numbers () with
+  | Error _ -> Error (Station.Private "could not read the station's voice aliases")
+  | Ok entries -> Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
+
+let now source =
+  let* text = Station.internal (Station.read source.path) in
+  let* numbers = aliases source in
+  with_text source numbers text
 
 (* -- Who speaks. -- *)
 
@@ -156,49 +223,58 @@ let presets (preset : Machine.preset) =
   | files -> List.sort String.compare (List.filter_map (fun file -> Result.to_option (name file)) (Array.to_list files))
   | exception Sys_error _ -> []
 
-let model_json (route : Config.route) label ~available ?(required = false) voices : Yojson.Safe.t =
-  let by_speaker = match route with
-    | Eleven_flash _ | Eleven_turbo _ -> true
-    | Runtime | Supertonic _ | Local _ -> false in
+let native_equipment t =
+  let voices = Reading.voices t.studio in
+  { default_model = Option.map Reading.route_of t.live;
+    local_running = []; (* Reading does not run the station's local engines. *)
+    supertonic = Option.is_some voices.ffmpeg && Option.is_some voices.preset;
+    presets = Option.fold ~none:[] ~some:presets voices.preset;
+    runtime = Option.is_some voices.masc;
+    elevenlabs_key = Eleven.has_key voices.eleven }
+
+let model_json model label ~available ~charge ~required ~by_speaker voices : Yojson.Safe.t =
   `Assoc
-    [ "model", text (Config.route_name route); "label", text label; "available", `Bool available;
-      "may_charge", `Bool (may_charge route); "voice_required", `Bool required; "speaker_mapping", `Bool by_speaker;
+    [ "model", text model; "label", text label; "available", `Bool available;
+      "may_charge", `Bool charge; "voice_required", `Bool required; "speaker_mapping", `Bool by_speaker;
       "voices", `List (List.map (fun (id, label) -> `Assoc [ "id", text id; "label", text label ]) voices) ]
 
-let models t { station; numbers; _ } =
-  let voices = Reading.voices t.studio in
+let models equipment { station; numbers; _ } =
   let same names = List.map (fun name -> name, name) names in
-  let presets = Option.fold ~none:[] ~some:presets voices.preset in
-  let named = List.filter (fun name -> Result.is_ok (Text.handle name)) (List.map fst numbers) in
-  let named = same (List.sort String.compare named) in
-  let eleven = named <> [] && Eleven.has_key voices.eleven in
+  let named = same (List.filter_map (fun (name, _) -> Result.to_option (Text.handle name)) numbers) in
+  let eleven = named <> [] && equipment.elevenlabs_key in
   let own (model, (engine : Config.voice_engine)) =
-    (* Radio_voices_reading asks no such model yet. *)
-    let { version; timeout_seconds; _ } : Config.voice_engine = engine in
-    let route = Config.Local { model; voice = ""; version; timeout_seconds } in
-    model_json route engine.label ~available:false ~required:true engine.voices in
-  let ffmpeg = Option.is_some voices.ffmpeg in
+    model_json model engine.label ~available:(List.mem model equipment.local_running)
+      ~charge:false ~required:true ~by_speaker:false engine.voices in
+  let builtin (route : Config.route) label ~available voices =
+    let by_speaker = match route with
+      | Eleven_flash _ | Eleven_turbo _ -> true
+      | Runtime | Supertonic _ | Local _ -> false in
+    model_json (Config.route_name route) label ~available ~charge:(may_charge route) ~required:false ~by_speaker voices in
   List.map own station.local_voices
-  @ [ model_json (Supertonic None) "Supertonic" ~available:(ffmpeg && presets <> []) (same presets);
-      model_json Runtime "MASC Runtime" ~available:(Option.is_some voices.masc) [];
-      model_json (Eleven_flash None) "ElevenLabs Flash" ~available:eleven named;
-      model_json (Eleven_turbo None) "ElevenLabs Turbo" ~available:eleven named ]
+  @ [ builtin (Supertonic None) "Supertonic" ~available:(equipment.supertonic && equipment.presets <> [])
+        (same equipment.presets);
+      builtin Runtime "MASC Runtime" ~available:equipment.runtime [];
+      builtin (Eleven_flash None) "ElevenLabs Flash" ~available:eleven named;
+      builtin (Eleven_turbo None) "ElevenLabs Turbo" ~available:eleven named ]
 
-let bounded t ~fits answer =
+let bounded source ~fits answer =
   let* written =
     Station.internal
       (Result.map_error Json.describe (Json.dumps ~sort_keys:false ~separators:Spaced ~allow_nan:false answer)) in
-  if String.length written <= t.most_bytes && fits answer then Ok answer
+  if String.length written <= source.most_bytes && fits answer then Ok answer
   else Error (Station.Invalid "the voices of this station do not fit in one answer")
 
-let status t ~fits now =
-  let live = Option.map (fun choice -> text (Config.route_name (Reading.route_of choice))) t.live in
-  bounded t ~fits
+let status source equipment ~fits now =
+  let* () =
+    if List.for_all (fun model -> List.mem_assoc model now.station.local_voices) equipment.local_running
+    then Ok () else Error (Station.Private "the running engines do not match the station's settings") in
+  let live = Option.map (fun model -> text (Config.route_name model)) equipment.default_model in
+  bounded source ~fits
     (`Assoc
       [ "revision", text now.revision; "language", text now.station.language;
         "default_model", Option.value live ~default:`Null;
         "speakers", `List (List.map (speaker_json now.station) (speakers now.station));
-        "models", `List (models t now) ])
+        "models", `List (models equipment now) ])
 
 (* -- Changing how somebody speaks. -- *)
 
@@ -214,25 +290,38 @@ let numbered now speaker (route : Config.route) = match route with
     if List.mem_assoc name now.numbers then Ok () else Error (name ^ " has no voice at ElevenLabs")
   | Runtime | Supertonic _ | Local _ -> Ok ()
 
-let for_speaker t ~revision ~speaker =
-  let* now = Station.internal (now t) in
+let for_speaker source ~revision ~speaker =
+  let* now = now source in
   let* () = Station.input (still now revision) in
   let+ () = Station.input (known now speaker) in
   now
 
-let save t writes ~fits ~revision ~speaker profile =
-  let* now = for_speaker t ~revision ~speaker in
+let save source equipment writes ~fits ~revision ~speaker profile =
+  let* now = for_speaker source ~revision ~speaker in
   let* speech = Station.input (Config.speech now.station.local_voices "the profile" profile) in
   let* () = Station.input (Masc_result_list.iter (numbered now speaker) (speech.models @ speech.backchannel_models)) in
   let* text = Station.internal (Radio_station.Edit.speaker now.text speaker speech) in
-  let* after = Station.internal (with_text t now.numbers text) in
+  let* after = with_text source now.numbers text in
   (* An answer that is too large is refused before anything is written. *)
-  let* answer = status t ~fits after in
-  let* numbers = Station.internal ((Reading.voices t.studio).numbers ()) in
-  if numbers <> now.numbers then Error (Station.Invalid Station.stale)
-  else
-    let+ () = Station.internal (Radio_station.Edit.save (Some writes) t.path ~was:now.text text) in
-    answer
+  let* answer = status source equipment ~fits after in
+  let unchanged () =
+    let* numbers = aliases source in
+    if numbers = now.numbers then Ok () else Error (Station.Invalid Station.stale) in
+  let* () = unchanged () in
+  let guard () = Result.map_error Station.diagnostic (unchanged ()) in
+  let+ () = Station.internal (Radio_station.Edit.save ~guard (Some writes) source.path ~was:now.text text) in
+  answer
+
+let run_page source ~fits writes { equipment; action } =
+  match action with
+  | Status ->
+    let* before = now source in
+    status source equipment ~fits before
+  | Save { revision; speaker; profile } -> save source equipment writes ~fits ~revision ~speaker profile
+
+let perform_page ~station ~on_air ~numbers ~most_bytes ~fits writes page =
+  let source = { path = station; on_air; load_numbers = numbers; most_bytes } in
+  run_page source ~fits writes page
 
 (* -- Hearing a voice. -- *)
 
@@ -241,7 +330,7 @@ let kept_seconds = 300.
 (* Its answer has the recording in base64, four characters for three bytes, and
    is itself a part of the worker's answer. *)
 let largest_recording = 320 * 1024
-let largest_heard t = min largest_recording (t.most_bytes / 4 * 3)
+let largest_heard t = min largest_recording (t.source.most_bytes / 4 * 3)
 
 (* The numbers are those that the operator saw, whatever the file says by now. *)
 let read_aloud t now route (line : Reading.line) =
@@ -265,7 +354,7 @@ let hear t now route line = match read_aloud t now route line with
   | exception error -> Failed ("unexpected " ^ Printexc.exn_slot_name error)
 
 let preview t writes ~fits ~revision ~speaker { route; words; allow_paid; short } =
-  let* now = for_speaker t ~revision ~speaker in
+  let* now = for_speaker t.source ~revision ~speaker in
   let* route = Station.input (Config.route now.station.local_voices "the voice" route) in
   let* () = Station.input (numbered now speaker route) in
   let* () =
@@ -299,11 +388,8 @@ let preview_result t id = match t.preview with
   | Some _ | None -> Error "there is no such preview, or not any more"
 
 let perform ~fits t writes = function
-  | Health -> bounded t ~fits (Reading.health t.studio)
-  | Status ->
-    let* before = Station.internal (now t) in
-    status t ~fits before
-  | Save { revision; speaker; profile } -> save t writes ~fits ~revision ~speaker profile
+  | Health -> bounded t.source ~fits (Reading.health t.studio)
+  | Page action -> run_page t.source ~fits writes { action; equipment = native_equipment t }
   | Preview { revision; speaker; wanted } -> preview t writes ~fits ~revision ~speaker wanted
   | Preview_result id -> Station.input (preview_result t id)
 

@@ -12,6 +12,12 @@ reader_timeout_seconds = 30
 # A cached preview or a request for the same article occupies no new slot.
 preview_concurrency = 4
 
+# Limits for reading the HTML head of one article. Allocations include
+# temporary data reclaimed before the reader finishes.
+max_html_errors = 1000
+max_parse_cpu_seconds = 2
+max_parse_allocated_mib = 256
+
 # A publisher's literal HTTPS prefix includes the host and the start of
 # the path. The tail must match the entire remaining path. Query strings
 # are removed only when the feed declares that exact RSS suffix.

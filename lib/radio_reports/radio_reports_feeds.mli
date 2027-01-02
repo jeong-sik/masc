@@ -27,8 +27,8 @@ type t = private {
 
 val catalog : string -> (t list * int, string) result
 (** Read a package document in declaration order and return its refresh
-    interval in seconds. Validate a positive preview concurrency and
-    strictly increasing positive request, edition and host timeouts.
+    interval in seconds. Validate the preview concurrency and parser limits
+    and the strictly increasing positive request, edition and host timeouts.
     This does not register feeds with the station. *)
 
 val all : t list
@@ -36,6 +36,9 @@ val refresh_seconds : int
 
 val preview_concurrency : int
 (** Maximum concurrent article requests for the station. *)
+
+val preview_limits : Markup_document.html_limits
+(** Recovery, CPU and cumulative allocation limits for one article's HTML head. *)
 
 val request_timeout_seconds : int
 (** Time allowed for one feed or article page request. *)

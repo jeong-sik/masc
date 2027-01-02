@@ -129,6 +129,7 @@ let unique field values =
 type settings = {
   feeds : t list;
   preview_concurrency : int;
+  preview_limits : Markup_document.html_limits;
   refresh_seconds : int;
   request_timeout_seconds : int;
   edition_timeout_seconds : int;
@@ -138,10 +139,17 @@ let settings text =
   let* document = Otoml_strings.parse text in
   let* root = Table.table "news-sources.toml" document in
   let* () = Table.only [ "refresh_seconds"; "request_timeout_seconds"; "edition_timeout_seconds";
-                         "reader_timeout_seconds"; "preview_concurrency"; "publishers"; "feeds" ] root in
-  let* preview_concurrency = match Option.bind (Table.find root "preview_concurrency") Table.whole_of with
-    | Some slots when slots > 0 -> Ok slots
-    | Some _ | None -> Table.error "%s.preview_concurrency must be a positive integer" root.place in
+                         "reader_timeout_seconds"; "preview_concurrency"; "max_html_errors";
+                         "max_parse_cpu_seconds"; "max_parse_allocated_mib"; "publishers"; "feeds" ] root in
+  let limit key least =
+    match Option.bind (Table.find root key) Table.whole_of with
+    | Some n when n >= least -> Ok n
+    | Some _ | None -> Table.error "%s.%s must be an integer of at least %d" root.place key least in
+  let* preview_concurrency = limit "preview_concurrency" 1 in
+  let* recoveries = limit "max_html_errors" 0 in
+  let* cpu_seconds = limit "max_parse_cpu_seconds" 1 in
+  let* allocated_mib = limit "max_parse_allocated_mib" 1 in
+  let preview_limits = { Markup_document.recoveries; cpu_seconds; allocated_mib } in
   let* refresh_seconds = seconds root "refresh_seconds" in
   let* request_timeout_seconds = seconds root "request_timeout_seconds" in
   let* edition_timeout_seconds = seconds root "edition_timeout_seconds" in
@@ -157,13 +165,14 @@ let settings text =
   let* feeds = rows root "feeds" (feed publishers) in
   let* () = unique "Feed id" (List.map (fun f -> f.id) feeds) in
   let+ () = unique "Feed URL" (List.map (fun f -> f.address) feeds) in
-  { feeds; preview_concurrency; refresh_seconds; request_timeout_seconds; edition_timeout_seconds }
+  { feeds; preview_concurrency; preview_limits; refresh_seconds; request_timeout_seconds; edition_timeout_seconds }
 
 let catalog text =
   let+ parsed = settings text in
   parsed.feeds, parsed.refresh_seconds
 
-let { feeds = all; preview_concurrency; refresh_seconds; request_timeout_seconds; edition_timeout_seconds } =
+let { feeds = all; preview_concurrency; preview_limits; refresh_seconds; request_timeout_seconds;
+      edition_timeout_seconds } =
   match settings Radio_data.News_sources.text with
   | Ok bundled -> bundled
   | Error reason -> invalid_arg ("news-sources.toml: " ^ reason)

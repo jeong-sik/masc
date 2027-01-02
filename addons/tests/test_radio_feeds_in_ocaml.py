@@ -358,7 +358,8 @@ class FeedsInOcaml(unittest.TestCase):
         morning = dict(id="morning", publisher="harbour", credit="항구 아침", url="https://feeds.example.org/morning.xml",
                        section="local", lifetime_seconds=123, rss_suffix="")
         limits = dict(request_timeout_seconds=2, edition_timeout_seconds=5, reader_timeout_seconds=9,
-                      preview_concurrency=3)
+                      preview_concurrency=3, max_html_errors=20, max_parse_cpu_seconds=1,
+                      max_parse_allocated_mib=128)
 
         def source(*, publishers: tuple[Mapping[str, object], ...] = (publisher,),
                    feeds: tuple[Mapping[str, object], ...] = (weekend, morning),
@@ -406,11 +407,9 @@ class FeedsInOcaml(unittest.TestCase):
             "refresh": source(refresh_seconds=0),
             "not seconds": source(refresh_seconds=True),
             "zero preview concurrency": source(preview_concurrency=0),
-            "negative preview concurrency": source(preview_concurrency=-1),
-            "boolean preview concurrency": source(preview_concurrency=True),
+            "zero parser CPU time": source(max_parse_cpu_seconds=0),
+            "zero parser allocation": source(max_parse_allocated_mib=0),
             "zero request": source(request_timeout_seconds=0),
-            "negative request": source(request_timeout_seconds=-1),
-            "boolean request": source(request_timeout_seconds=True),
             "request equals edition": source(request_timeout_seconds=limits["edition_timeout_seconds"]),
             "request exceeds edition": source(request_timeout_seconds=limits["edition_timeout_seconds"] + 1),
             "reader equals edition": source(reader_timeout_seconds=limits["edition_timeout_seconds"]),
@@ -424,6 +423,8 @@ class FeedsInOcaml(unittest.TestCase):
         for key, value in limits.items():
             invalid[f"missing {key}"] = source(settings={k: v for k, v in limits.items() if k != key})
             invalid[f"float {key}"] = source(**{key: float(value)})
+            invalid[f"negative {key}"] = source(**{key: -1})
+            invalid[f"boolean {key}"] = source(**{key: True})
         for reason, change in (
             ("bad prefix", {"article_prefix": "http://inland.example.org/news/"}),
             ("bad expression", {"article_tail": "["}), ("empty match", {"article_tail": "[0-9]*"}),
@@ -454,6 +455,8 @@ class FeedsInOcaml(unittest.TestCase):
         ]
         cases += [
             ("bundled ID in custom catalog", ["news catalog", custom, "seoul", rss], None),
+            ("no HTML recovery", ["news catalog", source(max_html_errors=0), "weekend", "<rss><channel/></rss>"],
+             {**catalog, "articles": []}),
             ("wrong title suffix", ["article summary", pub_date, "weekend", where, "Harbour closes", page], None),
             ("publisher title", ["article summary", custom, "weekend", where, "Harbour closes", page],
              "Boats return tomorrow"),

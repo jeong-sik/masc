@@ -381,10 +381,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(said('"총액"\n1,500', "=B4", quote), '="""총액"""&CHAR(10)&TEXT(\'납품\'!B4,"#,##0")')
         for text, source in (
             ("1,500", "=B4"), ("1,500", "='없음'!B4"), ("1,500", "='납품'!B9"), ("1,500", "='납품'!A4"), ("1,400", "='납품'!B4"),
-            ("1,500", "='납품'!B4*1"), ("1,500원 3건", "='납품'!B4"), ("없음", "='납품'!B4"), ("1,500", "=[1]납품!B4"),
+            ("1,500", "='납품'!B4*1"), ("5", "='같음'!B2"), ("1,500원 3건", "='납품'!B4"), ("없음", "='납품'!B4"), ("1,500", "=[1]납품!B4"),
         ):
             with self.subTest(text, source=source):
-                self.assertIsNone(said(text, source, *both))
+                same = [workbook.Sheet("같음", [["a", "b"], ["c", "5"]], head=1)] * 2
+                self.assertIsNone(said(text, source, *both, *same))
+        # XlsxWriter looks for the names of functions in quoted words and names, too.
+        self.assertEqual(said("SORT(가) 1,500", "=B4", quote), '="SORT"&"(가) "&TEXT(\'납품\'!B4,"#,##0")')
+        self.assertEqual(workbook.sheet_name("SORT(표)", 1, set()), "SORT (표)")
         # What Excel takes as one piece of a formula is short, and so is the whole.
         pieces = re.findall('"(글+)"', said("글" * 300 + "1,500", "=B4", quote))
         self.assertEqual(("".join(pieces), max(map(len, pieces))), ("글" * 300, workbook.LONGEST_WORDS_IN_FORMULA))
@@ -879,6 +883,15 @@ class PageTests(unittest.TestCase):
             [[(line.text[link.start:link.stop], link.source) for link in line.links] for line in lines],
             [[("1,500", "=B2")], [("1,500원", "=B2"), ("20", "=B3")]],
         )
+
+        # Every element is told of once: two that stand side by side, and one that holds another.
+        sheet = table([(1, 1, "이름"), (1, 1, "값")], [(1, 1, "가"), (1, 1, "5")], [(1, 1, "나"), (1, 1, "7")], caption="표")
+        beside = {"t": "Para", "c": [span("=B2", *words("5")), span("=B2", *words("5"))]}
+        around = {"t": "Para", "c": [span("=B2", *words("나 "), span("=B3", *words("7")), *words("개"))]}
+        sheets, lines = page_blocks.tables({"meta": {}, "blocks": [sheet, beside, around]})
+        told = workbook.told(sheets, 4, lines)
+        self.assertEqual((told["kept"], told["unread"]), (3, 0))
+        self.assertEqual([(one["cell"], one["formula"]) for one in told["problems"]], [("나 7개", "=B2")])
 
     def test_the_text_beside_the_tables_keeps_its_order_and_their_places(self) -> None:
         def header(level: int, text: str) -> dict[str, object]:

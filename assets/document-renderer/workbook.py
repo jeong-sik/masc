@@ -49,7 +49,7 @@ TEXT_SHEET = "안내"
 TITLE_SIZE, SECTION_SIZE, PART_SIZE = 18, 13, 11
 INPUTS_SAID = "노란 칸의 숫자를 고치면 수식이 든 칸이 따라 바뀝니다."
 TEXT_STAYS_SAID = "표의 숫자를 고쳐도 이 시트의 글은 바뀌지 않습니다."
-TEXT_FOLLOWS_SAID = "표의 숫자를 고치면 이 시트에서는 수식이 든 줄만 따라 바뀝니다. 나머지 글은 그대로입니다."
+TEXT_FOLLOWS_SAID = "표의 숫자를 고치면 이 시트에서는 표에 이은 숫자만 따라 바뀝니다. 나머지 글은 그대로입니다."
 # The answer to the author of a page holds this many, and says how many there are.
 MOST_PROBLEMS_TOLD = 20
 NOTE_LOOK = {"author": "masc", "font_name": FONT, "font_size": 9, "width": 320, "height": 120}
@@ -99,7 +99,7 @@ class Sheet:
 
 @dataclass(frozen=True, slots=True)
 class Link:
-    """A part of a line whose number the page takes from a cell of a table."""
+    """An element of a line whose number the page takes from a cell of a table."""
 
     start: int
     stop: int
@@ -174,7 +174,8 @@ def read_cells(sheet: Sheet) -> list[list[Value]]:
 
 
 def sheet_name(raw: str, index: int, used: set[str]) -> str:
-    cleaned = re.sub(r"[\\/?*\[\]:]", " ", raw).strip(" '")[:LONGEST_SHEET_NAME].rstrip(" '")
+    # XlsxWriter would read SORT( as a function, even in the quoted name of a sheet.
+    cleaned = re.sub(r"(?<=[A-Z])\(", " (", re.sub(r"[\\/?*\[\]:]", " ", raw)).strip(" '")[:LONGEST_SHEET_NAME].rstrip(" '")
     base = cleaned or f"Sheet {index}"
     name = base
     suffix = 2
@@ -350,12 +351,13 @@ def follow(text: str, link: Link, tables: list[Filled]) -> Follows | sheet_formu
     if named is None:
         found = tables
     else:
-        # A long caption is cut for the name of its sheet, and its author knows only the caption.
-        found = [table for table in tables if table.name == named] or [table for table in tables if table.sheet.name == named]
+        # The author knows the caption, and the sheet can have another name: cut, or with a number behind it.
+        found = [table for table in tables if table.sheet.name == named] or [table for table in tables if table.name == named]
     if len(found) != 1:
         return sheet_formula.Refused(
             "표가 하나가 아니면 표 이름도 적어야 합니다: ='표 이름'!B2" if named is None
-            else "그 이름의 표가 없거나 여럿입니다"
+            else "이름이 같은 표가 여럿입니다. 캡션을 서로 다르게 적어야 합니다" if found
+            else "그런 이름의 표가 없습니다"
         )
     table = found[0]
     numbers = list(NUMBER.finditer(text, link.start, link.stop))
@@ -381,13 +383,20 @@ def in_words(text: str) -> Iterator[str]:
     for number, line in enumerate(text.split("\n")):
         if number:
             yield "CHAR(10)"
-        for start in range(0, len(line), LONGEST_WORDS_IN_FORMULA):
-            yield '"' + line[start:start + LONGEST_WORDS_IN_FORMULA].replace('"', '""') + '"'
+        # XlsxWriter would read SORT( as a function, even in quoted words.
+        for words in re.split(r"(?=\()", line):
+            for start in range(0, len(words), LONGEST_WORDS_IN_FORMULA):
+                yield '"' + words[start:start + LONGEST_WORDS_IN_FORMULA].replace('"', '""') + '"'
 
 
 def line_formula(line: Heading | Words, tables: list[Filled]) -> tuple[str | None, list[Follows | sheet_formula.Refused]]:
     """The formula that says the line with the numbers of the tables, and what became of each of its links."""
-    results = [follow(line.text, link, tables) for link in line.links]
+    results = [
+        sheet_formula.Refused("안에 수식이 붙은 글이 또 있습니다. 숫자마다 따로 감싸야 합니다")
+        if any(other is not link and link.start <= other.start and other.stop <= link.stop for other in line.links)
+        else follow(line.text, link, tables)
+        for link in line.links
+    ]
     pieces: list[str] = []
     at = 0
     for result in results:

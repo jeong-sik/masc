@@ -43,8 +43,8 @@ that have one is named too: leave it when it is meant to stay. A formula on an
 element of the text beside the tables, such as ='표 이름'!D8 on a strong, keeps
 the number of that line with the table: for one that is not used, table is 안내
 and cell is the text of the element. unread counts the formulas that stand where
-the file has neither a cell nor a line, such as in a caption or on an element
-inside a cell.
+the file has neither a cell nor a line, such as in a caption, on an element inside a
+cell, or on one that holds several paragraphs.
 takes_any_answer comes with a page that has a question in a .masc-quiz whose
 field takes whatever is written for the right answer: count says how many, and
 listed gives the words around the first of them and their pattern. The browser

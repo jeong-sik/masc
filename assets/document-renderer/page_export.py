@@ -187,14 +187,21 @@ KEEP_TABLE_SHAPES = """(() => {
 })()"""
 
 # The reader of the page forgets what most elements say beside their words, and
-# not what a span says.
+# not what a span says. A span holds no blocks, so it goes into the one block
+# that has all the words, and nowhere if there are more.
 NAME_LINKED_WORDS = """(() => {
+  const block = 'address,article,aside,blockquote,dd,details,div,dl,dt,fieldset,figcaption,figure,footer,form,'
+    + 'h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,summary,table,ul'
   for (const name of ['data-masc-formula', 'masc-formula']) {
-    for (const element of document.querySelectorAll(`[${name}]:not(td, th, span)`)) {
+    for (const element of document.querySelectorAll(`[${name}]:not(span, table, table *)`)) {
+      let holder = element
+      while (holder.firstElementChild?.matches(block)
+        && holder.firstElementChild.textContent.trim() === holder.textContent.trim()) holder = holder.firstElementChild
+      if (holder.matches('table') || holder.querySelector(block) !== null) continue
       const words = document.createElement('span')
       words.setAttribute(name, element.getAttribute(name))
-      words.append(...element.childNodes)
-      element.append(words)
+      words.append(...holder.childNodes)
+      holder.append(words)
     }
   }
 })()"""

@@ -283,10 +283,10 @@ class DraftRoundtrip(unittest.TestCase):
                 # As WCAG 2.2 computes them from the colors above, cut after two places.
                 self.assertEqual([group["contrast"] for group in solid], [1, 1, 1, 1.04, 1.16, 1.25, 1.26, 2.82, 3.03])
         formulas = told("budget-laptop")["formulas"]
-        self.assertEqual((formulas["kept"], formulas["problem_count"], formulas["unread"]), (5, 3, 1))
+        self.assertEqual((formulas["kept"], formulas["problem_count"], formulas["unread"]), (7, 4, 3))
         self.assertEqual(
             [(one["table"], one["cell"], one.get("gives")) for one in formulas["problems"]],
-            [("틀린 수식", "B2", "6"), ("틀린 수식", "B3", None), ("안내", "1", None)],
+            [("틀린 수식", "B2", "6"), ("틀린 수식", "B3", None), ("안내", "버스 2대, 24명", None), ("안내", "1", None)],
         )
 
     def check_workbook(self, path: Path) -> None:
@@ -330,7 +330,11 @@ class DraftRoundtrip(unittest.TestCase):
         # The total that the text says is the one of the table, and stays so.
         self.assertEqual(
             [(cell.findtext(SHEET + "f"), cell.findtext(SHEET + "v")) for cell in text.iter(SHEET + "c") if cell.find(SHEET + "f") is not None],
-            [("\"모두 \"&TEXT('워크숍'!B5,\"#,##0\")&\"원\"", "모두 1,247,400원")],
+            [
+                ("\"SORT\"&\"(정렬)한 모두 \"&TEXT('워크숍'!B5,\"#,##0\")&\"원\"", "SORT(정렬)한 모두 1,247,400원"),
+                ("TEXT('워크숍'!C3,\"0\")&\"명\"", "24명"),
+                ("\"버스 2대, \"&TEXT('워크숍'!C3,\"0\")&\"명\"", "버스 2대, 24명"),
+            ],
         )
         kept, refused = [
             {

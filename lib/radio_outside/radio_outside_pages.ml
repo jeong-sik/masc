@@ -12,7 +12,7 @@ let page ?(headers = []) (send : Web.send) who ~seconds ~kib url =
   if reply.status = 200 then Ok reply else Error (Printf.sprintf "%s answered with status %d" who reply.status)
 
 let weather send ~now =
-  let* reply = page send "the weather service" ~seconds:15. ~kib:1024 Weather.source in
+  let* reply = page send "the weather service" ~seconds:15. ~kib:Weather.most_kib Weather.source in
   Weather.parse reply.body ~now:(now ())
 
 (* The traffic centre has a web page for its errors. *)

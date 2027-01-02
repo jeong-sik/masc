@@ -3323,6 +3323,16 @@ break, with time to finish within 75 minutes of observation and within the
 programme. The playout clock and the national script work without a listener.
 Remove the file or a channel to stop future reports after the next refresh.
 
+The native reader embeds the observation URL, lifetime and ordered regional
+candidates from `weather-bulletin.toml`. Each candidate must name one point
+in `weather-points.toml` and can occur only once. Rebuild the companion when
+changing either file. To compare a saved observation offline, give
+`masc-addon-worker radio-weather` one JSON array per line,
+`["observe", receipt_unix_seconds, page_text]`. It returns the reporting
+hour, readings, expiry and exact national and regional scripts in `ok`, or
+a `refused` reason. This command never fetches a page or plays a recording.
+The station still calls the Python reader during the comparison.
+
 Open **전국 날씨** and choose a station or request a one-time location
 lookup with **내 위치로 찾기**. Coordinates stay in the browser. It compares
 them with [KMA station coordinates](https://minwon.kma.go.kr/main/obvStn.do)

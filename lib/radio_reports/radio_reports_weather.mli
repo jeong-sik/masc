@@ -17,8 +17,23 @@ type t = private {
   cities : reading list;  (** One for each area of the country. *)
 }
 
+val coverage : string -> ((string * int * int list list), string) result
+(** Decode a bulletin TOML document into its HTTPS source, lifetime in
+    seconds and ordered areas. Each area must have a candidate and every
+    point must be registered and appear at most once across all areas. *)
+
 val source : string
-(** Its address. *)
+(** Observation table URL from the bundled weather-bulletin.toml. *)
+
+val lasts : int
+(** Lifetime in seconds from the observation, excluding the end instant. *)
+
+val areas : int list list
+(** Broadcast order. The first point with a reading in each area represents
+    it in the national bulletin. *)
+
+val most_kib : int
+(** Maximum UTF-8 city table size in KiB for both downloads and supplied pages. *)
 
 val parse : string -> now:float -> (t, string) result
 (** Refuses a page without a current table, or without a place of every area. *)

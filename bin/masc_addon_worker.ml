@@ -4,6 +4,7 @@
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
+             radio-weather | \
              signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
 
 let () =
@@ -74,6 +75,7 @@ let () =
         | Error message -> prerr_endline message; exit 1))
   (* A radio station starts this one beside itself. *)
   | "radio-heard" :: arguments -> exit (Masc_radio_heard.main arguments)
+  | [ "radio-weather" ] -> exit (Eio_main.run Masc_radio_weather.main)
   | "radio-install" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.main env arguments))
   | "radio-controller" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.Link.main env arguments))
   | "radio-patchbay" :: arguments -> exit (Masc_radio_patchbay.main arguments)

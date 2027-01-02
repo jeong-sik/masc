@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from collections import Counter
-import csv
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from html import escape
-from io import BytesIO, StringIO
 import json
+import math
+from pathlib import Path
 import re
+import subprocess
+import tomllib
 from urllib.parse import urlsplit
-from zipfile import ZIP_DEFLATED, ZipFile
 
-from daily_view import page
 from models import APPLE_SONG_RE, normalize_isrc, soundcloud_track_url, spotify_track_uri, video_id
 
 
@@ -45,6 +46,23 @@ def duration(seconds):
 class Publication:
     html: bytes
     archive: bytes
+
+
+@dataclass(frozen=True)
+class Timing:
+    refresh_seconds: float
+    render_timeout_seconds: float
+
+
+@cache
+def timing() -> Timing:
+    with Path(__file__).with_name("daily-edition.toml").open("rb") as source:
+        settings = tomllib.load(source)
+    if settings.keys() != {"refresh_seconds", "render_timeout_seconds"} or not all(
+        type(value) in (float, int) and math.isfinite(value) and value > 0 for value in settings.values()
+    ):
+        raise ValueError("Daily edition intervals must be positive seconds")
+    return Timing(**settings)
 
 
 def text(value):
@@ -88,22 +106,11 @@ def paragraph(label, value):
     return f'<div class="label">{text(label)}</div><p>{text(value)}</p>'
 
 
-def cell(value):
-    if isinstance(value, str) and value.lstrip().startswith(("=", "-", "+", "@", "＝", "＋", "－", "＠")):
-        return "'" + value
-    return value
-
-
 def sheet(headers, rows):
-    output = StringIO(newline="")
-    writer = csv.writer(output)
-    writer.writerow(headers)
-    for row in rows:
-        writer.writerow([cell(v) for v in row])
-    return output.getvalue().encode("utf-8-sig")
+    return headers, list(rows)
 
 
-def card(channel, tag, title, context, body, *, opened=False, audio=""):
+def card(channel, tag, title, context, body, *, opened=False, audio=None):
     return (channel, tag, title, context, body, opened, audio)
 
 
@@ -564,12 +571,8 @@ class Book:
             end = self.when(item["until"], "%Y.%m.%d %H:%M")
             body = paragraph("소재", item["text"]) + paragraph("사용 종료", end)
             body += paragraph("전체 채널의 같은 제목 송출", f"{count}회")
-            file = item["file"]
-            audio = ""
-            if re.fullmatch(r"station-[a-f0-9]{64}\.mp3", file):
-                audio = f'<audio controls preload="none" aria-label="{text(name)}" src="../station-breaks/{file[8:]}"></audio>'
             channels = " ".join(item["channels"])
-            cards.append(card(channels, category, name, f'{time} · {item["seconds"]:.1f}초', body, audio=audio))
+            cards.append(card(channels, category, name, f'{time} · {item["seconds"]:.1f}초', body, audio=item["file"]))
             rows.append([channels, category, name, item["seconds"], time, end, count, item["text"]])
         self.section("breaks", "광고와 코너", "오늘 사용 기간이 겹치는 소재입니다. 원본은 방송국 기기에서만 미리 들을 수 있습니다.",
                      cards, ("채널", "종류", "제목", "길이(초)", "시각", "사용 종료", "같은 제목 시작 횟수", "소재"), rows)
@@ -707,17 +710,43 @@ class Book:
                      cards, ("채널", "시작", "종료 또는 예정", "종류", "표시 이름", "송출 상태", "제목"), rows)
 
 
-def render_preview(edition) -> bytes:
+def _page(book, stats):
+    edition = book.edition
+    return {"day": edition.day, "station": book.station.name, "motto": book.station.motto,
+            "timezone": book.station.timezone, "timestamp": book.when(edition.at, "%m.%d %H:%M:%S"),
+            "tabs": book.tabs, "stats": stats}
+
+
+def _render(program: str, request: dict) -> Publication:
+    """One private snapshot in, one complete response out. The renderer has no station directory to open."""
+    data = json.dumps(request, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    try:
+        run = subprocess.run([program, "radio-daily"], input=data, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=timing().render_timeout_seconds, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Daily edition timed out") from exc
+    if run.returncode:
+        raise ValueError("The publisher could not prepare the daily edition")
+    header, newline, body = run.stdout.partition(b"\n")
+    frame = json.loads(header)
+    if (not newline or not isinstance(frame, list) or len(frame) != 3 or frame[0] != request["kind"]
+            or type(frame[1]) is not int or type(frame[2]) is not int or frame[1] <= 0 or frame[2] < 0
+            or (frame[2] == 0) != (request["kind"] == "preview") or frame[1] + frame[2] != len(body)):
+        raise ValueError("Invalid daily edition response")
+    return Publication(body[:frame[1]], body[frame[1]:])
+
+
+def render_preview(edition, *, program: str) -> bytes:
     book = Book(edition)
     book.schedule(preview=True)
     hosted = [row for row in edition.programmes if row["key"]]
     prepared = sum(bool(row["note"]) for row in hosted)
     stats = (("채널", len(edition.station.channels)), ("편성", len(edition.programmes)),
              ("메모 있음", prepared), ("메모 필요", len(book.tabs["missing"][2])))
-    return page(edition, book.tabs, stats, [], local=True, preview=True)
+    return _render(program, {"kind": "preview", "page": _page(book, stats)}).html
 
 
-def render(edition, air, reviews, days) -> Publication:
+def render(edition, air, reviews, days, *, program: str) -> Publication:
     book = Book(edition)
     book.schedule(air)
     book.news(air)
@@ -732,10 +761,5 @@ def render(edition, air, reviews, days) -> Publication:
     book.log(air)
     stats = (("시간대", len(edition.programmes)), ("취재 후보·추천", len(edition.headlines)),
              ("완료한 대화", pairs), ("시작한 곡", songs))
-    live = page(edition, book.tabs, stats, days, local=True)
-    archive = BytesIO()
-    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as output:
-        output.writestr("index.html", page(edition, book.tabs, stats, [], local=False))
-        for name, data in book.sheets.items():
-            output.writestr(name, data)
-    return Publication(live, archive.getvalue())
+    return _render(program, {"kind": "edition", "page": _page(book, stats),
+                             "previous": days, "sheets": book.sheets})

@@ -32,7 +32,10 @@ let rules =
   [ holds "a refused call leaves the response's other call and keeps its own place" (fun () ->
       List.for_all
         (fun (response : Types.api_response) ->
-           match response.content, response.unreadable_tool_uses with
+           let calls =
+             List.filter (function Types.ToolUse _ -> true | _ -> false) response.content
+           in
+           match calls, response.unreadable_tool_uses with
            | ( [ Types.ToolUse { name = "fine"; _ } ]
              , [ { tool_name = "broken"; tool_use_ordinal = 0; arguments = {|{"n":NaN}|}; _ } ] ) ->
              response.stop_reason = Types.StopToolUse
@@ -43,6 +46,19 @@ let rules =
         (fun (response : Types.api_response) ->
            response.stop_reason = Types.MaxTokens && response.unreadable_tool_uses = [])
         (two_calls ~cut:true))
+  ; holds "an Anthropic call without an input has an empty one, as in a stream" (fun () ->
+      List.for_all
+        (fun input ->
+           let body =
+             Printf.sprintf
+               {|{"id":"m","model":"mock","content":[{"type":"tool_use","id":"a","name":"fine"%s}],"stop_reason":"tool_use"}|}
+               input
+           in
+           let response = Backend_anthropic.parse_response (Yojson.Safe.from_string body) in
+           match response.content, response.unreadable_tool_uses with
+           | [ Types.ToolUse { name = "fine"; input = `Assoc []; _ } ], [] -> true
+           | _ -> false)
+        [ ""; {|,"input":null|}; {|,"input":{}|} ])
   ; holds "a repeated key keeps its first binding and is reported" (fun () ->
       match parse_object {|{"owner":"first","owner":"second"}|} with
       | Ok (`Assoc [ ("owner", `String "first") ], [ "owner" ]) -> true

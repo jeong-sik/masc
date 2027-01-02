@@ -1450,19 +1450,15 @@ let object_arguments_wire_label { wire; streaming; _ } =
   Printf.sprintf "%s %s" wire (if streaming then "stream" else "body")
 ;;
 
-(* [finite] swaps the number for one JSON can write. The same bodies then have
-   to run the tool, so a refusal below is about the number and not about a body
-   the codec could not read. *)
-let test_object_arguments ~finite (wire : object_arguments_wire) () =
+(* Answers the first request with [wire.call] and the second with [wire.answer].
+   [read] gets how often the tool ran and the body of the second request. *)
+let run_object_arguments (wire : object_arguments_wire) read =
   Eio_main.run
   @@ fun env ->
   try
     Eio.Switch.run
     @@ fun sw ->
     let bodies = ref [] in
-    let call =
-      if finite then Str.global_replace (Str.regexp_string "NaN") "0.5" wire.call else wire.call
-    in
     let url =
       start_multi_mock
         ~on_body:(fun body -> bodies := body :: !bodies)
@@ -1470,7 +1466,7 @@ let test_object_arguments ~finite (wire : object_arguments_wire) () =
         ~sw
         ~net:env#net
         ~port:wire.port
-        [ call; wire.answer ]
+        [ wire.call; wire.answer ]
     in
     let executions = ref 0 in
     let tool =
@@ -1511,18 +1507,74 @@ let test_object_arguments ~finite (wire : object_arguments_wire) () =
      | Ok response -> check string "the run reached the answer" "done" (extract_text response)
      | Error error -> ended ("error: " ^ Error.to_string error)
      | exception Yojson.Json_error message -> ended ("exception: " ^ message));
-    check int "tool executions" (if finite then 1 else 0) !executions;
+    read ~executions:!executions (second_request_body !bodies);
+    Eio.Switch.fail sw Exit
+  with
+  | Exit -> ()
+;;
+
+(* [finite] swaps the number for one JSON can write. The same bodies then have
+   to run the tool, so a refusal below is about the number and not about a body
+   the codec could not read. *)
+let test_object_arguments ~finite (wire : object_arguments_wire) () =
+  let call =
+    if finite then Str.global_replace (Str.regexp_string "NaN") "0.5" wire.call else wire.call
+  in
+  run_object_arguments { wire with call } (fun ~executions second ->
+    check int "tool executions" (if finite then 1 else 0) executions;
     List.iter
       (fun needle ->
          check
            bool
            (Printf.sprintf "the second request says %S" needle)
            (not finite)
-           (string_contains ~needle (second_request_body !bodies)))
-      [ unreadable_note; "NaN is not a finite JSON number at $.limit" ];
-    Eio.Switch.fail sw Exit
-  with
-  | Exit -> ()
+           (string_contains ~needle second))
+      [ unreadable_note; "NaN is not a finite JSON number at $.limit" ])
+;;
+
+(* Gemini signs only the first of the calls it makes together and answers 400
+   when the first call sent back to it has no signature. So when the first one
+   is refused, the one left may not go back bare. *)
+let gemini_signature_cases =
+  let pair ~name ~limit =
+    Printf.sprintf
+      {|{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"%s","args":{"limit":%s}},"thoughtSignature":"signature-1"},{"functionCall":{"id":"call_2","name":"measure","args":{"limit":2}}}]},"finishReason":"STOP"}]}|}
+      name
+      limit
+  in
+  let left_alone = [ "call_2", Some "skip_thought_signature_validator" ] in
+  [ ( "both calls run"
+    , 20061
+    , pair ~name:"measure" ~limit:"1"
+    , [ "call_1", Some "signature-1"; "call_2", None ] )
+  ; "the first call has a number JSON cannot write", 20063, pair ~name:"measure" ~limit:"NaN", left_alone
+  ; "the first call names no tool", 20065, pair ~name:"no_such_tool" ~limit:"1", left_alone
+  ]
+;;
+
+let test_gemini_signature ~port ~call ~expected (wire : object_arguments_wire) () =
+  let call = if wire.streaming then Printf.sprintf "data: %s\n\n" call else call in
+  run_object_arguments { wire with call; port } (fun ~executions second ->
+    let open Yojson.Safe.Util in
+    let sent =
+      Yojson.Safe.from_string second
+      |> member "contents"
+      |> to_list
+      |> List.concat_map (fun content -> content |> member "parts" |> to_list)
+      |> List.filter_map (fun part ->
+        match member "functionCall" part with
+        | `Null -> None
+        | call ->
+          Some
+            ( call |> member "id" |> to_string
+            , part |> member "thoughtSignature" |> to_string_option ))
+    in
+    check int "tool executions" (List.length expected) executions;
+    check
+      (list (pair string (option string)))
+      "the calls sent back, each with its signature"
+      expected
+      sent)
 ;;
 
 (* The call-number recovery landed in #29999 fixed dispatch but not the
@@ -1630,6 +1682,21 @@ let () =
                  (test_object_arguments ~finite:false wire)
              ])
           object_arguments_wires )
+    ; ( "Gemini call signatures"
+      , List.concat_map
+          (fun (wire : object_arguments_wire) ->
+             List.map
+               (fun (label, port, call, expected) ->
+                  let port = if wire.streaming then port + 1 else port in
+                  test_case
+                    (object_arguments_wire_label wire ^ ": " ^ label)
+                    `Quick
+                    (test_gemini_signature ~port ~call ~expected wire))
+               gemini_signature_cases)
+          (List.filter
+             (fun (wire : object_arguments_wire) ->
+                wire.kind = Llm_provider.Provider_config.Gemini)
+             object_arguments_wires) )
     ; ( "streaming"
       , [ test_case "run_stream" `Quick test_agent_run_stream
         ; test_case "model round retry reuses tool results" `Quick

@@ -288,7 +288,7 @@ let rest_of_a_program = 60
 let resting (line : line) { reader; local; voice; _ } : resting =
   let key = match local with
     | Some (Config.Local { model; version; voice; _ }) -> Registered (model, version, voice)
-    | _ -> Named voice in
+    | None | Some (Config.Runtime | Eleven_flash _ | Eleven_turbo _ | Supertonic _) -> Named voice in
   line.speaker, reader, key
 
 let tag candidate service = match candidate.reader with

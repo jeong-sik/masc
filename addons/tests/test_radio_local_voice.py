@@ -188,10 +188,10 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("/studioVoice1/", post.call_args_list[0].args[0].full_url)
             self.assertIn("/studioVoice2/", post.call_args_list[1].args[0].full_url)
 
-    def local_request(self, **changes):
+    def local_request(self, *, directory=None, **changes):
         query = {"route": {"model": "qwen", "voice": "sohee"}, "version": "v2",
                  "language": "ko", "text": "공개되지 않은 문장"}
-        return subprocess.run([self.config.program, "radio-local-voice", "--data-dir", str(self.root)],
+        return subprocess.run([self.config.program, "radio-local-voice", "--data-dir", str(directory or self.root)],
                               input=canonical({**query, **changes}), capture_output=True, timeout=6)
 
     def test_native_client_rejects_stale_or_unknown_routes_before_sending_words(self):
@@ -199,6 +199,12 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
                  {"route": {"model": "other", "voice": "sohee"}}, {"version": "v1"},
                  {"route": {"model": "runtime"}}, {"text": "a" * 17000}, {"path": "/other"})
         with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine) as server:
+            # A second station can register the same names and version.
+            # Its client cannot use this station's endpoint.
+            other = self.root / "other"
+            other.mkdir(mode=0o700)
+            (other / "station.toml").write_text(CONFIG)
+            self.assertNotEqual(self.local_request(directory=other).returncode, 0)
             for fields in wrong:
                 with self.subTest(fields=list(fields)):
                     result = self.local_request(**fields)

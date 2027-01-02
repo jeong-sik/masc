@@ -2,8 +2,9 @@
 
 ;; What a radio station's presenters say, read aloud and kept as MP3 files (radio
 ;; RFC #60381 layer 3): the voice service, MASC's own voices, a preset voice on this
-;; machine and the voice of the system. masc.radio_voices_laws decides who reads.
-;; addons/radio/voice.py does the same in Python until the core moves.
+;; machine, local model companions and the voice of the system.
+;; masc.radio_voices_laws decides who reads. The current station also uses the
+;; local client through masc-addon-worker.
 
 (library
  (name radio_voices)

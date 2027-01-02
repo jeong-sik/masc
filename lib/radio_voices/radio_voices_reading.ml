@@ -3,6 +3,7 @@ module Eleven = Radio_voices_eleven
 module Health = Radio_voices_health
 module Json = Addon_records.Json
 module Laws = Radio_voices_laws
+module Local = Radio_voices_local
 module Machine = Radio_voices_machine
 module Master = Radio_voices_master
 module Voice = Radio_sounds.Voice
@@ -15,6 +16,7 @@ type voices = {
   eleven : Eleven.t;
   masc : Machine.masc option;
   preset : Machine.preset option;
+  local_directory : string option;
   say : string option;
   ffmpeg : string option;
 }
@@ -30,7 +32,9 @@ type failure = { by : Laws.reader option; why : string; rest : int option }
 (* The speaker, the service and the voice's name in the station's settings. One
    speaker can have several voices of a service, and one of them can be in trouble
    by itself. *)
-type resting = string * Laws.reader * string option
+type voice_key = Named of string option | Registered of string * string * string
+
+type resting = string * Laws.reader * voice_key
 
 type t = {
   env : Eio_unix.Stdenv.base;
@@ -89,6 +93,7 @@ let numbers path =
 
 type candidate = {
   reader : Laws.reader;
+  local : Config.route option;
   voice : string option;  (** Its name in the station's settings. *)
   number : (string, string) result;  (** Its number at the voice service. *)
   threads : int option;
@@ -128,7 +133,7 @@ let few_threads = 2
 
 let shared numbers (line : line) ~care ~timing ~threads file reader =
   let number = number numbers [ line.speaker; "default"; "station" ] in
-  { reader; voice = None; number; threads; care; timing; file }
+  { reader; local = None; voice = None; number; threads; care; timing; file }
 
 let route_of : Laws.choice -> Config.route = function
   | C_flash -> Eleven_flash None
@@ -137,10 +142,10 @@ let route_of : Laws.choice -> Config.route = function
   | C_preset -> Supertonic None
 
 let own numbers (line : line) route =
-  let candidate reader ?voice ?(number = Error "this is no voice of the service") ?threads about =
+  let candidate reader ?local ?voice ?(number = Error "this is no voice of the service") ?threads about =
     let* about = about in
     let+ file = live_file route line ~about in
-    { reader; voice; number; threads; care = Master.Refuse; timing = line.timing; file } in
+    { reader; local; voice; number; threads; care = Master.Refuse; timing = line.timing; file } in
   let paid reader voice =
     let number = number numbers [ Option.value voice ~default:line.speaker ] in
     let voices = `List [ or_null voice; or_null (Result.to_option number) ] in
@@ -153,7 +158,7 @@ let own numbers (line : line) route =
     candidate R_preset ?voice ~threads:few_threads
       (own_about line ~preset:voice ~voice:(or_null voice) ~version:None)
   | Local { voice; version; _ } ->
-    candidate R_engine ~voice (own_about line ~preset:None ~voice:(`String voice) ~version:(Some version))
+    candidate R_engine ~local:route ~voice (own_about line ~preset:None ~voice:(`String voice) ~version:(Some version))
 
 let candidates numbers plan (line : line) =
   match plan with
@@ -234,7 +239,13 @@ let ask t limits (line : line) candidate service =
          let seconds = limits.preset and threads = candidate.threads in
          let* sound = here (Machine.preset t.env preset ~seconds ~threads ~style ~language words) in
          master Convert (Wav sound)))
-  | R_engine -> missing "this station has no speech model of its own"
+  | R_engine ->
+    (match t.voices.local_directory, candidate.local with
+     | Some directory, Some route ->
+       with_ffmpeg t (fun () ->
+         let* sound = here (Local.render t.env ~directory ~route ~language ~words) in
+         master Convert (Wav sound))
+     | None, _ | _, None -> missing "there is no registered local voice endpoint")
   | R_system ->
     (match t.voices.say with
      | None -> missing "this is no Mac"
@@ -274,7 +285,11 @@ let longest_rest = 600
 let usual_rest = 120
 let rest_of_a_program = 60
 
-let resting (line : line) { reader; voice; _ } : resting = line.speaker, reader, voice
+let resting (line : line) { reader; local; voice; _ } : resting =
+  let key = match local with
+    | Some (Config.Local { model; version; voice; _ }) -> Registered (model, version, voice)
+    | _ -> Named voice in
+  line.speaker, reader, key
 
 let tag candidate service = match candidate.reader with
   | R_paid | R_flash | R_turbo -> Eleven.key_id (Lazy.force service)

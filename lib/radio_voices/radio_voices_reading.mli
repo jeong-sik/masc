@@ -9,6 +9,7 @@ type voices = {
   eleven : Radio_voices_eleven.t;
   masc : Radio_voices_machine.masc option;
   preset : Radio_voices_machine.preset option;
+  local_directory : string option;  (** Data directory used to register the local voice servers. *)
   say : string option;
   ffmpeg : string option;
 }

@@ -70,11 +70,15 @@ let line value : (Reading.line, string) result =
   let* timing = Result.bind (text "timing" value) timing in
   Ok { Reading.speaker; words; about; language; timing }
 
-let plan (line : Reading.line) value =
+let plan (voices : Reading.voices) (line : Reading.line) value =
   let* speech = field "speech" value in
   let* live = Result.bind (maybe "live" value) live in
   match speech with
   | `String "recorded" -> Ok Reading.Recorded
+  | `String "station" ->
+    let* directory = Option.to_result ~none:"missing local station" voices.local_directory in
+    let+ station = Config.load (Filename.concat directory "station.toml") in
+    Reading.plan (List.assoc_opt line.speaker station.speech) ~live line.timing
   | `Null -> Ok (Reading.plan None ~live line.timing)
   | speech ->
     let* models = routes "models" speech in
@@ -144,7 +148,8 @@ let voices settings frames : (Reading.voices, string) result =
   let* python = maybe "python" settings in
   let* say = maybe "say" settings in
   let+ ffmpeg = maybe "ffmpeg" settings in
-  { Reading.folder; say; ffmpeg;
+  let local_directory = Yojson.Safe.Util.(to_string_option (member "local_directory" settings)) in
+  { Reading.folder; say; ffmpeg; local_directory;
     numbers = (fun () -> Option.fold ~none:(Ok []) ~some:Reading.numbers names);
     eleven = {
       address; key_file; model = "eleven_multilingual_v2"; connect = connection log frames;
@@ -154,7 +159,7 @@ let voices settings frames : (Reading.voices, string) result =
 
 let read_line ~log ~frames reading value =
   let* line = line value in
-  let* plan = plan line value in
+  let* plan = plan (Reading.voices reading) line value in
   let* limits = limits value in
   let* most = number "until" value in
   let* said = field "frames" value in

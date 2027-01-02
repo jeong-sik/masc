@@ -1850,12 +1850,22 @@ let test_git_diff_route_emits_anchor_and_file_revision () =
               in
               let st_file, file_body = get "/api/v1/workspace/file" [ "path", "notes.txt" ] in
               Alcotest.(check int) "workspace/file 200" 200 st_file;
-              let expected_rev = Yojson.Safe.Util.(member "revision" file_body |> to_string) in
+              let worktree_rev = Yojson.Safe.Util.(member "revision" file_body |> to_string) in
+              let expected_commit_rev =
+                match W.For_testing.resolve_workspace_file base_path "notes.txt" with
+                | Ok safe ->
+                  Agent_core_sha256.to_hex (W.For_testing.workspace_file_revision ~base:base_path safe "two\n")
+                | Error _ -> Alcotest.fail "resolve notes.txt"
+              in
+              Alcotest.(check bool)
+                "commit blob revision differs from edited working tree"
+                false
+                (String.equal expected_commit_rev worktree_rev);
               let json_t = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
               let st_u, body_u = get "/api/v1/git/diff" [ "path", "notes.txt" ] in
               Alcotest.(check int) "uncommitted diff 200" 200 st_u;
               Alcotest.(check json_t) "uncommitted anchor matches workspace/file revision"
-                (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String expected_rev ])
+                (`Assoc [ "kind", `String "uncommitted"; "file_revision", `String worktree_rev ])
                 Yojson.Safe.Util.(member "anchor" body_u);
               let st_sf, body_sf =
                 get "/api/v1/git/diff" [ "path", "notes.txt"; "base_ref", "HEAD~1" ]
@@ -1865,26 +1875,88 @@ let test_git_diff_route_emits_anchor_and_file_revision () =
                 (`Assoc
                    [ "kind", `String "since_fork"
                    ; "base_ref", `String "HEAD~1"
-                   ; "file_revision", `String expected_rev
+                   ; "file_revision", `String worktree_rev
                    ])
                 Yojson.Safe.Util.(member "anchor" body_sf);
               let st_c, body_c =
                 get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", commit_hash ]
               in
               Alcotest.(check int) "commit diff 200" 200 st_c;
-              Alcotest.(check json_t) "commit anchor"
+              Alcotest.(check json_t) "commit anchor binds file_revision to immutable commit blob"
                 (`Assoc
                    [ "kind", `String "commit"
                    ; "commit", `String commit_hash
-                   ; "file_revision", `String expected_rev
+                   ; "file_revision", `String expected_commit_rev
                    ])
                 Yojson.Safe.Util.(member "anchor" body_c);
+              (* Concurrent edit between pre-diff snapshot and git diff omits file_revision. *)
+              (match
+                 W.For_testing_diff.host_diff_payload_with_hooks
+                   ~on_after_before_snapshot:(fun () ->
+                     Out_channel.with_open_bin notes (fun oc -> output_string oc "four\n"))
+                   ~on_after_git_diff:ignore
+                   ~base:base_path
+                   ~path:"notes.txt"
+                   ~base_ref:None
+                   ~commit:None
+               with
+               | Error msg -> Alcotest.fail msg
+               | Ok raced ->
+                 Alcotest.(check bool) "raced diff preserves has_changes" true
+                   Yojson.Safe.Util.(member "has_changes" raced |> to_bool);
+                 Alcotest.(check json_t) "concurrent edit before git diff omits file_revision"
+                   (`Assoc [ "kind", `String "uncommitted" ])
+                   Yojson.Safe.Util.(member "anchor" raced));
+              (* Concurrent edit between git diff and post-diff snapshot omits file_revision. *)
+              (match
+                 W.For_testing_diff.host_diff_payload_with_hooks
+                   ~on_after_before_snapshot:ignore
+                   ~on_after_git_diff:(fun () ->
+                     Out_channel.with_open_bin notes (fun oc -> output_string oc "five\n"))
+                   ~base:base_path
+                   ~path:"notes.txt"
+                   ~base_ref:(Some "HEAD~1")
+                   ~commit:None
+               with
+               | Error msg -> Alcotest.fail msg
+               | Ok raced ->
+                 Alcotest.(check json_t) "concurrent edit after git diff omits file_revision"
+                   (`Assoc [ "kind", `String "since_fork"; "base_ref", `String "HEAD~1" ])
+                   Yojson.Safe.Util.(member "anchor" raced));
               Unix.unlink notes;
               let st_del, body_del = get "/api/v1/git/diff" [ "path", "notes.txt" ] in
               Alcotest.(check int) "deleted file diff 200" 200 st_del;
               Alcotest.(check json_t) "deleted file omits file_revision"
                 (`Assoc [ "kind", `String "uncommitted" ])
-                Yojson.Safe.Util.(member "anchor" body_del))))
+                Yojson.Safe.Util.(member "anchor" body_del);
+              let st_c_after_del, body_c_after_del =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", commit_hash ]
+              in
+              Alcotest.(check int) "commit diff after worktree delete 200" 200 st_c_after_del;
+              Alcotest.(check json_t)
+                "commit diff still binds file_revision to immutable commit blob when deleted from worktree"
+                (`Assoc
+                   [ "kind", `String "commit"
+                   ; "commit", `String commit_hash
+                   ; "file_revision", `String expected_commit_rev
+                   ])
+                Yojson.Safe.Util.(member "anchor" body_c_after_del);
+              git_in base_path [ "add"; "-u"; "notes.txt" ];
+              git_in base_path [ "commit"; "-q"; "--no-verify"; "-m"; "delete" ];
+              let delete_commit_hash =
+                match Repo_git.run_git ~cwd:base_path [ "rev-parse"; "HEAD" ] with
+                | Ok [ hash ] -> String.trim hash
+                | Ok _ -> Alcotest.fail "expected single delete HEAD commit hash"
+                | Error detail -> Alcotest.fail detail
+              in
+              let st_cdel, body_cdel =
+                get "/api/v1/git/diff" [ "path", "notes.txt"; "commit", delete_commit_hash ]
+              in
+              Alcotest.(check int) "commit that deleted file returns 200" 200 st_cdel;
+              Alcotest.(check json_t)
+                "commit that deleted file omits file_revision"
+                (`Assoc [ "kind", `String "commit"; "commit", `String delete_commit_hash ])
+                Yojson.Safe.Util.(member "anchor" body_cdel))))
 ;;
 
 let () =

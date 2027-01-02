@@ -2123,6 +2123,135 @@ module For_testing_sandbox = struct
   let sandbox_place_shown = sandbox_place_shown
 end
 
+type host_file_snapshot =
+  { dev : int
+  ; ino : int
+  ; mtime : float
+  ; size : int
+  ; revision : string
+  }
+
+let same_host_file_snapshot a b =
+  Int.equal a.dev b.dev
+  && Int.equal a.ino b.ino
+  && Float.equal a.mtime b.mtime
+  && Int.equal a.size b.size
+  && String.equal a.revision b.revision
+
+let load_host_file_snapshot ~base file =
+  let max_bytes = workspace_file_read_max_bytes () in
+  run_blocking_file_io (fun () ->
+    try
+      let before_open = Unix.lstat file.resolved_path in
+      match before_open.Unix.st_kind with
+      | Unix.S_REG ->
+        let fd =
+          Unix.openfile file.resolved_path
+            [ Unix.O_RDONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ] 0
+        in
+        Fun.protect
+          ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+          (fun () ->
+            let after_open = Unix.fstat fd in
+            if
+              (not (same_file_identity before_open after_open))
+              || after_open.Unix.st_kind <> Unix.S_REG
+              || after_open.Unix.st_size > max_bytes
+            then None
+            else
+              let content = read_fd_to_string fd after_open.Unix.st_size in
+              if String.length content <> after_open.Unix.st_size
+              then None
+              else
+                let revision =
+                  Agent_core_sha256.to_hex (workspace_file_revision ~base file content)
+                in
+                Some
+                  { dev = after_open.Unix.st_dev
+                  ; ino = after_open.Unix.st_ino
+                  ; mtime = after_open.Unix.st_mtime
+                  ; size = after_open.Unix.st_size
+                  ; revision
+                  })
+      | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK | Unix.S_LNK ->
+        None
+    with
+    | Unix.Unix_error _ | Sys_error _ -> None)
+
+(* For [commit] diffs, bind [file_revision] to the exact immutable Git blob
+   [<commit>:<rel>] rather than the current working tree, omitting it when
+   the commit deleted the file, the entry is not a regular blob, or its size
+   exceeds the file read ceiling. *)
+let host_commit_file_revision ~base ~repo_root ~rel ~safe ~commit =
+  let obj = commit ^ ":" ^ rel in
+  let max_bytes = workspace_file_read_max_bytes () in
+  match git_read ~cwd:repo_root [ "cat-file"; "-t"; obj ] with
+  | Ok [ kind ] when String.equal (String.trim kind) "blob" ->
+    (match git_read ~cwd:repo_root [ "cat-file"; "-s"; obj ] with
+     | Ok [ raw_size ] ->
+       (match int_of_string_opt (String.trim raw_size) with
+        | Some size when size >= 0 && size <= max_bytes ->
+          (match Repo_git.run_git_read_only_raw ~cwd:repo_root [ "cat-file"; "blob"; obj ] with
+           | Ok content when String.length content <= max_bytes ->
+             Some (Agent_core_sha256.to_hex (workspace_file_revision ~base safe content))
+           | Ok _ | Error (Repo_git.Git_failed _ | Repo_git.Output_too_large _) -> None)
+        | Some _ | None -> None)
+     | Ok ([] | _ :: _ :: _)
+     | Error (Repo_git.Read_failed _ | Repo_git.Read_timed_out _ | Repo_git.Read_too_large _) ->
+       None)
+  | Ok _
+  | Error (Repo_git.Read_failed _ | Repo_git.Read_timed_out _ | Repo_git.Read_too_large _) ->
+    None
+
+(* For working-tree diffs ([Uncommitted], [Since_fork]), verify the host file's
+   identity and content hash before AND after [git diff] and omit
+   [file_revision] if a concurrent edit occurred. *)
+let host_diff_answer_with
+    ~on_after_before_snapshot
+    ~on_after_git_diff
+    ~base
+    ~repo_root
+    ~safe
+    ~rel
+    ~target =
+  let refuse ~site detail =
+    observe_workspace_route_failure ~site ~path:rel (Failure detail);
+    `Bad_request, json_error "git diff failed"
+  in
+  let before_snapshot =
+    match target with
+    | Commit_changes _ -> None
+    | Uncommitted | Since_fork _ ->
+      let snap = load_host_file_snapshot ~base safe in
+      on_after_before_snapshot ();
+      snap
+  in
+  match git_read ~cwd:repo_root (git_diff_args target @ [ "--"; rel ]) with
+  | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:rel detail
+  | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:rel detail
+  | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
+  | Ok diff_lines ->
+    on_after_git_diff ();
+    (match git_diff_payload_fields ~path:rel diff_lines with
+     | Ok fields ->
+       let file_revision =
+         match target with
+         | Commit_changes commit ->
+           host_commit_file_revision ~base ~repo_root ~rel ~safe ~commit
+         | Uncommitted | Since_fork _ ->
+           (match before_snapshot with
+            | None -> None
+            | Some snap_before ->
+              (match load_host_file_snapshot ~base safe with
+               | Some snap_after when same_host_file_snapshot snap_before snap_after ->
+                 Some snap_before.revision
+               | Some _ | None -> None))
+       in
+       let anchor = diff_anchor_of_target ~file_revision target in
+       `OK, `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ])
+     | Error Git_unified_diff.Not_one_file -> `Bad_request, json_error "Invalid path"
+     | Error (Git_unified_diff.Malformed detail) -> refuse ~site:"git_diff_parse" detail)
+
 module For_testing_diff = struct
   let valid_commit_hash = valid_commit_hash
 
@@ -2138,6 +2267,36 @@ module For_testing_diff = struct
        | Ok payload -> Ok payload
        | Error Git_unified_diff.Not_one_file -> Error "Invalid path"
        | Error (Git_unified_diff.Malformed detail) -> Error detail)
+
+  let host_diff_payload_with_hooks
+      ~on_after_before_snapshot
+      ~on_after_git_diff
+      ~base
+      ~path
+      ~base_ref
+      ~commit =
+    match git_diff_target_of_params ~base_ref ~commit with
+    | Error message -> Error message
+    | Ok target ->
+      (match resolve_workspace_file base path with
+       | Error (Path_traversal | Confidential_component _ | Symlink_escape) ->
+         Error "Invalid path"
+       | Ok safe ->
+         (match repository_owning ~base ~path:safe.lexical_path with
+          | None -> Error "No git repository under this scope owns that path"
+          | Some repo_root ->
+            let rel = rel_under repo_root safe.lexical_path in
+            let status, body =
+              host_diff_answer_with
+                ~on_after_before_snapshot
+                ~on_after_git_diff
+                ~base
+                ~repo_root
+                ~safe
+                ~rel
+                ~target
+            in
+            if status = `OK then Ok body else Error (Yojson.Safe.to_string body)))
 end
 
 (* --- Routes --- *)
@@ -2845,14 +3004,6 @@ let handle_git_log_get
                  host_log_answer ~cwd:repo_root
                    (Server_git_log.args ~limit @ [ "--"; rel ])))))
 
-let host_diff_file_revision ~base safe =
-  match load_workspace_file_content safe with
-  | Ok content -> Some (Agent_core_sha256.to_hex (workspace_file_revision ~base safe content))
-  | Error
-      ( File_not_found | File_not_regular | File_changed_during_open
-      | File_too_large _ | File_read_failed _ ) ->
-    None
-
 let sandbox_diff_file_revision ~state ~name ~base ~file_path =
   match resolve_workspace_file base file_path, sandbox_keeper ~state name with
   | Error (Path_traversal | Confidential_component _ | Symlink_escape), (Some _ | None)
@@ -2871,6 +3022,57 @@ let sandbox_diff_file_revision ~state ~name ~base ~file_path =
       when sandbox_place_shown opened.opened && String.length opened.content <= max_bytes ->
       Some (Agent_core_sha256.to_hex (workspace_file_revision ~base file opened.content))
     | Ok _ | Error (R.Refused _ | R.Not_running _ | R.Unreadable _) -> None
+
+let sandbox_commit_file_revision ~state ~name ~base ~file_path ~rel ~commit =
+  match resolve_workspace_file base file_path, sandbox_file ~base file_path with
+  | Error (Path_traversal | Confidential_component _ | Symlink_escape), (Ok _ | Error _)
+  | Ok _, Error (_ : sandbox_read_failure) ->
+    None
+  | Ok file, Ok (host_dir, _) ->
+    let obj = commit ^ ":" ^ rel in
+    let max_bytes = workspace_file_read_max_bytes () in
+    let ask ~host_dir ~max_bytes args =
+      sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+        ~max_bytes args
+    in
+    let rec resolve_and_check_blob ~host_dir =
+      match ask ~host_dir ~max_bytes:128 [ "cat-file"; "-t"; obj ] with
+      | Ok answer when String.equal (String.trim answer.git_output) "blob" ->
+        Some host_dir
+      | Error Sandbox_directory_unavailable
+        when
+          (not (String.equal (Filename.dirname host_dir) host_dir))
+          && path_within ~base (Filename.dirname host_dir) ->
+        resolve_and_check_blob ~host_dir:(Filename.dirname host_dir)
+      | Ok _
+      | Error
+          ( Sandbox_invalid_path | Sandbox_directory_unavailable
+          | Sandbox_repository_unavailable | Sandbox_no_git
+          | Sandbox_keeper_unavailable | Sandbox_file_missing
+          | Sandbox_history_missing | Sandbox_git_failed _
+          | Sandbox_not_running _ | Sandbox_unreadable _ ) ->
+        None
+    in
+    (match resolve_and_check_blob ~host_dir with
+     | None -> None
+     | Some git_dir ->
+       (match ask ~host_dir:git_dir ~max_bytes:128 [ "cat-file"; "-s"; obj ] with
+        | Ok size_answer ->
+          (match int_of_string_opt (String.trim size_answer.git_output) with
+           | Some size when size >= 0 && size <= max_bytes ->
+             (match
+                ask
+                  ~host_dir:git_dir
+                  ~max_bytes:(if max_bytes = Int.max_int then max_bytes else max_bytes + 1)
+                  [ "cat-file"; "blob"; obj ]
+              with
+              | Ok blob when String.length blob.git_output <= max_bytes ->
+                Some
+                  (Agent_core_sha256.to_hex
+                     (workspace_file_revision ~base file blob.git_output))
+              | Ok _ | Error (_ : sandbox_read_failure) -> None)
+           | Some _ | None -> None)
+        | Error (_ : sandbox_read_failure) -> None))
 
 let handle_git_diff_get
     (state : Server_route.state)
@@ -2907,22 +3109,59 @@ let handle_git_diff_get
         respond_sandbox_failure ~site:"sandbox_diff" ~path:file_path
           ~repository_message:"No git repository under this scope owns that path" request reqd
       in
-      (match
-         sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:false
-           ~max_bytes:sandbox_git_text_max_bytes ~history:(sandbox_diff_history_args target)
-           (git_diff_args target)
-       with
-       | Ok (lines, rel) ->
-         (match git_diff_payload_fields ~path:rel lines with
-          | Ok fields ->
-            let file_revision = sandbox_diff_file_revision ~state ~name ~base ~file_path in
-            let anchor = diff_anchor_of_target ~file_revision target in
-            let payload = `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ]) in
-            json_response_with_source ~status:`OK ~source request reqd payload
-          | Error Git_unified_diff.Not_one_file ->
-            json_response ~status:`Bad_request request reqd (json_error "Invalid path")
-          | Error (Git_unified_diff.Malformed detail) -> refuse (Sandbox_git_failed detail))
-       | Error failure -> refuse failure)
+      let respond_fields ~file_revision fields =
+        let anchor = diff_anchor_of_target ~file_revision target in
+        let payload = `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ]) in
+        json_response_with_source ~status:`OK ~source request reqd payload
+      in
+      (match target with
+       | Commit_changes commit ->
+         (match
+            sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:false
+              ~max_bytes:sandbox_git_text_max_bytes ~history:(sandbox_diff_history_args target)
+              (git_diff_args target)
+          with
+          | Ok (lines, rel) ->
+            (match git_diff_payload_fields ~path:rel lines with
+             | Ok fields ->
+               let file_revision =
+                 sandbox_commit_file_revision ~state ~name ~base ~file_path ~rel ~commit
+               in
+               respond_fields ~file_revision fields
+             | Error Git_unified_diff.Not_one_file ->
+               json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+             | Error (Git_unified_diff.Malformed detail) -> refuse (Sandbox_git_failed detail))
+          | Error failure -> refuse failure)
+       | Uncommitted | Since_fork _ ->
+         (match
+            sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
+              ~max_bytes:sandbox_git_list_max_bytes (sandbox_diff_history_args target)
+          with
+          | Error failure -> refuse failure
+          | Ok (held, _) when history_missing held -> refuse Sandbox_history_missing
+          | Ok (_, _) ->
+            let before = sandbox_diff_file_revision ~state ~name ~base ~file_path in
+            (match
+               sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
+                 ~max_bytes:sandbox_git_text_max_bytes (git_diff_args target)
+             with
+             | Error failure -> refuse failure
+             | Ok (lines, rel) ->
+               (match git_diff_payload_fields ~path:rel lines with
+                | Ok fields ->
+                  let file_revision =
+                    match before with
+                    | None -> None
+                    | Some rev_before ->
+                      (match sandbox_diff_file_revision ~state ~name ~base ~file_path with
+                       | Some rev_after when String.equal rev_before rev_after -> Some rev_before
+                       | Some _ | None -> None)
+                  in
+                  respond_fields ~file_revision fields
+                | Error Git_unified_diff.Not_one_file ->
+                  json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+                | Error (Git_unified_diff.Malformed detail) ->
+                  refuse (Sandbox_git_failed detail)))))
     | (`Project | `Repository _) as source ->
     (match resolve_workspace_file base file_path with
      | Error _ ->
@@ -2937,25 +3176,16 @@ let handle_git_diff_get
             (json_error "No git repository under this scope owns that path")
         | Some repo_root ->
        let rel = rel_under repo_root safe.lexical_path in
-       let refuse ~site detail =
-         observe_workspace_route_failure ~site ~path:rel (Failure detail);
-         `Bad_request, json_error "git diff failed"
-       in
        respond_work_with_source ~source request reqd
          (Pool_work.io ~name:__FUNCTION__ (fun () ->
-            match git_read ~cwd:repo_root (git_diff_args target @ [ "--"; rel ]) with
-            | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:rel detail
-            | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:rel detail
-            | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
-            | Ok diff_lines ->
-              (match git_diff_payload_fields ~path:rel diff_lines with
-               | Ok fields ->
-                 let file_revision = host_diff_file_revision ~base safe in
-                 let anchor = diff_anchor_of_target ~file_revision target in
-                 `OK, `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ])
-               | Error Git_unified_diff.Not_one_file -> `Bad_request, json_error "Invalid path"
-               | Error (Git_unified_diff.Malformed detail) ->
-                 refuse ~site:"git_diff_parse" detail)))))
+            host_diff_answer_with
+              ~on_after_before_snapshot:ignore
+              ~on_after_git_diff:ignore
+              ~base
+              ~repo_root
+              ~safe
+              ~rel
+              ~target))))
 
 let add_routes router =
   router

@@ -184,11 +184,18 @@ let error_of_refusal : Keeper_sandbox_code_lookup.refusal -> error_response = fu
     ; message = "The requested path is neither a file nor a directory"
     ; log_detail = None
     }
-  | Outside_root | Is_a_directory | Name_breaks_line ->
+  | Outside_root | Is_a_directory | Name_breaks_line | Confidential_path ->
     let code = Server_refusal.Code.(Workspace Invalid_path) in
     { status = Server_refusal.Code.default_status code
     ; code = Some code
     ; message = "Invalid path"
+    ; log_detail = None
+    }
+  | Place_changed ->
+    let code = Server_refusal.Code.(Workspace Workspace_file_changed) in
+    { status = Server_refusal.Code.default_status code
+    ; code = Some code
+    ; message = "The searched path changed during lookup; retry the request"
     ; log_detail = None
     }
   | Rg_missing ->
@@ -275,13 +282,19 @@ let result_to_json ~path (result : Keeper_code_lookup.by_name_result) =
     ; "definitions", `List definitions
     ; "other_places", `List other_places
     ; "truncated", `Bool result.truncated
+    ; "definitions_complete", `Bool result.definitions_complete
     ; "notes", `List (List.map (fun note -> `String note) result.notes)
     ]
 ;;
 
 let lookup ~run ~budget_sec ~root ~sandbox_path ~(query : query) =
   match
-    Keeper_code_lookup.by_name_structured ~run ~budget_sec ~root ~path:sandbox_path
+    Keeper_code_lookup.by_name_structured
+      ~exclude_confidential:true
+      ~run
+      ~budget_sec
+      ~root
+      ~path:sandbox_path
       ~symbol:query.symbol
   with
   | Ok result -> Ok (result_to_json ~path:query.path result)

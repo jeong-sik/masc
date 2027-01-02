@@ -127,29 +127,33 @@ let test_lookup_json_shape_and_confidential_filtering () =
     ^ "\n=\n"
   in
   let window lines = String.concat "\n" lines ^ "\n\000" in
+  (* Confidential files (even > files_told_apart of them) are dropped BEFORE
+     Ctags classification, excerpt reads, counts, notes, and truncation, so
+     Ctags only sees [lib/a.mli] and [lib/a.ml] and notes stay empty. *)
+  let secret_hits =
+    List.init (Answer.files_told_apart + 3) (fun i ->
+      Printf.sprintf "config/db_credentials_%03d.json" i, 1)
+  in
   let answers =
     ref
       [ finished
           (found
-             [ "lib/a.mli", 1
-             ; "lib/a.ml", 2
-             ; "lib/a.ml", 5
-             ; "config/db_credentials.json", 1
-             ; "config/db_credentials.json", 9
-             ])
-      ; finished
-          (folder
-           ^ read_file [ "alpha", 1 ]
-           ^ read_file [ "alpha", 1 ]
-           ^ read_file [ "alpha", 2 ])
+             (secret_hits
+              @ [ "lib/a.mli", 1
+                ; "lib/a.ml", 2
+                ; "lib/a.ml", 5
+                ; "prod.env", 9
+                ]))
+      ; finished (folder ^ read_file [ "alpha", 1 ] ^ read_file [ "alpha", 2 ])
       ; finished
           (folder
            ^ window [ "val alpha : int -> string"; "(** Formats alpha. *)" ]
-           ^ window [ {|{"alpha": "secret"}|} ]
            ^ window [ "(* top *)"; "let alpha n = string_of_int n" ])
       ]
   in
-  let run ~timeout_sec:_ _argv =
+  let asked_scripts = ref [] in
+  let run ~timeout_sec:_ argv =
+    asked_scripts := argv :: !asked_scripts;
     match !answers with
     | [] -> fail "unexpected sandbox call"
     | hd :: tl ->
@@ -157,35 +161,118 @@ let test_lookup_json_shape_and_confidential_filtering () =
       hd
   in
   let query : Route.query = { keeper = "k"; symbol = "alpha"; path = Some "repo" } in
-  match Route.lookup ~run ~budget_sec:15.0 ~root ~sandbox_path:repo ~query with
-  | Error err -> failf "expected Ok JSON, got %d: %s" (Httpun.Status.to_code err.status) err.message
-  | Ok json ->
-    let expected =
-      `Assoc
-        [ "symbol", `String "alpha"
-        ; "path", `String "repo"
-        ; ( "definitions"
-          , `List
-              [ `Assoc
-                  [ "path", `String "repo/lib/a.mli"
-                  ; "line", `Int 1
-                  ; "declaration", `String "val alpha : int -> string"
-                  ; "comment", `String "Formats alpha."
-                  ]
-              ; `Assoc
-                  [ "path", `String "repo/lib/a.ml"
-                  ; "line", `Int 2
-                  ; "declaration", `String "let alpha n = string_of_int n"
-                  ; "comment", `Null
-                  ]
-              ] )
-        ; ( "other_places"
-          , `List [ `Assoc [ "path", `String "repo/lib/a.ml"; "lines", `List [ `Int 5 ] ] ] )
-        ; "truncated", `Bool false
-        ; "notes", `List []
-        ]
-    in
-    check json_testable "exact JSON shape with confidential file stripped" expected json
+  (match Route.lookup ~run ~budget_sec:15.0 ~root ~sandbox_path:repo ~query with
+   | Error err -> failf "expected Ok JSON, got %d: %s" (Httpun.Status.to_code err.status) err.message
+   | Ok json ->
+     let expected =
+       `Assoc
+         [ "symbol", `String "alpha"
+         ; "path", `String "repo"
+         ; ( "definitions"
+           , `List
+               [ `Assoc
+                   [ "path", `String "repo/lib/a.mli"
+                   ; "line", `Int 1
+                   ; "declaration", `String "val alpha : int -> string"
+                   ; "comment", `String "Formats alpha."
+                   ]
+               ; `Assoc
+                   [ "path", `String "repo/lib/a.ml"
+                   ; "line", `Int 2
+                   ; "declaration", `String "let alpha n = string_of_int n"
+                   ; "comment", `Null
+                   ]
+               ] )
+         ; ( "other_places"
+           , `List [ `Assoc [ "path", `String "repo/lib/a.ml"; "lines", `List [ `Int 5 ] ] ] )
+         ; "truncated", `Bool false
+         ; "definitions_complete", `Bool true
+         ; "notes", `List []
+         ]
+     in
+     check json_testable "exact JSON shape with confidential files excluded pre-ctags" expected json);
+  (* Verify the Ctags invocation received ONLY allowed files (no confidential paths). *)
+  (match List.rev !asked_scripts with
+   | [ search_argv; tags_argv; _windows_argv ] ->
+     check
+       bool
+       "rg command includes confidential --iglob exclusions"
+       true
+       (contains ~sub:"*credentials*" (List.nth search_argv 2));
+     check
+       (list string)
+       "ctags operands contain only allowed files"
+       [ "./lib/a.mli"; "./lib/a.ml" ]
+       (List.drop 7 tags_argv)
+   | _ -> fail "expected search, tags, and windows sandbox calls");
+  (* Missing Ctags must mark truncated=true and definitions_complete=false,
+     distinct from a normal complete lookup with zero definitions. *)
+  let complete_zero_answers =
+    ref [ finished (found [ "lib/a.ml", 5 ]); finished (folder ^ read_file []) ]
+  in
+  let run_zero ~timeout_sec:_ _argv =
+    match !complete_zero_answers with
+    | [] -> fail "unexpected call"
+    | hd :: tl ->
+      complete_zero_answers := tl;
+      hd
+  in
+  (match Route.lookup ~run:run_zero ~budget_sec:15.0 ~root ~sandbox_path:repo ~query with
+   | Error err -> fail err.message
+   | Ok json ->
+     check bool "normal zero-def truncated=false" false Yojson.Safe.Util.(member "truncated" json |> to_bool);
+     check
+       bool
+       "normal zero-def definitions_complete=true"
+       true
+       Yojson.Safe.Util.(member "definitions_complete" json |> to_bool));
+  let no_ctags_answers =
+    ref
+      [ finished (found [ "lib/a.ml", 5 ])
+      ; Ok (Lookup.exit_of_refusal Lookup.Ctags_missing, "")
+      ]
+  in
+  let run_no_ctags ~timeout_sec:_ _argv =
+    match !no_ctags_answers with
+    | [] -> fail "unexpected call"
+    | hd :: tl ->
+      no_ctags_answers := tl;
+      hd
+  in
+  (match Route.lookup ~run:run_no_ctags ~budget_sec:15.0 ~root ~sandbox_path:repo ~query with
+   | Error err -> fail err.message
+   | Ok json ->
+     check bool "missing ctags truncated=true" true Yojson.Safe.Util.(member "truncated" json |> to_bool);
+     check
+       bool
+       "missing ctags definitions_complete=false"
+       false
+       Yojson.Safe.Util.(member "definitions_complete" json |> to_bool));
+  (* TOCTOU target swap between search and windows returns 409 workspace_file_changed. *)
+  let swapped = root ^ "/elsewhere\000d\000" in
+  let swap_answers =
+    ref
+      [ finished (found [ "lib/a.ml", 1 ])
+      ; finished (folder ^ read_file [ "alpha", 1 ])
+      ; finished (swapped ^ window [ "let alpha = 1" ])
+      ]
+  in
+  let run_swap ~timeout_sec:_ _argv =
+    match !swap_answers with
+    | [] -> fail "unexpected call"
+    | hd :: tl ->
+      swap_answers := tl;
+      hd
+  in
+  match Route.lookup ~run:run_swap ~budget_sec:15.0 ~root ~sandbox_path:repo ~query with
+  | Ok _ -> fail "expected TOCTOU refusal"
+  | Error err ->
+    check int "TOCTOU swap returns 409" 409 (Httpun.Status.to_code err.status);
+    check
+      (option string)
+      "TOCTOU swap code"
+      (Some "workspace_file_changed")
+      (Option.map Server_refusal.Code.to_string err.code)
 ;;
 
 (* --- Safe error projection (no raw stderr / host paths) ----------------- *)
@@ -226,6 +313,16 @@ let test_error_of_failure_redacts_internal_details () =
     (Answer.Lane (Read.Refused Lookup.Outside_root))
     400
     (Some "invalid_path");
+  check_err
+    "confidential resolved target"
+    (Answer.Lane (Read.Refused Lookup.Confidential_path))
+    400
+    (Some "invalid_path");
+  check_err
+    "TOCTOU place changed"
+    (Answer.Lane (Read.Refused Lookup.Place_changed))
+    409
+    (Some "workspace_file_changed");
   check_err
     "rg missing"
     (Answer.Lane (Read.Refused Lookup.Rg_missing))

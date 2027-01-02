@@ -599,8 +599,10 @@ let test_an_outline_needs_ctags () =
   | Ok _ | Error _ -> Alcotest.fail "a file Ctags did not finish has no outline"
 ;;
 
-let by_name_structured run =
-  match Answer.by_name_structured ~run ~budget_sec ~root ~path:repo ~symbol:"alpha" with
+let by_name_structured ?(exclude_confidential = false) run =
+  match
+    Answer.by_name_structured ~exclude_confidential ~run ~budget_sec ~root ~path:repo ~symbol:"alpha"
+  with
   | Ok result -> result
   | Error _ -> Alcotest.fail "a name that was found was not answered"
 ;;
@@ -628,6 +630,8 @@ let test_by_name_structured_returns_typed_definitions_and_other_places () =
   Alcotest.(check string) "symbol" "alpha" result.symbol;
   Alcotest.(check string) "place" "repo" result.place;
   Alcotest.(check bool) "not truncated" false result.truncated;
+  Alcotest.(check bool) "search not truncated" false result.search_truncated;
+  Alcotest.(check bool) "definitions complete" true result.definitions_complete;
   Alcotest.(check (list string)) "no notes" [] result.notes;
   let def_tuple (d : Answer.definition_entry) = d.path, d.line, d.declaration, d.comment in
   Alcotest.(check (list (pair string (pair int (pair (option string) (option string))))))
@@ -659,22 +663,43 @@ let test_by_name_structured_returns_typed_definitions_and_other_places () =
     ]
 ;;
 
-let test_by_name_structured_zero_hits_and_truncated_and_no_ctags () =
+let test_by_name_structured_distinguishes_complete_zero_defs_from_incomplete_ctags () =
+  (* 1. Complete lookup with zero hits *)
   let empty_run, _ = sandbox [ finished folder ] in
   let empty = by_name_structured empty_run in
   Alcotest.(check int) "zero hits: no definitions" 0 (List.length empty.definitions);
   Alcotest.(check int) "zero hits: no other places" 0 (List.length empty.other_places);
   Alcotest.(check bool) "zero hits: not truncated" false empty.truncated;
+  Alcotest.(check bool) "zero hits: definitions complete" true empty.definitions_complete;
   Alcotest.(check (list string)) "zero hits: no notes" [] empty.notes;
+  (* 2. Complete lookup with hits but genuinely zero definitions *)
+  let zero_defs_run, _ =
+    sandbox [ finished (found [ "a.ml", 4 ]); finished (folder ^ read_file []) ]
+  in
+  let zero_defs = by_name_structured zero_defs_run in
+  Alcotest.(check int) "normal zero defs: no definitions" 0 (List.length zero_defs.definitions);
+  Alcotest.(check int) "normal zero defs: 1 other file" 1 (List.length zero_defs.other_places);
+  Alcotest.(check bool) "normal zero defs: truncated=false" false zero_defs.truncated;
+  Alcotest.(check bool)
+    "normal zero defs: definitions_complete=true" true zero_defs.definitions_complete;
+  (* 3. Stopped search with zero hits *)
   let stopped_run, _ = sandbox [ stopped folder ] in
   let partial = by_name_structured stopped_run in
-  Alcotest.(check bool) "stopped zero hits: truncated" true partial.truncated;
+  Alcotest.(check bool) "stopped zero hits: truncated=true" true partial.truncated;
+  Alcotest.(check bool)
+    "stopped zero hits: definitions_complete=false" false partial.definitions_complete;
   Alcotest.(check bool) "stopped zero hits: carries timeout note" true (partial.notes <> []);
+  (* 4. Missing Ctags: search succeeded cleanly, definitions are incomplete -> truncated=true,
+     while text format_by_name still does not claim "at least" for rg hits *)
   let no_ctags_run, _ =
     sandbox [ finished (found [ "a.ml", 4; "a.ml", 9 ]); refused Lookup.Ctags_missing ]
   in
   let no_ctags = by_name_structured no_ctags_run in
   Alcotest.(check int) "no ctags: no definitions" 0 (List.length no_ctags.definitions);
+  Alcotest.(check bool) "no ctags: search_truncated=false" false no_ctags.search_truncated;
+  Alcotest.(check bool) "no ctags: definitions_complete=false" false no_ctags.definitions_complete;
+  Alcotest.(check bool) "no ctags: truncated=true" true no_ctags.truncated;
+  silent_on (Answer.format_by_name no_ctags) "at least";
   Alcotest.(check (list (pair string (list int))))
     "no ctags: all hits in other_places"
     [ "repo/a.ml", [ 4; 9 ] ]
@@ -682,7 +707,95 @@ let test_by_name_structured_zero_hits_and_truncated_and_no_ctags () =
   Alcotest.(check bool)
     "no ctags: note mentions Universal Ctags"
     true
-    (List.exists (fun note -> String_util.contains_substring note "Universal Ctags") no_ctags.notes)
+    (List.exists (fun note -> String_util.contains_substring note "Universal Ctags") no_ctags.notes);
+  (* 5. Ctags file cap (> files_told_apart): definitions_complete=false, truncated=true *)
+  let sources = List.init (Answer.files_told_apart + 5) (Printf.sprintf "lib/f%03d.ml") in
+  let capped_run, _ =
+    sandbox
+      [ finished (found (List.map (fun f -> f, 1) sources))
+      ; finished
+          (folder
+           ^ String.concat "" (List.init Answer.files_told_apart (fun _ -> read_file [])))
+      ]
+  in
+  let capped = by_name_structured capped_run in
+  Alcotest.(check bool) "capped ctags: search_truncated=false" false capped.search_truncated;
+  Alcotest.(check bool) "capped ctags: definitions_complete=false" false capped.definitions_complete;
+  Alcotest.(check bool) "capped ctags: truncated=true" true capped.truncated;
+  (* 6. Ctags output byte cut: definitions_complete=false, truncated=true *)
+  let cut_tags_run, _ =
+    sandbox
+      [ finished (found [ "a.ml", 1; "b.ml", 2 ])
+      ; finished (folder ^ read_file [ "alpha", 1 ] ^ String.make Lookup.tags_max_bytes ' ')
+      ; finished (folder ^ window [ "let alpha = 1" ])
+      ]
+  in
+  let cut_tags = by_name_structured cut_tags_run in
+  Alcotest.(check bool) "cut ctags: search_truncated=false" false cut_tags.search_truncated;
+  Alcotest.(check bool) "cut ctags: definitions_complete=false" false cut_tags.definitions_complete;
+  Alcotest.(check bool) "cut ctags: truncated=true" true cut_tags.truncated
+;;
+
+let test_exclude_confidential_filters_before_caps_and_detects_toctou () =
+  (* Over 200 confidential hits must not displace an allowed file from Ctags,
+     must not trigger the 200-file cap note, and must keep definitions_complete=true. *)
+  let secret_hits =
+    List.init (Answer.files_told_apart + 5) (fun i ->
+      Printf.sprintf "config/credentials_%03d.json" i, 1)
+  in
+  let run, asked =
+    sandbox
+      [ finished (found (secret_hits @ [ "lib/allowed.ml", 1 ]))
+      ; finished (folder ^ read_file [ "alpha", 1 ])
+      ; finished (folder ^ window [ "let alpha = 42" ])
+      ]
+  in
+  let result = by_name_structured ~exclude_confidential:true run in
+  Alcotest.(check int) "allowed definition found" 1 (List.length result.definitions);
+  Alcotest.(check (list string)) "zero cap notes leaked" [] result.notes;
+  Alcotest.(check bool) "not truncated" false result.truncated;
+  Alcotest.(check bool) "definitions complete" true result.definitions_complete;
+  (match List.rev !asked with
+   | [ _search; tagged; _windows ] ->
+     Alcotest.(check (list string))
+       "Ctags received only the allowed file"
+       [ "./lib/allowed.ml" ]
+       (List.drop 3 tagged)
+   | _ -> Alcotest.fail "expected search, tags, and windows calls");
+  (* Confidential resolved target is refused before returning any results. *)
+  let secret_folder = root ^ "/.env\000f\000" in
+  let conf_run, _ = sandbox [ finished secret_folder ] in
+  (match
+     Answer.by_name_structured
+       ~exclude_confidential:true
+       ~run:conf_run
+       ~budget_sec
+       ~root
+       ~path:(root ^ "/link")
+       ~symbol:"alpha"
+   with
+   | Error (Answer.Lane (Read.Refused Lookup.Confidential_path)) -> ()
+   | Ok _ | Error _ -> Alcotest.fail "expected Confidential_path refusal");
+  (* TOCTOU target swap between search and windows is refused with Place_changed. *)
+  let swapped_folder = root ^ "/other_dir\000d\000" in
+  let swap_run, _ =
+    sandbox
+      [ finished (found [ "lib/a.ml", 1 ])
+      ; finished (folder ^ read_file [ "alpha", 1 ])
+      ; finished (swapped_folder ^ window [ "let alpha = \"leaked\"" ])
+      ]
+  in
+  match
+    Answer.by_name_structured
+      ~exclude_confidential:true
+      ~run:swap_run
+      ~budget_sec
+      ~root
+      ~path:repo
+      ~symbol:"alpha"
+  with
+  | Error (Answer.Lane (Read.Refused Lookup.Place_changed)) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "expected Place_changed refusal on TOCTOU swap"
 ;;
 
 let () =
@@ -693,8 +806,10 @@ let () =
       , [ case "definitions come before uses" test_definitions_come_before_uses
         ; case "by_name_structured returns typed definitions and other places"
             test_by_name_structured_returns_typed_definitions_and_other_places
-        ; case "by_name_structured handles zero hits, truncation and missing ctags"
-            test_by_name_structured_zero_hits_and_truncated_and_no_ctags
+        ; case "by_name_structured distinguishes complete zero defs from incomplete ctags"
+            test_by_name_structured_distinguishes_complete_zero_defs_from_incomplete_ctags
+        ; case "exclude_confidential filters before caps and detects TOCTOU"
+            test_exclude_confidential_filters_before_caps_and_detects_toctou
         ; case "a comment above is read" test_a_comment_above_is_read
         ; case "another definition's comment is not borrowed" test_another_definitions_comment_is_not_borrowed
         ; case "its own comment is told" test_its_own_comment_is_told

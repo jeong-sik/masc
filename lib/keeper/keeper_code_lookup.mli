@@ -42,9 +42,17 @@ type by_name_result =
   ; place : string  (** Display name of the searched root or path. *)
   ; definitions : definition_entry list
   ; other_places : other_file_hits list
-  ; truncated : bool
-      (** [true] when the underlying search hit its byte or time limit, or
+  ; search_truncated : bool
+      (** [true] when the underlying [rg] search hit its byte or time limit, or
           ended with an error after finding partial hits. *)
+  ; definitions_complete : bool
+      (** [true] iff every matched file was inspected by Ctags and every
+          candidate excerpt check completed; [false] when [rg] stopped early,
+          Ctags was unavailable/capped/timed out/could not read a file, or
+          source excerpt checks did not finish. *)
+  ; truncated : bool
+      (** [true] when either [search_truncated] is [true] or
+          [not definitions_complete]. *)
   ; notes : string list
       (** Caveats explaining anything not inspected (missing Ctags, file cap,
           size/time limits, unchecked TypeScript aliases). *)
@@ -55,6 +63,7 @@ val files_told_apart : int
     windows are read for that search, including multiple hits in one file. *)
 
 val by_name_structured :
+  exclude_confidential:bool ->
   run:Keeper_sandbox_code_lookup.run ->
   budget_sec:float ->
   root:string ->
@@ -62,7 +71,12 @@ val by_name_structured :
   symbol:string ->
   (by_name_result, failure) result
 (** Structured definitions and other occurrences of [symbol] below [path].
-    All text fields in the returned {!by_name_result} are sanitized UTF-8. *)
+    When [exclude_confidential] is [true], confidential targets and files are
+    excluded before searching, Ctags classification, counting, and excerpt
+    reads, and a target swap between stages fails immediately with
+    {!Keeper_sandbox_code_lookup.Place_changed} or
+    {!Keeper_sandbox_code_lookup.Confidential_path}. All text fields in the
+    returned {!by_name_result} are sanitized UTF-8. *)
 
 val format_by_name : by_name_result -> string
 (** Render a {!by_name_result} into the concise line-oriented text format

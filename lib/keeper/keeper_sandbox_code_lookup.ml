@@ -15,6 +15,8 @@ type refusal =
   | Rg_missing
   | Ctags_missing
   | Name_breaks_line
+  | Confidential_path
+  | Place_changed
 
 let exit_of_refusal = function
   | Path_missing -> 3
@@ -27,6 +29,8 @@ let exit_of_refusal = function
   | Rg_missing -> 10
   | Ctags_missing -> 11
   | Name_breaks_line -> 12
+  | Confidential_path -> 13
+  | Place_changed -> 14
 ;;
 
 let refusals =
@@ -40,6 +44,8 @@ let refusals =
   ; Rg_missing
   ; Ctags_missing
   ; Name_breaks_line
+  ; Confidential_path
+  ; Place_changed
   ]
 ;;
 
@@ -100,24 +106,54 @@ let end_with ending = "exit " ^ string_of_int (exit_of_ending ending)
    the target from there, and prints the target's real path and its kind. A
    substitution drops the line breaks at its end, which may be the name's, so
    a dot is put after them. *)
-let enter =
+(* Reject any resolved component below [$1] that matches
+   {!Workspace_confidential_path.component_is_confidential} before running
+   [rg], [ctags], or excerpt reads. Uses a pure POSIX loop without word
+   splitting or glob expansion so spaces and metacharacters stay literal. *)
+let check_not_confidential =
   String.concat
     "\n"
-    [ "LC_ALL=C; export LC_ALL"
-    ; {|r=$(cd -P -- "$1" && pwd -P) || |} ^ exit_with Unresolved
-    ; {|[ "$r" = "$1" ] || |} ^ exit_with Root_moved
-    ; {|[ -e "$2" ] || |} ^ exit_with Path_missing
-    ; {|o=$(readlink -f -- "$2" && printf .) || |} ^ exit_with Unresolved
-    ; {|o=${o%??}|}
-    ; {|case "$1" in /) ;; *) case "$o" in "$1"|"$1"/*) ;; *) |}
-      ^ exit_with Outside_root
-      ^ {|;; esac;; esac|}
-    ; {|if [ -d "$o" ]; then k=d; d=$o; t=.; elif [ -f "$o" ]; then k=f; d=${o%/*}; t=./${o##*/}; else |}
-      ^ exit_with Not_a_file_or_directory
-      ^ {|; fi|}
-    ; {|cd -P -- "${d:-/}" || |} ^ exit_with Enter_failed
-    ; {|printf '%s\0%s\0' "$o" "$k"|}
+    [ {|check_path=${o#"$1"}|}
+    ; {|while [ -n "$check_path" ]; do|}
+    ; {|  check_path=${check_path#/}|}
+    ; {|  seg=${check_path%%/*}|}
+    ; {|  case "$check_path" in */*) check_path=${check_path#*/} ;; *) check_path= ;; esac|}
+    ; {|  [ -n "$seg" ] || continue|}
+    ; {|  low=$(printf '%s.' "$seg" | tr 'A-Z' 'a-z')|}
+    ; {|  low=${low%.}|}
+    ; {|  case "$low" in .git|.ssh|.masc*|.env*|*.env|*credentials*) |}
+      ^ exit_with Confidential_path
+      ^ {| ;; esac|}
+    ; {|done|}
     ]
+;;
+
+let enter_with ~exclude_confidential =
+  String.concat
+    "\n"
+    ([ "LC_ALL=C; export LC_ALL"
+     ; {|r=$(cd -P -- "$1" && pwd -P) || |} ^ exit_with Unresolved
+     ; {|[ "$r" = "$1" ] || |} ^ exit_with Root_moved
+     ; {|[ -e "$2" ] || |} ^ exit_with Path_missing
+     ; {|o=$(readlink -f -- "$2" && printf .) || |} ^ exit_with Unresolved
+     ; {|o=${o%??}|}
+     ; {|case "$1" in /) ;; *) case "$o" in "$1"|"$1"/*) ;; *) |}
+       ^ exit_with Outside_root
+       ^ {|;; esac;; esac|}
+     ]
+     @ (if exclude_confidential then [ check_not_confidential ] else [])
+     @ [ {|if [ -d "$o" ]; then k=d; d=$o; t=.; elif [ -f "$o" ]; then k=f; d=${o%/*}; t=./${o##*/}; else |}
+         ^ exit_with Not_a_file_or_directory
+         ^ {|; fi|}
+       ; {|cd -P -- "${d:-/}" || |} ^ exit_with Enter_failed
+       ; {|printf '%s\0%s\0' "$o" "$k"|}
+       ])
+;;
+
+let enter = enter_with ~exclude_confidential:false
+
+let rg_confidential_globs =
+  {|--iglob '!.git' --iglob '!.git/**' --iglob '!.masc*' --iglob '!.masc*/**' --iglob '!.env*' --iglob '!.env*/**' --iglob '!*.env' --iglob '!*.env/**' --iglob '!.ssh' --iglob '!.ssh/**' --iglob '!*credentials*' --iglob '!*credentials*/**'|}
 ;;
 
 (* [timeout] exits 124 when it stopped the program. *)
@@ -132,13 +168,16 @@ let rg_no_match_exit = 1
 
 (* [$3] the byte bound, [$4] rg's seconds, [$5] the name. A pipeline's
    status is its last command's, so rg's own goes to fd 3. *)
-let search_script =
+let make_search_script ~exclude_confidential =
+  let globs = if exclude_confidential then " " ^ rg_confidential_globs else "" in
   String.concat
     "\n"
-    [ enter
+    [ enter_with ~exclude_confidential
     ; {|command -v rg >/dev/null 2>&1 || |} ^ exit_with Rg_missing
     ; "exec 4>&1"
-    ; {|s=$( { { timeout "$4" rg --no-config --color=never --no-heading --with-filename --line-number --null --only-matching --word-regexp --fixed-strings -e "$5" -- "$t" 3>&- 4>&- </dev/null; echo "$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
+    ; Printf.sprintf
+        {|s=$( { { timeout "$4" rg --no-config --color=never --no-heading --with-filename --line-number --null --only-matching --word-regexp --fixed-strings%s -e "$5" -- "$t" 3>&- 4>&- </dev/null; echo "$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
+        globs
     ; Printf.sprintf
         {|case "$s" in 0|%d|%d) ;; %d) %s;; *) %s;; esac|}
         rg_no_match_exit
@@ -148,6 +187,9 @@ let search_script =
         (end_with Ended_badly)
     ]
 ;;
+
+let search_script = make_search_script ~exclude_confidential:false
+let search_script_filtered = make_search_script ~exclude_confidential:true
 
 (* A line is read for the declaration it holds; a longer one is not read
    whole. *)
@@ -201,16 +243,19 @@ let ctags_ending =
 ;;
 
 (* [$3] Ctags' seconds, then the files. *)
-let tags_script =
+let make_tags_script ~exclude_confidential =
   String.concat
     "\n"
-    [ enter
+    [ enter_with ~exclude_confidential
     ; ctags_present
     ; {|b=$3; shift 3|}
     ; run_ctags ~names:{|printf '%s\n' "$@"|} ~seconds:"$b"
     ; ctags_ending
     ]
 ;;
+
+let tags_script = make_tags_script ~exclude_confidential:false
+let tags_script_filtered = make_tags_script ~exclude_confidential:true
 
 (* [opened] puts a file named from here on stdin, and holds when what was
    opened is that file: a link on the way, even one put there since the search,
@@ -221,10 +266,10 @@ opened() { [ -f "$1" ] && [ ! -L "$1" ] && command exec <"$1" && [ -f /proc/self
 ;;
 
 (* [$1], [$2] and [$3] of each round: a file and its first and last line. *)
-let windows_script =
+let make_windows_script ~exclude_confidential =
   String.concat
     "\n"
-    [ enter
+    [ enter_with ~exclude_confidential
     ; opened
     ; "shift 2"
     ; {|while [ "$#" -ge 3 ]; do|}
@@ -236,6 +281,9 @@ let windows_script =
     ; {|done|}
     ]
 ;;
+
+let windows_script = make_windows_script ~exclude_confidential:false
+let windows_script_filtered = make_windows_script ~exclude_confidential:true
 
 (* [$3] the byte bound of the text, [$4] Ctags' seconds. *)
 let outline_script =
@@ -348,18 +396,56 @@ let parse_hits text =
   rows [] 0
 ;;
 
-let search ~run ~timeout_sec ~root ~path ~name =
+let place_is_confidential (place : place) =
+  List.exists Workspace_confidential_path.component_is_confidential place.below_root
+;;
+
+let same_kind a b =
+  match a, b with
+  | File, File | Directory, Directory -> true
+  | File, Directory | Directory, File -> false
+;;
+
+let same_place (a : place) (b : place) =
+  same_kind a.kind b.kind && List.equal String.equal a.below_root b.below_root
+;;
+
+let verify_place ~exclude_confidential ~expected_place place =
+  if exclude_confidential && place_is_confidential place
+  then Error (Keeper_sandbox_tree_read.Refused Confidential_path)
+  else (
+    match expected_place with
+    | Some expected when not (same_place expected place) ->
+      Error (Keeper_sandbox_tree_read.Refused Place_changed)
+    | Some _ | None -> Ok ())
+;;
+
+let search_with ~exclude_confidential ~run ~timeout_sec ~root ~path ~name =
+  let script = if exclude_confidential then search_script_filtered else search_script in
   let* place, ending, rows =
     completed
       ~run
       ~timeout_sec
       ~root
       (sh
-         search_script
+         script
          [ root; path; string_of_int (search_max_bytes + 1); program_seconds timeout_sec; name ])
   in
+  let* () = verify_place ~exclude_confidential ~expected_place:None place in
   let* hits = parse_hits rows in
+  let hits =
+    if exclude_confidential
+    then
+      List.filter
+        (fun (hit : hit) -> not (Workspace_confidential_path.path_has_confidential_component hit.file))
+        hits
+    else hits
+  in
   Ok { place; hits; cut = String.length rows > search_max_bytes; ending }
+;;
+
+let search ~run ~timeout_sec ~root ~path ~name =
+  search_with ~exclude_confidential:false ~run ~timeout_sec ~root ~path ~name
 ;;
 
 (** Ctags' TypeScript parser also tags imports as aliases. A pattern
@@ -479,20 +565,29 @@ let finished_files text =
 (* Ctags ends a name on its stdin at either. *)
 let breaks_line file = String.contains file '\n' || String.contains file '\r'
 
-let tags ~run ~timeout_sec ~root ~path ~files =
-  let files = List.filter (fun file -> not (breaks_line file)) files in
+let tags_with ~exclude_confidential ~expected_place ~run ~timeout_sec ~root ~path ~files =
+  let files =
+    List.filter
+      (fun file ->
+         (not (breaks_line file))
+         && ((not exclude_confidential)
+             || not (Workspace_confidential_path.path_has_confidential_component file)))
+      files
+  in
   if files = []
   then Ok { files = []; cut = false; ending = Finished }
-  else
-    let* _place, ending, text =
+  else (
+    let script = if exclude_confidential then tags_script_filtered else tags_script in
+    let* place, ending, text =
       completed
         ~run
         ~timeout_sec
         ~root
         (sh
-           tags_script
+           script
            (root :: path :: program_seconds timeout_sec :: List.map (fun file -> here ^ file) files))
     in
+    let* () = verify_place ~exclude_confidential ~expected_place place in
     let read = finished_files text in
     let rec pair acc files read =
       match files, read with
@@ -501,7 +596,11 @@ let tags ~run ~timeout_sec ~root ~path ~files =
         Ok { files = List.rev acc; cut = String.length text > tags_max_bytes; ending }
       | [], _ :: _ -> unreadable "Ctags answered for more files than it was given"
     in
-    pair [] files read
+    pair [] files read)
+;;
+
+let tags ~run ~timeout_sec ~root ~path ~files =
+  tags_with ~exclude_confidential:false ~expected_place:None ~run ~timeout_sec ~root ~path ~files
 ;;
 
 type window =
@@ -510,27 +609,41 @@ type window =
   ; last : int
   }
 
-let windows ~run ~timeout_sec ~root ~path = function
+let windows_with ~exclude_confidential ~expected_place ~run ~timeout_sec ~root ~path = function
   | [] -> Ok []
   | asked ->
-    let operands =
-      List.concat_map
-        (fun { file; first; last } -> [ here ^ file; string_of_int first; string_of_int last ])
-        asked
-    in
-    let* _place, _ending, text =
-      completed ~run ~timeout_sec ~root (sh windows_script (root :: path :: operands))
-    in
-    (match List.rev (String.split_on_char '\000' text) with
-     | "" :: answered when List.length answered = List.length asked ->
-       Ok
-         (List.rev_map
-            (fun lines ->
-               match List.rev (String.split_on_char '\n' lines) with
-               | "" :: lines -> List.rev lines
-               | lines -> List.rev lines)
-            answered)
-     | _ -> unreadable "the sandbox did not answer for every window")
+    if
+      exclude_confidential
+      && List.exists
+           (fun ({ file; _ } : window) ->
+              Workspace_confidential_path.path_has_confidential_component file)
+           asked
+    then Error (Keeper_sandbox_tree_read.Refused Confidential_path)
+    else (
+      let script = if exclude_confidential then windows_script_filtered else windows_script in
+      let operands =
+        List.concat_map
+          (fun { file; first; last } -> [ here ^ file; string_of_int first; string_of_int last ])
+          asked
+      in
+      let* place, _ending, text =
+        completed ~run ~timeout_sec ~root (sh script (root :: path :: operands))
+      in
+      let* () = verify_place ~exclude_confidential ~expected_place place in
+      match List.rev (String.split_on_char '\000' text) with
+      | "" :: answered when List.length answered = List.length asked ->
+        Ok
+          (List.rev_map
+             (fun lines ->
+                match List.rev (String.split_on_char '\n' lines) with
+                | "" :: lines -> List.rev lines
+                | lines -> List.rev lines)
+             answered)
+      | _ -> unreadable "the sandbox did not answer for every window")
+;;
+
+let windows ~run ~timeout_sec ~root ~path asked =
+  windows_with ~exclude_confidential:false ~expected_place:None ~run ~timeout_sec ~root ~path asked
 ;;
 
 type outline =

@@ -25,6 +25,12 @@ type refusal =
       (** An outline was asked of a file whose name, once links are followed,
           holds a line feed or a carriage return. Ctags would read the rest
           of the name as another file or as an option. *)
+  | Confidential_path
+      (** The resolved path below the root contains a confidential component
+          ({!Workspace_confidential_path.component_is_confidential}). *)
+  | Place_changed
+      (** A follow-up read resolved to a different place than the initial
+          search. *)
 
 val exit_of_refusal : refusal -> int
 
@@ -88,6 +94,19 @@ val search :
 (** Whole words equal to [name], taken literally. Hidden and ignored files
     are not searched, as [Grep] does not search them. *)
 
+val search_with :
+  exclude_confidential:bool ->
+  run:run ->
+  timeout_sec:float ->
+  root:string ->
+  path:string ->
+  name:string ->
+  (search, refusal Keeper_sandbox_tree_read.error) result
+(** Like {!search}; when [exclude_confidential] is [true], refuses any target
+    whose resolved path contains a confidential component before running [rg],
+    excludes confidential globs inside [rg], and filters confidential hits
+    before returning. *)
+
 (** Ctags' TypeScript parser also tags imports as aliases. A pattern
     containing an assignment can guide which lines to read first. Both
     alias cases require a source line before reporting a definition. *)
@@ -129,6 +148,19 @@ val tags :
     A file name with a line feed or a carriage return is not handed to Ctags
     and is not among the files it came to. *)
 
+val tags_with :
+  exclude_confidential:bool ->
+  expected_place:place option ->
+  run:run ->
+  timeout_sec:float ->
+  root:string ->
+  path:string ->
+  files:string list ->
+  (tagged, refusal Keeper_sandbox_tree_read.error) result
+(** Like {!tags}, additionally refusing confidential targets/files when
+    [exclude_confidential] is [true] and refusing with {!Place_changed} when
+    [expected_place] is [Some p] and the resolved place no longer matches [p]. *)
+
 (** Lines [first] to [last] of a file. *)
 type window =
   { file : string
@@ -145,6 +177,19 @@ val windows :
   (string list list, refusal Keeper_sandbox_tree_read.error) result
 (** Each window's lines, in the order asked. A file that is gone, or that is
     now reached through a link, has none. *)
+
+val windows_with :
+  exclude_confidential:bool ->
+  expected_place:place option ->
+  run:run ->
+  timeout_sec:float ->
+  root:string ->
+  path:string ->
+  window list ->
+  (string list list, refusal Keeper_sandbox_tree_read.error) result
+(** Like {!windows}, additionally refusing confidential targets/files when
+    [exclude_confidential] is [true] and refusing with {!Place_changed} when
+    [expected_place] is [Some p] and the resolved place no longer matches [p]. *)
 
 type outline =
   { place : place

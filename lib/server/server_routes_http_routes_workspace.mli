@@ -339,13 +339,28 @@ module For_testing_diff : sig
   (** [diff_payload_of_params ~base_ref ~commit ~file_revision ~path diff_lines]
       renders the [/api/v1/git/diff] JSON payload for [diff_lines] including
       the additive [anchor] metadata object ([kind], optional [base_ref],
-      optional [commit], and optional [file_revision]). *)
+      optional [commit], and optional [file_revision] bound to the diff target
+      version: working-tree file for [uncommitted]/[since_fork], immutable
+      [<commit>:<path>] blob for [commit]). *)
   val diff_payload_of_params
     :  base_ref:string option
     -> commit:string option
     -> file_revision:string option
     -> path:string
     -> string list
+    -> (Yojson.Safe.t, string) result
+
+  (** Run the host [/api/v1/git/diff] computation on [path] under [base],
+      invoking [on_after_before_snapshot] right after the pre-diff snapshot
+      and [on_after_git_diff] right after [git diff] returns so tests can
+      deterministically exercise concurrent edits. *)
+  val host_diff_payload_with_hooks
+    :  on_after_before_snapshot:(unit -> unit)
+    -> on_after_git_diff:(unit -> unit)
+    -> base:string
+    -> path:string
+    -> base_ref:string option
+    -> commit:string option
     -> (Yojson.Safe.t, string) result
 end
 

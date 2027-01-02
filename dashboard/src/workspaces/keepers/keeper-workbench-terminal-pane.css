@@ -1,0 +1,371 @@
+/* Docked Dual-Mode Sandbox Terminal Pane (`sandbox_pty`) for Keepers Workbench.
+ * Imported ONLY by the lazy `keeper-workbench-terminal-pane.ts` module so strict
+ * boot CSS (`<= 200 kB`) and `keepers` chunk (`<= 250 kB`) budgets stay green.
+ * Pure semantic OKLCH design tokens, 0 literal font-size < 11px, 0 phone width
+ * media queries, 0 Tailwind utilities.
+ */
+
+.kp-wall-tile-body[data-pane-kind="sandbox_pty"] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.kp-wb-term {
+  container: workbench-terminal / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: var(--fg-1);
+}
+
+.kp-wb-term-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-2);
+  flex: none;
+  min-width: 0;
+}
+
+.kp-wb-term-bar-left,
+.kp-wb-term-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-wb-term-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+.kp-wb-term-mode::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.kp-wb-term-mode[data-active="true"] {
+  color: var(--ok-fg);
+}
+
+.kp-wb-term-mode[data-tone="warn"] {
+  color: var(--warn-fg);
+}
+
+.kp-wb-term-mode[data-tone="info"] {
+  color: var(--info-fg);
+}
+
+.kp-wb-term-path {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kp-wb-term-path code {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.kp-wb-term-bar-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 28px;
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+.kp-wb-term-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  line-height: 1.45;
+  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kp-wb-term-banner[data-tone="warn"] {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+}
+
+.kp-wb-term-banner[data-tone="bad"] {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+.kp-wb-term-banner[data-tone="info"] {
+  border-color: var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-fg);
+}
+
+.kp-wb-term-banner > button {
+  flex: none;
+  min-height: 26px;
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+.kp-wb-term-watch {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2);
+}
+
+.kp-wb-term-watch .kst-root {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+}
+
+.kp-wb-term-watch .kst-viewport {
+  max-height: 20rem;
+  min-height: 8rem;
+  font-size: var(--fs-12);
+}
+
+.kp-wb-term-note {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.kp-wb-term-note strong {
+  color: var(--fg-1);
+}
+
+.kp-wb-term-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-3);
+  background: var(--bg-1);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-wb-term-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+}
+
+.kp-wb-term-review h3 {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.kp-wb-term-review p {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  line-height: 1.6;
+}
+
+.kp-wb-term-review p[role="alert"] {
+  color: var(--warn-fg);
+  font-weight: 500;
+}
+
+.kp-wb-term-review-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-block-start: var(--sp-2);
+}
+
+.kp-wb-term-review-buttons > button {
+  min-height: 32px;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-12);
+}
+
+.kp-wb-term-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2);
+}
+
+.kp-wb-pty-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 12rem;
+  padding: var(--sp-2);
+  border-radius: var(--radius-md);
+  background: #101a26;
+  overflow: hidden;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.kp-wb-pty-host:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.kp-wb-pty-host .xterm {
+  height: 100%;
+}
+
+.kp-wb-pty-host .xterm-scrollable-element > .scrollbar > .slider {
+  background: #758ca0;
+}
+
+.kp-wb-pty-host .xterm-scrollable-element > .scrollbar > .slider:hover {
+  background: #b7c9d8;
+}
+
+.kp-wb-term-shell-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex: none;
+  min-width: 0;
+}
+
+.kp-wb-term-shell-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.kp-wb-term-shell-keys > button {
+  min-height: 28px;
+  padding: var(--sp-0) var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+
+.kp-wb-term-shell-keys > button:hover:not(:disabled) {
+  background: var(--bg-3);
+}
+
+.kp-wb-term-shell-keys > button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.kp-wb-term-shell-keys > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.kp-wb-term-shell-hint {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.kp-wb-term-locked {
+  padding: var(--sp-3);
+}
+
+:where(:root[data-mobile="true"]) {
+  .kp-wb-term-bar-actions > button,
+  .kp-wb-term-banner > button,
+  .kp-wb-term-review-buttons > button,
+  .kp-wb-term-shell-keys > button {
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-wb-term-shell-keys > button {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kp-wb-term-shell-keys > button {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-wb-term-bar,
+  .kp-wb-term-banner,
+  .kp-wb-term-review-card,
+  .kp-wb-pty-host,
+  .kp-wb-term-shell-keys > button {
+    border: 1px solid CanvasText;
+  }
+
+  .kp-wb-pty-host:focus-within,
+  .kp-wb-term-shell-keys > button:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

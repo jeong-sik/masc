@@ -72,7 +72,7 @@ export interface TerminalStreamState {
   readonly sandboxProfile: string | null
 }
 
-export type TerminalConnectionStatus = 'connecting' | 'connected' | 'disconnected'
+export type TerminalConnectionStatus = 'connecting' | 'connected' | 'paused' | 'disconnected'
 export type TerminalStreamFilter = 'all' | 'stdout' | 'stderr'
 export type TerminalHeightPreset = 'compact' | 'standard' | 'tall'
 
@@ -388,15 +388,25 @@ export interface KeeperSandboxTerminalProps {
   readonly sandboxBackend?: string | null
   /** A VM dialog already identifies the guest and sizes its output. */
   readonly inVmDialog?: boolean
+  /**
+   * When `false`, pauses/aborts the SSE stream cleanly while retaining
+   * already-received output lines for read-only inspection. Defaults to `true`
+   * so existing callers remain unchanged.
+   */
+  readonly active?: boolean
+  /** Optional status text shown in the empty state while `active === false`. */
+  readonly pausedReason?: string | null
 }
 
 export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
-  const { keeperName, ownership, sandboxBackend = null } = props
+  const { keeperName, ownership, sandboxBackend = null, active = true, pausedReason = null } = props
   const ownershipKey = keeperOwnershipKey(ownership)
   const epoch = sessionEpoch.value
   const canStreamSandbox = canAccessKeeperSandbox(ownership, authSession.value)
 
-  const [connStatus, setConnStatus] = useState<TerminalConnectionStatus>('connecting')
+  const [connStatus, setConnStatus] = useState<TerminalConnectionStatus>(() => (
+    active && canStreamSandbox ? 'connecting' : active ? 'disconnected' : 'paused'
+  ))
   const [connDetail, setConnDetail] = useState<string | null>(null)
   const [termState, setTermState] = useState<TerminalStreamState>(() => createInitialTerminalState())
   const [reconnectToken, setReconnectToken] = useState(0)
@@ -413,15 +423,37 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
   const [hostLogsError, setHostLogsError] = useState<string | null>(null)
   const [hostLogsData, setHostLogsData] = useState<SandboxLogsPayload | null>(null)
   const hostLogsAbortRef = useRef<AbortController | null>(null)
+  const prevStreamTargetRef = useRef(`${epoch}:${keeperName}`)
 
   const viewportRef = useRef<HTMLDivElement>(null)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Reset buffered output and host logs when switching Keeper or session epoch
+  // so lines from another Keeper/session never bleed across.
+  useEffect(() => {
+    const nextKey = `${epoch}:${keeperName}`
+    if (prevStreamTargetRef.current === nextKey) return
+    prevStreamTargetRef.current = nextKey
+    hostLogsAbortRef.current?.abort()
+    hostLogsAbortRef.current = null
+    setTermState(createInitialTerminalState())
+    setHostLogsOpen(false)
+    setHostLogsLoading(false)
+    setHostLogsError(null)
+    setHostLogsData(null)
+    setConnDetail(null)
+  }, [keeperName, epoch])
 
   // Authenticated fetch SSE stream to GET /api/v1/dashboard/execute-output/:keeper
   useEffect(() => {
     const trimmed = typeof keeperName === 'string' ? keeperName.trim() : ''
     if (!trimmed || !canStreamSandbox) {
       setConnStatus('disconnected')
+      return
+    }
+    if (!active) {
+      setConnStatus('paused')
+      setConnDetail(null)
       return
     }
 
@@ -516,7 +548,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       unsubEpoch()
       abortStream()
     }
-  }, [keeperName, epoch, reconnectToken, canStreamSandbox])
+  }, [keeperName, epoch, reconnectToken, canStreamSandbox, active])
 
   // Auto-scroll to bottom when enabled and lines grow.
   useEffect(() => {
@@ -611,6 +643,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
 
   const statusMeta = useMemo(() => {
     if (connStatus === 'connecting') return { label: '연결 중', tone: 'info' as const }
+    if (connStatus === 'paused') return { label: '일시정지', tone: 'idle' as const }
     if (connStatus === 'disconnected') return { label: '연결 끊김', tone: 'bad' as const }
     if (termState.activeCommand) return { label: '실행 중', tone: 'ok' as const }
     return { label: '대기', tone: 'idle' as const }
@@ -647,6 +680,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
             type="button"
             className="btn-ghost kst-btn"
             data-testid="kst-reconnect-btn"
+            disabled=${!active || !canStreamSandbox}
             onClick=${() => setReconnectToken((n) => n + 1)}
           >
             재연결
@@ -787,11 +821,13 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
                 <div className="kst-empty" data-testid="kst-empty-state">
                   ${termState.lines.length > 0
                     ? '현재 필터와 일치하는 출력 줄이 없습니다.'
-                    : termState.noTask
-                      ? '실행 중인 명령이 없습니다. 지난 기록은 아래 도구 호출에 있습니다.'
-                      : connStatus === 'connecting'
-                        ? '실시간 샌드박스 출력 스트림에 연결 중…'
-                        : '실시간 출력이 없습니다. 지난 기록은 아래 도구 호출에 있습니다.'}
+                    : connStatus === 'paused'
+                      ? (pausedReason ?? '실시간 출력 스트림이 일시정지되었습니다.')
+                      : termState.noTask
+                        ? '실행 중인 명령이 없습니다. 지난 기록은 아래 도구 호출에 있습니다.'
+                        : connStatus === 'connecting'
+                          ? '실시간 샌드박스 출력 스트림에 연결 중…'
+                          : '실시간 출력이 없습니다. 지난 기록은 아래 도구 호출에 있습니다.'}
                 </div>
               `
             : filteredLines.map((line) => {

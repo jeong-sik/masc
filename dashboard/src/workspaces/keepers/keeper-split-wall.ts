@@ -25,6 +25,7 @@ import {
   PinOff,
   Rows2,
   Square,
+  Terminal,
 } from 'lucide-react'
 import {
   Suspense,
@@ -117,6 +118,7 @@ import {
   type SlotStreamMode,
 } from './keeper-workbench-stream-budget'
 import type { KeeperWorkbenchPatchbayPaneProps } from './keeper-workbench-patchbay-pane'
+import type { KeeperWorkbenchTerminalPaneProps } from './keeper-workbench-terminal-pane'
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { TURN_RUNNING_PHRASE, turnDoing } from './turn-doing'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
@@ -135,6 +137,10 @@ const workbenchGraphPane = createPreloadableLazy<KeeperCollabGraphPaneProps>(
   async () => (await import('./keeper-collab-graph')).KeeperCollabGraphPane,
 )
 
+const workbenchTerminalPane = createPreloadableLazy<KeeperWorkbenchTerminalPaneProps>(
+  async () => (await import('./keeper-workbench-terminal-pane')).KeeperWorkbenchTerminalPane,
+)
+
 function preloadPaneKind(kind: WorkbenchPaneKind): void {
   switch (kind) {
     case 'chat':
@@ -147,6 +153,9 @@ function preloadPaneKind(kind: WorkbenchPaneKind): void {
       return
     case 'collab_graph':
       void workbenchGraphPane.preload().catch(() => {})
+      return
+    case 'sandbox_pty':
+      void workbenchTerminalPane.preload().catch(() => {})
       return
   }
 }
@@ -163,6 +172,7 @@ const PANE_KIND_META: Readonly<Record<WorkbenchPaneKind, { readonly label: strin
   code_diff: { label: '코드 · Diff', title: 'Keeper 작업 공간 변경 파일과 Diff' },
   patchbay_monitor: { label: '패치베이', title: '읽기 전용 패치베이 케이블 · 전달 모니터' },
   collab_graph: { label: '협업', title: 'Keeper 간 위임, 패치베이 전달, 검증 관계' },
+  sandbox_pty: { label: '터미널', title: '샌드박스 실시간 출력(읽기 전용) 및 확인 후 VM 셸' },
 })
 
 function PresetIcon({ preset }: { readonly preset: SplitWallLayout }) {
@@ -188,6 +198,8 @@ function PaneKindIcon({ kind }: { readonly kind: WorkbenchPaneKind }) {
       return html`<${Activity} size=${12} aria-hidden="true" />`
     case 'collab_graph':
       return html`<${Network} size=${12} aria-hidden="true" />`
+    case 'sandbox_pty':
+      return html`<${Terminal} size=${12} aria-hidden="true" />`
   }
 }
 
@@ -734,6 +746,16 @@ export function SplitWallTile(props: SplitWallTileProps) {
                 if (props.onOpenGraphKeeper) props.onOpenGraphKeeper(name, target)
                 else onOpenFullChat(target)
               }}
+            />
+          <//>
+        `
+      case 'sandbox_pty':
+        return html`
+          <${Suspense} fallback=${html`<div className="kp-wall-tile-idle" role="status"><p className="kp-wall-tile-idle-lead">샌드박스 터미널을 여는 중…</p></div>`}>
+            <${workbenchTerminalPane.Component}
+              keeper=${liveKeeper}
+              streamMode=${streamMode}
+              onPromoteLive=${onFocusSlot ? () => onFocusSlot(name) : undefined}
             />
           <//>
         `

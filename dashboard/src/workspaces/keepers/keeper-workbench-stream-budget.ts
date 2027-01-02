@@ -8,12 +8,14 @@
  *   approvals, fleet previews, and dataset invalidations) + 1 Layer-3 `view-stream-slot`
  *   (kept strictly free by the workbench; never preempted or acquired here).
  * - Workbench cap (`WORKBENCH_LIVE_STREAM_CAP = 2`): at most 2 visible slots hold
- *   dedicated `'live'` reactive subscriptions at once — prioritized for the currently
- *   focused slot and most recently focused / primary slot — while remaining slots
- *   read shared `resourceCache` / roster snapshots (`'shared_snapshot'`) without
- *   firing background auto-refetches or high-frequency preview subscriptions.
+ *   dedicated `'live'` reactive subscriptions at once — across ALL `WorkbenchPaneKind`
+ *   surfaces including `'sandbox_pty'` docked SSE output streams — prioritized for the
+ *   currently focused slot and most recently focused / primary slot, while remaining
+ *   slots read shared `resourceCache` / roster snapshots (`'shared_snapshot'`) or pause
+ *   docked SSE cleanly without firing background auto-refetches or saturating HTTP/1.1.
  * - Dynamic backoff: when an external view holds `view-stream-slot` (`activeViewStreamKey !== null`),
- *   the workbench cap reduces to `1` so total live budgets never starve approvals or mutations.
+ *   the workbench cap reduces to `1` so docked SSE/PTY and live panes never starve
+ *   Observer SSE, approvals, or mutations.
  * - Visibility & connectivity guards: `document.hidden === true` pauses all slots
  *   (`'paused_hidden'`); lost Observer SSE marks slots `'disconnected'`.
  */

@@ -255,4 +255,57 @@ describe('KeeperSandboxTerminal', () => {
     expect(view.queryByTestId('kst-host-logs-disclosure')).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
+
+  it('pauses and aborts SSE cleanly when active=false while retaining buffered lines and resuming on active=true', async () => {
+    const signals: AbortSignal[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal)
+      return sseStreamResponse([
+        `data: ${JSON.stringify({
+          type: 'line',
+          line: { seq: signals.length, stream: 'stdout', text: `stream-output-${signals.length}` },
+        })}\n\n`,
+      ]).response
+    }))
+
+    // Starts paused: 0 fetches, reconnect button disabled, paused status pill
+    const view = render(html`
+      <${KeeperSandboxTerminal}
+        keeperName="alpha"
+        ownership=${{ kind: 'operator' }}
+        active=${false}
+        pausedReason="스트림 예산 보호 중"
+      />
+    `)
+    expect(signals).toHaveLength(0)
+    expect(view.getByTestId('kst-status-pill').textContent).toContain('일시정지')
+    expect(view.getByTestId('kst-empty-state').textContent).toContain('스트림 예산 보호 중')
+    expect((view.getByTestId('kst-reconnect-btn') as HTMLButtonElement).disabled).toBe(true)
+
+    // Activate: connects SSE and renders output
+    view.rerender(html`
+      <${KeeperSandboxTerminal}
+        keeperName="alpha"
+        ownership=${{ kind: 'operator' }}
+        active=${true}
+      />
+    `)
+    await waitFor(() => {
+      expect(view.getByTestId('kst-viewport').textContent).toContain('stream-output-1')
+    })
+    expect(signals).toHaveLength(1)
+    expect(signals[0]!.aborted).toBe(false)
+
+    // Pause again: aborts SSE immediately while keeping already-received output visible
+    view.rerender(html`
+      <${KeeperSandboxTerminal}
+        keeperName="alpha"
+        ownership=${{ kind: 'operator' }}
+        active=${false}
+      />
+    `)
+    expect(signals[0]!.aborted).toBe(true)
+    expect(view.getByTestId('kst-status-pill').textContent).toContain('일시정지')
+    expect(view.getByTestId('kst-viewport').textContent).toContain('stream-output-1')
+  })
 })

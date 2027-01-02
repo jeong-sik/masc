@@ -43,6 +43,13 @@ import type { TurnListItem } from './keeper-turns-relay'
 import { makeRosterKeeper, setUpKeeperScreens } from './keeper-screens.test-fixture'
 import type { KeeperActiveTurn, KeeperActiveTurnPreview } from './types'
 
+const mockWorkspacePty = vi.hoisted(() => ({
+  attach: vi.fn(),
+  dispose: vi.fn(),
+  key: vi.fn(),
+}))
+vi.mock('../infra/workspace-pty', () => ({ attach: mockWorkspacePty.attach }))
+
 const VALID_TURN_UUID = '0190a3e2-7b1c-4d2e-9f00-123456789abc'
 const FRESH_TURN_UUID = '0190a3e2-7b1c-4d2e-9f00-999999999999'
 
@@ -1539,7 +1546,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(betaTile.contains(document.activeElement)).toBe(true)
     expect(alphaTile.dataset.paneKind).toBe('collab_graph')
     expect(within(alphaTile).queryByTestId('split-tile-composer')).toBeNull()
-    expect(view.container.querySelector('[data-pane-option="sandbox_pty"]')).toBeNull()
+    expect(view.container.querySelector('[data-pane-option="sandbox_pty"]')).toBeTruthy()
 
     // Switch alpha -> code_diff: embeds live KeeperCodeSidePanel
     fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-code_diff'))
@@ -1961,5 +1968,200 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(deltaBadge.getAttribute('data-stream-mode')).toBe('live')
     expect(document.activeElement).toBe(deltaBadge)
     await waitFor(() => expect(loadPatchbay).toHaveBeenCalledTimes(2))
+  })
+
+  it('docks sandbox_pty panes under the 2+1 stream budget, protects Alt+1..4 inside PTY, and disposes PTY immediately on pane switch and unpin', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const sseSignalsByKeeper = new Map<string, AbortSignal[]>()
+
+    mockWorkspacePty.dispose.mockClear()
+    mockWorkspacePty.key.mockClear()
+    mockWorkspacePty.attach.mockClear().mockImplementation((
+      host: HTMLElement,
+      _target: unknown,
+      update: (status: { kind: 'connecting' | 'ready' } | { kind: 'closed'; reason: string }) => void,
+    ) => {
+      const xterm = document.createElement('div')
+      xterm.className = 'xterm'
+      const input = document.createElement('textarea')
+      input.className = 'xterm-helper-textarea'
+      xterm.appendChild(input)
+      host.appendChild(xterm)
+      update({ kind: 'ready' })
+      return { dispose: mockWorkspacePty.dispose, key: mockWorkspacePty.key }
+    })
+
+    const encoder = new TextEncoder()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const sseMatch = /\/api\/v1\/dashboard\/execute-output\/([^/?]+)/.exec(url)
+      if (sseMatch) {
+        const keeper = decodeURIComponent(sseMatch[1]!)
+        const list = sseSignalsByKeeper.get(keeper) ?? []
+        if (init?.signal) list.push(init.signal)
+        sseSignalsByKeeper.set(keeper, list)
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(
+              `data: ${JSON.stringify({ type: 'line', line: { seq: 1, stream: 'stdout', text: `sse:${keeper}` } })}\n\n`,
+            ))
+          },
+        })
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.includes('/api/v1/infra/sandboxes/workspace-pool')) {
+        return Response.json({
+          schema_version: 1,
+          data: {
+            selection: 'default',
+            endpoint: 'managed',
+            revision: 'rev-w',
+            terminal_revision: 'term-rev-w',
+            source: 'abc/clean',
+            internet: false,
+            worker_memory: { mib: 3072, linux_mib: 1024, declared: false },
+            refreshing: false,
+            observed_at: 1788504000,
+            operation: null,
+            worker: {
+              name: 'linux-managed',
+              state: 'running',
+              local_shim: true,
+              cpus: 2,
+              memory: 3 * 1024 ** 3,
+              disk: 16 * 1024 ** 3,
+              usage: {
+                cpu_percent: 5,
+                memory_total: 2048,
+                memory_available: 1024,
+                disk_total: 8192,
+                disk_available: 4096,
+                max_cpus: 2,
+                max_memory_mib: 1024,
+                guest_cpus: 1,
+                guest_memory_mib: 512,
+                idle_sec: 30,
+                shim_source: 'abc/clean',
+                worker_current: true,
+                guests: [
+                  {
+                    id: 'vm-alpha',
+                    keeper: 'alpha',
+                    state: 'running',
+                    cpus: 1,
+                    memory: 512 * 1024 ** 2,
+                    generation: 'gen-alpha-1',
+                    users: 1,
+                    operator_console: true,
+                    terminal: false,
+                  },
+                ],
+              },
+            },
+          },
+        })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) =>
+      makeRosterKeeper({ name, ownership: { kind: 'operator' } }),
+    )
+    const onUnpin = vi.fn()
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta', 'gamma', 'delta']}
+        rosterItems=${keepers}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2x2"
+        paneKinds=${{ alpha: 'sandbox_pty', beta: 'sandbox_pty', gamma: 'sandbox_pty' }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${onUnpin}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    const betaTile = view.getByTestId('split-wall-tile-beta')
+    const gammaTile = view.getByTestId('split-wall-tile-gamma')
+
+    // 1. Live slots alpha & beta connect read-only SSE; secondary gamma stays paused (0 SSE fetch)
+    await waitFor(() => {
+      expect(within(alphaTile).getByTestId('kst-viewport').textContent).toContain('sse:alpha')
+      expect(within(betaTile).getByTestId('kst-viewport').textContent).toContain('sse:beta')
+      expect(within(gammaTile).getByTestId('workbench-terminal-stream-paused')).toBeTruthy()
+    })
+    expect(sseSignalsByKeeper.get('gamma')).toBeUndefined()
+    expect(mockWorkspacePty.attach).not.toHaveBeenCalled()
+
+    // 2. External Layer-3 view-stream-slot reduces cap to 1 -> beta immediately aborts its SSE
+    let ext!: ReturnType<typeof acquireViewStream>
+    act(() => { ext = acquireViewStream('logs:tail', () => {}) })
+    await waitFor(() => {
+      expect(betaTile.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+      expect(sseSignalsByKeeper.get('beta')?.[0]?.aborted).toBe(true)
+    })
+    act(() => { ext.release() })
+
+    // 3. Promoting gamma via inline promote button connects gamma SSE and keeps total live <= 2
+    fireEvent.click(within(gammaTile).getByTestId('workbench-terminal-promote-btn'))
+    await waitFor(() => {
+      expect(gammaTile.getAttribute('data-stream-mode')).toBe('live')
+      expect(within(gammaTile).getByTestId('kst-viewport').textContent).toContain('sse:gamma')
+    })
+    expect(Number(view.getByTestId('keeper-split-wall').getAttribute('data-live-streams'))).toBe(2)
+
+    // 4. Confirm interactive PTY in alpha -> Alt+2 inside PTY MUST NOT switch slot focus!
+    await waitFor(() => {
+      expect((within(alphaTile).getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(false)
+    })
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pty-open-btn'))
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pty-confirm-btn'))
+    await waitFor(() => {
+      expect(within(alphaTile).getByTestId('workbench-pty-shell-status').textContent).toContain('직접 입력 중')
+    })
+    expect(mockWorkspacePty.attach).toHaveBeenCalledTimes(1)
+
+    const ptyInput = within(alphaTile).getByTestId('workbench-pty-host').querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+    ptyInput.focus()
+    fireEvent.keyDown(ptyInput, { key: '2', code: 'Digit2', altKey: true })
+    expect(alphaTile.getAttribute('data-focused')).toBe('true')
+    expect(betaTile.getAttribute('data-focused')).toBe('false')
+
+    // 5. Switching alpha pane kind (`sandbox_pty` -> `chat`) IMMEDIATELY disposes PTY Connection
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-chat'))
+    expect(mockWorkspacePty.dispose).toHaveBeenCalledTimes(1)
+    expect(alphaTile.getAttribute('data-pane-kind')).toBe('chat')
+
+    // 6. Re-open PTY in alpha, then unpin alpha (rerender without alpha) -> IMMEDIATELY disposes PTY
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-sandbox_pty'))
+    await waitFor(() => {
+      expect((within(alphaTile).getByTestId('workbench-pty-open-btn') as HTMLButtonElement).disabled).toBe(false)
+    })
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pty-open-btn'))
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pty-confirm-btn'))
+    await waitFor(() => {
+      expect(mockWorkspacePty.attach).toHaveBeenCalledTimes(2)
+    })
+    view.rerender(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['beta', 'gamma', 'delta']}
+        rosterItems=${keepers}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="1+2"
+        paneKinds=${{ beta: 'sandbox_pty', gamma: 'sandbox_pty' }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${onUnpin}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    expect(mockWorkspacePty.dispose).toHaveBeenCalledTimes(2)
   })
 })

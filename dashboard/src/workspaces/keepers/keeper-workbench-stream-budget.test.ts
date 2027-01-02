@@ -177,4 +177,55 @@ describe('keeper-workbench-stream-budget (HTTP/1.1 6-conn & 2+1 SSE protection)'
     expect(latest.liveCount).toBe(0)
     expect(latest.modes.get('alpha')).toBe('disconnected')
   })
+
+  it('includes docked sandbox_pty slots inside WORKBENCH_LIVE_STREAM_CAP = 2 and backs off to 1 on view-stream-slot or mobile so Observer SSE & approvals never starve', () => {
+    // 2x2 workbench mixing chat + two sandbox_pty slots + code_diff:
+    // At most 2 slots (1 chat + 1 sandbox_pty) may stay live simultaneously;
+    // the second sandbox_pty slot must stay paused in `shared_snapshot` until promoted.
+    const mixed = computeWorkbenchStreamPlan({
+      slotIds: ['alpha', 'pty-1', 'pty-2', 'delta'],
+      focusedSlotId: 'pty-1',
+      recencyOrder: ['pty-1', 'alpha', 'pty-2'],
+      mobile: false,
+      documentHidden: false,
+      observerLive: true,
+      activeViewStreamKey: null,
+    })
+    expect(mixed.effectiveCap).toBe(2)
+    expect(mixed.liveCount).toBe(2)
+    expect(mixed.modes.get('pty-1')).toBe('live')
+    expect(mixed.modes.get('alpha')).toBe('live')
+    expect(mixed.modes.get('pty-2')).toBe('shared_snapshot')
+    expect(mixed.modes.get('delta')).toBe('shared_snapshot')
+
+    // Promoting pty-2 grants it live while demoting alpha so live count stays strictly <= 2
+    const promoted = computeWorkbenchStreamPlan({
+      slotIds: ['alpha', 'pty-1', 'pty-2', 'delta'],
+      focusedSlotId: 'pty-2',
+      recencyOrder: ['pty-2', 'pty-1', 'alpha'],
+      mobile: false,
+      documentHidden: false,
+      observerLive: true,
+      activeViewStreamKey: null,
+    })
+    expect(promoted.liveCount).toBe(2)
+    expect(promoted.modes.get('pty-2')).toBe('live')
+    expect(promoted.modes.get('pty-1')).toBe('live')
+    expect(promoted.modes.get('alpha')).toBe('shared_snapshot')
+
+    // External view-stream-slot active -> cap drops to 1 so pty-1 immediately yields to shared_snapshot
+    const backedOff = computeWorkbenchStreamPlan({
+      slotIds: ['alpha', 'pty-1', 'pty-2', 'delta'],
+      focusedSlotId: 'pty-2',
+      recencyOrder: ['pty-2', 'pty-1', 'alpha'],
+      mobile: false,
+      documentHidden: false,
+      observerLive: true,
+      activeViewStreamKey: 'keeper-chat:alpha',
+    })
+    expect(backedOff.effectiveCap).toBe(1)
+    expect(backedOff.liveCount).toBe(1)
+    expect(backedOff.modes.get('pty-2')).toBe('live')
+    expect(backedOff.modes.get('pty-1')).toBe('shared_snapshot')
+  })
 })

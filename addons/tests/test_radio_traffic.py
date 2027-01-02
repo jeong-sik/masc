@@ -21,7 +21,7 @@ from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
 from voice_buffer import VoiceBuffer
 from weather_audio import ObservationAudio
 from weather_desk import Edition
-from weather_kma import Report as WeatherReport
+from weather_kma import VALID_FOR as WEATHER_VALID_FOR, Report as WeatherReport
 
 AT = datetime(2026, 12, 15, 15, 47, 13, tzinfo=KST).timestamp()
 ROAD = {"val1": "20.2", "val2": "14.2", "trfClsCd1": "2", "trfClsCd2": "3"}
@@ -150,11 +150,19 @@ name = "Other"
         path.write_text(json.dumps({"version": 1, "channels": ["main"]}))
         path.chmod(0o600)
         desk.configure(frozenset({"main"}))
-        report = WeatherReport(int(self.now), {})
+        # The scheduling tests need a current, ready cut, without fetching weather.
+        observed = int(datetime(2026, 12, 15, 15, tzinfo=KST).timestamp())
+        report = WeatherReport(
+            observed=observed, expires=observed + WEATHER_VALID_FOR, hour="오후 세 시",
+            national="전국 날씨입니다.", closing="서울 영 도입니다.",
+            readings={108: {"id": 108, "name": "서울", "lat": 37.57142, "lon": 126.9658,
+                            "celsius": 0, "humidity": None, "sky": ""}},
+            local={108: "서울 관측소입니다. 기온 영 도입니다."}, batch_size=1,
+        )
         name = "station-weather.mp3"
         self.write_audio(name)
-        clip = StationClip("Weather", "Weather", name, 25, None, Rotation("weather", end=report.expires))
-        desk.latest = Edition.build(report, ObservationAudio(clip, "", b"ID3", {}))
+        clip = StationClip("Weather", report.national, name, 25, None, Rotation("weather", end=report.expires))
+        desk.latest = Edition.build(report, ObservationAudio(clip, report.national, b"ID3", {}))
         desk.cuts[name] = desk.latest
         return path
 

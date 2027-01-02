@@ -13,8 +13,7 @@
     "addons/tests/test_radio_chapter_break.py",
     "addons/tests/test_radio_traffic.py",
     "addons/tests/test_radio_voice_server.py",
-    "addons/tests/test_radio_voice_synthesis.py",
-    "addons/tests/test_radio_weather.py"
+    "addons/tests/test_radio_voice_synthesis.py"
   ],
   "programs": [
     "addons/tests/test_radio_voice_desk.py",
@@ -23,6 +22,7 @@
     "addons/tests/test_radio_publication_upgrade.py",
     "addons/tests/test_radio_source_paths.py",
     "addons/tests/test_radio_recording_decider.py",
+    "addons/tests/test_radio_weather.py",
     "addons/tests/test_radio_canonical_recordings.py",
     "addons/tests/test_radio_broadcast_station.py",
     "addons/tests/test_radio_song_endings.py",

@@ -467,6 +467,13 @@ let test_validate_args_masc_board_list_rejects_unknown_field () =
   | Error _ -> ()
 
 let test_keeper_memory_search_page_limits () =
+  let question = "Where is the handoff recorded?" in
+  let args = `Assoc [ "query", `String "handoff"; "question", `String question ] in
+  let forwarded =
+    received ~schema:keeper_memory_search_schema ~tool_name:"keeper_memory_search" ~args
+  in
+  Alcotest.(check string) "the full question reaches the memory tool"
+    question Yojson.Safe.Util.(member "question" forwarded |> to_string);
   let validate limit =
     Tool_input_validation.validate_args
       ~schema:keeper_memory_search_schema

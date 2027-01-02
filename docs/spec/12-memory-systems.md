@@ -512,6 +512,70 @@ does not hide an earlier statement that shares its words. A history-only lookup
 requires every literal term within the message and respects the conversation
 boundary. `total_candidates` counts durable rows submitted for ranking.
 
+An operator Keeper can add a nonblank `question` to a nonblank `query`
+to check the meaning of its own current ordinary claims. For example,
+`{"query":"dock access","question":"Can visitors enter the dock today?"}`.
+Only `source=current` without a cursor accepts this form. It excludes
+file claims, personal observations, other Keepers and history. A plain
+query never calls a model.
+
+The original query and full question each contribute up to one maximum
+result page in independent BM25 rankings. Equivalent searches run once.
+The judge sees the question and distinct numbered claims in store
+order. The host retains ranks, identities and provenance. A decisive
+judgment ends the search.
+
+When the search finds nothing or the judge abstains and some ordinary
+records are still unseen, a planner receives just the query and question.
+It can propose alternate wording for the subject, the event and a
+contrary outcome. The Curator's combined word and byte allowances apply.
+Only previously untried expressions are ranked. Each batch shares a
+transient index which closes before any model call. Only a new memory
+identity warrants judging the union. If all ordinary claims have already
+been seen, there is no more evidence to retrieve.
+
+Both operations use the Keeper's assigned order of Exact models. A
+failed request never counts as an abstention. The host returns only the
+stored rows cited by the final judgment and records retrieval receipts
+for just the rows returned.
+
+`judgment.verdict` can be `supported`, `refuted`, `conflicting` (evidence
+from both sides), `insufficient` (the model abstained) or `no_candidates`
+(no evidence judgment was requested). The last two do not establish absence.
+`considered_count` counts each memory once across judgments. `more_hits`
+signals that some search had hits beyond its candidate page.
+`judgment.citations` aligns with `matches`. Its `via` field records
+the first search to find that claim. Both `query` and `question`
+carry a rank within that search. `expansion` means that only the model's
+alternate expressions reached the claim. Those searches have no common
+rank. `selected_count` precedes the caller's `limit`.
+Questions require a limit of 2 through 10 so both sides of one conflict
+fit in a single response.
+
+The judge returns `answers`. Each entry carries an `answer` and a
+nonempty list of source numbers. An empty array means insufficient
+evidence. For a single entry, `yes` and `value` mean support and `no`
+means refutation. For a conflict the two entries must give `yes` and
+`no` in either order or two incompatible values. The host checks the
+types and requires disjoint citations. The model assesses whether the
+claims contradict each other. The host alternates their citations
+before applying the limit. Each citation's `side` identifies its
+account as grouped by the model. A further question starts a new judgment.
+
+The writer can acknowledge a write before it finishes announcing it.
+Before opening the file a question can wait for a busy writer to finish
+or retire. This starts no writer and acquires no model seat. The wait
+itself never certifies a read. A change during a read still invalidates it.
+Each dispatch requires a confirmed writer image, the operator's grant
+and the same published order. The tool checks them again before returning.
+If no model seat is immediately available, the question returns a busy
+error. A refused or malformed answer can advance to the next available
+model. A failed question returns a typed error without a verdict or
+matches. An unreadable snapshot, invalid data and a changed image have
+separate causes. When the writer cannot confirm a read, `memory_writer`
+retains its status and recovery guidance. Operator logs identify rejected
+slots and stages without quoting answers, questions or memories.
+
 At each end of a query term an ASCII letter or digit must coincide with the
 end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes
 `task-10`. Use the complete name for `KeeperBoardQuery`, the full hash for
@@ -731,6 +795,7 @@ section is diagnostic and does not change the health grade.
 | `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
 | `workspace_memory_curator` | `plan_search`, `classify` |
 | `workspace_memory_reader` | `pick_memories` |
+| `keeper_memory_search` (asking Keeper's order) | `expand_question`, `weigh_evidence` |
 
 The [provider wait event](../guides/provider-admission-fairness.md#verify-the-effect)
 uses the same `lane` and `operation` labels for waits reported within these

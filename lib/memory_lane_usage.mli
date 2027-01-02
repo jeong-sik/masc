@@ -9,6 +9,8 @@ type operation =
   | Plan_search
   | Classify
   | Pick_memories
+  | Expand_question
+  | Weigh_evidence
 
 type status_group = Too_many_requests | Other_status
 

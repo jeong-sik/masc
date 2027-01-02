@@ -16,3 +16,10 @@ val read
 (** Apply [project] to one decoded image and its exact bytes. [Ok None]
     denotes confirmed absence. An unstable sample is retried before the
     locked read. Cancellation propagates. *)
+
+val ordinary_with_digest
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> ((Current.t * (unit -> Agent_core.Checkpoint_objects.digest)) option, error) result
+(** The ordinary projection and the digest of the same complete file.
+    Preserve the distinction between filesystem and decoding failures. *)

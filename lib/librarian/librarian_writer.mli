@@ -118,7 +118,7 @@ val request_reading : t -> unit
 
 val status : t -> status
 
-(** A read never waits for a mailbox event. An open writer can certify
+(** An observation never waits for a mailbox event. An open writer can certify
     a snapshot only between events. Every such interval has a fresh
     identity, including after an event with no durable changes. *)
 type interval
@@ -128,6 +128,11 @@ type observation =
 val observe : t -> observation
 val same_interval : interval -> interval -> bool
 val journal_end : interval -> int
+
+(** Before a dependent read, let an open writer already processing an
+    event reach a quiet interval or retire. This cancellable wait enqueues
+    nothing. It certifies no data. Observe again around the actual read. *)
+val await_publication : t -> unit
 
 (** What the writer holds, for the operator's row (§12): the value of its
     state machine while it runs, which {!status} is read from. *)

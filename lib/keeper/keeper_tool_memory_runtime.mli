@@ -23,6 +23,13 @@ val keeper_memory_search_with_outcome
     stores. [limit] is an integer from 1 through 10, default 5. Malformed
     arguments are refused before matching or revalidating any file claim.
 
+    Adding [question] to a nonblank [query] requests a model judgment
+    over ordinary current claims alone. A question requires [limit] of at
+    least 2 for both sides of a conflict and accepts no cursor or other
+    scope. The tool returns stored claims, ordered by the model, and a
+    verdict over the candidates it saw. Insufficient evidence never
+    certifies absence. A failed question returns no lexical substitute.
+
     A file-bound claim in [current] or [all] can also be found by its full
     stored path or basename, compared with exact case. The whole query may
     name the file, or one whitespace-delimited term may name it. Lookup uses
@@ -61,6 +68,18 @@ val keeper_memory_search_with_outcome
 
     [turn_ref] names the Keeper turn that searched, for the decision log;
     a call outside a Keeper turn leaves it out. *)
+
+module For_testing : sig
+  val search
+    :  after_question:(unit -> unit)
+    -> config:Workspace.config
+    -> meta:Keeper_meta_contract.keeper_meta
+    -> ctx_work:Keeper_types.working_context
+    -> args:Yojson.Safe.t
+    -> Keeper_tool_execution.t
+  (** Let a real write intervene between forming a question response
+      and the tool's last check of the writer. *)
+end
 
 val keeper_context_status_with_outcome
   :  config:Workspace.config

@@ -1,10 +1,9 @@
 module Exact = Agent_core.Exact_output
 module Fact = World_memory_types
-module Outcome = Exact_lane_slot_outcome
+module Miss = Memory_reader_failure
 module Registry = Runtime_exact_output_registry
 module Shape = Argument_shape
 module Slots = Exact_lane_slots
-module Visit = Exact_lane_slot_visit
 module Walk = Exact_lane_walk
 open Result.Syntax
 
@@ -112,53 +111,7 @@ type withheld = Withheld
 
 let proceed (_ : 'a) : (unit, withheld) result = Ok ()
 
-(* Why an answer cannot be used. The shape's own words can repeat a field name
-   the model wrote, so they stay out of the log. *)
-type rejection = Unfinished | Not_json | Not_numbers_of_the_list
-
-let bodies = { Visit.empty_or_partial = Unfinished; not_json = Not_json }
-
-let unanswered passed =
-  let slot =
-    match passed with
-    | Walk.Held { slot; until = (_ : float) } | Walk.Failed { slot; failure = _ } -> Slots.id slot
-  in
-  match Visit.of_passed passed with
-  | Ok (Visit.Http_visit ((_ : string), visit)) ->
-    slot, Visit.classify_unanswered bodies (Visit.Http visit)
-  | Ok (Visit.Cli_visit ((_ : string), visit)) ->
-    slot, Visit.classify_unanswered bodies (Visit.Cli visit)
-  | Error (_ : withheld Exact.flow_execution_error) -> slot, Outcome.Silent Outcome.Lost
-;;
-
-(* A full window does not cut the list. The model had already written an answer
-   by then, and one that writes without end would do it again for every piece,
-   down to a single memory. *)
-let refused_the_size = function
-  | Outcome.Refused (Outcome.Sized Outcome.Input_too_large) -> true
-  | Outcome.Refused (Outcome.Sized (Outcome.Output_over_reserve | Outcome.Window_reached))
-  | Outcome.Refused Outcome.Unsized
-  | Outcome.Silent
-      ( Outcome.Not_called | Outcome.Unavailable | Outcome.Busy | Outcome.Overdue | Outcome.Lost
-      | Outcome.Unusable (Unfinished | Not_json | Not_numbers_of_the_list) ) -> false
-;;
-
-let outcome_text = function
-  | Outcome.Refused (Outcome.Sized Outcome.Input_too_large) -> "input too large"
-  | Outcome.Refused (Outcome.Sized Outcome.Output_over_reserve) -> "output too large"
-  | Outcome.Refused (Outcome.Sized Outcome.Window_reached) -> "context window reached"
-  | Outcome.Refused Outcome.Unsized -> "request refused"
-  | Outcome.Silent Outcome.Not_called -> "not called"
-  | Outcome.Silent Outcome.Unavailable -> "unavailable"
-  | Outcome.Silent Outcome.Busy -> "busy"
-  | Outcome.Silent Outcome.Overdue -> "overdue"
-  | Outcome.Silent Outcome.Lost -> "lost"
-  | Outcome.Silent (Outcome.Unusable Unfinished) -> "stopped before its answer was whole"
-  | Outcome.Silent (Outcome.Unusable Not_json) -> "answered no JSON"
-  | Outcome.Silent (Outcome.Unusable Not_numbers_of_the_list) -> "answered no numbers of the list"
-;;
-
-let refusal_of_stop ~keeper_name (stop : (rejection, withheld, Slots.no_wait_end) Slots.stop) =
+let refusal_of_stop ~keeper_name (stop : (Miss.rejection, withheld, Slots.no_wait_end) Slots.stop) =
   let ended detail =
     warn ~keeper_name detail;
     No_answer
@@ -190,7 +143,7 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~instructions ~may_send ~ques
   let shape = answer memories in
   let decode json =
     Shape.read shape "the answer" json
-    |> Result.map_error (fun (_ : string) -> Not_numbers_of_the_list)
+    |> Result.map_error (fun (_ : string) -> Miss.Invalid)
   in
   let validate_http success =
     match decode (Exact.flow_success_output success).output with
@@ -231,14 +184,14 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~instructions ~may_send ~ques
     Ok (accepted, [ runtime_id ])
   | Walk.Stopped { slot = _; stop; passed = _ } -> Error (refusal_of_stop ~keeper_name stop)
   | Walk.Exhausted { passed; standing } ->
-    let outcomes = List.map unanswered passed in
-    if (not (List.is_empty outcomes)) && List.for_all (fun (_, o) -> refused_the_size o) outcomes
+    let outcomes = Miss.collect passed in
+    if Miss.input_too_large outcomes
     then Error Too_large
     else (
       (* The outcome names the kind of failure. Neither the question nor what a
          model wrote goes to the log. *)
-      let text (slot, outcome) = slot ^ ": " ^ outcome_text outcome in
-      warn ~keeper_name ("no model answered: " ^ String.concat "; " (List.map text outcomes));
+      warn ~keeper_name
+        ("no model answered: " ^ Miss.describe ~invalid:"answered no numbers of the list" outcomes);
       match standing with
       | Walk.Every_slot_resting -> Error Every_model_resting
       | Walk.Not_every_slot_resting -> Error No_answer)

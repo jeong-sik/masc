@@ -16,8 +16,11 @@ let source_of_string raw =
 ;;
 
 type cursor_error = Invalid | Unsupported_scope
+type intent = Lookup | Question of string
+
 type t =
   { query : string
+  ; intent : intent
   ; limit : int
   ; source : source
   ; cursor : ((string * int) option, cursor_error) result
@@ -66,7 +69,7 @@ let parse args =
   in
   let* fields =
     Json_decode_fields.object_fields ~context:"keeper_memory_search"
-      ~required:[ "query" ] ~optional:[ "source"; "limit"; "cursor" ] args
+      ~required:[ "query" ] ~optional:[ "source"; "limit"; "cursor"; "question" ] args
     |> Result.map_error invalid
   in
   let* query =
@@ -107,7 +110,23 @@ let parse args =
     | (Absorbed | Dropped | History | All), None -> Ok None
     | (Absorbed | Dropped | History | All), Some _ -> Error Unsupported_scope
   in
-  Ok { query; limit; source; cursor }
+  let* intent =
+    match List.assoc_opt "question" fields with
+    | None -> Ok Lookup
+    | Some _ when limit < 2 ->
+      Error (invalid "A question needs room for both sides of a conflict. Set limit to at least 2.")
+    | Some value ->
+      let text name value =
+        Argument_shape.read Argument_shape.text name value |> Result.map_error invalid
+      in
+      let* question = text "question" value in
+      let* _ = text "query" (`String query) in
+      (match source, cursor with
+       | Current, Ok None -> Ok (Question question)
+       | Current, (Ok (Some _) | Error _) | (History | Absorbed | Dropped | All), _ ->
+         Error (invalid "A question searches ordinary current memory without a cursor."))
+  in
+  Ok { query; intent; limit; source; cursor }
 ;;
 
 let event_kind request =
@@ -141,6 +160,8 @@ let captured ~input ~payload =
   match parse input, payload with
   | Ok request, `Assoc fields
     when List.assoc_opt "query" fields = Some (`String request.query)
+         && List.assoc_opt "question" fields =
+            (match request.intent with Lookup -> None | Question text -> Some (`String text))
          && List.assoc_opt "source" fields = Some (`String (source_name request.source))
          && not (List.mem_assoc "error" fields)
          && page_agrees fields request.cursor ->

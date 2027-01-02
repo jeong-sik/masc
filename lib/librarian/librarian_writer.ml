@@ -292,6 +292,19 @@ let tail t () =
     | Some (Unchecked _) -> Some None)
 ;;
 
+(* A write answers before announcing its commit. A caller that depends
+   on that write may arrive before the loop publishes its next interval.
+   Unlike the writer's own ask, this caller can outlive the writer. *)
+let await_publication t =
+  match status t, Atomic.get t.between with
+  | Open _, None ->
+    Log.Keeper.debug ~keeper_name:t.place.keeper_id "memory reader waiting for writer publication";
+    Eio.Fiber.first
+      (fun () -> ignore (tail t () : Log_line.line option))
+      (fun () -> Eio.Promise.await t.gone)
+  | Open _, Some _ | (Booting | Stopped _ | Retired), _ -> ()
+;;
+
 (* What one event leaves the loop with. *)
 type step =
   | Next of Machine.t

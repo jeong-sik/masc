@@ -6,6 +6,7 @@ module StringMap = Set_util.StringMap
 module Query_match = Keeper_memory_search_match
 module Observation = Keeper_memory_observation
 module Request = Keeper_memory_search_request
+module Question = Keeper_memory_question
 
 (* --- Durable fact search (Memory OS store) --- *)
 
@@ -40,7 +41,6 @@ type fact_match =
   ; basis : Keeper_memory_os_types.basis
   ; store : fact_store
   ; first_seen : float
-  ; lexical_match : Query_match.reason
   }
 
 (* The durable stores a search reads. Either failing is the store, not the
@@ -51,6 +51,7 @@ type durable_search_error =
   | Snapshot_read_failed of string
   | Source_revalidate_failed of string
   | Memory_log_read_failed of string
+  | Question_refused of Question.refusal
   | Cursor_invalid
   | Cursor_stale of Keeper_memory_search_verification.t
   | Cursor_scope_unsupported
@@ -59,6 +60,7 @@ let durable_search_error_kind_to_string = function
   | Snapshot_read_failed _ -> "snapshot_read_failed"
   | Source_revalidate_failed _ -> "source_revalidate_failed"
   | Memory_log_read_failed _ -> "memory_log_read_failed"
+  | Question_refused reason -> Question.refusal_kind reason
   | Cursor_invalid -> "invalid_memory_search_cursor"
   | Cursor_stale _ -> "stale_memory_search_cursor"
   | Cursor_scope_unsupported -> "unsupported_memory_search_cursor_scope"
@@ -68,6 +70,7 @@ let durable_search_error_detail = function
   | Snapshot_read_failed detail
   | Source_revalidate_failed detail
   | Memory_log_read_failed detail -> detail
+  | Question_refused reason -> Question.refusal_text reason
   | Cursor_invalid -> "Pass the next_cursor returned by the previous current-memory page."
   | Cursor_stale _ -> "The memory, query, or ranking coverage changed. Restart the search without cursor."
   | Cursor_scope_unsupported -> "Pagination is available only for source=current."
@@ -106,7 +109,7 @@ type current_answer =
   ; corpus_revision : unit -> string
   }
 
-let ordinary_match lexical_match (fact : Keeper_memory_os_types.fact) : fact_match =
+let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
   { claim = fact.claim
   ; identity =
       Ordinary_memory_id
@@ -118,12 +121,11 @@ let ordinary_match lexical_match (fact : Keeper_memory_os_types.fact) : fact_mat
   ; basis = fact.basis
   ; store = Ordinary_current
   ; first_seen = fact.first_seen
-  ; lexical_match
   }
 ;;
 
-let matched_row lexical_match = function
-  | Ordinary_row fact -> ordinary_match lexical_match fact
+let matched_row = function
+  | Ordinary_row fact -> ordinary_match fact
   | Bound_row fact ->
     { identity = File_source fact.source
     ; claim = fact.claim
@@ -131,7 +133,6 @@ let matched_row lexical_match = function
     ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
     ; store = Source_bound_current
     ; first_seen = fact.first_seen
-    ; lexical_match
     }
 ;;
 
@@ -234,7 +235,8 @@ let search_durable_facts
 
 let read_observed ~config ~keepers_dir ~keeper_id =
   Observation.read ~config ~keepers_dir ~keeper_id
-  |> Result.map_error (fun detail -> Snapshot_read_failed detail)
+  |> Result.map_error (function
+       | Observation.Unreadable detail | Undecodable detail -> Snapshot_read_failed detail)
 ;;
 
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query =
@@ -501,8 +503,8 @@ let all_search_match_file_path = function
   | All_absorbed _ | All_dropped _ | All_history _ -> None
 ;;
 
-let emitted_all_match (hit, reason) = match hit with
-  | All_fact row -> emitted_fact (matched_row reason row)
+let emitted_all_match (hit, _) = match hit with
+  | All_fact row -> emitted_fact (matched_row row)
   | All_absorbed matched -> Keeper_memory_left.absorbed_to_json matched, None
   | All_dropped matched -> Keeper_memory_left.dropped_to_json matched, None
   | All_history said ->
@@ -550,7 +552,7 @@ let rank_current ~keepers_dir ~keeper_id ~query answer =
       Query_match.search ~file_path_of:path_of_row ~claim_of:claim_of_row ~query rows
   in
   let kept, duplicates = distinct_current ~row_of:Option.some ranked.hits in
-  List.map (fun (row, reason) -> matched_row reason row) kept, duplicates,
+  List.map (fun (row, reason) -> matched_row row, reason) kept, duplicates,
   Query_match.combine answer.coverage ranked.coverage
 ;;
 
@@ -582,12 +584,18 @@ type memory_search_outcome =
   | No_match
   | No_match_partial_read
   | Store_unavailable
+  | Question_answered
+  | Question_inconclusive
+  | Question_unavailable
 
 let memory_search_outcome_to_string = function
   | Matched -> "matched"
   | No_match -> "no_match"
   | No_match_partial_read -> "no_match_partial_read"
   | Store_unavailable -> "store_unavailable"
+  | Question_answered -> "question_answered"
+  | Question_inconclusive -> "question_inconclusive"
+  | Question_unavailable -> "question_unavailable"
 ;;
 
 (* What one search answered, before it is recorded. [durable_candidates]
@@ -645,7 +653,8 @@ let current_page_offset ~revision ~count ~verification = function
     else Ok offset
 ;;
 
-let keeper_memory_search_with_outcome
+let search_with_outcome
+      ~after_question
       ?turn_ref
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -655,14 +664,20 @@ let keeper_memory_search_with_outcome
   =
   match Request.parse args with
   | Error message -> Keeper_tool_execution.refused message
-  | Ok ({ query; limit; source; cursor } as request) ->
+  | Ok ({ query; intent; limit; source; cursor } as request) ->
     let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
     let keepers_dir = binding.keepers_dir in
     let source_label = Request.source_name source in
-    let durable_answer ?journal read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
+    let durable_answer ?journal ?question read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
         ~matched_memory_ids ~verification_report ~observed_search =
       let match_count = List.length fact_jsons in
       let writer = Observation.finish ?journal read in
+      let open Result.Syntax in
+      let* () = match question, writer.warning with
+        | Some (_, answer), Some notice ->
+          Error (Question_refused (Question.writer_failure ~keeper_name:meta.name ~answer notice))
+        | Some _, None | None, _ -> Ok ()
+      in
       let read_errors =
         writer.incomplete || read_errors || coverage = Query_match.Index_unavailable
       in
@@ -673,7 +688,9 @@ let keeper_memory_search_with_outcome
         ; "match_count", `Int match_count
         ; "matches", `List fact_jsons
         ]
-        @ (if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
+        @ (match question with
+           | Some (text, _) -> [ "question", `String text ]
+           | None -> if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
         @ ranking_coverage_fields coverage
         @ read_error_fields @ Observation.fields writer in
       Ok { output; match_count; durable_candidates = Some fact_total; read_errors; matched_memory_ids
@@ -728,13 +745,14 @@ let keeper_memory_search_with_outcome
         let revision =
           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
             current_page_revision ~corpus:(corpus_revision ()) ~keeper:meta.name
-              ~workspace:config.base_path ~query ~matches:(List.map fact_match_to_json matches)
+              ~workspace:config.base_path ~query
+              ~matches:(List.map (fun (row, _) -> fact_match_to_json row) matches)
               ~coverage)
         in
         (match current_page_offset ~revision ~count:(List.length matches) ~verification cursor with
          | Error _ as error -> error
          | Ok offset ->
-           let fact_matches = List.take limit (List.drop offset matches) in
+           let fact_matches, reasons = List.take limit (List.drop offset matches) |> List.split in
            let facts, observations = List.map emitted_fact fact_matches |> List.split in
            let next_offset = offset + List.length fact_matches in
            let truncated = next_offset < List.length matches in
@@ -745,8 +763,8 @@ let keeper_memory_search_with_outcome
                ; "source_unverified", `Int (List.length verification.deferred)
                ; "source_changed", `Int changed_sources
                ; "duplicate_matches_removed", `Int duplicates_removed
-               ; "match_reasons", `List (List.map (fun (matched : fact_match) ->
-                 `String (Query_match.reason_to_string matched.lexical_match)) fact_matches)
+               ; "match_reasons", `List (List.map (fun reason ->
+                 `String (Query_match.reason_to_string reason)) reasons)
                ]
            in
            let page_fields =
@@ -764,6 +782,23 @@ let keeper_memory_search_with_outcome
              ~fact_total ~coverage ~read_errors:(verification.deferred <> [])
              ~read_error_fields:(page_fields @ verification_report.fields) ~matched_memory_ids ~verification_report
              ~observed_search:(observed_search (Observation.snapshot read) observations))
+    in
+    let question_stores question =
+      match Question.ask ~config ~keeper_name:meta.name ~binding ~query ~question with
+      | Error reason -> Error (Question_refused reason)
+      | Ok (read, answer) ->
+        after_question ();
+        let snapshot = Observation.snapshot read in
+        let selected, fields = Question.page ~limit answer in
+        let facts, observations =
+          List.map (fun fact -> emitted_fact (ordinary_match fact)) selected |> List.split
+        in
+        durable_answer ~question:(question, answer) read ~fact_jsons:facts
+          ~fact_total:(List.length (current_facts (Option.map fst snapshot)))
+          ~coverage:Query_match.Complete ~read_errors:false ~read_error_fields:fields
+          ~matched_memory_ids:(List.map Keeper_memory_os_types.memory_id selected)
+          ~verification_report:Keeper_memory_search_verification.empty
+          ~observed_search:(observed_search snapshot observations)
     in
     (* Only the explicit combined scope reads history. Rank its durable
        records together before applying the caller's limit. *)
@@ -876,7 +911,10 @@ let keeper_memory_search_with_outcome
           , List.map (fun (row : Keeper_memory_left.absorbed) -> Keeper_memory_os_types.memory_id row.left.fact) rows
           , List.length left.absorbed
           , coverage ))
-      | Current -> current_stores cursor
+      | Current ->
+        (match intent with
+         | Lookup -> current_stores cursor
+         | Question question -> question_stores question)
     in
     let record_search_outcome outcome =
       Otel_metric_store.inc_counter
@@ -906,12 +944,18 @@ let keeper_memory_search_with_outcome
     | Error
         (( Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported
          | Snapshot_read_failed _ | Source_revalidate_failed _
-         | Memory_log_read_failed _ ) as error) ->
-      let rejection = match error with
-        | Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported -> true
-        | Snapshot_read_failed _ | Source_revalidate_failed _
-        | Memory_log_read_failed _ -> false in
-      if not rejection then record_search_outcome Store_unavailable;
+         | Memory_log_read_failed _ | Question_refused _ ) as error) ->
+      let class_, message = match error with
+        | Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported ->
+          Tool_result.Policy_rejection, "keeper_memory_search refused the page cursor"
+        | Snapshot_read_failed _ | Source_revalidate_failed _ | Memory_log_read_failed _ ->
+          record_search_outcome Store_unavailable;
+          Tool_result.Dependency_unavailable, "keeper_memory_search could not read the durable memory store"
+        | Question_refused reason ->
+          record_search_outcome Question_unavailable;
+          Question.failure_class reason,
+          "The question was not answered. Omit question to search locally by query."
+      in
       let effects, source_fields, artifacts = match error with
         | Cursor_stale verification ->
           let { Keeper_memory_search_verification.fields; artifacts; _ } = report verification in
@@ -919,11 +963,13 @@ let keeper_memory_search_with_outcome
             | [] -> Tool_result.Effect_outcome_unknown
             | _ :: _ -> Tool_result.Proven_post_effect in
           disposition, fields, artifacts
+        | Question_refused reason ->
+          Question.effect_disposition reason, Question.refusal_fields reason, []
         | Cursor_invalid | Cursor_scope_unsupported
         | Snapshot_read_failed _ | Source_revalidate_failed _ | Memory_log_read_failed _ ->
           Tool_result.Proven_pre_effect, [], [] in
       Keeper_tool_execution.failure
-        ~class_:(if rejection then Tool_result.Policy_rejection else Tool_result.Dependency_unavailable)
+        ~class_
         ~effect_disposition:effects
         (error_json
            ~fields:
@@ -931,8 +977,7 @@ let keeper_memory_search_with_outcome
               ; "source", `String source_label
               ; "detail", `String (durable_search_error_detail error)
               ] @ source_fields)
-           (if rejection then "keeper_memory_search refused the page cursor"
-            else "keeper_memory_search could not read the durable memory store"))
+           message)
       |> Keeper_tool_execution.with_retained_artifacts artifacts
     | Ok { verification_report; _ }
       when source <> History && not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
@@ -941,10 +986,12 @@ let keeper_memory_search_with_outcome
          ; verification_report = { artifacts = retained_artifacts; _ }
          ; observed_search } ->
     record_search_outcome
-      (match match_count > 0, read_errors with
-       | true, (true | false) -> Matched
-       | false, false -> No_match
-       | false, true -> No_match_partial_read);
+      (match intent, match_count > 0, read_errors with
+       | Question _, true, _ -> Question_answered
+       | Question _, false, _ -> Question_inconclusive
+       | Lookup, true, _ -> Matched
+       | Lookup, false, false -> No_match
+       | Lookup, false, true -> No_match_partial_read);
     (* Record results produced here, including claims that left Memory.
        Delivery and subsequent decisions need independent evidence. An
        ordinary current fact also carries the version it was read at, joined
@@ -1016,6 +1063,9 @@ let keeper_memory_search_with_outcome
               , `List (List.map (fun id -> `String id) matched_memory_ids) )
             ; "read_errors", `Bool read_errors
             ]
+            @ (match intent with
+                | Lookup -> []
+                | Question _ -> [ "question_search", `Bool true ])
             @ (match retrieval_id with
                 | Some id -> [ "retrieval_id", `String id ]
                 | None -> [])
@@ -1048,6 +1098,16 @@ let keeper_memory_search_with_outcome
     Keeper_tool_execution.success (Yojson.Safe.to_string (`Assoc result))
     |> Keeper_tool_execution.with_retained_artifacts retained_artifacts
 ;;
+
+let keeper_memory_search_with_outcome =
+  search_with_outcome ~after_question:Fun.id
+;;
+
+module For_testing = struct
+  let search ~after_question ~config ~meta ~ctx_work ~args =
+    search_with_outcome ~after_question ~config ~meta ~ctx_work ~args ()
+  ;;
+end
 
 let keeper_memory_search_json ~config ~meta ~ctx_work ~args =
   (keeper_memory_search_with_outcome ~config ~meta ~ctx_work ~args ()).raw_output

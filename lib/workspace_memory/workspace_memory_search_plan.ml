@@ -120,13 +120,14 @@ let alternatives items =
   collect Limits.max_query_bytes Limits.max_words [] items
 ;;
 
-let distinct ~original alternatives =
+let distinct ~searched alternatives =
   let keep (seen, kept) terms =
     let key = Query_key.of_text terms in
     if Queries.mem key seen then seen, kept
     else Queries.add key seen, terms :: kept
   in
-  List.fold_left keep (Queries.singleton (Query_key.of_text original), []) alternatives |> snd |> List.rev
+  let seen = Queries.of_list (List.map Query_key.of_text searched) in
+  List.fold_left keep (seen, []) alternatives |> snd |> List.rev
 ;;
 
 (* The schema and reader restrict each row to a selected subject and
@@ -142,7 +143,7 @@ let resolve rows =
       in
       let* terms = alternatives terms in
       let original = for_index subject.claim in
-      let alternatives = distinct ~original terms in
+      let alternatives = distinct ~searched:[original] terms in
       (* The original shares the result allowance with all the probes. *)
       if per_query > Limits.max_limit / (1 + List.length alternatives)
       then Error Result_limit
@@ -187,6 +188,17 @@ let terms_shape =
            Use a single space between words. All lines together may use at most \
            %d words and %d UTF-8 bytes, counting repeats and excluding line breaks."
           Limits.max_words Limits.max_query_bytes)
+;;
+
+let alternate_queries ~searched =
+  let open Shape in
+  closed (
+    let+ subject = may "subject" text
+    and+ event = may "event" text
+    and+ alternative = may "alternative" text in
+    List.filter_map Fun.id [subject; event; alternative])
+  |> checked (fun queries ->
+    alternatives queries |> Result.map_error explain |> Result.map (distinct ~searched))
 ;;
 
 let depth_shape =

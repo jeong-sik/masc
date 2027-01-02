@@ -155,6 +155,11 @@ val statuses : t -> (string * Librarian_writer.status) list
 (** Sample one entry without creating or queueing a writer. *)
 val observe : t -> string -> Librarian_writer.observation
 
+(** Wait for an existing open writer to finish publishing. Never creates a
+    writer, waits for boot, or posts a request. A caller still needs fresh
+    observations of the table before and after its read. *)
+val await_publication : t -> string -> unit
+
 (** The writers this table holds, by Keeper, with what each one holds
     (§12). A reading only, as {!statuses}. *)
 val held : t -> (string * Librarian_writer.held) list

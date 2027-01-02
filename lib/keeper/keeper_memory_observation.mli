@@ -18,15 +18,23 @@ val assess_journal : watch -> Librarian_archive.journal -> assessment
 val assess_snapshot
   :  watch -> (int * Agent_core.Checkpoint_objects.digest) option -> assessment
 
+type read_error = Unreadable of string | Undecodable of string
+
 (** Capture the writer before opening the file and retain the exact
     bytes used by the ordinary projection. *)
 val read
   :  config:Workspace.config
   -> keepers_dir:string
   -> keeper_id:string
-  -> (t, string) result
+  -> (t, read_error) result
 
 val snapshot : t -> snapshot option
+
+val identity : t -> (int * Agent_core.Checkpoint_objects.digest) option
+(** Revision and exact stored bytes of this read, or [None] for a missing
+    snapshot. For an operation spanning model calls, compare the identity
+    against a fresh writer observation with {!assess_snapshot}. Keep the
+    digest inside the process because the image includes personal rows. *)
 
 (** Call after consulting any dependent journal rows. An empty warning
     requires a single open interval and matching revision and digest. *)

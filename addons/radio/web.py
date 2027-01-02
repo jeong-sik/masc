@@ -45,13 +45,11 @@ from models import (
     PlaybackMode,
     SegmentKind,
     TrackSource,
-    apple_song_id,
     identity,
     normalize_isrc,
     public_track,
     read_private_file,
     slug,
-    soundcloud_track_url,
     spotify_track_uri,
     video_id,
 )

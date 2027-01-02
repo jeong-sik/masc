@@ -47,8 +47,8 @@ let channel config sent =
   let* asked = text_of sent "channel" in
   Radio_web_pages.channel config asked
 
-let longest_words = 160
-let longest_link_text = 1024
+let longest_words = Radio_web_discovery.longest_words
+let longest_link_text = Radio_web_discovery.longest_link_text
 
 let somebody = "Listener"
 let longest_name = 40

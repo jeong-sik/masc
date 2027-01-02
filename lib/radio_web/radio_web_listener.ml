@@ -1,15 +1,12 @@
 module Config = Radio_station.Config
 module Database = Radio_store.Database
-module Json = Addon_records.Json
-module Laws = Radio_web_laws
-module Live = Radio_web_live
 module Discovery = Radio_web_discovery
+module Live = Radio_web_live
 module Reply = Radio_web_reply
 module Server = Radio_web_server
 module Submissions = Radio_web_submissions
 module Tally = Radio_store.Tally
 module Text = Radio_station.Text
-module Track = Radio_station.Track
 module Visits = Radio_web_visits
 
 type station = {
@@ -52,9 +49,7 @@ let tally t = t.tally
 
 let allows t visits ~most (asked : Server.asked) = Visits.allows visits ~most asked.client ~now:(t.seconds ())
 
-(* What went wrong here, and what the listener did wrong. *)
 let own t result = Reply.own ~warn:t.station.warn result
-let theirs result = Result.map_error (Reply.problem 400) result
 
 (* -- Looking for a song. -- *)
 
@@ -71,9 +66,6 @@ let discover t (asked : Server.asked) =
         | Ok Invalid_encoding -> Reply.problem 400 "q is not UTF-8 text"
         | Ok Invalid_limit -> Reply.problem 400 "Invalid limit"
         | Error why -> t.station.warn why; Reply.trouble)
-
-let longest_words = Discovery.longest_words
-let longest_link_text = Discovery.longest_link_text
 
 (* -- Asking for one. -- *)
 

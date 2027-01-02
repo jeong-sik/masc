@@ -1,14 +1,14 @@
-"""The OCaml station changes station.toml as the Python station does.
+"""Operator edits of station.toml through the OCaml station.
 
-Each case is a station.toml made from a seed, with comments and with the same
-settings written in many ways, and a change that a person asks for on a page.
-radio-store-driver must refuse what addons/radio refuses. The text that it gives
-back must have the change and nothing else, and all the comments.
+Exercise the settings and timetable pages and check the file they write.
+Generated files also cover different TOML spellings of the same settings.
+The station must preserve unrelated values and comments on every edit.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -24,10 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
-import station_settings  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from models import SpeechProfile, StationConfig  # noqa: E402
+from store import RadioStore  # noqa: E402
+from test_radio_station_in_ocaml import SOURCE, STATION_KNOBS, TIMETABLE  # noqa: E402
+from worker import StationHost  # noqa: E402
 
 type Document = dict[str, object]
 
@@ -147,9 +149,11 @@ def another(rng: random.Random, value: object) -> object:
 
 
 def settings_of(document: Document) -> dict[str, bool | int | str]:
+    """The page can carry text, flags and JavaScript-safe integers."""
     station = document["station"]
     assert isinstance(station, dict)
-    return {key: value for key, value in station.items() if station_settings._scalar(value)}
+    return {key: value for key, value in station.items()
+            if isinstance(value, str | bool) or (isinstance(value, int) and abs(value) < 2**53)}
 
 
 def changed(document: Document, values: Document) -> Document | None:
@@ -299,6 +303,7 @@ class EditsInOcaml(unittest.TestCase):
         root = self.folder()
         before, ours, theirs = (f'[station]\nname = "{name}"\n' for name in ("첫 방송", "새 편성", "다른 편성"))
         cases = (("raced", ["another", theirs], theirs, "started", False),
+                 ("superseded", ["after rename", theirs], theirs, "started", False),
                  ("file failure", "file", before, "started", False),
                  ("directory failure", "directory", ours, "started", False),
                  ("saved", None, ours, "done", True))
@@ -366,6 +371,254 @@ class EditsInOcaml(unittest.TestCase):
                 left = [file.name for file in paths[name].parent.iterdir()]
                 self.assertEqual(left, ["station.toml"] if wanted else [])
         self.assertEqual(paths["saved"].stat().st_mode & 0o777, 0o600)
+
+
+@unittest.skipUnless(shutil.which(stations.PROGRAM), f"{stations.PROGRAM} is not built")
+class StationEditor(unittest.IsolatedAsyncioTestCase):
+    """One private station and one native operator connection per test."""
+
+    def setUp(self) -> None:
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.path = folder / "station.toml"
+        self.path.write_text(SOURCE, encoding="utf-8")
+        self.path.chmod(0o600)
+        state = folder / "state"
+        store = RadioStore(state)
+        self.addCleanup(store.close)
+        self.host = StationHost(stations.PROGRAM, state, folder, 1_000_000)
+        self.addAsyncCleanup(self.host.close)
+
+    async def request(self, arguments: Document, *, read_only: bool = True, refusal: str | None = None) -> dict:
+        before, inode = self.path.read_bytes(), self.path.stat().st_ino
+        reply, changed = await self.host.operator(
+            {"tool": "radio_settings", "arguments": arguments}, previous_pending=False)
+        self.assertIs(reply["isError"], False, reply)
+        data = reply["structuredContent"]
+        self.assertEqual(data["status"], "confirmed" if refusal is None else "failed_before_effect", data)
+        result = data["result"]
+        after = self.path.read_bytes()
+        if refusal is None:
+            self.assertEqual(result["revision"], hashlib.sha256(after).hexdigest())
+        else:
+            self.assertEqual(result["code"], refusal, result)
+        if read_only or refusal is not None:
+            self.assertFalse(changed)
+        self.assertIs(changed, before != after)
+        if not changed:
+            self.assertEqual(self.path.stat().st_ino, inode)
+        return result
+
+    async def submit(self, action: str, *, refusal: str | None = None, **fields: object) -> None:
+        revision = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        await self.request({"action": action, "revision": revision, **fields}, read_only=False, refusal=refusal)
+
+
+class EditSettingsTests(StationEditor):
+    async def test_only_the_changed_lines_differ_and_their_comments_stay(self) -> None:
+        await self.submit("save", values=[
+            {"key": "prefer_auto_sources", "boolean": False}, {"key": "name", "text": "새 이름 # 아님"},
+        ])
+        updated = self.path.read_text(encoding="utf-8")
+        wanted = tomllib.loads(SOURCE)
+        wanted["station"].update(name="새 이름 # 아님", prefer_auto_sources=False)
+        self.assertEqual(tomllib.loads(updated), wanted)
+        self.assertEqual(updated, SOURCE.replace('name = "연습실"', 'name = "새 이름 # 아님"').replace(
+            "prefer_auto_sources = true", "prefer_auto_sources = false"))
+
+    async def test_refuses_another_kind_an_unknown_key_a_list_and_a_value_the_station_rejects(self) -> None:
+        for item in (
+            {"key": "prefer_auto_sources", "text": "false"},
+            {"key": "song_cooldown_hours", "boolean": True},
+            {"key": "panel_start_seconds", "integer": 3},
+            {"key": "unavailable_youtube_embeds", "text": "x"},
+            {"key": "song_cooldown_hours", "integer": -1},
+            {"key": "station_music", "text": "always"},
+            {"key": "name", "text": "a\x7f"},
+        ):
+            with self.subTest(item=item):
+                await self.submit("save", values=[item], refusal="refused")
+
+    async def test_each_value_carries_exactly_one_field_of_its_kind(self) -> None:
+        for values in (
+            [],
+            [{"key": "name"}],
+            [{"key": "name", "text": "a", "boolean": True}],
+            [{"key": "song_cooldown_hours", "integer": True}],
+            [{"key": "song_cooldown_hours", "integer": 2**53}],
+            [{"key": "song_cooldown_hours", "integer": -(2**53)}],
+        ):
+            with self.subTest(values=values):
+                await self.submit("save", values=values, refusal="invalid_input")
+        await self.submit("save", refusal="refused",
+                          values=[{"key": "name", "text": "a"}, {"key": "name", "text": "b"}])
+        await self.submit("save", values=[{"key": "song_cooldown_hours", "integer": 2**53 - 1}])
+        updated = tomllib.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(updated["station"]["song_cooldown_hours"], 2**53 - 1)
+
+    async def test_only_values_the_save_can_rewrite_are_listed(self) -> None:
+        dotted = 'station.name = "연습실"\nstation.prefer_auto_sources = true\n\n[participants]\nhosts = ["radio.dj"]\n'
+        self.path.write_text(dotted, encoding="utf-8")
+        shown = await self.request({"action": "status"})
+        self.assertEqual(shown["settings"], [
+            {"key": "name", "kind": "text", "value": "연습실"},
+            {"key": "prefer_auto_sources", "kind": "boolean", "value": True},
+        ])
+        await self.submit("save", values=[{"key": "prefer_auto_sources", "boolean": False}])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), dotted.replace("= true", "= false"))
+
+        inline = SOURCE.replace('name = "연습실"   # shown on the page', 'name = """연습실"""')
+        inline = inline.replace("song_cooldown_hours = 30", "song_cooldown_hours = 9007199254740992")
+        self.path.write_text(inline, encoding="utf-8")
+        shown = await self.request({"action": "status"})
+        self.assertEqual([row["key"] for row in shown["settings"]], ["name", "prefer_auto_sources", "station_music"])
+        await self.submit("save", values=[{"key": "song_cooldown_hours", "integer": 30}], refusal="refused")
+
+    async def test_edit_settings_round_trips_all_new_integer_knobs(self) -> None:
+        lines = ["[station]", 'name = "연습실"']
+        lines.extend(f"{key} = {default} # tuned" for key, default, *_ in STATION_KNOBS)
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        shown = await self.request({"action": "status"})
+        listed = {row["key"]: row for row in shown["settings"]}
+        for key, default, *_ in STATION_KNOBS:
+            self.assertEqual(listed[key], {"key": key, "kind": "integer", "value": default})
+        changes = [{"key": key, "integer": override} for key, *_, override in STATION_KNOBS]
+        await self.submit("save", values=changes)
+        updated = self.path.read_text(encoding="utf-8")
+        parsed = StationConfig._parse_station_doc(tomllib.loads(updated))
+        for key, _, minimum, _, override in STATION_KNOBS:
+            with self.subTest(key=key):
+                self.assertEqual(getattr(parsed, key), override)
+                self.assertIn(f"{key} = {override} # tuned", updated.splitlines())
+                await self.submit("save", values=[{"key": key, "integer": minimum - 1}], refusal="refused")
+
+
+def change(channel: str, at: int, *values: Document) -> Document:
+    return {"channel": channel, "start_hour": at, "values": list(values)}
+
+
+def remove(channel: str, at: int) -> Document:
+    return {"channel": channel, "start_hour": at, "remove": True}
+
+
+def add(channel: str, start: int, end: int, title: str, *values: Document) -> Document:
+    return {"channel": channel, "values": [
+        {"key": "start_hour", "hour": start}, {"key": "end_hour", "hour": end}, {"key": "title", "text": title},
+        *values,
+    ]}
+
+
+class EditTimetableTests(StationEditor):
+    async def edit(self, *edits: Document, source: str = TIMETABLE, refusal: str | None = None) -> str:
+        self.path.write_text(source, encoding="utf-8")
+        await self.submit("save_programmes", programmes=list(edits), refusal=refusal)
+        return self.path.read_text(encoding="utf-8")
+
+    async def test_one_programme_changes_and_every_other_line_stays(self) -> None:
+        updated = await self.edit(change("main", 8, {"key": "concept", "text": "기사로 따져 보는 대담"},
+                                         {"key": "panelists", "names": ["ben"]}, {"key": "aim", "text": "출처까지 짚는다"}))
+        document = tomllib.loads(TIMETABLE)
+        document["channels"][0]["shows"][0].update(concept="기사로 따져 보는 대담", panelists=["ben"], aim="출처까지 짚는다")
+        self.assertEqual(tomllib.loads(updated), document)
+        # The list's element comment stays just above the list and its closing comment stays on it.
+        before = ('  concept = "둘이 따져 묻는 풍자 대담"\n  panelists = [\n'
+                  '    "ann", # first\n    "ben",\n  ] # both\n')
+        above, below = TIMETABLE.split(before)
+        self.assertEqual(updated[:len(above)], above)
+        self.assertEqual(updated[-len(below):], below)
+        edited = updated[len(above):-len(below)]
+        self.assertEqual([line.lstrip() for line in edited.splitlines()], [
+            'concept = "기사로 따져 보는 대담"', '# first', 'panelists = ["ben"] # both', 'aim = "출처까지 짚는다"'])
+
+    async def test_the_same_hour_of_another_channel_is_another_programme(self) -> None:
+        updated = await self.edit(change("cinema", 8, {"key": "title", "text": "둘째 상영"},
+                                         {"key": "sound", "text": "영화음악"}))
+        document = tomllib.loads(updated)
+        self.assertEqual(document["channels"][0], tomllib.loads(TIMETABLE)["channels"][0])
+        self.assertEqual(document["channels"][1]["shows"], [
+            {"start_hour": 8, "end_hour": 9, "title": "둘째 상영", "host": "ben", "sound": "영화음악"}])
+
+    async def test_programmes_change_places_in_one_edit(self) -> None:
+        updated = await self.edit(
+            change("main", 8, {"key": "start_hour", "hour": 14}, {"key": "end_hour", "hour": 16}),
+            change("main", 14, {"key": "start_hour", "hour": 8}, {"key": "end_hour", "hour": 10}))
+        shows = tomllib.loads(updated)["channels"][0]["shows"]
+        self.assertEqual([(show["title"], show["start_hour"], show["end_hour"]) for show in shows],
+                         [("아침 대담", 14, 16), ("낭독", 8, 10)])
+
+    async def test_a_programme_leaves_and_another_takes_its_hours(self) -> None:
+        updated = await self.edit(remove("main", 8), add(
+            "main", 8, 11, "새 아침", {"key": "panelists", "names": []}, {"key": "host", "text": ""},
+            {"key": "aim", "text": "짧게"}))
+        document = tomllib.loads(updated)
+        self.assertEqual(document["channels"][0]["shows"], [
+            {"index": 1, "start_hour": 14, "end_hour": 16, "title": "낭독", "format": "reading"},
+            {"index": 2, "start_hour": 8, "end_hour": 11, "title": "새 아침", "aim": "짧게"}])
+        self.assertEqual(document["channels"][1], tomllib.loads(TIMETABLE)["channels"][1])
+        # What is written above a programme can be about more than that programme.
+        self.assertEqual([line for line in updated.splitlines() if line.strip().startswith("#")],
+                         ["# station notes stay", "  # the morning", "  # a book"])
+
+    async def test_a_guest_cannot_be_booked_for_another_programme_by_its_number(self) -> None:
+        source = TIMETABLE.replace("  start_hour = 14", "  index = 0\n  start_hour = 14").replace(
+            "  start_hour = 8\n  end_hour = 10", "  index = 2\n  start_hour = 8\n  end_hour = 10")
+        updated = await self.edit(add("main", 20, 21, "밤"), add("main", 21, 22, "밤"), source=source)
+        self.assertEqual([show["index"] for show in tomllib.loads(updated)["channels"][0]["shows"]], [2, 0, 1, 3])
+
+    async def test_removing_a_show_does_not_move_a_booking_or_invalidate_its_script(self) -> None:
+        original = TIMETABLE.replace(
+            "  # a book", '  [[channels.shows]]\n  start_hour = 10\n  end_hour = 12\n  title = "정오"\n\n  # a book'
+        ).replace("  start_hour = 14", "  index = 0\n  start_hour = 14").replace(
+            "  start_hour = 8\n  end_hour = 10", "  index = 3\n  start_hour = 8\n  end_hour = 10")
+        updated = await self.edit(remove("main", 8), add("main", 8, 9, "대체"), source=original)
+        before = StationConfig._parse_station_doc(tomllib.loads(original)).channel("main").shows
+        after = StationConfig._parse_station_doc(tomllib.loads(updated)).channel("main").shows
+        self.assertEqual({s.index: s for s in before if s.start_hour != 8},
+                         {s.index: s for s in after if s.start_hour != 8})
+        self.assertEqual(next(s.index for s in after if s.start_hour == 8), 2)
+
+    async def test_a_channel_loses_its_last_programme_and_gets_a_first_one(self) -> None:
+        emptied = await self.edit(remove("cinema", 8))
+        self.assertNotIn("shows", tomllib.loads(emptied)["channels"][1])
+        filled = await self.edit(add("cinema", 0, 24, "종일"), source=emptied)
+        self.assertEqual(tomllib.loads(filled)["channels"][1]["shows"], [
+            {"index": 0, "start_hour": 0, "end_hour": 24, "title": "종일"}])
+
+    async def test_a_station_of_one_channel_keeps_its_programmes_in_shows(self) -> None:
+        source = SOURCE + '[[shows]]\nstart_hour = 0\nend_hour = 1\ntitle = "밤"'
+        dawn = add("main", 1, 2, "새벽")
+        updated = await self.edit(change("main", 0, {"key": "concept", "text": "조용히"}), dawn, source=source)
+        self.assertEqual(tomllib.loads(updated)["shows"], [
+            {"start_hour": 0, "end_hour": 1, "title": "밤", "concept": "조용히"},
+            {"index": 1, "start_hour": 1, "end_hour": 2, "title": "새벽"}])
+        first = await self.edit(dawn, source=SOURCE)
+        self.assertEqual(tomllib.loads(first)["shows"], [
+            {"index": 0, "start_hour": 1, "end_hour": 2, "title": "새벽"}])
+
+    async def test_refuses_what_the_station_would_not_load_or_the_editor_cannot_place(self) -> None:
+        channel = SOURCE + '[[channels]]\nid = "main"\nname = "메인"\n'
+        inline = channel + 'shows = [{ start_hour = 0, end_hour = 1, title = "밤" }]\n'
+        night = add("main", 20, 21, "밤")
+        for source, edit in (
+            (TIMETABLE, change("main", 9, {"key": "title", "text": "없는 시각"})),
+            (TIMETABLE, change("night", 8, {"key": "title", "text": "없는 채널"})),
+            (TIMETABLE, change("main", 8, {"key": "title", "text": ""})),
+            (TIMETABLE, change("main", 8, {"key": "concept", "text": "x" * 161})),
+            (TIMETABLE, change("main", 8, {"key": "host", "text": "ben"})),
+            (TIMETABLE, change("main", 8, {"key": "panelists", "names": ["bad name"]})),
+            (TIMETABLE, change("main", 14, {"key": "host", "text": "ann"})),
+            (TIMETABLE, change("main", 8, {"key": "end_hour", "hour": 15})),
+            (TIMETABLE, change("main", 8, {"key": "end_hour", "hour": 8})),
+            (TIMETABLE, remove("main", 9)),
+            (TIMETABLE, add("main", 15, 21, "밤")),
+            (TIMETABLE, add("main", 20, 21, "")),
+            (TIMETABLE, add("night", 20, 21, "밤")),
+            (inline, change("main", 0, {"key": "title", "text": "새 제목"})),
+            (inline, remove("main", 0)),
+            (inline, night),
+            (channel + "shows = []\n", night),
+        ):
+            with self.subTest(source=source, edit=edit):
+                await self.edit(edit, source=source, refusal="refused")
 
 
 if __name__ == "__main__":

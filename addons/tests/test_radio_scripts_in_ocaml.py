@@ -37,7 +37,7 @@ from patchbay_signal import event_id  # noqa: E402
 from radio_mcp import frame_bytes, response  # noqa: E402
 from radio_script_desk_case import EDITOR, ScriptDeskCase  # noqa: E402
 from script_desk import Approval, DeliveryState, ScriptDesk, State, Verdict  # noqa: E402
-from worker import HostQuestions  # noqa: E402
+from worker import StationHost  # noqa: E402
 
 FOLDERS = 24
 STEPS = 170
@@ -1096,9 +1096,9 @@ default_host = "host-a"
         self.connect()
 
     def connect(self):
-        desk = HostQuestions("masc-addon-worker", self.root / "state", self.root, self.worker.max_reply_bytes)
+        desk = StationHost("masc-addon-worker", self.root / "state", self.root, self.worker.max_reply_bytes)
         self.addAsyncCleanup(desk.close)
-        self.worker.questions = desk
+        self.worker.station_host = desk
 
     async def private(self, tool, args, *, error=False):
         request = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
@@ -1128,7 +1128,7 @@ default_host = "host-a"
     async def test_unavailable_station_can_open_on_the_same_pipe(self):
         state = self.root / "late-opening"
         state.mkdir(mode=0o700)
-        desk = HostQuestions("masc-addon-worker", state, self.root, self.worker.max_reply_bytes)
+        desk = StationHost("masc-addon-worker", state, self.root, self.worker.max_reply_bytes)
         self.addAsyncCleanup(desk.close)
         first = await desk.call("lane_host_requests", {})
         self.assertTrue(first["isError"])
@@ -1162,7 +1162,7 @@ default_host = "host-a"
         self.assertEqual(material["draft"]["copy"]["text"], words)
         self.assertTrue(material["untrusted_content"])
         self.assertEqual(await self.waiting(after=asked), [])
-        await self.worker.questions.close()
+        await self.worker.station_host.close()
         self.connect()
         self.assertEqual(await self.waiting(), waiting)
         await self.call("host-b", "radio_script_review", grant="webhook:" + "1" * 64,

@@ -114,7 +114,6 @@ let shown (key, (value : Edit.value)) =
   `Assoc [ "key", `String key; "kind", `String kind; "value", value ]
 
 let status text =
-  let* (_ : Config.t) = Config.of_toml text in
   let+ settings = Edit.settings text in
   `Assoc [ "revision", `String (revision text); "settings", `List (List.map shown settings) ]
 
@@ -158,20 +157,29 @@ let internal result = Result.map_error (fun why -> Private why) result
 let diagnostic = function Invalid why | Private why -> why
 
 let perform ?(on_air = Result.ok) ~fits writes path request =
-  let show page = internal (Result.bind (read path) page) in
+  let current () =
+    let* text = internal (read path) in
+    let* station = Result.map_error (fun _ ->
+      Invalid "Fix the station configuration before editing settings") (Config.of_toml text) in
+    let+ (_ : Config.t) = on_air station in
+    text in
+  let check_size page =
+    if fits page then Ok page else Error (Invalid "the station's settings do not fit in one answer") in
+  let show page =
+    let* text = current () in
+    let* answer = internal (page text) in
+    check_size answer in
   let save ~seen change page =
-    let* was = internal (read path) in
+    let* was = current () in
     if not (String.equal (revision was) seen) then Error (Invalid stale)
     else
-      let* (_ : Config.t) = internal (Config.of_toml was) in
       let* text = input (change was) in
       let* candidate = input (Config.of_toml text) in
       let* (_ : Config.t) = on_air candidate in
       let* page = internal (page text) in
-      if not (fits page) then Error (Invalid "the station's settings do not fit in one answer")
-      else
-        let+ () = internal (Edit.save writes path ~was text) in
-        page in
+      let* page = check_size page in
+      let+ () = internal (Edit.save writes path ~was text) in
+      page in
   match request with
   | Status -> show status
   | Programmes -> show programmes

@@ -234,14 +234,32 @@ let programmes text edits =
   let* text = all add text edits in
   checked text
 
+(* Both operator desks edit station.toml. The directory, unlike the file
+   replaced by rename, has a stable identity for their shared flock. *)
+let with_writer path save =
+  let directory = Filename.dirname path in
+  try
+    let fd = Fs_compat_internal.Directory_descriptor.open_root directory in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+      Fs_compat_internal.Stage_flock.lock_exclusive_fd fd ~path:directory;
+      let held = Unix.fstat fd in
+      let current expected =
+        let* now = Radio_station_file.read path ~most:Config.most_bytes in
+        let parent = Unix.lstat directory in
+        if now = Some expected && parent.st_kind = Unix.S_DIR &&
+           held.st_dev = parent.st_dev && held.st_ino = parent.st_ino
+        then Ok () else Table.error "%s was changed meanwhile" path in
+      save current)
+  with Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+
 let save writes path ~was text =
-  let current () =
-    let* now = Radio_station_file.read path ~most:Config.most_bytes in
-    if now = Some was then Ok () else Table.error "%s was changed meanwhile" path in
-  let* () = current () in
-  if String.equal was text then Ok ()
-  else
-    let check () = Result.map_error (fun why -> `Changed why) (current ()) in
-    Addon_records.Writes.perform writes (fun ~fsync ->
-      Addon_records.Disk.replace_checked ~fsync ~check path text)
-    |> Result.map_error (function `Io_error why | `Changed why -> why)
+  with_writer path (fun current ->
+    let* () = current was in
+    if String.equal was text then Ok ()
+    else
+      let verify expected = Result.map_error (fun why -> `Changed why) (current expected) in
+      let check () = verify was in
+      Addon_records.Writes.perform writes (fun ~fsync ->
+        let* () = Addon_records.Disk.replace_checked ~fsync ~check path text in
+        verify text)
+      |> Result.map_error (function `Io_error why | `Changed why -> why))

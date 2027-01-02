@@ -1,11 +1,17 @@
-"""What the operator does on the radio's pages, as Python (addons/radio/voice_desk.py and
-station_settings.py) and OCaml (Radio_voices.Desk and Radio_station.Desk) answer it. The
-voices are those of test_radio_voices_in_ocaml: programs and a server on this computer."""
+"""Compare operator visits through the worker and through the OCaml desks.
+
+The worker runs the settings desk in its native child alongside the Python
+voice desk. The voices use the local programs and server of test_radio_voices_in_ocaml.
+"""
 from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from contextlib import closing
+import fcntl
+import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import shutil
@@ -24,12 +30,18 @@ import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import Refusal  # noqa: E402
 from models import SHOW_TEXT_LIMITS, LiveConfig, SpeechProfile, StationConfig  # noqa: E402
-from station_lines import encode  # noqa: E402
-from station_settings import StationSettings  # noqa: E402
+from store import RadioStore  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 import tomllib  # noqa: E402
 import voice  # noqa: E402
 from voice_desk import VoiceDesk  # noqa: E402
+from air import AirEngine, LocalPlayback  # noqa: E402
+from radio_mcp import frame_bytes, response  # noqa: E402
+from search import TrackSearcher  # noqa: E402
+from stdio_decider import ExchangeFailure  # noqa: E402
+from test_radio_station_in_ocaml import SOURCE, TIMETABLE  # noqa: E402
+from voice import VoiceSynthesizer  # noqa: E402
+from worker import RadioWorker, StationHost  # noqa: E402
 
 type Json = voices.Json
 type Step = list[Json] | str
@@ -38,6 +50,7 @@ VISITS = 60
 ENVELOPE = 4096
 LAST = "the last"
 STATUS: Json = {"action": "status"}
+SETTING_KIND = {bool: "boolean", int: "integer", str: "text"}
 ROUTES: tuple[Json, ...] = (
     "supertonic", "runtime", "eleven_flash_v2_5", {"model": "eleven_flash_v2_5", "voice": "default"},
     {"model": "eleven_flash_v2_5", "voice": "warm"}, {"model": "eleven_v4_turbo"},
@@ -84,7 +97,7 @@ WRONG_VALUES: tuple[Json, ...] = (
 
 
 def station_file(rng: random.Random) -> tuple[edits.Document, str]:
-    """One line for each setting, as Python needs it to change them, and comments."""
+    """One line for each setting, with comments that edits must preserve."""
     document = edits.some_station(rng)
     settings, participants = document["station"], document["participants"]
     assert isinstance(settings, dict) and isinstance(participants, dict)
@@ -96,8 +109,7 @@ def station_file(rng: random.Random) -> tuple[edits.Document, str]:
     parts = [f"{key} = {stations.toml(value)}\n" for key, value in document.items()
              if key not in ("station", "participants", "channels", "shows")]
     parts.append("# the station\n[station]\n")
-    parts += [f"{key} = {encode(value) if isinstance(value, bool | int | str) else stations.toml(value)} # {key}\n"
-              for key, value in settings.items()]
+    parts += [f"{key} = {stations.toml(value)} # {key}\n" for key, value in settings.items()]
     parts.append("\n[participants]\n")
     parts += [f"{key} = {stations.toml(value)}\n" for key, value in participants.items() if key != "speech"]
     for who, profile in speech.items():
@@ -174,7 +186,7 @@ def one_deed(rng: random.Random, document: edits.Document, text: str, sounds: di
         case "settings":
             settings = edits.settings_of(document)
             values = [
-                {"key": key, {bool: "boolean", int: "integer", str: "text"}[type(value)]: value}
+                {"key": key, SETTING_KIND[type(value)]: value}
                 for key in rng.sample(sorted(settings), min(len(settings), rng.randint(1, 3)))
                 if (value := edits.another(rng, settings[key])) != settings[key]]
             page, steps = "radio_settings", [["radio_settings", {"action": "save", "revision": LAST, "values": values}]]
@@ -230,6 +242,42 @@ def some_visit(rng: random.Random, document: edits.Document, text: str, sounds: 
 # -- Both sides. --
 
 
+async def operator_settings(host: StationHost, path: Path, sent: dict[str, Json]) -> dict:
+    """Check the operator receipt against the file before comparing it with the direct desk."""
+    before, original = path.stat(), path.read_bytes()
+    reply, changed = await host.operator({"tool": "radio_settings", "arguments": sent}, previous_pending=False)
+    after, raw = path.stat(), path.read_bytes()
+    if reply["isError"] is not False:
+        raise AssertionError(reply)
+    outcome = reply["structuredContent"]
+    status, result = outcome["status"], outcome["result"]
+    effect = "io.github.jeong-sik/masc.observation-effect"
+    reads_only = outcome.get(effect) == "reads_only"
+    if changed is not (raw != original):
+        raise AssertionError(("Reload signal disagrees with the file change", sent, outcome))
+    if not changed and (before.st_ino, before.st_mtime_ns) != (after.st_ino, after.st_mtime_ns):
+        raise AssertionError(("The operator replaced an unchanged file", sent, outcome))
+    if status == "failed_before_effect":
+        if changed or effect in outcome or not result["code"]:
+            raise AssertionError(reply)
+        return {"refused": True, "changed": changed}
+    if status != "confirmed":
+        raise AssertionError(reply)
+    if effect in outcome and (not reads_only or changed):
+        raise AssertionError(("Invalid observation marker", sent, outcome))
+    if reads_only != (sent["action"] in ("status", "programmes")):
+        raise AssertionError(("Wrong observation effect", sent, outcome))
+    if result["revision"] != hashlib.sha256(raw).hexdigest():
+        raise AssertionError(("Revision does not identify the file", sent, outcome))
+    if sent["action"] in ("status", "save"):
+        values = edits.settings_of(tomllib.loads(raw.decode("utf-8")))
+        expected = sorted((key, SETTING_KIND[type(value)], value) for key, value in values.items())
+        actual = sorted((item["key"], item["kind"], item["value"]) for item in result["settings"])
+        if actual != expected:
+            raise AssertionError(("Settings do not match the saved values", actual, expected))
+    return {"ok": result, "changed": changed, "reads only": reads_only}
+
+
 async def python_visit(station: voices.Station, address: str, live: str | None, most: int,
                        steps: list[Step]) -> list[Json]:
     config = LiveConfig(station.folder)
@@ -237,7 +285,7 @@ async def python_visit(station: voices.Station, address: str, live: str | None, 
         config, live, audio_dir=station.audio, voices_path=station.names, elevenlabs_key_file=station.key,
         voice_python=station.program("preset"), voice_model_dir=station.model if station.program("preset") else None,
         runtime_tts=station.program("masc"), base_path=station.folder, masc_port=8935)
-    desk, settings = VoiceDesk(config, talking, most + ENVELOPE), StationSettings(config)
+    desk = VoiceDesk(config, talking, most + ENVELOPE)
     last = {"revision": "", "preview_id": ""}
     frames: list[Json] = [None]
 
@@ -248,45 +296,57 @@ async def python_visit(station: voices.Station, address: str, live: str | None, 
         station.log.write(f"turbo {url} {headers['xi-api-key']}")
         return voices.Conversation(station.log, said)
 
-    async def ask(page: VoiceDesk | StationSettings, asked: dict[str, Json]) -> Json:
-        changed: list[bool] = []
+    async def ask(page: VoiceDesk | StationHost, asked: dict[str, Json]) -> Json:
         sent = {key: last[key] if value == LAST else value for key, value in asked.items()}
-        try:
-            answer = await page.invoke(sent, lambda: changed.append(True))
-        except (Refusal, KeyError, ValueError):
-            return {"refused": True, "changed": bool(changed)}
-        last.update({key: answer[key] for key in last if key in answer})
-        return {"ok": answer, "changed": bool(changed),
-                "reads only": sent["action"] in ("status", "preview_result", "programmes")}
+        if isinstance(page, StationHost):
+            response = await operator_settings(page, station.folder / "station.toml", sent)
+        else:
+            changed: list[bool] = []
+            try:
+                answer = await page.invoke(sent, lambda: changed.append(True))
+            except (Refusal, KeyError, ValueError):
+                return {"refused": True, "changed": bool(changed)}
+            response = {"ok": answer, "changed": bool(changed),
+                        "reads only": sent["action"] in ("status", "preview_result")}
+        if "ok" in response:
+            answer = response["ok"]
+            last.update({key: answer[key] for key in last if key in answer})
+        return response
 
     answers: list[Json] = []
     with (
+        tempfile.TemporaryDirectory() as folder,
         mock.patch.object(voice, "ELEVENLABS_BASE", f"{address}/v1/text-to-speech"),
         mock.patch.object(voice, "shutil", SimpleNamespace(
             which=lambda name, **_: station.program(name) if name != "ffprobe" else None)),
         mock.patch.object(aiohttp.ClientSession, "ws_connect", connect),
+        closing(desk),
     ):
-        # Everybody of the station finds ffmpeg when they start.
         talking.ffmpeg = station.program("ffmpeg")
-        for step in steps:
-            match step:
-                case ["radio_voices", dict(asked)]:
-                    answers.append(await ask(desk, asked))
-                case ["radio_settings", dict(asked)]:
-                    answers.append(await ask(settings, asked))
-                case ["frames", said]:
-                    frames.append(said)
-                    answers.append(None)
-                case ["write", str(path), str(text)]:
-                    Path(path).write_text(text, encoding="utf-8")
-                    answers.append(None)
-                case "hear":
-                    if desk._preview:
-                        await desk._preview
-                    answers.append(await ask(desk, {"action": "preview_result", "preview_id": LAST}))
-                case _:
-                    raise AssertionError(step)
-        desk.close()
+        state = Path(folder).resolve()
+        RadioStore(state).close()
+        settings = StationHost(stations.PROGRAM, state, station.folder, 1_000_000)
+        try:
+            for step in steps:
+                match step:
+                    case ["radio_voices", dict(asked)]:
+                        answers.append(await ask(desk, asked))
+                    case ["radio_settings", dict(asked)]:
+                        answers.append(await ask(settings, asked))
+                    case ["frames", said]:
+                        frames.append(said)
+                        answers.append(None)
+                    case ["write", str(path), str(text)]:
+                        Path(path).write_text(text, encoding="utf-8")
+                        answers.append(None)
+                    case "hear":
+                        if desk._preview:
+                            await desk._preview
+                        answers.append(await ask(desk, {"action": "preview_result", "preview_id": LAST}))
+                    case _:
+                        raise AssertionError(step)
+        finally:
+            await settings.close()
     return answers
 
 
@@ -318,6 +378,250 @@ def alike(answer: Json) -> Json:
 def revision(answer: Json) -> Json:
     said = answer.get("ok") if isinstance(answer, dict) else None
     return said.get("revision") if isinstance(said, dict) else None
+
+
+@unittest.skipUnless(shutil.which("masc-addon-worker"), "masc-addon-worker is not built")
+class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.path = self.root / "station.toml"
+        self.path.write_text(SOURCE)
+        self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.root, dynamic_provider=self.store.list_dynamic_channels,
+                                 schedule_provider=self.store.list_channel_slots)
+        self.addCleanup(self.store.close)
+        self.air = AirEngine(self.store, self.config, VoiceSynthesizer(self.store.audio_dir),
+                             local_playback=LocalPlayback(enabled=False))
+        self.addAsyncCleanup(self.air.shutdown)
+        self.host = StationHost("masc-addon-worker", self.root / "state", self.root, 524288)
+        self.addAsyncCleanup(self.host.close)
+        self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store, allow_youtube=False),
+                                  self.air, station_host=self.host)
+
+    async def invoke(self, action, *, expected="confirmed", **kwargs):
+        result = await self.worker.call("lane_operator", {
+            "tool": "radio_settings", "arguments": {"action": action, **kwargs},
+        })
+        data = result["structuredContent"]
+        self.assertEqual(data["status"], expected, data.get("result", {}).get("message"))
+        return data["result"]
+
+    async def test_only_the_operator_reads_the_settings(self):
+        self.assertNotIn("radio_settings", {t["name"] for t in self.worker.tools})
+        refused = await self.worker.call("lane_call", {
+            "caller": {"kind": "keeper", "name": "radio.dj"}, "tool": "radio_settings",
+            "arguments": {"action": "status"},
+        })
+        self.assertEqual(refused["structuredContent"]["code"], "operator_only")
+        status = await self.invoke("status")
+        self.assertEqual(status["settings"], [
+            {"key": "name", "kind": "text", "value": "연습실"},
+            {"key": "prefer_auto_sources", "kind": "boolean", "value": True},
+            {"key": "song_cooldown_hours", "kind": "integer", "value": 30},
+            {"key": "station_music", "kind": "text", "value": "on_failure"},
+        ])
+
+    async def test_save_reaches_the_live_station_and_an_old_revision_is_refused(self):
+        status = await self.invoke("status")
+        self.assertTrue(self.config.station.prefer_auto_sources)
+        saved = await self.invoke("save", revision=status["revision"], values=[{"key": "prefer_auto_sources", "boolean": False}])
+        self.assertNotEqual(saved["revision"], status["revision"])
+        self.assertFalse(self.config.station.prefer_auto_sources)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertIn("# station notes stay", self.path.read_text())
+        written = self.path.read_bytes()
+        refused = await self.invoke("save", expected="failed_before_effect", revision=status["revision"],
+                                    values=[{"key": "song_cooldown_hours", "integer": 12}])
+        self.assertEqual(refused["code"], "refused")
+        self.assertEqual(self.path.read_bytes(), written)
+
+    async def test_live_conflicts_leave_the_station_file_and_editor_usable(self):
+        self.path.write_text(TIMETABLE)
+        self.store.upsert_dynamic_channel(channel_id="extra", name="임시", host="guest.dj", start_hour=8, end_hour=10)
+        self.store.replace_channel_slots("cinema", [
+            {"start_hour": 14, "end_hour": 16, "title": "영화", "host": "radio.dj"}])
+        page = await self.invoke("programmes")
+        for edit in [
+            {"channel": "main", "start_hour": 8, "values": [{"key": "host", "text": "guest.dj"}]},
+            {"channel": "main", "start_hour": 14, "remove": True},
+        ]:
+            with self.subTest(edit=edit):
+                refused = await self.invoke("save_programmes", expected="failed_before_effect",
+                                            revision=page["revision"], programmes=[edit])
+                self.assertEqual(refused["code"], "refused")
+                self.assertEqual(self.path.read_text(), TIMETABLE)
+                self.assertIsNone(self.config.last_error)
+                self.assertEqual(await self.invoke("programmes"), page)
+        saved = await self.invoke("save_programmes", revision=page["revision"], programmes=[
+            {"channel": "main", "start_hour": 8, "values": [{"key": "title", "text": "새 아침"}]}])
+        self.assertEqual(saved["channels"][0]["programmes"][0]["title"], "새 아침")
+
+    async def test_cannot_offer_an_invalid_live_lineup_as_an_editable_page(self):
+        self.path.write_text(TIMETABLE)
+        self.store.upsert_dynamic_channel(channel_id="extra", name="임시", host="radio.dj", start_hour=8, end_hour=10)
+        for action in ("status", "programmes"):
+            refused = await self.invoke(action, expected="failed_before_effect")
+            self.assertEqual(refused["code"], "refused")
+        self.assertEqual(self.path.read_text(), TIMETABLE)
+
+    async def test_a_saved_programme_is_on_the_live_timetable(self):
+        self.path.write_text(TIMETABLE)
+        page = await self.invoke("programmes")
+        self.assertEqual(page["people"], [
+            {"name": "ann", "credit": "앤", "host": False, "panel": True},
+            {"name": "ben", "credit": "ben", "host": True, "panel": True},
+            {"name": "radio.dj", "credit": "radio.dj", "host": True, "panel": False}])
+        morning = page["channels"][0]["programmes"][0]
+        self.assertEqual((morning["start_hour"], morning["host"], morning["panelists"]), (8, "", ["ann", "ben"]))
+        asked = [{"channel": "main", "start_hour": 8, "values": [
+                     {"key": "title", "text": "새 아침"}, {"key": "panelists", "names": ["ann"]},
+                     {"key": "end_hour", "hour": 9}]},
+                 {"channel": "main", "start_hour": 14, "remove": True},
+                 {"channel": "cinema", "values": [
+                     {"key": "start_hour", "hour": 20}, {"key": "end_hour", "hour": 24}, {"key": "title", "text": "심야"}]}]
+        saved = await self.invoke("save_programmes", revision=page["revision"], programmes=asked)
+        self.assertEqual(saved["channels"][0]["programmes"], [
+            {**morning, "title": "새 아침", "panelists": ["ann"], "end_hour": 9}])
+        show, = self.config.station.channel("main").shows
+        self.assertEqual((show.title, show.panelists, show.end_hour), ("새 아침", ("ann",), 9))
+        self.assertEqual([show.title for show in self.config.station.channel("cinema").shows], ["첫 상영", "심야"])
+        written = self.path.read_bytes()
+        stale = await self.invoke("save_programmes", expected="failed_before_effect", revision=page["revision"],
+                                  programmes=asked)
+        self.assertEqual(stale["code"], "refused")
+        here, title = {"channel": "main", "start_hour": 8}, [{"key": "title", "text": "a"}]
+        for programmes in ([], [here], [{"channel": "main"}], [{**here, "values": []}], [{**here, "remove": False}],
+                           [{**here, "values": title, "remove": True}], [{**here, "values": title * 2}],
+                           [{**here, "values": title}, {**here, "remove": True}], [{"channel": "main", "remove": True}],
+                           *([{**here, "values": [value]}] for value in (
+                               {"key": "start_hour", "text": "9"}, {"key": "end_hour", "hour": True},
+                               {"key": "panelists", "text": "ann"}, {"key": "title", "names": ["ann"]},
+                               {"key": "format", "text": "reading"}))):
+            with self.subTest(programmes=programmes):
+                await self.invoke("save_programmes", expected="failed_before_effect", revision=saved["revision"],
+                                  programmes=programmes)
+        self.assertEqual(self.path.read_bytes(), written)
+
+
+    async def test_native_desk_refuses_wrong_authority_and_an_unsettled_controller(self):
+        revision = (await self.invoke("status"))["revision"]
+        update = {"tool": "radio_settings", "arguments": {
+            "action": "save", "revision": revision, "values": [{"key": "song_cooldown_hours", "integer": 22}]}}
+        caller = {"kind": "keeper", "name": "operator"}
+        keeper, changed = await self.host._exchange(["lane_call", False, {"caller": caller, **update}])
+        self.assertFalse(changed)
+        self.assertEqual(keeper["structuredContent"]["code"], "operator_only")
+        confused, changed = await self.host.operator({**update, "tool": "radio_configure"}, previous_pending=False)
+        self.assertFalse(changed)
+        self.assertEqual(confused["structuredContent"]["result"]["code"], "unknown_tool")
+        busy = await self.worker.call("lane_operator", update, previous_pending=True)
+        self.assertEqual(busy["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(busy["structuredContent"]["result"]["code"], "controller_busy")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_only_a_write_signals_the_on_air_station(self):
+        with mock.patch.object(self.air, "notify_change") as changed:
+            page = await self.invoke("status")
+            values = [{"key": "song_cooldown_hours", "integer": 22}]
+            changed.assert_not_called()
+            saved = await self.invoke("save", revision=page["revision"], values=values)
+            changed.assert_called_once_with(None, "channel_config", category="config")
+            changed.reset_mock()
+            self.assertEqual(saved, await self.invoke("save", revision=saved["revision"], values=values))
+            await self.invoke("save", expected="failed_before_effect", revision=page["revision"], values=values)
+            changed.assert_not_called()
+
+    async def test_voice_editor_excludes_a_simultaneous_settings_save(self):
+        revision = (await self.invoke("status"))["revision"]
+        values = [{"key": "song_cooldown_hours", "integer": 22}]
+        parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with mock.patch.object(self.air, "notify_change") as changed:
+                await self.invoke("save", revision=revision, values=values, expected="failed_before_effect")
+                changed.assert_not_called()
+            self.assertEqual(self.path.read_text(), SOURCE)
+        finally:
+            os.close(parent)
+        await self.invoke("save", revision=revision, values=values)
+        self.assertEqual(self.config.station.song_cooldown_hours, 22)
+
+    async def test_dropped_acknowledgement_never_replays_a_change(self):
+        original = (await self.invoke("status"))["revision"]
+        exchange = self.host.request_until
+
+        async def lose_response(line, deadline):
+            received = await exchange(line, deadline)
+            self.assertIsInstance(received, bytes)
+            return ExchangeFailure.EXITED
+
+        with mock.patch.object(self.host, "request_until", side_effect=lose_response) as transport:
+            await self.invoke("save", expected="outcome_unknown", revision=original,
+                              values=[{"key": "song_cooldown_hours", "integer": 22}])
+            transport.assert_awaited_once()
+        self.assertEqual(self.config.station.song_cooldown_hours, 22)
+        self.assertNotEqual((await self.invoke("status"))["revision"], original)
+
+    async def test_refused_or_closed_pipe_proves_a_request_was_never_sent(self):
+        for failure in (ExchangeFailure.CLOSED, ExchangeFailure.REFUSED):
+            with self.subTest(failure=failure), mock.patch.object(self.host, "request_until", return_value=failure):
+                reason = await self.invoke("status", expected="failed_before_effect")
+                self.assertEqual(reason["code"], "unavailable")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_no_records_then_recovery_on_the_same_operator_connection(self):
+        late = self.root / "late"
+        late.mkdir(mode=0o700)
+        host = StationHost("masc-addon-worker", late, self.root, self.worker.max_reply_bytes)
+        self.addAsyncCleanup(host.close)
+        self.worker.station_host = host
+        reason = await self.invoke("status", expected="failed_before_effect")
+        self.assertEqual(reason["code"], "unavailable")
+        self.assertFalse((late / "radio.sqlite3").exists())
+        self.assertTrue(host.running)
+        RadioStore(late).close()
+        self.path.write_text("[station\n")
+        reason = await self.invoke("status", expected="failed_before_effect")
+        self.assertEqual(reason, {"code": "refused", "message": "Fix the station configuration before editing settings"})
+        self.path.write_text(SOURCE)
+        page = await self.invoke("status")
+        self.assertEqual(page["revision"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+
+    async def test_saved_reply_fits_the_native_budget_at_the_actual_wire(self):
+        async def send(revision, value, limit):
+            request = {"jsonrpc": "2.0", "id": -2**62, "method": "tools/call",
+                       "params": {"name": "lane_operator", "arguments": {"tool": "radio_settings",
+                                  "arguments": {"action": "save", "revision": revision,
+                                                "values": [{"key": "song_cooldown_hours", "integer": value}]}}}}
+            reply = await response(self.worker, json.dumps(request).encode(), "radio", "test", limit=limit)
+            return frame_bytes(reply)
+
+        previous = (await self.invoke("status"))["revision"]
+        reference = await send(previous, 22, self.worker.max_reply_bytes)
+        size = len(json.dumps(json.loads(reference), ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        revision = json.loads(reference)["result"]["structuredContent"]["result"]["revision"]
+        for limit, status in ((size - 1, "failed_before_effect"), (size, "confirmed")):
+            with self.subTest(limit=limit):
+                host = StationHost("masc-addon-worker", self.root / "state", self.root, limit)
+                self.addAsyncCleanup(host.close)
+                self.worker.station_host = host
+                frame = await send(revision, 32, limit)
+                self.assertLessEqual(len(frame), limit)
+                self.assertEqual(json.loads(frame)["result"]["structuredContent"]["status"], status)
+                self.assertEqual(self.config.station.song_cooldown_hours, 32 if status == "confirmed" else 22)
+
+    async def test_no_directory_or_no_room_for_the_updated_page_leaves_the_file_alone(self):
+        revision = (await self.invoke("status"))["revision"]
+        for folder, limit in ((None, self.worker.max_reply_bytes), (self.root, 460)):
+            with self.subTest(folder=folder, limit=limit):
+                host = StationHost("masc-addon-worker", self.root / "state", folder, limit)
+                self.addAsyncCleanup(host.close)
+                reply, changed = await host.operator({"tool": "radio_settings", "arguments": {
+                    "action": "save", "revision": revision,
+                    "values": [{"key": "song_cooldown_hours", "integer": 22}]}}, previous_pending=False)
+                self.assertFalse(changed)
+                self.assertEqual(reply["structuredContent"]["status"], "failed_before_effect")
+                self.assertEqual(self.path.read_text(), SOURCE)
 
 
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
@@ -364,6 +668,32 @@ class DesksInOcaml(unittest.TestCase):
             left = [path.name for path in station.folder.iterdir() if path.name.endswith((".new", ".tmp"))]
             self.assertEqual(left, [])
         return ocaml
+
+    def test_saved_settings_reach_the_voice_page_and_programme_edits_keep_them(self) -> None:
+        text = ('[station]\nname = "Morning"\nlanguage = "ko"\n[participants]\nhosts = ["sangsu"]\n'
+                '[[shows]]\nstart_hour = 8\nend_hour = 9\ntitle = "아침"\n')
+        sides = self.stations("settings", text, voices.Story(names={"sangsu": "A" * 20}))
+        save = {"action": "save", "revision": LAST, "values": [{"key": "language", "text": "en"}]}
+        change = {"action": "save_programmes", "revision": LAST, "programmes": [{**HERE, "values": [TITLE]}]}
+        stale = {"action": "save", "revision": hashlib.sha256(text.encode()).hexdigest(),
+                 "values": [{"key": "name", "text": "Outdated"}]}
+        seen = self.visit(sides, None, 500_000, [
+            ["radio_settings", STATUS], ["radio_settings", save], ["radio_settings", save],
+            ["radio_settings", change], ["radio_settings", stale], ["radio_settings", PROGRAMMES],
+            ["radio_voices", STATUS],
+        ])
+        self.assertTrue(alike(seen[1])["changed"])
+        self.assertFalse(alike(seen[2])["changed"])
+        self.assertEqual(revision(seen[1]), revision(seen[2]))
+        self.assertTrue(alike(seen[3])["changed"])
+        self.assertEqual(alike(seen[4]), {"refused": True, "changed": False})
+        self.assertEqual(seen[5]["ok"]["channels"][0]["programmes"][0]["title"], TITLE["text"])
+        self.assertEqual(seen[6]["ok"]["language"], "en")
+        expected = tomllib.loads(text)
+        expected["station"]["language"] = "en"
+        expected["shows"][0]["title"] = TITLE["text"]
+        for station in sides:
+            self.assertEqual(tomllib.loads((station.folder / "station.toml").read_text()), expected)
 
     def test_both_pages_say_and_change_the_same(self) -> None:
         seen = Counter[str]()

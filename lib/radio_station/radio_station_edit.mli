@@ -58,7 +58,9 @@ val programmes : string -> edit list -> (string, string) result
     Additions cannot reuse numbers removed in the same edit. *)
 
 val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
-(** Check the expected contents and permissions before staging and again
-    immediately before rename. Only a change writes a new, owner-only file.
-    As with the station itself, writers must serialize the final check and
-    rename. An independent editor does not share that protocol. *)
+(** Take the same nonblocking directory lock as the operator's voice editor.
+    Check its identity, contents and permissions before staging and again
+    immediately before rename. Re-read the published bytes after syncing
+    the directory. Only a change writes a new, owner-only file.
+    This serializes cooperating writers. An independent editor that ignores
+    the directory lock can still replace the file. *)

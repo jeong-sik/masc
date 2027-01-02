@@ -35,7 +35,9 @@ let place entry source =
   (* [Some None] is a supplied provider field that cannot name a track.
      An unrecognised generic id may still be accompanied by a good URL. *)
   let specific service read key =
-    Option.map (fun value -> of_source service (read value)) (written key) in
+    if List.mem_assoc key entry then
+      Some (Option.bind (written key) (fun value -> of_source service (read value)))
+    else None in
   let generic key = Option.map Option.some (Option.bind (written key) (named source)) in
   Option.join
     (Laws.seed_reference
@@ -53,7 +55,11 @@ let texts = function
 
 let song : Yojson.Safe.t -> Tracks.song option = function
   | `Assoc entry ->
-    let source = Option.bind (text entry "source") Track.source_of_string in
+    (* Only an absent source lets the address supply its service. *)
+    let* source =
+      if List.mem_assoc "source" entry then
+        Option.map Option.some (Option.bind (text entry "source") Track.source_of_string)
+      else Some None in
     let* place = place entry source in
     let* artist = text entry "artist" in
     let* title = text entry "title" in

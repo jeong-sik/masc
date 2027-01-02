@@ -545,8 +545,20 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   recording ffprobe could not measure (missing, killed or timed out) is
   measured again every 30 seconds without an edit. A database error while
   reading the cached lengths measures every recording again.
-- `library.json` (`chmod 600`, optional): Initial seed tracks across YouTube,
-  Spotify, Apple Music, and SoundCloud imported into the shared catalog.
+- `library.json` (`chmod 600`, optional) supplies a JSON array of songs. On
+  startup and operator reload, `radio-library` reads that array and measures
+  local files before taking the database lock. The station confirms the
+  prepared batch after checking the other settings. The catalog saves both
+  sets together. A lost receipt leaves the outcome unknown.
+
+  Use `spotify_uri`, `apple_song` or `soundcloud_url` for a provider's
+  recording. These take priority over generic IDs, URLs and legacy video
+  fields. A supplied `source` must match the service. Omit it to use the
+  service identified by the address. The reader skips entries with unknown
+  services or invalid provider fields and reports the count. An unreadable
+  file or a top-level value other than an array rejects the batch.
+  Local paths come only from the station's music folder. A queued or
+  playing song keeps its existing details.
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.
 - `spotify.toml` (`chmod 600`, optional): Spotify Web API Client Credentials
   TOML (`[spotify]` with `client_id` and `client_secret`) auto-discovered from

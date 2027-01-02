@@ -128,6 +128,10 @@ class DraftRoundtrip(unittest.TestCase):
                     self.assertIn(right, joined)
                     self.assertFalse(any(left in line and right in line for line in lines))
                 self.assertTrue(any("이김비김이김" in line.replace("*", "") for line in lines), "a row of dots was cut into lines")
+                self.assertIn("중앙값________만원", joined.replace("\\", ""), "the reader has no place to write the answer")
+                for word in ("세번째라서맞습니다", "다시늘어놓아봅시다"):
+                    self.assertIn(word, joined)
+                self.assertNotIn("숫자를넣고", joined, "a document tells its reader to press a key")
                 self.assertNotIn("그림위이름", joined, "a name on a picture came out as text too")
                 self.assertNotIn("스크립트", text)
                 # The table behind a chart is out of the way of a reader, and a text file has no end to send it to.
@@ -236,6 +240,11 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
         self.assertNotIn("formulas", told("wide-phone"))
         self.assertEqual(told("wide-phone")["faint_letters"], {"count": 0, "listed": []})
+        self.assertEqual(told("wide-phone")["takes_any_answer"], {
+            "count": 2,
+            "listed": [{"label": "명령", "pattern": r"git reset \-\-soft"}, {"label": "합계 원", "pattern": "12"}],
+        })
+        self.assertNotIn("takes_any_answer", told("faint-phone"))
         long_text = "첫 줄만 묻힌 긴 글이 안에서 따로 움직이는 상자에 있다. 가운데로 옮…"
         for screen in ("phone", "laptop"):
             with self.subTest("faint letters", screen=screen):

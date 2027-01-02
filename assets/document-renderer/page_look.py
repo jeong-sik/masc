@@ -120,6 +120,36 @@ COUNT_FORMULAS = """document.evaluate(
   'count(//@data-masc-formula | //@masc-formula)', document, null, XPathResult.NUMBER_TYPE
 ).numberValue"""
 
+# A browser leaves out a pattern that it cannot read, and a field of numbers has
+# none. Either one takes every answer for the right one and says nothing, so each
+# field is asked about a character that nobody writes.
+FIND_OPEN_QUESTIONS = """(() => {
+  const open = [...document.querySelectorAll('.masc-quiz > label > input[pattern]')].filter((field) => {
+    const asked = field.cloneNode()
+    asked.value = '\\u{10fffd}'
+    return !asked.validity.patternMismatch
+  })
+  return [open.length, open.slice(0, %d).map((field) => [field.parentElement.textContent, field.getAttribute('pattern')])]
+})()"""
+
+
+@dataclass(frozen=True, slots=True)
+class OpenQuestions:
+    """The fields of a lesson that take any answer for the right one."""
+
+    count: int
+    # The words around the first of them, each with its pattern.
+    listed: tuple[tuple[str, str], ...]
+
+    def told(self) -> dict[str, object]:
+        return {
+            "count": self.count,
+            "listed": [
+                {"label": page_letters.shorter(label), "pattern": page_letters.shorter(pattern)}
+                for label, pattern in self.listed
+            ],
+        }
+
 
 @dataclass(frozen=True, slots=True)
 class Look:
@@ -131,8 +161,17 @@ class Look:
     wider_by: int
     # How many formulas for its Excel file the page carries, in a cell or elsewhere.
     formulas: int
+    open_questions: OpenQuestions
     # The letters on the screens in the pictures that hardly stand out.
     faint: page_letters.Read
+
+
+def open_questions(browser: page_browser.PageBrowser) -> OpenQuestions:
+    match browser.run(FIND_OPEN_QUESTIONS % page_letters.MOST_TOLD):
+        case [int(count), list(listed)]:
+            return OpenQuestions(count, tuple((str(label), str(pattern)) for label, pattern in listed))
+        case _:
+            raise page_browser.PageError("the questions of the page could not be read")
 
 
 def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first: int) -> Look:
@@ -161,5 +200,6 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
         formulas = browser.run(COUNT_FORMULAS)
         if not isinstance(formulas, int):
             raise page_browser.PageError("the formulas of the page could not be counted")
+        questions = open_questions(browser)
         faint = page_letters.read_faint_letters(browser, shown, screens, lambda: lay_the_way()[0], go_to)
-    return Look(tuple(pictures), screens, max(0, wider_by), formulas, faint)
+    return Look(tuple(pictures), screens, max(0, wider_by), formulas, questions, faint)

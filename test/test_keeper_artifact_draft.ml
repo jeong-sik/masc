@@ -353,7 +353,7 @@ let test_a_keeper_looks_at_its_page () =
     Document_renderer_tar.create_tar
       (("manifest.json",
         Printf.sprintf
-          {|{"screens":%d,"wider_by":40,"faint_letters":{"count":3,"listed":[{"colors":["dark"],"letters":"#ebf1f7","behind":"#f5f7fa","contrast":1.06,"needs":4.5,"screen":5,"texts":4,"examples":["Next"]},{"colors":["light","dark"],"letters":"#949494","behind":"#ffffff","contrast":3.03,"needs":4.5,"texts":1,"examples":["a"]}],"stopped":"the browser ended"},"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}],"unread":1}}|}
+          {|{"screens":%d,"wider_by":40,"faint_letters":{"count":3,"listed":[{"colors":["dark"],"letters":"#ebf1f7","behind":"#f5f7fa","contrast":1.06,"needs":4.5,"screen":5,"texts":4,"examples":["Next"]},{"colors":["light","dark"],"letters":"#949494","behind":"#ffffff","contrast":3.03,"needs":4.5,"texts":1,"examples":["a"]}],"stopped":"the browser ended"},"takes_any_answer":{"count":1,"listed":[{"label":"합계 원","pattern":"12"}]},"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}],"unread":1}}|}
           screens)
        :: List.map (fun n -> Printf.sprintf "screen-%d.png" n, png) shown)
     |> require
@@ -413,6 +413,12 @@ let test_a_keeper_looks_at_its_page () =
                     ]
                 ] )
           ; "stopped", `String "the browser ended"
+          ]));
+  Alcotest.(check bool) "which question takes any answer" true
+    (Yojson.Safe.equal (member "takes_any_answer" data)
+       (`Assoc
+          [ "count", `Int 1
+          ; "listed", `List [ `Assoc [ "label", `String "합계 원"; "pattern", `String "12" ] ]
           ]));
   Alcotest.(check bool) "what becomes of its formulas" true
     (Yojson.Safe.equal (member "formulas" data)

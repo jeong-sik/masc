@@ -246,6 +246,17 @@ type faint_letters =
     (** Why some letters were not read. The pictures are whole either way. *)
   }
 
+type open_question =
+  { label : string  (** The words around its field. *)
+  ; pattern : string
+  }
+
+type open_questions =
+  { open_count : int
+    (** How many questions of a lesson take any written answer for the right one. *)
+  ; first_open : open_question list
+  }
+
 type look =
   { pictures : (int * string) list
     (** PNG bytes of one screen after another, each with its number. Empty when
@@ -254,6 +265,7 @@ type look =
   ; wider_by : int
     (** How far the page reaches past the right edge, in CSS pixels. *)
   ; faint_letters : faint_letters
+  ; open_questions : open_questions
   ; formulas : formulas option
     (** [None] when no cell of the page carries [data-masc-formula]. *)
   }

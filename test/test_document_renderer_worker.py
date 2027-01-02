@@ -437,6 +437,7 @@ class WorkerTests(unittest.TestCase):
         faint = [0, "흐린 글", 16, 400, True, 2, "#bbbbbb", "#ffffff", 0]
         answers = {
             page_look.LAY_THE_WAY: [2, 0], page_look.COUNT_FORMULAS: 0, page_letters.READ_LETTERS: [faint],
+            page_look.FIND_OPEN_QUESTIONS: [20, [["\n합계  원", "가" * 90]]],
         }
 
         class Browser:
@@ -470,6 +471,10 @@ class WorkerTests(unittest.TestCase):
         ):
             seen = page_look.look({}, "", page_look.SCREENS["laptop"], 1)
         self.assertEqual(seen.pictures, ((1, b"drawn"), (2, b"drawn")))
+        self.assertEqual(
+            seen.open_questions.told(),
+            {"count": 20, "listed": [{"label": "합계 원", "pattern": "가" * (page_letters.LONGEST_TEXT - 1) + "…"}]},
+        )
         told = page_letters.told(seen.faint)
         self.assertEqual(told["stopped"], "the browser ended before it answered")
         self.assertEqual([(group["colors"], group["examples"]) for group in told["listed"]], [(["light"], ["흐린 글"])])

@@ -149,7 +149,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <div role="img" aria-label="방문 추이" style="position: relative; width: 400px; height: 60px; margin-top: 60px">
 <svg viewBox="0 0 40 6" width="400" height="60"><rect width="40" height="6" fill="#7a1fa2"/></svg>
 <b style="position: absolute; left: 0; top: -40px; padding: 0 40px; background: #0b6b57; color: #fff">그림 위 이름</b></div>
-<figure data-masc-chart="column"><figcaption>시간대별 건수</figcaption><details><summary>표 보기 (단위: 건)</summary><table>
+<figure data-masc-chart="column" style="--brass-1: #0000ff80"><figcaption>시간대별 건수</figcaption><details><summary>표 보기 (단위: 건)</summary><table>
 <tr><th>시간</th><th>건수</th></tr><tr><td>16시</td><td>6</td></tr><tr><td>17시</td><td>3</td></tr></table></details></figure>
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture

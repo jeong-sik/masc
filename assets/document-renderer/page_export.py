@@ -49,8 +49,11 @@ PAINTED = """((color, holder) => {
   probe.style.color = color
   holder.append(probe)
   const canvas = new OffscreenCanvas(1, 1).getContext('2d')
-  canvas.fillStyle = getComputedStyle(probe).color
-  canvas.fillRect(0, 0, 1, 1)
+  // A file has no see-through colors, so each is what it comes to on paper.
+  for (const layer of ['#fff', getComputedStyle(probe).color]) {
+    canvas.fillStyle = layer
+    canvas.fillRect(0, 0, 1, 1)
+  }
   probe.remove()
   return [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(part => part.toString(16).padStart(2, '0')).join('')
 })"""
@@ -58,15 +61,17 @@ PAINTED = """((color, holder) => {
 # The Dashboard folds the table of a chart that it drew. A document has no part
 # to unfold, so the table says for itself that a chart shows its numbers. What
 # the author folded keeps the name that the author gave it.
-# The table also takes the colors that its chart has where it stands, one for
-# each series in turn.
+# The table of every drawn chart also takes the colors that the chart has where
+# it stands, one for each series in turn.
 MARK_CHART_TABLES = """(() => {
   const painted = %s
+  for (const chart of document.querySelectorAll('figure[data-masc-chart] .masc-chart-wrap')) {
+    const colors = (globalThis.colorsOfCharts ?? []).map(color => painted(color, chart)).join(' ')
+    chart.closest('figure[data-masc-chart]').querySelector('table')?.setAttribute('data-masc-chart-colors', colors)
+  }
   for (const fold of document.querySelectorAll('figure[data-masc-chart] details.masc-chart-data')) {
     const table = fold.querySelector(':scope > table')
-    const chart = fold.closest('figure').querySelector('.masc-chart-wrap') ?? fold
     table.setAttribute('data-masc-chart-table', '')
-    table.setAttribute('data-masc-chart-colors', (globalThis.colorsOfCharts ?? []).map(color => painted(color, chart)).join(' '))
     fold.replaceWith(table)
   }
 })()""" % PAINTED

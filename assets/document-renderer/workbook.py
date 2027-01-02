@@ -12,6 +12,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import accumulate
 import math
 import re
 from typing import Literal
@@ -486,6 +487,11 @@ def plottable(sheet: Sheet, values: list[list[Value]]) -> bool:
     )
 
 
+def slice_places(amounts: Sequence[Value]) -> list[int]:
+    """Which slice each row is. The page has none for an empty cell, and passes no color over for it."""
+    return [count - 1 for count in accumulate(int(isinstance(amount, Number)) for amount in amounts)]
+
+
 def axis_shapes(sheet: Sheet, values: list[list[Value]]) -> tuple[str, str]:
     """How a chart writes the names and the amounts of its table on the axes."""
     names = {shape_of(values[row][0]) for row in sheet.body}
@@ -664,9 +670,9 @@ class Writer:
         if sum(widths) > WIDEST_PORTRAIT_SHEET:
             page.set_landscape()
         if sheet.chart is not None and plottable(sheet, values):
-            self.chart(page, sheet, name, sheet.chart, axis_shapes(sheet, values))
+            self.chart(page, sheet, name, sheet.chart, values)
 
-    def chart(self, page: object, sheet: Sheet, name: str, kind: ChartKind, shapes: tuple[str, str]) -> None:
+    def chart(self, page: object, sheet: Sheet, name: str, kind: ChartKind, values: list[list[Value]]) -> None:
         first, last = sheet.body[0], sheet.body[-1]
         match kind:
             case "heatmap":
@@ -697,7 +703,7 @@ class Writer:
                     series |= {
                         "points": [
                             {"fill": {"color": colors[place % len(colors)]}, "border": {"color": "#FFFFFF"}}
-                            for place in range(len(sheet.body))
+                            for place in slice_places([values[row][column] for row in sheet.body])
                         ],
                         "data_labels": {"percentage": True, "leader_lines": True, "position": "outside_end", "font": words},
                     }
@@ -714,7 +720,7 @@ class Writer:
             chart.set_legend({"none": True})
         if kind != "pie":
             # A reader that does not look the cells up again would show a date as a number.
-            name_shape, amount_shape = shapes
+            name_shape, amount_shape = axis_shapes(sheet, values)
             amounts = {"num_font": words, "num_format": amount_shape,
                        "line": {"none": True}, "major_gridlines": {"visible": True, "line": {"color": LINE}}}
             # Without text_axis Excel spreads dates out by the days between them.

@@ -297,7 +297,7 @@ class DraftRoundtrip(unittest.TestCase):
             words = ["".join(item.itertext()) for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
             text = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
             channels = ET.fromstring(book.read("xl/worksheets/sheet3.xml"))
-            chart = ET.fromstring(book.read("xl/charts/chart1.xml"))
+            chart, folded = (ET.fromstring(book.read(f"xl/charts/chart{number}.xml")) for number in (1, 3))
             fills = {color.get("rgb") for color in ET.fromstring(book.read("xl/styles.xml")).iter(SHEET + "fgColor")}
         said = {cell.get("r"): words[int(cell.findtext(SHEET + "v", ""))] for cell in text.iter(SHEET + "c") if cell.get("t") == "s"}
         self.assertEqual(said["A1"], "운영 보고")
@@ -317,6 +317,9 @@ class DraftRoundtrip(unittest.TestCase):
         # The bars have the color of this chart in the page, and the heads of the tables that of the page.
         bars, = [series.find(f"{CHART}spPr/{INK}solidFill/{INK}srgbClr") for series in chart.iter(CHART + "ser")]
         self.assertEqual(bars.get("val"), "8A2BE2")
+        # A table that the author folded has the colors too, and one that is half see-through is what it comes to on paper.
+        pale, = [series.find(f"{CHART}spPr/{INK}solidFill/{INK}srgbClr") for series in folded.iter(CHART + "ser")]
+        self.assertRegex(pale.get("val"), "^7[EF]7[EF]FF$")
         self.assertIn("FFE7F0EE", fills)
         # The first row of the table is the top bar, and every bar starts at the left.
         directions = [

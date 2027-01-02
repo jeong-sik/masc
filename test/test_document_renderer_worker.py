@@ -634,6 +634,12 @@ class WorkerTests(unittest.TestCase):
         for said in ("", "006b57 red", "006b57 ffd20"):
             self.assertEqual(read(said), [])
 
+    def test_an_empty_cell_takes_no_color_from_the_slices_after_it(self) -> None:
+        sheet = workbook.Sheet("몫", [["이름", "수"], ["가", "5"], ["나", ""], ["다", "3"]], head=1)
+        amounts = [row[1] for row in workbook.read_cells(sheet)[1:]]
+        first, _, last = workbook.slice_places(amounts)
+        self.assertEqual((first, last), (0, 1))
+
     def test_a_document_is_named_by_its_title_or_its_first_heading(self) -> None:
         def header(text: str) -> dict[str, object]:
             return {"t": "Header", "c": [2, ["", [], []], words(text)]}

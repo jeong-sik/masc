@@ -46,8 +46,8 @@ from models import (
 from news_wire import news_loop, sync_feeds
 from newsroom import handle_newsroom
 from panel_inbox import inbox_payload, panel_delivery
-from patchbay_signal import compatible
-from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, stable_id, validate_json
+from patchbay_signal import compatible, decode_reply
+from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
     CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
@@ -67,7 +67,6 @@ from song_search import asset_reply, search_songs
 from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
 from station_files import reading_loop, reload_readings, reload_station_breaks, station_break_loop
-from station_settings import READS as SETTINGS_READS, StationSettings
 from stdio_decider import ExchangeFailure, StdioLineProcess, end_process
 from station_status import listeners_payload, status_payload
 from store import MAX_SEED_BYTES, RadioStore
@@ -107,8 +106,8 @@ def _load_wired_outputs(manifest_path: Path) -> tuple[str, set[str]]:
     return version, outputs
 
 
-class HostQuestions(StdioLineProcess[str]):
-    """The native desk owns requests and results, including retries after a lost reply."""
+class StationHost(StdioLineProcess[str]):
+    """Serialized requests to the native host. No exchange replays an operator edit."""
 
     def __init__(self, program: str, state: Path, settings: Path | None, limit: int):
         super().__init__(
@@ -117,22 +116,33 @@ class HostQuestions(StdioLineProcess[str]):
             not_runnable="unavailable", other_names="incompatible",
             arguments=("radio-patchbay", "--state", str(state), "--max-reply-bytes", str(limit),
                        *(("--settings", str(settings)) if settings else ())),
-            stream_limit=limit,
+            stream_limit=limit + len(b'{"reply":,"settings_changed":false}\n'),
         )
 
-    async def call(self, name: str, args: dict) -> dict:
-        line = json.dumps([name, args], ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    async def _exchange(self, frame: list) -> tuple[dict, bool]:
+        line = json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
         if isinstance(reply, ExchangeFailure):
-            raise OSError("The station could not reach its questions desk")
+            raise OSError("The station lost its host connection")
         try:
-            response = decode_json(reply.decode("utf-8"))
-            validate_json(response)
-        except ValueError as exc:
-            raise OSError("The station lost its questions desk reply") from exc
-        if not isinstance(response, dict) or type(response.get("isError")) is not bool:
-            raise OSError("The station received an invalid questions desk reply")
-        return response
+            envelope = decode_reply(reply)
+            validate_json(envelope)
+        except (ValueError, RecursionError) as exc:
+            raise OSError("Invalid station host reply") from exc
+        if (not isinstance(envelope, dict) or envelope.keys() != {"reply", "settings_changed"}
+                or type(envelope["settings_changed"]) is not bool or not isinstance(envelope["reply"], dict)
+                or type(envelope["reply"].get("isError")) is not bool):
+            raise OSError("Invalid station host envelope")
+        return envelope["reply"], envelope["settings_changed"]
+
+    async def call(self, name: str, args: dict) -> dict:
+        reply, changed = await self._exchange([name, args])
+        if changed:
+            raise OSError("Unexpected station edit on a host question")
+        return reply
+
+    async def operator(self, args: dict, *, previous_pending: bool) -> tuple[dict, bool]:
+        return await self._exchange(["lane_operator", previous_pending, args])
 
 
 class RadioWorker:
@@ -171,12 +181,12 @@ class RadioWorker:
         hub: BroadcastHub | None = None,
         max_reply_bytes: int = 524288,
         receiver: ReceiverWatch | None = None,
-        questions: HostQuestions | None = None,
+        station_host: StationHost | None = None,
         build: Mapping[str, str] | None = None,
     ):
         self.store = store
         self.receiver = receiver
-        self.questions = questions
+        self.station_host = station_host
         # Which radio this is. A publish starts a new worker, so it holds for the process.
         self.build = build or {}
         self.config = config
@@ -831,12 +841,6 @@ class RadioWorker:
                     self.air.notify_change(None, "channel_config", category="config")
                 return result
 
-            case "radio_settings":
-                result = await StationSettings(self.config).invoke(args, mark_effect)
-                if args["action"] not in SETTINGS_READS:
-                    self.air.notify_change(None, "channel_config", category="config")
-                return result
-
             case "radio_configure":
                 return await self._handle_configure(args, mark_effect)
 
@@ -861,12 +865,20 @@ class RadioWorker:
                 after_send(self.host_has_tools.set if host_ready is None else host_ready)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
             if name in ("lane_host_requests", "lane_host_result"):
-                if self.questions is None:
-                    raise OSError("The radio questions desk is unavailable")
+                if self.station_host is None:
+                    raise OSError("The radio host is unavailable")
                 mark_effect()
-                return await self.questions.call(name, args)
+                return await self.station_host.call(name, args)
             if operator:
                 fields(args, OPERATOR["required"])
+                if args["tool"] == "radio_settings":
+                    if self.station_host is None:
+                        raise Refusal("unavailable", "The radio host is unavailable")
+                    mark_effect()
+                    reply, changed = await self.station_host.operator(args, previous_pending=previous_pending)
+                    if changed:
+                        self.air.notify_change(None, "channel_config", category="config")
+                    return reply
                 actor = None
             elif name == "lane_call":
                 fields(args, CALL["required"], ("webhook_event_id",))
@@ -885,13 +897,10 @@ class RadioWorker:
             if operator:
                 result = {"status": "confirmed", "result": result}
                 if (args["tool"] in READ_TOOLS
-                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "health", "preview_result"))
-                        or (args["tool"] == "radio_settings" and args["arguments"]["action"] in SETTINGS_READS)):
+                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "health", "preview_result"))):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
                 if args["tool"] == "radio_voices":
                     return tool_result(result, summary="Radio voice settings")
-                if args["tool"] == "radio_settings":
-                    return tool_result(result, summary="Radio station settings")
             response = tool_result(result)
             if actor and args["tool"] == "radio_scripts" and (grant := args.get("webhook_event_id")):
                 def delivered() -> None:
@@ -1174,11 +1183,11 @@ async def run_station(args, sock):
         notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
         air.song_cards = SongCards(store.db, notes) if notes else None
         # The first host call opens the process. A web-only station has no caller.
-        questions = HostQuestions(program, args.state_dir, args.data_dir, args.max_reply_bytes)
-        connections.push_async_callback(questions.close)
+        station_host = StationHost(program, args.state_dir, args.data_dir, args.max_reply_bytes)
+        connections.push_async_callback(station_host.close)
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
-                             questions=questions, receiver=receiver, build=await publication(program, HERE))
+                             station_host=station_host, receiver=receiver, build=await publication(program, HERE))
         air.reconcile_on_boot()
         for ch in config.station.channels:
             if not ch.enabled:

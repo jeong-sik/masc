@@ -22,12 +22,16 @@ def _distinct_fields(fields: list[tuple]) -> dict:
     return result
 
 
+def decode_reply(line: str | bytes):
+    return json.loads(line, object_pairs_hook=_distinct_fields)
+
+
 def compatible(line: str) -> bool:
     """Read the version advertised by masc-addon-worker radio-patchbay --protocol."""
     if not isinstance(line, str):
         return False
     try:
-        value = json.loads(line, object_pairs_hook=_distinct_fields)
+        value = decode_reply(line)
     except (ValueError, RecursionError):
         return False
     if not isinstance(value, dict) or len(value) != 1:
@@ -76,7 +80,7 @@ async def deliver(
     if child.returncode != 0:
         return None, False
     try:
-        result = json.loads(output, object_pairs_hook=_distinct_fields)
+        result = decode_reply(output)
     except (ValueError, RecursionError):
         return None, False
     if result == {"outcome": "never_left"}:

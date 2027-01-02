@@ -321,18 +321,6 @@ class NewsroomSignalsStoreMixin(StoreSession):
                      published_at=r["published_at"], expires_at=r["expires_at"], untrusted_content=True)
                 for r in islice(rows, max(limit, 0))]
 
-    def lead_deadlines(self, channel: str, status: str, now: float, selected) -> list[dict]:
-        """Keep scripts and unbounded publisher URLs out of the deadline pages."""
-        leads = [
-            {"id": r["id"], "title": r["title"], "untrusted_content": True,
-             "source": {k: r[k] for k in ("publisher", "published_at", "expires_at", "verified_at")}}
-            for r in _active_leads(self.db, channel, now, selected) if r["status"] == status
-        ]
-        return sorted(leads, key=lambda lead: (lead["source"]["expires_at"], lead["id"]))
-
-    def latest_by_feed(self, channel: str, now: float, selected) -> list[dict]:
-        return latest_by_feed(self.db, channel, now, selected)
-
     def pending_lead_ids(self, channel: str, now: float) -> list[str]:
         """Assignment handoff covers the entire queue, independent of the status page limit."""
         return [row[0] for row in self.db.execute(
@@ -481,13 +469,6 @@ class NewsroomSignalsStoreMixin(StoreSession):
             return None
         row = self.db.execute(self._NEWS_QUERY + " WHERE n.id = ?", (item_id,)).fetchone()
         return self._news_detail(row) if row else None
-
-    def wire_item_id(self, channel: str, url: str) -> str | None:
-        """Only news_sources owns the current (channel, URL) pair after a correction."""
-        row = self.db.execute(
-            "SELECT item_id FROM news_sources WHERE channel=? AND url=?", (channel, url),
-        ).fetchone()
-        return row[0] if row else None
 
     _NEWS_QUERY = """SELECT n.*, s.source_id, s.publisher, s.url, s.published_at, s.expires_at, s.verified_at,
                              c.source_json, c.superseded_by, prior.item_id AS replaces

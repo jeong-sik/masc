@@ -1,15 +1,15 @@
-"""Answer radio_newsroom: the desk's leads, headlines, calendar and briefs."""
+"""Handle programme preparation, source checks, edits and playout in the running newsroom."""
 from __future__ import annotations
 
 from air import AirEngine
 from inputs import Refusal, fields, require_bool, require_enum, require_int, require_str
 from models import (
-    Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, SignalKind, identity, plain, slug, spoken,
+    Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, SignalKind, plain, slug, spoken,
     token,
 )
-from news_wire import FEEDS, active_sources, article_for_sources, publication_check, retire_news
+from news_wire import active_sources, article_for_sources, publication_check, retire_news
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
-from radio_tools import NEWSROOM_ACTIONS
+from radio_tools import NEWSROOM_ACTIONS, PRESS_READS
 import reserve_desk
 from reserve_desk import offer_music
 import show_songs
@@ -103,71 +103,10 @@ def _calendar_materials(air: AirEngine, actor: str | None, args: dict) -> dict:
     }
 
 
-def _press_selection(air: AirEngine, actor: str | None, args: dict):
-    st = air.config.station
-    ch = st.channel(slug(args["channel"], "channel"))
-    now = float(air.clock())
-    if actor is not None and not st.is_newsroom(actor) and actor != air.effective_host(ch, now, st.tz())[0]:
-        raise Refusal("unauthorized_host", "Only the current presenter and newsroom can read leads")
-    feeds = active_sources(air.config.data_dir)
-    if air.config.last_error or not ch.enabled or feeds is None:
-        raise Refusal("source_unavailable", "Check the active channel and news feeds")
-    return ch, now, feeds.get(ch.id, ())
-
-
-def _headlines(air: AirEngine, actor: str | None, args: dict) -> dict:
-    fields(args, ("action", "channel"), ("limit",))
-    ch, now, selected = _press_selection(air, actor, args)
-    limit = require_int(args["limit"], "limit", minimum=1, maximum=100) if "limit" in args else None
-    leads = air.store.latest_by_feed(ch.id, now, selected)
-    if limit is not None:
-        leads = leads[:limit]
-    sections = {}
-    for lead in leads:
-        section = FEEDS[lead["source"]["source_id"]].section
-        sections.setdefault(section, []).append(lead)
-    return {
-        "channel": ch.id, "checked_at": now, "timezone": air.config.station.tz().key,
-        "edition": identity("radio-headlines", ch.id, sections), "sections": sections,
-    }
-
-
-def _lookup(air: AirEngine, actor: str | None, args: dict) -> dict:
-    """Identify the article the presenter read, without fetching a caller-supplied URL."""
-    fields(args, ("action", "channel", "source_url"))
-    ch, now, selected = _press_selection(air, actor, args)
-    item_id = air.store.wire_item_id(ch.id, require_str(args["source_url"], "source_url"))
-    if item_id is None:
-        raise Refusal("not_found", "Use the exact URL of an active wire lead on this channel")
-    item = _readable_lead_at(air, actor, item_id, ch.id, now, {ch.id: selected})
-    return {
-        "channel": ch.id, "item_id": item_id, "edition": air.store.wire_edition(item),
-        "title": item["title"], "source": item["source"], "untrusted_content": True,
-    }
-
-
-def _lead_deadlines(air: AirEngine, actor: str | None, args: dict) -> dict:
-    fields(args, ("action", "channel"), ("status", "offset", "limit", "edition"))
-    ch, now, selected = _press_selection(air, actor, args)
-    status = require_enum(args.get("status", "pending"), "status", {"pending", "approved"})
-    offset = require_int(args.get("offset", 0), "offset", minimum=0)
-    limit = require_int(args.get("limit", 10), "limit", minimum=1, maximum=100)
-    rows = air.store.lead_deadlines(ch.id, status, now, selected)
-    edition = identity("radio-news-leads", ch.id, status, rows)
-    if (offset or "edition" in args) and args.get("edition") != edition:
-        raise Refusal("leads_changed", "Refresh the first page of news leads")
-    page = rows[offset:offset + limit]
-    after = offset + len(page)
-    return {
-        "channel": ch.id, "status": status, "edition": edition, "checked_at": now,
-        "leads": page, "total": len(rows), "next_offset": after if after < len(rows) else None,
-    }
-
-
 async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_effect) -> dict:
     action = require_enum(args["action"], "action", NEWSROOM_ACTIONS)
-    if action == "lookup":
-        return _lookup(air, actor, args)
+    if action in PRESS_READS:
+        raise Refusal("unavailable", "Use the station host to read press pages")
     if "source_url" in args:
         raise Refusal("invalid_fields", "Use source_url only with lookup, then resolve its item_id and edition")
     if action == "offer_music":
@@ -189,10 +128,6 @@ async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_ef
     if {"slot_start", "brief_revision", "story_after_songs", "years_ago",
             "music_sources", "music_check", "excerpt"}.intersection(args):
         raise Refusal("invalid_fields", "Only programme preparation accepts a slot or brief revision")
-    if action == "headlines":
-        return _headlines(air, actor, args)
-    if action == "leads":
-        return _lead_deadlines(air, actor, args)
     if action == "resolve" and "spoken_text" in args and args.get("air_now") is not True:
         raise Refusal("invalid_fields", "For a bulletin use resolve with air_now=true, consent=true and "
                       "delivery=scripted. Do not submit spoken_text as an editor recommendation.")

@@ -39,8 +39,9 @@ SPEECH_PROFILE = closed({
     "dialect": {**STR, "maxLength": 80}, "direction": {**STR, "maxLength": 480},
     "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
 })
+PRESS_READS = ("headlines", "leads", "lookup")
 NEWSROOM_ACTIONS = (
-    "submit", "list", "calendar", "headlines", "leads", "lookup", "read_source", "resolve", "offer_music", SONG_LIST_ACTION,
+    "submit", "list", "calendar", *PRESS_READS, "read_source", "resolve", "offer_music", SONG_LIST_ACTION,
     *BRIEF_ACTIONS,
 )
 DELIVERY = {"type": "string", "enum": list(Delivery)}

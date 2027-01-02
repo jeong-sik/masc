@@ -25,6 +25,7 @@ import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from models import NewsroomKind, NewsroomStatus  # noqa: E402
+from store_newsroom import _active_leads, latest_by_feed  # noqa: E402
 
 FOLDERS = 24
 STEPS = 260
@@ -142,9 +143,12 @@ class Station(signals.Station):
             case ["leads", str() as channel, float() as at, taken, int() as most]:
                 return [lead_row(lead) for lead in store.unreported_leads(channel, at, most, selected=names_of(taken))]
             case ["by deadline", str() as channel, str() as state, float() as at, taken]:
-                return [lead_row(lead) for lead in store.lead_deadlines(channel, state, at, names_of(taken))]
+                active = _active_leads(store.db, channel, at, names_of(taken))
+                rows = sorted((lead for lead in active if lead["status"] == state),
+                              key=lambda lead: (lead["expires_at"], lead["id"]))
+                return [lead_row(dict(lead)) for lead in rows]
             case ["by feed", str() as channel, float() as at, list() as taken]:
-                return [lead_row(lead) for lead in store.latest_by_feed(channel, at, names_of(taken))]
+                return [lead_row(lead) for lead in latest_by_feed(store.db, channel, at, names_of(taken))]
             case ["waiting", str() as channel, float() as at, items]:
                 return [store.pending_lead_ids(channel, at),
                         store.edition_pending(channel, None if items is None else signals.names(items), at)]

@@ -41,6 +41,7 @@ let installation: string
 let studio: ReturnType<typeof designStudio>
 let serial = 0
 let goals: unknown
+let roster: Record<string, unknown>[]
 let reads: string[]
 let messages: Record<string, unknown>[]
 let answer: (body: Record<string, unknown>) => Response
@@ -49,6 +50,10 @@ beforeEach(() => {
   installation = 'brief-' + ++serial
   studio = designStudio({ installation, designs: [] })
   goals = linked
+  roster = [
+    { name: 'artist', ownership: 'operator' }, { name: 'court', ownership: 'operator' },
+    { name: 'private', ownership: { kind: 'person', owner_account_id: 'another' } },
+  ]
   reads = []
   messages = []
   authSession.value = makeSignedInSession()
@@ -62,10 +67,7 @@ beforeEach(() => {
     }
     if (isKeepersRosterGqlUrl(url, init)) {
       reads.push('keepers')
-      return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [
-        { name: 'artist', ownership: 'operator' }, { name: 'court', ownership: 'operator' },
-        { name: 'private', ownership: { kind: 'person', owner_account_id: 'another' } },
-      ] }))
+      return Response.json(makeKeepersRosterGqlEnvelope({ keepers: roster }))
     }
     if (new URL(url, 'https://dashboard.invalid').pathname === '/api/v1/keepers/chat/stream') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -324,8 +326,9 @@ it('tells of a Keeper that came in once that can be read, where nothing was hear
   expect(text().value).toBe(brief)
 })
 
-it('does not go by a list of a project that could not be read again', async () => {
-  const designs = [inProject('poster', ['court'])]
+it('lets a Keeper in where a project could not be read again, and still asks the personal one that was there', async () => {
+  roster.push({ name: 'mine', ownership: { kind: 'person', owner_account_id: makeSignedInSession().accountId } })
+  const designs = [inProject('poster', ['court', 'mine'])]
   let isDown = false
   studio = designStudio({ installation, designs, between: (_, body) =>
     isDown && JSON.stringify(body).includes('"kind":"project"') ? Promise.resolve(unheard()) : undefined })
@@ -339,11 +342,13 @@ it('does not go by a list of a project that could not be read again', async () =
   await press('새 디자인 요청')
   await screen.findByRole('option', { name: 'court' })
   write(brief)
+  choose(keeper(), 'mine')
+  expect([send().disabled, isToldOf('mine')]).toEqual([false, false])
   choose(keeper(), 'court')
   expect(isToldOf('court')).toBe(true)
   fireEvent.click(send())
   await screen.findByText(/서버가 접수했습니다/)
-  expect(designs.map(({ readers }) => readers)).toEqual([['court'], ['court']])
+  expect(designs.map(({ readers }) => readers)).toEqual([['court', 'mine'], ['court']])
 })
 
 it('offers accessible Goal assignees first, keeps other designers available and asks for a new choice', async () => {

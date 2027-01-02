@@ -182,7 +182,7 @@ export function DesignProject({ board, project: name }: { board: Board; project:
           </div>`}
       </header>
       ${starting && front.kind === 'known' && page !== undefined && html`
-        <${DesignStart} board=${board} into=${{ project: name, keepers: latestIn(known)?.keepers ?? [] }}
+        <${DesignStart} board=${board} into=${{ project: name, keepers: page.keepers, inside: latestIn(known)?.keepers ?? [] }}
           designs=${front.value.designs.filter(({ project }) => project === name)} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>

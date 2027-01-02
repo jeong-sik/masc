@@ -10,7 +10,7 @@ import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
 import { designDraftLink, entityPath, ROUTE } from '../../routes/paths'
-import type { Card, ProjectPage } from './design-answers'
+import type { Card } from './design-answers'
 import type { Board } from './design-board'
 import { beginning } from './design-note'
 import { admitToProject, cameIn, comesIn, guestsFor } from './design-readers'
@@ -102,8 +102,14 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
-/** What the new design belongs to, and who is known to come into all that is there. Anybody else is let in. */
-type Into = Pick<ProjectPage, 'project' | 'keepers'>
+/** What the new design belongs to. */
+interface Into {
+  readonly project: string
+  /** Who came into all that was there, as last read. */
+  readonly keepers: readonly string[]
+  /** Who is sure to do so now: nobody while it could not be read again. Anybody else is let in first. */
+  readonly inside: readonly string[]
+}
 
 interface StartProps {
   readonly board: Board
@@ -177,12 +183,14 @@ function NewDesign({ board, kind, request, owners, into }: {
   const recipients = useRecipients()
   const { choices, loading, unavailable } = useGoalChoices()
   const [editingReference, setEditingReference] = useState(false)
-  const came = into && cameIn(state, into.keepers, 'project')
+  const came = into && cameIn(state, into.inside, 'project')
   if (state.kind !== 'writing') return html`${receipt(request, state, blank, recipients.people)}${came}`
 
   // A new design goes on from what the project has, so whoever draws it has to be able to read that.
-  const guests = into ? guestsFor(recipients.people, into.keepers) : []
-  const people = into ? [...recipients.people.filter(({ name }) => into.keepers.includes(name)), ...guests] : recipients.people
+  // A personal Keeper is never let in from here, so it can be asked only where it came in already.
+  const people = into
+    ? [...recipients.people.filter(({ name }) => into.keepers.includes(name)), ...guestsFor(recipients.people, into.keepers)]
+    : recipients.people
 
   const goal = choices.find(row => row.goalId === state.goalId)
   const missing = state.goalId !== '' && !goal
@@ -197,7 +205,7 @@ function NewDesign({ board, kind, request, owners, into }: {
     <optgroup label=${title}>${members.map(({ name, group }) => html`
       <option key=${name} value=${name}>${group ? `${name} · ${group}` : name}</option>`)}</optgroup>`
   const keeper = people.find(p => p.name === state.keeper)
-  const guest = guests.find(({ name }) => name === keeper?.name)?.name
+  const guest = into && guestsFor(people, into.inside).find(({ name }) => name === keeper?.name)?.name
   const ready = keeper !== undefined && state.text.trim() !== '' && !missing
   const write = (change: Partial<Pick<Brief, 'keeper' | 'goalId' | 'text' | 'reference'>>) => {
     if (request.peek() === state) request.value = { ...state, error: undefined, ...change }

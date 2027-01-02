@@ -190,11 +190,18 @@ val sandbox_to_string : sandbox -> string
 
 val runtime_handler_to_string : runtime_handler -> string
 
+(** What an Add-on's tool is called by. *)
+type addon_tool =
+  | One_export of Lane_addon_tool_export.t
+  | Every_machine of Machine_tools.served
+
 (** The retained export a Lane Add-on handler calls into. Every handler the
     host implements itself answers [None]; a new handler is classified here
     and nowhere else. *)
+val addon_tool : runtime_handler -> addon_tool option
+
 val lane_addon_export : runtime_handler -> Lane_addon_tool_export.t option
-(** The one export a descriptor calls. {!Tool_machine} holds several. *)
+(** The export of {!One_export}. *)
 
 val addon_exports : runtime_handler -> Lane_addon_tool_export.t list
 (** Every export a call through the descriptor may reach. *)

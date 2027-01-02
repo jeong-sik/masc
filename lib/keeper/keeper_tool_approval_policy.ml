@@ -148,7 +148,7 @@ let classifies ~identity_tool_index ~tool_name =
   | Some _ -> true
   | None ->
     (match undescribed_kind ~identity_tool_index tool_name with
-     | Control | Attached_service (Declared_read | Undeclared) | Addon_export _ -> true
+     | Control | Attached_service (Declared_read | Undeclared) | Addon_export _ | Machine_tool _ -> true
      | Unknown -> false)
 ;;
 

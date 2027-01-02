@@ -255,9 +255,9 @@ let create_with_descriptors_policy
     |> fun rows ->
     rows
     @ List.filter_map (fun (descriptor : Keeper_tool_descriptor.t) ->
-        match descriptor.runtime_handler with
-        | Keeper_tool_descriptor.Tool_machine _ -> Some { descriptor; availability = Active }
-        | (_ : Keeper_tool_descriptor.runtime_handler) -> None)
+        match Keeper_tool_descriptor.addon_tool descriptor.runtime_handler with
+        | Some (Every_machine _) -> Some { descriptor; availability = Active }
+        | Some (One_export _) | None -> None)
       descriptors
   in
   let skill_capabilities =

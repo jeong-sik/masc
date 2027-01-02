@@ -261,9 +261,13 @@ let runtime_handler_to_string = function
   | Tool_music_render -> "tool_music_render"
 ;;
 
-let lane_addon_export = function
-  | Tool_lane_addon export -> Some export
-  | Tool_machine _
+type addon_tool =
+  | One_export of Lane_addon_tool_export.t
+  | Every_machine of Machine_tools.served
+
+let addon_tool : runtime_handler -> addon_tool option = function
+  | Tool_lane_addon export -> Some (One_export export)
+  | Tool_machine served -> Some (Every_machine served)
   | Tool_execute
   | Tool_search_files
   | Tool_read_file
@@ -329,10 +333,17 @@ let lane_addon_export = function
   | Tool_music_render -> None
 ;;
 
+let lane_addon_export handler =
+  match addon_tool handler with
+  | Some (One_export export) -> Some export
+  | Some (Every_machine _) | None -> None
+;;
+
 let addon_exports handler =
-  match handler with
-  | Tool_machine served -> Machine_tools.served_exports served
-  | other -> Option.to_list (lane_addon_export other)
+  match addon_tool handler with
+  | Some (One_export export) -> [ export ]
+  | Some (Every_machine served) -> Machine_tools.served_exports served
+  | None -> []
 ;;
 
 (* RFC open-tool-carries-cohort-and-reach D2/D3. Each arm names the function

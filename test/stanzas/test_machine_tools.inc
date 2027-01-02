@@ -10,6 +10,7 @@
   yojson
   masc
   masc.masc_core
+  masc.masc_types
   masc.masc_tool_surface
   masc.tool_input_contract
   masc.machine_controller_contract

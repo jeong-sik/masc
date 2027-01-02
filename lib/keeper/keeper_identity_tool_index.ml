@@ -38,13 +38,11 @@ let of_tools ~descriptors tools =
   in
   List.fold_left
     (fun index (descriptor : Keeper_tool_descriptor.t) ->
-      match descriptor.runtime_handler with
-      | Keeper_tool_descriptor.Tool_machine served ->
+      match Keeper_tool_descriptor.addon_tool descriptor.runtime_handler with
+      | Some (Every_machine served) ->
         Names.add (Machine_tools.served_name served) (Machine_tool served) index
-      | handler ->
-        (match Keeper_tool_descriptor.lane_addon_export handler with
-         | Some export -> Names.add export.tool.name (Addon_export export) index
-         | None -> index))
+      | Some (One_export export) -> Names.add export.tool.name (Addon_export export) index
+      | None -> index)
     services descriptors
 ;;
 

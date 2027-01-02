@@ -2949,7 +2949,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
         (Machine_tools.merge (exports ())) in
     match Machine_tools.route served (`Assoc ["machine",`String machine]) with
     | Error _ -> fail "an attached machine has no worker tool behind the shared one"
-    | Ok (export, arguments) -> Machine_addon_host.call
+    | Ok (export, arguments) -> Machine_addon_host.call ~model:None
         ~principal:(Lane_addon_call_context.Host_actor "fixture")
         ~config ~access ~reserved:[] ~export ~arguments in
   List.iter (fun machine ->

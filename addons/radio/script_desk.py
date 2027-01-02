@@ -42,7 +42,7 @@ from shift_log import (aired_dialogue, earlier_wording, on_air_today, recent_hos
                        set_aside_recording)
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
-from store_segments import LISTENERS_SONG, YIELDING_PICK
+from store_segments import QUEUE_SONGS
 
 if TYPE_CHECKING:
     from sqlite3 import Row
@@ -313,9 +313,9 @@ class ScriptDesk:
         if len(rows) < 2:
             return rows
         songs = {row["script_id"]: row for row in self.db.execute(
-            f"""SELECT s.script_id, {LISTENERS_SONG} AS requested, {YIELDING_PICK} AS yields
-                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
-                WHERE s.script_id IN (SELECT value FROM json_each(?))""",
+            f"""{QUEUE_SONGS}
+                SELECT script_id, requested, yields FROM script_songs
+                WHERE script_id IN (SELECT value FROM json_each(?))""",
             (json.dumps([row["script_id"] for row in rows]),),
         )}
         requests = {row["programme"] for row in rows if songs[row["script_id"]]["requested"]}

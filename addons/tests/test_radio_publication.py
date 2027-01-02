@@ -764,7 +764,8 @@ fi"""):
         # Reproduce the installed layout before packages carried a wiring
         # policy and roster. Use its on-disk digest contract as an independent
         # input to the new publisher, with all other package bytes intact.
-        omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql")
+        omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
+                   "queue-songs.sql", "queue-order.sql")
         moved = self.earlier_package(self.declaration, first, omitted)
         original = tomllib.loads(self.declaration.read_text())
         self.assertEqual(original["manifest_path"], str(moved))

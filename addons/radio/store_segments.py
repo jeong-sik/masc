@@ -8,10 +8,10 @@ import sqlite3
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
+from pathlib import Path
 from typing import overload
 
 from models import (
-    AskState,
     FillSource,
     RequestStatus,
     SegmentKind,
@@ -22,16 +22,9 @@ from models import (
 from reading_clock import ReadingEnd
 from store_session import StoreSession
 
-# What the stored copy of a script (alias v) says about its song. The desk orders drafts
-# by these two rules and the playout queue follows the same ones.
-LISTENERS_SONG = """(json_extract(v.copy_json, '$.track_id') IS NOT NULL
-    AND json_extract(v.copy_json, '$.request_id') IS NOT NULL)"""
-# The presenter's own pick. One that belongs to a conversation or talks about the song
-# before it keeps its place.
-YIELDING_PICK = """(json_extract(v.copy_json, '$.track_id') IS NOT NULL
-    AND json_extract(v.copy_json, '$.request_id') IS NULL
-    AND json_extract(v.copy_json, '$.thread_id') IS NULL
-    AND json_extract(v.copy_json, '$.previous_segment_id') IS NULL)"""
+QUEUE_SONGS = Path(__file__).with_name("queue-songs.sql").read_text(encoding="utf-8")
+_QUEUE_ORDER = Path(__file__).with_name("queue-order.sql").read_text(encoding="utf-8")
+_QUEUED_SEGMENTS = f"{QUEUE_SONGS}\nSELECT s.*\n{_QUEUE_ORDER}"
 
 
 class SegmentsStoreMixin(StoreSession):
@@ -136,17 +129,14 @@ class SegmentsStoreMixin(StoreSession):
             (json.dumps(ids),),
         )}
 
-    # The link continues to identify the song after the request closes.
-    _REQUESTED_SONG = """EXISTS (
-        SELECT 1 FROM listener_requests r WHERE r.reply_segment_id=s.id AND r.channel=s.channel)"""
-
     def queued_song(self, channel: str, *, station_songs: bool = True, requested_only: bool = False,
                     excluding: Sequence[str] = ()) -> bool:
         where, args = self._queued(channel, excluding)
         return self.db.execute(
-            f"""SELECT 1 FROM segments s {where} AND s.kind=?
+            f"""{QUEUE_SONGS}
+                SELECT 1 FROM segments s {where} AND s.kind=?
                    AND (? OR NOT {self._STATION_SONG})
-                   AND (NOT ? OR {self._REQUESTED_SONG}) LIMIT 1""",
+                   AND (NOT ? OR EXISTS (SELECT 1 FROM requested_tracks t WHERE t.id = s.id)) LIMIT 1""",
             (*args, SegmentKind.TRACK, station_songs, requested_only),
         ).fetchone() is not None
 
@@ -223,86 +213,23 @@ class SegmentsStoreMixin(StoreSession):
             with self.playout_queue(cid) as segments:
                 yield ids, segments
 
-    # Only a reviewed introduction tells us whether it relies on the previous
-    # recording. A live introduction and a queued conversation keep their
-    # original places. The next conversation limits who can pass.
-    _YIELDING_PICKS = f"""
-        SELECT i.rowid AS place, i.id,
-               (SELECT MIN(c.rowid) FROM segments c
-                 WHERE c.channel = i.channel AND c.status = '{SegmentStatus.QUEUED.value}'
-                   AND c.thread_id IS NOT NULL AND c.rowid > i.rowid) AS next_thread
-          FROM segments i
-          JOIN radio_scripts d ON d.voice_segment_id = i.id
-          JOIN radio_script_versions v USING(script_id, revision)
-          JOIN segments t ON t.id = d.track_segment_id AND t.channel = i.channel
-         WHERE i.channel = ? AND i.status = '{SegmentStatus.QUEUED.value}' AND t.status = '{SegmentStatus.QUEUED.value}'
-           AND i.thread_id IS NULL AND t.thread_id IS NULL AND {YIELDING_PICK}
-    """
-
     def first_yielding_intro(self, channel: str) -> str | None:
         """The insertion point for a new request outside a conversation."""
         row = self.db.execute(
-            f"SELECT id FROM ({self._YIELDING_PICKS}) WHERE next_thread IS NULL ORDER BY place LIMIT 1",
+            f"""{QUEUE_SONGS}
+                SELECT id FROM yielding_picks
+                WHERE channel = ? AND next_thread IS NULL ORDER BY place LIMIT 1""",
             (channel,),
         ).fetchone()
         return row["id"] if row else None
 
-    # An introduction that has begun commits us to the requested song, even
-    # if the presenter cancels the pick that originally yielded its place.
-    _REQUESTS_FIRST = f"""
-        WITH picks AS ({_YIELDING_PICKS}),
-        requests(song, head, announced) AS (
-            SELECT s.rowid, COALESCE(i.rowid, s.rowid), i.started_at IS NOT NULL
-              FROM segments s
-              LEFT JOIN track_intros p ON p.track_segment_id = s.id
-              LEFT JOIN segments i ON i.id = p.intro_segment_id
-             WHERE s.channel = ? AND s.status = '{SegmentStatus.QUEUED.value}' AND s.kind = '{SegmentKind.TRACK.value}'
-               AND s.thread_id IS NULL AND i.thread_id IS NULL AND {_REQUESTED_SONG}
-        ), moved(song, head, announced, place) AS (
-            SELECT r.song, r.head, r.announced, MIN(p.place)
-              FROM requests r LEFT JOIN picks p ON p.place < r.head
-               AND (p.next_thread IS NULL OR r.head < p.next_thread)
-             GROUP BY r.song, r.head, r.announced
-        )"""
-
     def _ordered_queue(self, channel: str, *, limit: int | None = None, offset: int = 0,
                        only_ids: tuple[str, ...] | None = None) -> sqlite3.Cursor:
-        cid = slug(channel, "channel")
-        subset = "AND s.id IN (SELECT value FROM json_each(?))" if only_ids is not None else ""
-        params = (json.dumps(only_ids),) if only_ids is not None else ()
-        # An accepted reply ready by the end of its question shares that
-        # question's place, before the song. A later reply keeps its own
-        # place, so it cannot split another DJ's introduction and track.
-        # Use the exact ask, since a thread can have several pending turns.
-        # After an upgrade an older player may already have moved past it.
-        # Only insertion order distinguishes consecutive admissions with
-        # identical timestamps. The question is always inserted before its reply.
-        page = "" if limit is None else "LIMIT ? OFFSET ?"
-        bounds = () if limit is None else (limit, offset)
-        return self.db.execute(
-            f"""
-            {self._REQUESTS_FIRST}
-            SELECT s.* FROM segments s
-            LEFT JOIN moved m ON s.rowid IN (m.head, m.song)
-            LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
-                AND a.channel = s.channel AND a.state = ?
-            LEFT JOIN segments q ON q.id = a.ask_segment_id AND q.channel = s.channel
-                AND (q.status IN (?, ?) OR (q.status = ? AND q.id = COALESCE(
-                    (SELECT json_extract(value, '$[0]') FROM meta WHERE key='playout_tail:' || s.channel),
-                    (SELECT id FROM segments WHERE channel = ? AND started_at IS NOT NULL
-                     ORDER BY started_at DESC, rowid DESC LIMIT 1)
-                )))
-                AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
-            WHERE s.channel = ? AND s.status = ? {subset}
-            ORDER BY (s.id = (SELECT value FROM meta WHERE key=?)) DESC,
-                     COALESCE(m.announced, 0) DESC,
-                     COALESCE(m.place, q.rowid, s.rowid), m.place IS NULL, s.rowid
-            {page}
-            """,
-            (cid, cid, AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
-             SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, *params,
-             f"panel_reserve_song:{cid}", *bounds),
-        )
+        selected = json.dumps(only_ids) if only_ids is not None else None
+        params = (slug(channel, "channel"), selected)
+        if limit is None:
+            return self.db.execute(_QUEUED_SEGMENTS, params)
+        return self.db.execute(_QUEUED_SEGMENTS + "\nLIMIT ?3 OFFSET ?4", (*params, limit, offset))
 
     def queued_ownership(self, channel: str, *, excluding: Sequence[str] = ()) -> list[dict]:
         """Read the queue in admission order without audio, text or track metadata."""

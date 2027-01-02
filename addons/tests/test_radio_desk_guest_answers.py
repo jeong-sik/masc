@@ -8,7 +8,7 @@ from radio_script_desk_case import EDITOR, REVISION, STATION, ScriptDeskCase
 from clock_decider import Decider
 from clock_model import Action, Deadline
 from clock_shadow import ClockShadow
-from models import (AskState, PlaybackMode,
+from models import (AskState, PlaybackMode, PresenterReview,
                     RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -970,6 +970,17 @@ class GuestAnswers(ScriptDeskCase):
         self.assertNotEqual(pair["bound"], Deadline.ANSWER_WINDOW.value)
         self.assertFalse(pair.get("asked_ahead", False))
         self.assertGreaterEqual(pair["world"]["left"], pair["world"]["song"])
+
+    async def test_review_window_waits_while_a_patch_judges_the_answer_and_no_longer(self):
+        ask = await self.review_invitation()
+        self.review_window(review=190)
+        self.air.scripts.presenter_review = PresenterReview.PATCH
+        answer = await self.answer_draft(ask)
+        self.assertIsNone(self.event(answer))
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
 
     async def test_review_window_does_not_wait_on_a_failed_editor_delivery(self):
         ask = await self.review_invitation()

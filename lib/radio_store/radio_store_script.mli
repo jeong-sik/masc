@@ -86,9 +86,9 @@ val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
     the editor, and nobody waits for it there. *)
 
 val may_be_opened : Radio_store_database.t -> kept -> (bool, string) result
-(** Whether a notice about it can be opened and acted on now. A presenter's
-    script that came back does not wait for the ones before it. The others wait
-    for their place with the editor. *)
+(** Whether a notice about it can be opened and acted on now. A script that came
+    back from a patch does not wait for the ones before it, and neither does a
+    presenter's. The others wait for their place with the editor. *)
 
 val latest_words : Radio_store_database.t -> channel:string -> author:string -> (kept option, string) result
 (** A presenter's first outstanding script, or else the last one they wrote. *)

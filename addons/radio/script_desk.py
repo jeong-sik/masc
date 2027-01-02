@@ -803,9 +803,12 @@ class ScriptDesk:
         draft = self._reply_draft(ask)
         if not draft:
             return False
-        delivery = self._delivery(draft, until=until)
-        return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
-                    and self._current(self._get(draft["script_id"]), now, view=view))
+        # A patch takes the answer with the submission, so no invitation carries it.
+        if draft["state"] != State.REVIEW or self._patch_request(draft) is None:
+            delivery = self._delivery(draft, until=until)
+            if not delivery or delivery["status"] not in (DeliveryState.PENDING, DeliveryState.RETAINED):
+                return False
+        return self._current(self._get(draft["script_id"]), now, view=view)
 
     def _presenter_window(self, ch: ChannelConfig, actor: str, now: float, *,
                           continuous: bool = False) -> tuple[int, int, str] | None:

@@ -234,6 +234,17 @@ let unjudged_pick db =
   Alcotest.(check bool) "the author can remove their own pick" true
     (Option.is_none (Copy.song (saved db Draft.draft).version.copy))
 
+let unjudged_news db =
+  let show = programme db in
+  let first = write db (fun writer ->
+    Script.add writer ~id:Draft.draft ~channel:"main" ~author:"host" ~programme:show
+      ~context:[] Author.bulletin ~at:100.) in
+  let asked = Radio_verdict_cases.ask db first in
+  let _ = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "invalid_output" ]) in
+  refused "invalid_input" (invoke db (edit [ "drop_track", `Bool true ]));
+  let _ = accepted (invoke db (edit [])) in
+  Alcotest.(check int) "its author can write it again" 2 (saved db Draft.draft).version.revision
+
 let unjudged_request db =
   let listener = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
     ~query:"First recording" ~at:99. in

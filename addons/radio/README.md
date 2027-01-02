@@ -4110,8 +4110,9 @@ question and the next approved script can be recorded.
 the judgment. Editing the patch changes who can receive the next question.
 
 After a restart the host can list the original question again. If the host
-cannot obtain a judgment, the author can change the words or submit the same
-words for another round. A late answer cannot approve that new round.
+cannot obtain a judgment, a presenter can change the words or submit the same
+words for another round. The newsroom and guests change the words with
+`radio_script_revise`. A late answer cannot approve that new round.
 An unjudged draft keeps the recording and its request, but frees the next
 song slot. Resubmitting or revising it checks that slot again. If another
 request has taken the slot, wait until its song starts or is withdrawn.

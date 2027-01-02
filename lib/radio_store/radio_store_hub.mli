@@ -3,6 +3,8 @@
 
 type t
 val open_ : state:string -> (t, string) result
+val archive : Radio_store_files.copies -> (t, string) result
+(** Query the offline broadcast copy without initializing its vault. *)
 val close : t -> unit
 
 val has_audio : t -> channel:string -> at:float -> (bool, string) result

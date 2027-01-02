@@ -19,4 +19,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_clock_laws.ml" clock timed_slot all_reasons explanations material_mismatch
-  deadline song_limit song_end clip_goes_first booked_after request_start reserves world_of stage_audio.
+  deadline song_limit song_end clip_goes_first booked_after request_start reserves world_of
+  station_sound unmarked book_sound stage_audio.

@@ -238,4 +238,16 @@ val world_of :
   int -> int -> int -> limit -> programme -> floor -> requests -> offers ->
   playing -> int option -> world
 
+type reading_rule =
+| Ordinary
+| Unslotted
+| Chapter
+
+val station_sound :
+  playing -> reading_rule -> bool -> bool -> playing option
+
+val unmarked : bool -> bool -> bool -> bool -> bool -> playing
+
+val book_sound : bool -> bool -> bool -> bool -> bool
+
 val stage_audio : bool -> bool -> bool -> bool -> bool -> bool -> bool

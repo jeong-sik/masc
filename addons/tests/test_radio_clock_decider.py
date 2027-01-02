@@ -1,15 +1,17 @@
-"""The worker's side of masc-radio-decide: the line it writes and how it treats the process."""
+"""The broadcast clock's observations, decision protocol and child process."""
 
 import asyncio
 import errno
 from pathlib import Path
 import select
+import shutil
 import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from clock_decider import Decider
 from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
@@ -64,6 +66,133 @@ class ClockModelTests(unittest.TestCase):
         self.assertTrue(same_names(names_line()))
         self.assertFalse(same_names(names_line().replace('"listener"', '"listeners"')))
         self.assertFalse(same_names("not json"))
+
+
+@unittest.skipUnless(shutil.which("radio-store-driver"), "radio-store-driver is not built")
+class ArchivePlaybackTests(unittest.IsolatedAsyncioTestCase):
+    def seed(self, store, at):
+        from models import FillSource, NewsroomKind, NewsroomStatus, PlayPurpose, SegmentKind, StandbyState
+        from test_radio_reading_clock import book, cue_of
+
+        cases = {}
+
+        def start(channel, wanted, kind=SegmentKind.SPOT, *, category=None, slot=None,
+                  purpose=PlayPurpose.TRANSITION, panel=False, fill=None, speaker="station"):
+            # One playing segment per channel, with the same title regardless of its origin.
+            queued = store.enqueue_segment(channel=channel, kind=kind, is_panel=panel, title="Evening",
+                                           speaker=speaker, duration=30, now=at)
+            piece = store.start_segment(queued["id"], at, fill=fill)
+            self.assertIsNotNone(piece, channel)
+            if category is not None:
+                store.record_station_play(piece, category, slot, None, purpose=purpose)
+            cases[channel] = wanted
+            return piece
+
+        start("main", Air.QUEUE)
+        start("station-fill", Air.TIMED, fill=FillSource.STATION)
+        start("standby-fill", Air.TIMED, fill=FillSource.STANDBY)
+        start("panel", Air.PANEL, SegmentKind.VOICE, panel=True, speaker="guest")
+        start("song", Air.SONG, SegmentKind.TRACK)
+        start("reserve", Air.SONG, SegmentKind.VOICE, category="reserve")
+        start("bulletin", Air.REPORT, category="weather", fill=FillSource.STATION)
+        start("opening", Air.OPENING, category="opening")
+        start("ad", Air.TIMED, category="ad", slot=0.0)
+        start("unscheduled", Air.READING, category="ad")
+        start("fallback", Air.SONG, category="signal", purpose=PlayPurpose.FALLBACK)
+        start("chapter", Air.READING, category="signal", purpose=PlayPurpose.READING_BREAK)
+
+        # The reading record takes priority over a station label.
+        cue = cue_of((book("novel", "page"),), (), None)
+        store.record_reading_play(start("book", Air.READING, category="bumper"), cue)
+        track = start("book-song", Air.READING, SegmentKind.TRACK)
+        store.set_meta("reading_song_segment:book-song", track["id"])
+        spot = start("not-a-track", Air.QUEUE)
+        store.set_meta("reading_song_segment:not-a-track", spot["id"])
+        intro = start("preface", Air.READING)
+        store.set_meta("reading_song:preface", f"{intro['id']}:previous:spotify:track:recording")
+        other = start("previous", Air.QUEUE)
+        store.set_meta("reading_song:previous", f"another:{other['id']}:recording")
+
+        # A standby offer alone is not news. A direct story link remains
+        # news even if the role lookup also finds an accepted standby offer.
+        for channel, wanted in (("standby", Air.QUEUE), ("desk", Air.NEWS)):
+            voice = start(channel, wanted, SegmentKind.VOICE, speaker="relief")
+            offer = store.create_standby_offer(channel=channel, primary_host="host", relief_host="relief",
+                                               slot_start=int(at), expires_at=at + 60, now=at)
+            self.assertTrue(store.resolve_standby_offer(offer["id"], StandbyState.ACCEPTED,
+                                                       accepted_segment_id=voice["id"], now=at))
+        desk = store.current_segment("desk")
+        for title in ("First article", "Second article"):
+            store.create_newsroom_item(channel="desk", kind=NewsroomKind.BULLETIN, author="editor",
+                                       title=title, body="Report", status=NewsroomStatus.AIRED,
+                                       aired_segment_id=desk["id"], now=at)
+        self.assertEqual(store.segment_roles([desk["id"]])[desk["id"]], "standby")
+
+        # None means that both readers must refuse the active record.
+        start("bad-category", None, category="weather-extra")
+        start("bad-kind", None, SegmentKind.TRACK, category="handover")
+        start("bad-break", None, category="weather", purpose=PlayPurpose.READING_BREAK)
+        start("bad-panel", None, panel=True)
+        bad = start("bad-purpose", None, category="signal")
+        bad_role = start("bad-role", None)
+        bad_end = start("bad-end", None)
+        store.record_reading_play(bad_role, cue)
+        store.record_reading_play(bad_end, cue)
+        store.db.execute("UPDATE station_plays SET purpose='unknown' WHERE segment_id=?", (bad["id"],))
+        store.db.execute("UPDATE reading_plays SET role='unknown' WHERE segment_id=?", (bad_role["id"],))
+        store.db.execute("UPDATE reading_plays SET end_reason='unknown' WHERE segment_id=?", (bad_end["id"],))
+        return cases
+
+    async def test_the_closed_station_reports_the_same_sound_until_its_exact_end(self):
+        from test_radio_store_in_ocaml import archive_files, ask_archive
+        from air import AirEngine
+        from clock_state import elapsed, playing
+        from models import LiveConfig
+        from radio_fixture import FakeVoice
+
+        at = 1_800_000_000.25
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            archive = home / "archive"
+            requests, expected = [], []
+            with archive_files(archive) as (store, _):
+                cases = self.seed(store, at)
+                source = "".join(f'[[channels]]\nid = "{key}"\nname = "{key}"\n' for key in cases)
+                (home / "station.toml").write_text(source, encoding="utf-8")
+                air = AirEngine(store, LiveConfig(home), FakeVoice(store.audio_dir), clock=lambda: at)
+                try:
+                    for channel, wanted in cases.items():
+                        piece = store.current_segment(channel)
+                        self.assertIsNotNone(piece, channel)
+                        if wanted is None:
+                            with self.assertRaises((KeyError, ValueError), msg=channel):
+                                playing(air, piece)
+                            sound = None
+                        else:
+                            sound = playing(air, piece).air
+                            self.assertIs(sound, wanted, channel)
+                        # An expired row still marked playing must not even
+                        # need its material label to be understood.
+                        for when in (piece["ends_at"] - 0.125, piece["ends_at"]):
+                            requests.append(["observe", source, channel, when])
+                            if elapsed(piece, when):
+                                expected.append((Air.NOTHING, None))
+                            else:
+                                expected.append((sound, piece["id"]))
+                finally:
+                    await air.shutdown()
+
+            replies = await asyncio.to_thread(ask_archive, archive, requests)
+            for request, (sound, segment), reply in zip(requests, expected, replies, strict=True):
+                _, _, channel, when = request
+                with self.subTest(channel=channel, at=when):
+                    if sound is None:
+                        self.assertIn("refused", reply)
+                        self.assertNotIn("ok", reply)
+                    else:
+                        self.assertEqual(reply, {"ok": {"channel": channel, "at": when, "air": sound.value,
+                                                       "segment": segment, "stage_audio": False,
+                                                       "regime": Regime.LIVE.value, "slot": Slot.HOSTLESS.value}})
 
 
 class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):

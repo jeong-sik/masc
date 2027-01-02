@@ -1,8 +1,14 @@
 (include_subdirs no)
 
 (library
+ (name radio_clock_material)
+ (public_name masc.radio_clock_material)
+ (modules radio_clock_material)
+ (libraries otoml masc.radio_data masc.radio_clock_wire masc.radio_clock_laws yojson))
+
+(library
  (name masc_radio_clock_report)
  (public_name masc.radio_clock_report)
  (wrapped false)
- (private_modules radio_clock_material)
- (libraries otoml masc.radio_clock_wire masc.radio_clock_laws masc.radio_data yojson jsonm ptime uucp))
+ (modules (:standard \ radio_clock_material))
+ (libraries masc.radio_clock_material masc.radio_clock_wire masc.radio_clock_laws yojson jsonm ptime uucp))

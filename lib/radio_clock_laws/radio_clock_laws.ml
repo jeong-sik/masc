@@ -1167,6 +1167,42 @@ let world_of scale now hold0 cut0 p f r o active ends =
   (seconds o.of_report); w_part = (seconds o.of_part); w_ambience =
   o.of_ambience; w_listener = listener }
 
+type reading_rule =
+| Ordinary
+| Unslotted
+| Chapter
+
+(** val station_sound :
+    playing -> reading_rule -> bool -> bool -> playing option **)
+
+let station_sound air rule booked = function
+| true ->
+  (match rule with
+   | Ordinary -> None
+   | Unslotted -> None
+   | Chapter -> Some PL_reading)
+| false ->
+  (match rule with
+   | Ordinary -> Some air
+   | Unslotted -> if booked then Some air else Some PL_reading
+   | Chapter -> Some air)
+
+(** val unmarked : bool -> bool -> bool -> bool -> bool -> playing **)
+
+let unmarked news guest track spot filled =
+  if news
+  then PL_news
+  else if guest
+       then PL_panel
+       else if track
+            then PL_song
+            else if (&&) spot filled then PL_timed else PL_queue
+
+(** val book_sound : bool -> bool -> bool -> bool -> bool **)
+
+let book_sound read intro track song =
+  (||) ((||) read intro) ((&&) track song)
+
 (** val stage_audio : bool -> bool -> bool -> bool -> bool -> bool -> bool **)
 
 let stage_audio audio apple spotify video shown local_video =

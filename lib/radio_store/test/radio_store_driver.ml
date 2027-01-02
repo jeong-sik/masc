@@ -188,19 +188,40 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     Result.map (fun fields -> `Assoc fields) (Radio_station.Inspect.meaning station instants)
   | request -> Radio_web_requests.act db request
 
-let rec answer db = match In_channel.input_line stdin with
+(* An archive session has no access to [act]. Even setup must leave both
+   copies as supplied, including a pending stage stop. *)
+let observe stage : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+  | `List [ `String "observe"; `String source; `String channel; instant ] ->
+    let* at = match instant with
+      | `Int seconds -> Ok (float_of_int seconds)
+      | `Float seconds -> Ok seconds
+      | _ -> Error "An observation needs a Unix time" in
+    let* config = Config.of_toml source in
+    let+ view = Radio_store.Clock.broadcast stage config ~channel ~at in
+    `Assoc [ "channel", `String channel; "at", instant;
+             "regime", `String (Radio_clock_wire.regime_name view.regime);
+             "slot", `String (Radio_clock_wire.slot_name view.slot);
+             "air", `String (Radio_clock_wire.playing_name view.air);
+             "segment", or_null written view.segment; "stage_audio", `Bool view.stage_audio ]
+  | _ -> Error "An archive accepts only station observations"
+
+let rec answer process = match In_channel.input_line stdin with
   | None -> ()
   | Some line ->
-    let request = match Addon_records.Json.of_string line with Ok value -> value | Error reason -> failwith reason in
-    let reply = match act db request with
+    let reply = match Result.bind (Addon_records.Json.of_string line) process with
       | Ok value -> `Assoc [ "ok", value ]
       | Error reason -> `Assoc [ "refused", `String reason ] in
     print_endline (Yojson.Safe.to_string reply);
-    answer db
+    answer process
+
+let serve opened close process = match opened with
+  | Ok station -> Fun.protect ~finally:(fun () -> close station) (fun () -> answer (process station))
+  | Error reason -> prerr_endline reason; exit 1
 
 let () = match Sys.argv with
+  | [| _; "--archive"; state |] ->
+    serve (Radio_store.Stage.archive ~state) Radio_store.Stage.close observe
+  | [| _; "--archive" |] -> prerr_endline "name the folder of the archived station"; exit 2
   | [| _; state |] ->
-    (match Database.open_ ~state with
-     | Ok db -> Fun.protect ~finally:(fun () -> Database.close db) (fun () -> answer db)
-     | Error reason -> prerr_endline reason; exit 1)
+    serve (Database.open_ ~state) Database.close act
   | _ -> prerr_endline "name the folder of the records"; exit 2

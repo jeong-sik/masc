@@ -5,10 +5,12 @@ module Instant = Radio_store_instant
 module Mode = Radio_store_mode
 module Panel = Radio_store_panel
 module Piece = Radio_store_piece
+module Playback = Radio_store_playback
 module Presenters = Radio_store_presenters
 module Requests = Radio_store_requests
 module Schedule = Radio_station.Schedule
 module Script = Radio_store_script
+module Stage = Radio_store_stage
 module Talk = Radio_store_talk
 open Result.Syntax
 
@@ -134,16 +136,56 @@ let queued db ~channel id =
   | Some kept when String.equal kept.piece.pc_channel channel && kept.piece.pc_status = Radio_panel_laws.Queued -> Ok kept
   | Some _ | None -> Error "the offered segment no longer occupies this place on the channel"
 
-let active ctx ~now ~classify =
+let classify db (kept : Piece.kept) =
+  let* facts = Playback.read db kept in
+  let piece = kept.piece in
+  let kind = Piece.sort_to_string piece.pc_sort in
+  let track = piece.pc_sort = Radio_panel_laws.Track in
+  let spot = piece.pc_sort = Radio_panel_laws.Spot in
+  let reading = Laws.book_sound facts.reading_play facts.reading_intro track facts.song_selected in
+  match facts.station_play with
+  | Some _ when reading -> Ok Laws.PL_reading
+  | Some play ->
+    Radio_clock_material.station ~kind ~name:play.category
+      ~booked:(Option.is_some play.slot) ~chapter:(play.purpose = Playback.Reading_break)
+  | None ->
+    let air =
+      if reading then Laws.PL_reading
+      else Laws.unmarked facts.news piece.pc_panel track spot facts.is_fill in
+    Radio_clock_material.unlabelled ~kind air
+
+let active db ctx ~now =
   match ctx.playing with
-  | None -> Ok (Laws.PL_nothing, None)
+  | None -> Ok (None, None)
   | Some kept ->
     let* ends = optional (Instant.exact "end of segment") kept.ends_at in
-    if not (Laws.before_end now ends) then Ok (Laws.PL_nothing, ends)
+    if not (Laws.before_end now ends) then Ok (None, ends)
     else
-      let* sound = classify ctx kept in
+      let* sound = classify db kept in
       if sound = Laws.PL_nothing then Error "a playing segment has no sound classification"
-      else Ok (sound, ends)
+      else Ok (Some (sound, kept.piece.pc_id), ends)
+
+let sound_of = function
+  | None -> Laws.PL_nothing
+  | Some (sound, _) -> sound
+
+type broadcast = {
+  regime : Laws.regime;
+  slot : Laws.slot;
+  air : Laws.playing;
+  stage_audio : bool;
+  segment : string option;
+}
+
+let broadcast stage station ~channel ~at =
+  let* now = Instant.exact "clock" at in
+  Database.snapshot (Stage.database stage) (fun db ->
+    let* ctx = context db station ~channel ~at in
+    let* playing, _ = active db ctx ~now in
+    let air = sound_of playing and segment = Option.map snd playing in
+    let* stage_audio = Stage.has_audio stage ~channel ~at in
+    let+ plan = programme db ctx ~stage:stage_audio in
+    { regime = Laws.running now plan; slot = Laws.format_of plan; air; stage_audio; segment })
 
 let floor db ctx ~hold ~live_question (available : _ available) =
   let channel = ctx.place.channel.id in
@@ -219,7 +261,7 @@ let start (available : _ available) floor action =
   | A_news -> clip available.news
   | A_read -> clip available.part
 
-let read writing station ~channel ~at ~observe ~classify ~live_question ~current_script =
+let read writing station ~channel ~at ~observe ~live_question ~current_script =
   let db = Database.reading writing in
   let* now = Instant.exact "clock" at in
   let* ctx = context db station ~channel ~at in
@@ -234,9 +276,9 @@ let read writing station ~channel ~at ~observe ~classify ~live_question ~current
     let* floor = floor db ctx ~hold ~live_question available in
     let* requests = requests db ctx ~now ~current_script available.recording_request in
     let* offers = offers available in
-    let* active, ends = active ctx ~now ~classify in
+    let* active, ends = active db ctx ~now in
     let world = Laws.world_of Instant.scale now hold cut plan
-        floor requests offers active ends in
+        floor requests offers (sound_of active) ends in
     let action = Laws.clock served world in
     let+ start = start available floor action in
     { world; served; deadline = Instant.instant cut.lim_at; reason = cut.lim_reason; action; start }

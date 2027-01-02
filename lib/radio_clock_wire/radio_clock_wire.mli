@@ -25,6 +25,10 @@ val names_line : string
 val request_of_line : string -> (request, string) result
 
 val action_name : Radio_clock_laws.action -> string
+val regime_name : Radio_clock_laws.regime -> string
+val slot_name : Radio_clock_laws.slot -> string
+val playing_name : Radio_clock_laws.playing -> string
+(** Use the live wire names also for observations of a station copy. *)
 
 val choice : request -> Radio_clock_laws.action
 (** What the model picks for the request. *)

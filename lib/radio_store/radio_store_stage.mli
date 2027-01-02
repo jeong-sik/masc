@@ -8,6 +8,13 @@ val open_ : state:string -> (t, string) result
     cue stops before the first clock reading. Close both files with [close].
     A station that only reads its catalogue can use [Database.open_] instead. *)
 
+val archive : state:string -> (t, string) result
+(** Read two closed, standalone backups in a private directory. Both files
+    must use SQLite's rollback format and have no journal or WAL sidecars.
+    Keep them offline and unchanged until [close]. Both connections are
+    read-only. [has_audio] and [observe] refuse an unsettled stop instead of
+    recovering it. [clear] and [settle] are unavailable on this handle. *)
+
 val database : t -> Radio_store_database.t
 val close : t -> unit
 

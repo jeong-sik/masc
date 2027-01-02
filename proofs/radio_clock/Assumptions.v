@@ -63,6 +63,11 @@ Print Assumptions an_opening_waits_for_a_listener.
 Print Assumptions the_previous_sound_has_ended.
 Print Assumptions a_world_keeps_the_booking.
 
+Print Assumptions a_chapter_signal_is_part_of_the_reading.
+Print Assumptions only_a_chapter_signal_has_the_chapter_purpose.
+Print Assumptions only_an_unslotted_ad_joins_the_book.
+Print Assumptions a_guest_never_turns_into_a_standby_id.
+Print Assumptions a_book_song_is_a_track.
 Print Assumptions a_still_picture_leaves_the_microphone_free.
 Print Assumptions a_hidden_video_alone_does_not_hold_the_microphone.
 Print Assumptions the_stage_holds_only_an_audible_source.

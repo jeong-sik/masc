@@ -2,7 +2,7 @@ open Radio_clock_laws
 
 open Result.Syntax
 
-type entry = { kind : string; air : playing; material : material; reading : bool }
+type entry = { kind : string; air : playing; material : material; reading : reading_rule }
 
 let entry row =
   let* keys = Otoml.list_table_keys_result row in
@@ -28,9 +28,9 @@ let entry row =
       | Some _ -> Error "invalid station clock material"
     in
     match reading with
-    | None -> Ok { kind; air; material; reading = false }
-    | Some "unslotted" when air = PL_timed -> Ok { kind; air; material; reading = true }
-    | Some "chapter" when air = PL_song -> Ok { kind; air; material; reading = true }
+    | None -> Ok { kind; air; material; reading = Ordinary }
+    | Some "unslotted" when air = PL_timed -> Ok { kind; air; material; reading = Unslotted }
+    | Some "chapter" when air = PL_song -> Ok { kind; air; material; reading = Chapter }
     | Some _ -> Error "invalid station reading rule"
 
 let rec traverse f = function
@@ -59,23 +59,39 @@ let catalog =
   in
   Ok (station, unlabelled)
 
+let marked entries ~kind name =
+  match List.assoc_opt name entries with
+  | None -> Error "unknown station category"
+  | Some row when row.kind <> kind -> Error "segment kind disagrees with station category"
+  | Some row -> Ok row
+
+let allowed unlabelled ~kind air =
+  match List.assoc_opt kind unlabelled with
+  | Some choices when List.mem air choices -> Ok air
+  | Some _ | None -> Error "segment kind disagrees with unlabelled material"
+
+let station ~kind ~name ~booked ~chapter =
+  let* entries, _ = catalog in
+  let* row = marked entries ~kind name in
+  Option.to_result (station_sound row.air row.reading booked chapter)
+    ~none:"segment purpose disagrees with station category"
+
+let unlabelled ~kind air =
+  let* _, choices = catalog in
+  allowed choices ~kind air
+
 (* Slot and purpose remain in the station database. Only the possible
    material, not the missing context, can be checked from the log. *)
 let classify ~kind action air station =
   let* entries, unlabelled = catalog in
   match station with
   | None ->
-      (match List.assoc_opt kind unlabelled with
-       | Some allowed when List.mem air allowed ->
-           if air = PL_news then Ok M_news
-           else if action = A_timed then Ok M_id
-           else Ok M_other
-       | Some _ | None -> Error "segment kind disagrees with unlabelled material")
+      let* air = allowed unlabelled ~kind air in
+      if air = PL_news then Ok M_news
+      else if action = A_timed then Ok M_id
+      else Ok M_other
   | Some name ->
-      match List.assoc_opt name entries with
-      | None -> Error "unknown station category"
-      | Some row when row.kind <> kind -> Error "segment kind disagrees with station category"
-      | Some row when row.reading && air = PL_reading -> Ok M_other
-      | Some row when row.air <> air -> Error "station category disagrees with the material on air"
-      | Some row ->
-          if action = A_song || action = A_timed then Ok row.material else Ok M_other
+      let* row = marked entries ~kind name in
+      if row.reading <> Ordinary && air = PL_reading then Ok M_other
+      else if row.air <> air then Error "station category disagrees with the material on air"
+      else if action = A_song || action = A_timed then Ok row.material else Ok M_other

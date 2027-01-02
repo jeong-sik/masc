@@ -8,9 +8,13 @@ open Result.Syntax
 
 type t = { sql : Db.db; serial : Cross_context_mutex.t }
 
-let open_ ~state =
-  let+ sql = Radio_store_files.broadcast ~state in
-  { sql; serial = Cross_context_mutex.create () }
+let connect read =
+  let serial = Cross_context_mutex.create () in
+  let+ sql = read () in
+  { sql; serial }
+
+let open_ ~state = connect (fun () -> Radio_store_files.broadcast ~state)
+let archive copies = connect (fun () -> Radio_store_files.broadcast_copy copies)
 
 let close t = Cross_context_mutex.with_lock t.serial (fun () -> ignore (Sqlite3.db_close t.sql : bool))
 

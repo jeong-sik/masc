@@ -73,10 +73,12 @@ let only_for_us = 0o700
 let file_only_for_us = 0o600
 let of_others = 0o077
 
-let check_folder path =
+let folder_info path =
   let there = Unix.lstat path in
-  if there.st_kind = Unix.S_DIR && there.st_uid = Unix.geteuid () && there.st_perm land of_others = 0 then Ok ()
+  if there.st_kind = Unix.S_DIR && there.st_uid = Unix.geteuid () && there.st_perm land of_others = 0 then Ok there
   else Error (path ^ " must be a folder that only its owner can use")
+
+let check_folder path = Result.map ignore (folder_info path)
 
 let folder path =
   (match Unix.mkdir path only_for_us with
@@ -84,6 +86,7 @@ let folder path =
   check_folder path
 
 let station_file = "radio.sqlite3"
+let broadcast_file = "broadcast.sqlite3"
 let journal = Sqlite_file.Wal
 
 (* The station plays at once. *)
@@ -107,12 +110,14 @@ let prepare db ~name ~schema ~initialize ~durable =
     let* () = if made then Ok () else Db.run db schema in
     initialize db)
 
-let check_file path =
+let file_info path =
   let info = Unix.lstat path in
   (* Keep the access mode of existing station files in the private folder.
      A link must not redirect one file to the other's database. *)
-  if info.st_kind = Unix.S_REG && info.st_uid = Unix.geteuid () then Ok path
+  if info.st_kind = Unix.S_REG && info.st_uid = Unix.geteuid () then Ok info
   else Error (path ^ " must be a regular file owned by the station")
+
+let check_file path = Result.map (Fun.const path) (file_info path)
 
 let private_file state name =
   let path = Filename.concat state name in
@@ -143,23 +148,130 @@ let station ~state ~durable =
       in
       Db.run db first_rows)
 
-(* The archive never initializes the station or takes its writer
-   transaction. Read only the file the owner has already opened. *)
+let reader file path validate =
+  let* db = Sqlite_file.open_reader file path in
+  let close () = ignore (Sqlite3.db_close db : bool) in
+  match Db.caught (fun () -> validate db) with
+  | Ok () -> Ok db
+  | Error _ as error -> close (); error
+  | exception exn -> close (); raise exn
+
+(* Replay also reads a live station. It must see its committed WAL. *)
 let archive ~state =
   Db.caught (fun () ->
     let* () = check_folder state in
     let* path = check_file (Filename.concat state station_file) in
-    let* db = Sqlite_file.open_reader (Sqlite_file.Owned journal) path in
-    let close () = ignore (Sqlite3.db_close db : bool) in
-    match Db.caught (fun () -> check db ~name:station_file ~schema:Radio_store_ddl.text) with
-    | Ok () -> Ok db
-    | Error _ as error -> close (); error
-    | exception exn -> close (); raise exn)
+    reader (Sqlite_file.Owned journal) path (fun db -> check db ~name:station_file ~schema:Radio_store_ddl.text))
 
 let broadcast ~state =
-  open_file ~state ~name:"broadcast.sqlite3" ~schema:Radio_store_ddl.broadcast ~durable:true
+  open_file ~state ~name:broadcast_file ~schema:Radio_store_ddl.broadcast ~durable:true
     ~initialize:(fun _ -> Ok ())
 
 let notes ~directory =
   open_file ~state:directory ~name:"song-notes.sqlite3" ~schema:Radio_store_ddl.notes ~durable:false
     ~initialize:(fun _ -> Ok ())
+
+(* The comparison reads two closed backups. Even a read-only SQLite
+   connection may create a WAL index in a writable directory. Inspect the
+   file format before SQLite sees either path, without opening a writer.
+   https://www.sqlite.org/fileformat2.html#file_format_version_numbers *)
+type copies = {
+  named : string;
+  state : string;
+  folder : Unix.stats;
+  station : Unix.stats;
+  broadcast : Unix.stats;
+}
+
+let directory copies = copies.state
+
+let same_entry (a : Unix.stats) (b : Unix.stats) =
+  a.st_dev = b.st_dev && a.st_ino = b.st_ino && a.st_kind = b.st_kind
+  && a.st_uid = b.st_uid && a.st_perm = b.st_perm
+
+let verify_folder path expected =
+  if same_entry expected (Unix.lstat path) then Ok ()
+  else refuse "Offline radio directory changed: %s" path
+
+let verify path expected now =
+  if same_entry expected now && expected.st_nlink = now.st_nlink
+     && expected.st_size = now.st_size && expected.st_mtime = now.st_mtime && expected.st_ctime = now.st_ctime
+  then Ok () else refuse "Offline radio copy changed: %s" path
+
+let no_sidecars path =
+  let absent suffix =
+    let sidecar = path ^ suffix in
+    match Unix.lstat sidecar with
+    | _ -> refuse "Offline radio copy has a SQLite sidecar: %s" sidecar
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok () in
+  Masc_result_list.iter absent [ "-journal"; "-wal"; "-shm" ]
+
+let rollback_header path channel =
+  let signature = "SQLite format 3\000" in
+  match In_channel.really_input_string channel (String.length signature) with
+  | Some magic when String.equal magic signature ->
+    (* The write and read versions are bytes 18 and 19 of the SQLite header. *)
+    In_channel.seek channel 18L;
+    let writing = In_channel.input_byte channel in
+    let reading = In_channel.input_byte channel in
+    (match writing, reading with
+     | Some 1, Some 1 -> Ok ()
+     | Some 2, Some 2 ->
+       refuse "%s is in WAL mode. Provide a closed backup prepared with journal_mode=DELETE." path
+     | Some _, Some _ -> refuse "Unsupported SQLite file format for the offline copy %s" path
+     | None, _ | Some _, None -> refuse "Truncated SQLite header for the offline copy %s" path)
+  | None | Some _ -> refuse "Invalid SQLite header for the offline copy %s" path
+
+let copy state name =
+  let path = Filename.concat state name in
+  let* () = no_sidecars path in
+  let* selected = file_info path in
+  if selected.st_nlink <> 1 then refuse "Offline radio copy must have one link: %s" path
+  else
+    let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ] 0 in
+    let channel = match Unix.in_channel_of_descr fd with
+      | channel -> channel
+      | exception exn -> Unix.close fd; raise exn in
+    Fun.protect ~finally:(fun () -> In_channel.close_noerr channel) (fun () ->
+      let* () = verify path selected (Unix.fstat fd) in
+      let* () = rollback_header path channel in
+      let+ () = verify path selected (Unix.fstat fd) in
+      selected)
+
+let unchanged copies =
+  Db.caught (fun () ->
+    let file name expected =
+      let path = Filename.concat copies.state name in
+      let* () = no_sidecars path in
+      verify path expected (Unix.lstat path) in
+    let* () = verify_folder copies.named copies.folder in
+    let* () = verify_folder copies.state copies.folder in
+    let* () = file station_file copies.station in
+    file broadcast_file copies.broadcast)
+
+let copies ~state =
+  Db.caught (fun () ->
+    let* () = if String.equal state "" then Error "Missing offline radio directory" else Ok () in
+    (* A trailing slash or dot must not hide a symbolic link from lstat. *)
+    let root = if Filename.is_relative state then Sys.getcwd () else Filename.dir_sep in
+    let named = List.fold_left (fun dir -> function
+      | "" | "." -> dir
+      | part -> Filename.concat dir part) root (String.split_on_char '/' state) in
+    let* folder = folder_info named in
+    let state = Unix.realpath named in
+    let* () = verify_folder state folder in
+    let* station = copy state station_file in
+    let* broadcast = copy state broadcast_file in
+    let pair = { named; state; folder; station; broadcast } in
+    let+ () = unchanged pair in
+    pair)
+
+let broadcast_copy copies =
+  let* () = unchanged copies in
+  let path = Filename.concat copies.state broadcast_file in
+  reader Sqlite_file.External path (fun db ->
+    let* () = unchanged copies in
+    let* () = Db.run db "PRAGMA temp_store=MEMORY" in
+    let* () = Db.run db "PRAGMA query_only=ON" in
+    let* () = check db ~name:broadcast_file ~schema:Radio_store_ddl.broadcast in
+    unchanged copies)

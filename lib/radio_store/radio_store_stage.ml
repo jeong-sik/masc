@@ -1,6 +1,7 @@
 module Column = Radio_store_column
 module Database = Radio_store_database
 module Db = Addon_database
+module Files = Radio_store_files
 module Instant = Radio_store_instant
 module Hub = Radio_store_hub
 module Text = Radio_station.Text
@@ -13,17 +14,30 @@ open Result.Syntax
 let prefix = "stage_clear_v1:"
 let pending = prefix ^ "*"
 
-type t = { db : Database.t; hub : Hub.t }
+type access = Playout | Archive of Files.copies
+type t = { db : Database.t; hub : Hub.t; access : access }
 type pending_stop = { key : string; value : string; cue : Hub.stop }
 
 let database t = t.db
 let close t = Fun.protect ~finally:(fun () -> Database.close t.db) (fun () -> Hub.close t.hub)
 
+let unchanged t = match t.access with
+  | Playout -> Ok ()
+  | Archive copies -> Files.unchanged copies
+
+let writable t = match t.access with
+  | Playout -> Ok ()
+  | Archive _ -> Error "An offline radio archive cannot change the stage"
+
 let after_recovery t read =
+  let* () = unchanged t in
   let* stops = Database.rows t.db "SELECT 1 FROM meta WHERE key GLOB ? LIMIT 1"
       [ Db.text pending ] (fun _ -> Ok ()) in
   match stops with
-  | [] -> read t.hub
+  | [] ->
+    let* value = read t.hub in
+    let+ () = unchanged t in
+    value
   | _ -> Error "the previous stage stop is still pending"
 
 let has_audio t ~channel ~at =
@@ -37,6 +51,7 @@ let observe t ~channel ~at =
   { cue; audible; media }
 
 let clear t writer ~channel ~at =
+  let* () = writable t in
   let* _ = Instant.exact "stage stop" at in
   let* channel = Text.slug channel in
   let* () =
@@ -72,6 +87,7 @@ let acknowledge writer stop =
        [ Db.text stop.key; Db.text stop.value ])
 
 let settle t =
+  let* () = writable t in
   let db = t.db in
   let* stops = Database.rows db "SELECT key, value FROM meta WHERE key GLOB ?" [ Db.text pending ] read in
   match stops with
@@ -80,14 +96,32 @@ let settle t =
     let* () = Hub.end_cues t.hub (List.map (fun (stop : pending_stop) -> stop.cue) stops) in
     Database.transaction db (fun writer -> Masc_result_list.iter (acknowledge writer) stops)
 
-let open_ ~state =
-  let* db = Database.open_for_playout ~state in
-  match Hub.open_ ~state with
+let connect db access open_hub =
+  match open_hub () with
   | Error _ as error -> Database.close db; error
   | exception exn -> Database.close db; raise exn
   | Ok hub ->
-    let t = { db; hub } in
-    match settle t with
+    let t = { db; hub; access } in
+    let ready () = match access with
+      | Playout -> settle t
+      | Archive copies -> Files.unchanged copies in
+    match ready () with
     | Ok () -> Ok t
     | Error _ as error -> close t; error
     | exception exn -> close t; raise exn
+
+let open_ ~state =
+  let* db = Database.open_for_playout ~state in
+  connect db Playout (fun () -> Hub.open_ ~state)
+
+let archive ~state =
+  let* copies = Files.copies ~state in
+  let* db = Database.archive ~state:(Files.directory copies) in
+  connect db (Archive copies) (fun () ->
+    let* () = Files.unchanged copies in
+    (* The connection is already READONLY. These settings are local to
+       this comparison and do not affect a reader of a live station. *)
+    let configure sql = Result.map ignore (Database.rows db sql [] (fun _ -> Ok ())) in
+    let* () = configure "PRAGMA temp_store=MEMORY" in
+    let* () = configure "PRAGMA query_only=ON" in
+    Hub.archive copies)

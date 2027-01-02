@@ -186,11 +186,14 @@ let render_compact_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
           ^ compact_tier_tag ~prefix:"smk" av.internal_smoke
         in
         if av.has_any_safety_violation then
-          ( Theme.Status_critical
-          , Glyph.to_utf8 Glyph.Warning_triangle
-            ^ " "
-            ^ say ~ko:"안전위반 " ~en:"Safety "
-            ^ summary )
+          let prefix =
+            if rect.w > 48 then
+              Glyph.to_utf8 Glyph.Warning_triangle
+              ^ " "
+              ^ say ~ko:"안전위반 " ~en:"Safety "
+            else Glyph.to_utf8 Glyph.Warning_triangle ^ " "
+          in
+          (Theme.Status_critical, prefix ^ summary)
         else
           ( Theme.Status_ok
           , Glyph.to_utf8 Glyph.Check_mark ^ " " ^ summary )

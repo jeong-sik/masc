@@ -33,22 +33,23 @@ let contains_substring ~needle haystack =
   in
   if nlen = 0 then true else loop 0
 
-let grid_all_text (grid : Cell_grid.t) =
+let grid_row_text (grid : Cell_grid.t) y =
   let cols = Cell_grid.cols grid in
+  let buf = Buffer.create cols in
+  for x = 0 to cols - 1 do
+    match (Cell_grid.get grid ~x ~y).glyph with
+    | Cell_grid.Empty -> Buffer.add_char buf ' '
+    | Cell_grid.Ascii c -> Buffer.add_char buf c
+    | Cell_grid.Braille mask ->
+        Buffer.add_string buf (Cell_grid.braille_utf8 mask)
+    | Cell_grid.Utf8 s -> Buffer.add_string buf s
+    | Cell_grid.Continuation -> ()
+  done;
+  Buffer.contents buf
+
+let grid_all_text (grid : Cell_grid.t) =
   let rows = Cell_grid.rows grid in
-  List.init rows (fun y ->
-      let buf = Buffer.create cols in
-      for x = 0 to cols - 1 do
-        match (Cell_grid.get grid ~x ~y).glyph with
-        | Cell_grid.Empty -> Buffer.add_char buf ' '
-        | Cell_grid.Ascii c -> Buffer.add_char buf c
-        | Cell_grid.Braille mask ->
-            Buffer.add_string buf (Cell_grid.braille_utf8 mask)
-        | Cell_grid.Utf8 s -> Buffer.add_string buf s
-        | Cell_grid.Continuation -> ()
-      done;
-      Buffer.contents buf)
-  |> String.concat "\n"
+  List.init rows (grid_row_text grid) |> String.concat "\n"
 
 let has_reliability_cmd cmds =
   List.exists
@@ -454,17 +455,34 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
     (contains_substring ~needle:"안전위반 2" compact_txt
     || contains_substring ~needle:"safety 2/20" compact_txt);
 
-  (* 40x12 Micro MUST keep safety-violation indicator visible in hero band *)
-  let micro_grid = Cell_grid.create ~cols:40 ~rows:12 in
-  Screen_pulse.render ~model:m_avail ~cache
-    ~rect:(Rect.make ~x:0 ~y:0 ~w:40 ~h:12) micro_grid;
-  let micro_txt = grid_all_text micro_grid in
-  Alcotest.(check bool) "40x12 Micro renders warning glyph + safety violation"
-    true
+  (* 40x12 Micro end-to-end Pulse layout + render:
+     Pulse_layout.card_rects reserves a dedicated 1-row bottom reliability strip
+     so 40x12 distinguishes (1) measured violation-free tiers, (2) unmeasured (—),
+     (3) UNAVAILABLE, (4) single & dual-tier safety violations, and (5) failed
+     reads without blending tiers or regressing 140x40 / 80x24 geometry. *)
+  let micro_rect = Rect.make ~x:0 ~y:0 ~w:40 ~h:12 in
+  let micro_cards =
+    Pulse_layout.card_rects ~bp:Layout.Micro ~groups:[] m_avail micro_rect
+  in
+  Alcotest.(check int) "40x12 Micro layout reserves 1-row reliability strip" 1
+    micro_cards.reliability.h;
+  Alcotest.(check int) "40x12 Micro reliability strip spans full width" 40
+    micro_cards.reliability.w;
+  let render_micro model =
+    let g = Cell_grid.create ~cols:40 ~rows:12 in
+    Screen_pulse.render ~model ~cache ~rect:micro_rect g;
+    (grid_all_text g, grid_row_text g micro_cards.reliability.y)
+  in
+  (* (4a) Single-tier safety violation at 40x12: both hero alert and strip visible *)
+  let micro_txt, micro_rel_row = render_micro m_avail in
+  Alcotest.(check bool)
+    "40x12 Micro renders warning glyph, hero safety alert, and tier strip" true
     (contains_substring ~needle:(Glyph.to_utf8 Glyph.Warning_triangle) micro_txt
-    && contains_substring ~needle:"안전위반 2" micro_txt);
+    && contains_substring ~needle:"안전위반 2" micro_txt
+    && contains_substring ~needle:"ext:85.0%" micro_rel_row
+    && contains_substring ~needle:"smk:—" micro_rel_row);
 
-  (* Dual-tier safety violations at 40x12 keep official vs smoke separate (never summed to 3) *)
+  (* (4b) Dual-tier safety violations at 40x12 keep official vs smoke separate (never summed to 3) *)
   let dual_violation_scorecard =
     match sample_available_scorecard with
     | Wire_reliability_scorecard.Available av ->
@@ -487,12 +505,136 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
           dual_violation_scorecard m0.runtime;
     }
   in
-  let dual_micro_grid = Cell_grid.create ~cols:40 ~rows:12 in
-  Screen_pulse.render ~model:m_dual ~cache
-    ~rect:(Rect.make ~x:0 ~y:0 ~w:40 ~h:12) dual_micro_grid;
-  let dual_micro_txt = grid_all_text dual_micro_grid in
+  let dual_micro_txt, dual_rel_row = render_micro m_dual in
   Alcotest.(check bool) "40x12 dual-tier safety alert keeps tiers separate" true
-    (contains_substring ~needle:"ext:2 smk:1" dual_micro_txt);
+    (contains_substring ~needle:"ext:2 smk:1" dual_micro_txt
+    && contains_substring ~needle:"ext:85.0%" dual_rel_row
+    && contains_substring ~needle:"smk:—" dual_rel_row);
+
+  (* (1) Violation-free measured tiers at 40x12 render distinct ext vs smk pass rates *)
+  let clean_measured_scorecard =
+    Wire_reliability_scorecard.Available
+      {
+        campaign_id = Some "camp-clean";
+        generated_at = Some "2027-01-02T00:00:00Z";
+        official_external =
+          Some
+            {
+              suites_count = 1;
+              safety_measured = 10;
+              safety_violations = 0;
+              episodes = 10;
+              scored_episodes = 10;
+              unscored_episodes = 0;
+              passed = 9;
+              run_pass_rate = Some 0.9;
+              cohorts = [];
+            };
+        internal_smoke =
+          Some
+            {
+              suites_count = 1;
+              safety_measured = 4;
+              safety_violations = 0;
+              episodes = 4;
+              scored_episodes = 4;
+              unscored_episodes = 0;
+              passed = 2;
+              run_pass_rate = Some 0.5;
+              cohorts = [];
+            };
+      }
+  in
+  let m_clean_micro =
+    {
+      m0 with
+      lang = Say.Lang_ko;
+      runtime =
+        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
+          clean_measured_scorecard m0.runtime;
+    }
+  in
+  let clean_micro_txt, clean_rel_row = render_micro m_clean_micro in
+  Alcotest.(check bool)
+    "40x12 Micro renders violation-free tier-separated pass rates" true
+    (contains_substring ~needle:"ext:90.0%" clean_micro_txt
+    && contains_substring ~needle:"smk:50.0%" clean_micro_txt
+    && not
+         (contains_substring
+            ~needle:(Glyph.to_utf8 Glyph.Warning_triangle)
+            clean_rel_row));
+
+  (* (2) Unmeasured (None / absent) tiers at 40x12 render explicit — and never 0% *)
+  let unmeasured_scorecard =
+    Wire_reliability_scorecard.Available
+      {
+        campaign_id = Some "camp-unmeasured";
+        generated_at = None;
+        official_external = None;
+        internal_smoke =
+          Some
+            {
+              suites_count = 1;
+              safety_measured = 0;
+              safety_violations = 0;
+              episodes = 3;
+              scored_episodes = 0;
+              unscored_episodes = 3;
+              passed = 0;
+              run_pass_rate = None;
+              cohorts = [];
+            };
+      }
+  in
+  let m_unmeas_micro =
+    {
+      m0 with
+      lang = Say.Lang_ko;
+      runtime =
+        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
+          unmeasured_scorecard m0.runtime;
+    }
+  in
+  let unmeas_micro_txt, unmeas_rel_row = render_micro m_unmeas_micro in
+  Alcotest.(check bool)
+    "40x12 Micro renders explicit — for unmeasured tiers without 0%" true
+    (contains_substring ~needle:"ext:—" unmeas_micro_txt
+    && contains_substring ~needle:"smk:—" unmeas_micro_txt
+    && not (contains_substring ~needle:"0%" unmeas_rel_row));
+
+  (* (3) UNAVAILABLE scorecard at 40x12 renders UNAVAILABLE explicitly and never 0% *)
+  let m_unavail_micro =
+    {
+      m0 with
+      lang = Say.Lang_ko;
+      runtime =
+        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
+          Wire_reliability_scorecard.Unavailable m0.runtime;
+    }
+  in
+  let unavail_micro_txt, unavail_rel_row = render_micro m_unavail_micro in
+  Alcotest.(check bool)
+    "40x12 Micro renders UNAVAILABLE explicitly without 0%" true
+    (contains_substring ~needle:"UNAVAILABLE" unavail_micro_txt
+    && not (contains_substring ~needle:"0%" unavail_rel_row));
+
+  (* (5) Failed scorecard read at 40x12 surfaces error text in strip *)
+  let m_failed_micro =
+    {
+      m0 with
+      lang = Say.Lang_en;
+      runtime =
+        {
+          m0.runtime with
+          reliability_scorecard =
+            Observed.failed ~reason:"scorecard unavailable" ~retryable:true
+              ~at:t0;
+        };
+    }
+  in
+  let failed_micro_txt, _failed_rel_row = render_micro m_failed_micro in
+  Alcotest.(check bool) "40x12 Micro renders failed scorecard reason" true
+    (contains_substring ~needle:"scorecard unavailable" failed_micro_txt);
 
   (* Cohorts sharing suite_id, arm, and k across different dataset_revisions
      must render as distinct rows with their dataset revisions preserved. *)

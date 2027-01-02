@@ -362,9 +362,12 @@ sys.exit(2 if code == b"provider_http_402" else 1)
         self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
         saved = await self.invoke("save", revision=saved["revision"], speaker="reporter", profile=PROFILE)
         self.assertEqual(self.config.station.speech["reporter"].document(), PROFILE)
+        updated = {**PROFILE, "direction": "뉴스는 천천히"}
+        saved = await self.invoke("save", revision=saved["revision"], speaker="reporter", profile=updated)
+        self.assertEqual(LiveConfig(self.root).station.speech["reporter"].document(), updated)
         await self.invoke("save", revision=saved["revision"], speaker="radio.dj", profile={})
         self.assertIsNone(self.air.speaker_voice("radio.dj"))
-        self.assertEqual(self.config.station.speech["reporter"].document(), PROFILE)
+        self.assertEqual(self.config.station.speech["reporter"].document(), updated)
 
     async def test_stale_invalid_and_unregistered_writes_never_edit_toml(self):
         original = await self.invoke("status")
@@ -443,7 +446,19 @@ sys.exit(2 if code == b"provider_http_402" else 1)
         path.write_text(json.dumps({**voices, " studio ": "privateVoiceId3"}))
         result = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE,
                                    expected="failed_before_effect")
-        self.assertNotIn("privateVoiceId", json.dumps(result))
+        self.assertEqual(result, {"code": "refused", "message": "Choose distinct names for voice mappings in voices.json"})
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_unreadable_voice_mapping_identifies_the_file_without_exposing_its_contents(self):
+        path = self.config.voices_path
+        path.write_text('{"studio":"privateVoiceId1"')
+        expected = {"code": "refused", "message": "Check the format and permissions of voices.json before editing"}
+        self.assertEqual(await self.invoke("status", expected="failed_before_effect"), expected)
+        path.unlink()
+        target = self.root / "other.json"
+        target.write_text('{"studio":"privateVoiceId2"}')
+        path.symlink_to(target)
+        self.assertEqual(await self.invoke("status", expected="failed_before_effect"), expected)
         self.assertEqual(self.path.read_text(), SOURCE)
 
     async def test_oversize_alias_catalog_refuses_before_editing_or_exceeding_lane_frame(self):
@@ -477,13 +492,25 @@ sys.exit(2 if code == b"provider_http_402" else 1)
                 mapping = '{"studio":"updatedVoice2"}'
                 [receipt] = await asyncio.to_thread(records.ask, self.root / "driver", [
                     ["observe profile", str(self.path), equipment, request, phase, mapping]])
-                self.assertEqual(receipt, {"ok": {"changed": effect, "saved": False}})
+                self.assertEqual(receipt, {"ok": {"changed": effect, "failure": "invalid"}})
                 self.assertEqual(path.read_text(), mapping)
                 self.assertFalse(list(self.root.glob("*.tmp")))
                 if phase == "staged":
                     self.assertEqual(self.path.read_text(), SOURCE)
                 else:
                     self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
+
+    async def test_only_reordering_aliases_during_staging_keeps_the_approved_mappings(self):
+        path = self.config.voices_path
+        path.write_text('{"studio":"originalVoice1","warm":"otherVoice2"}')
+        revision = (await self.invoke("status"))["revision"]
+        request = {"action": "save", "revision": revision, "speaker": "radio.dj", "profile": PROFILE}
+        mapping = '{"warm":"otherVoice2","studio":"originalVoice1"}'
+        [receipt] = await asyncio.to_thread(records.ask, self.root / "driver", [
+            ["observe profile", str(self.path), self.worker._voice_desk.equipment(), request, "staged", mapping]])
+        self.assertEqual(receipt, {"ok": {"changed": "done", "failure": None}})
+        self.assertEqual(path.read_text(), mapping)
+        self.assertEqual(LiveConfig(self.root).station.speech["radio.dj"].document(), PROFILE)
 
     async def test_approved_preview_cannot_switch_to_another_paid_voice_after_validation(self):
         path = self.config.voices_path
@@ -564,9 +591,14 @@ sys.exit(2 if code == b"provider_http_402" else 1)
             synth.assert_called_once()
 
     async def test_unsupported_inline_table_shape_is_preserved(self):
-        raw = b'[participants]\nspeech = { dj = { models = ["runtime"] } }\n'
+        raw = b'[participants]\nhosts = ["dj", "new"]\nspeech = { dj = { models = ["runtime"] } }\n'
         self.path.write_bytes(raw)
         revision = (await self.invoke("status"))["revision"]
-        await self.invoke("save", speaker="dj", profile={"models": ["supertonic"]},
-                          revision=revision, expected="failed_before_effect")
-        self.assertEqual(self.path.read_bytes(), raw)
+        for speaker in ("dj", "new"):
+            with self.subTest(speaker=speaker), patch.object(self.air, "notify_change") as notify:
+                refusal = await self.invoke("save", speaker=speaker, profile={"models": ["supertonic"]},
+                                            revision=revision, expected="failed_before_effect")
+                self.assertEqual(refusal, {"code": "refused", "message":
+                                 "Use a separate participants.speech table for this speaker before editing"})
+                self.assertEqual(self.path.read_bytes(), raw)
+                notify.assert_not_called()

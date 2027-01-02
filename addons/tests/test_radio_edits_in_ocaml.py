@@ -321,12 +321,21 @@ class EditsInOcaml(unittest.TestCase):
                 stale = parent / "station.toml.new"
                 stale.symlink_to(unrelated)
                 [answer] = records.ask(root / "store", [["observe save", str(path), before, ours, event]])
-                self.assertEqual(answer, {"ok": {"saved": saved, "changed": state}})
+                self.assertEqual(answer, {"ok": {"failure": None if saved else "private", "changed": state}})
                 self.assertEqual(tomllib.loads(path.read_text()), tomllib.loads(wanted))
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertTrue(stale.is_symlink())
                 self.assertEqual(unrelated.read_text(), "untouched")
                 self.assertEqual(set(parent.iterdir()), {path, unrelated, stale})
+
+    def test_opening_a_regular_file_as_the_station_directory_is_not_lock_contention(self) -> None:
+        root = self.folder()
+        parent = root / "station"
+        parent.write_bytes(b"keep this")
+        [answer] = records.ask(root / "store", [
+            ["observe save", str(parent / "station.toml"), "", "[station]\n", None]])
+        self.assertEqual(answer, {"ok": {"failure": "private", "changed": "nothing"}})
+        self.assertEqual(parent.read_bytes(), b"keep this")
 
     def test_a_no_op_keeps_the_original_and_still_checks_the_revision(self) -> None:
         root = self.folder()
@@ -342,8 +351,8 @@ class EditsInOcaml(unittest.TestCase):
             ["change settings", text, {"timezone": False}],
             ["change settings", text, {"unknown": False}],
         ])
-        self.assertEqual(answers[0], {"ok": {"saved": True, "changed": "nothing"}})
-        self.assertEqual(answers[1], {"ok": {"saved": False, "changed": "nothing"}})
+        self.assertEqual(answers[0], {"ok": {"failure": None, "changed": "nothing"}})
+        self.assertEqual(answers[1], {"ok": {"failure": "private", "changed": "nothing"}})
         self.assertIn("refused", answers[2])
         self.assertIn("refused", answers[3])
         self.assertEqual(path.stat().st_ino, old_inode)

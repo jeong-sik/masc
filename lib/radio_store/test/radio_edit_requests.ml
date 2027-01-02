@@ -36,7 +36,11 @@ let recorded transfer answer =
     | Lane_action_laws.Not_attempted -> "nothing"
     | Started -> "started"
     | Completed -> "done" in
-  Ok (`Assoc [ "changed", `String changed; "saved", `Bool (Result.is_ok answer) ])
+  let failure = match answer with
+    | Ok _ -> `Null
+    | Error (Edit.Invalid _) -> `String "invalid"
+    | Error (Edit.Private _) -> `String "private" in
+  Ok (`Assoc [ "changed", `String changed; "failure", failure ])
 
 let observed path ~was text event =
   let* event = match event with

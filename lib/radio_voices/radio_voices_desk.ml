@@ -160,10 +160,10 @@ let with_text source numbers text =
 
 let aliases source =
   match source.load_numbers () with
-  | Error _ -> Error (Station.Private "could not read the station's voice aliases")
+  | Error _ -> Error (Station.Invalid "Check the format and permissions of voices.json before editing")
   | Ok entries ->
     match Json.repeated (List.map fst entries) with
-    | Some _ -> Error (Station.Private "two voice mappings have the same alias")
+    | Some _ -> Error (Station.Invalid "Choose distinct names for voice mappings in voices.json")
     | None -> Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
 
 let now source =
@@ -303,13 +303,16 @@ let save source equipment writes ~fits ~revision ~speaker profile =
   let* now = for_speaker source ~revision ~speaker in
   let* speech = Station.input (Config.speech now.station.local_voices "the profile" profile) in
   let* () = Station.input (Masc_result_list.iter (numbered now speaker) (speech.models @ speech.backchannel_models)) in
-  (* Keep the operator's promise to leave inline and dotted definitions
-     alone. A new speaker gets a separate table from the editor. *)
+  (* The general editor can extend an inline table. The voice desk only
+     supports separate speaker tables, including on the first save. *)
+  let separate text =
+    if Radio_station.Edit.speaker_section text speaker then Ok ()
+    else Error (Station.Invalid "Use a separate participants.speech table for this speaker before editing") in
   let* () = match List.assoc_opt speaker now.station.speech with
-    | Some old when old <> speech && not (Radio_station.Edit.speaker_section now.text speaker) ->
-      Error (Station.Invalid "Use a separate participants.speech table for this speaker before editing")
+    | Some old when old <> speech -> separate now.text
     | Some _ | None -> Ok () in
   let* text = Station.internal (Radio_station.Edit.speaker now.text speaker speech) in
+  let* () = if String.equal text now.text then Ok () else separate text in
   let* after = with_text source now.numbers text in
   (* An answer that is too large is refused before anything is written. *)
   let* answer = status source equipment ~fits after in

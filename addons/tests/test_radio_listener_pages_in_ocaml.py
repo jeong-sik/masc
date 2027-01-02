@@ -346,17 +346,19 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             store.db.execute("UPDATE tracks SET tags_json = ? WHERE id = ?", (json.dumps(["숨은노래"]), VIDEO))
 
         async with self.stations(prepare=prepare) as both:
-            async def tracks(**query):
+            async def tracks(*, page_size=None, **query):
                 reply = await self.look(both, 70, "/songs", **query)
                 self.assertEqual(reply.status, 200, query)
                 songs = json.loads(reply.body)["tracks"]
-                self.assertEqual(songs, [public_track(row) for row in both.store.list_tracks(
-                    query=query.get("q", "").strip()[:160], limit=max(1, min(int(query.get("limit", 30)), 60)))])
+                rows = both.store.catalogue_rows()
+                ranked = await asyncio.to_thread(both.store.rank_tracks, query.get("q", "").strip(), rows)
+                self.assertEqual(songs, [public_track(row) for row in ranked[:page_size]])
                 return [song["id"] for song in songs]
 
-            self.assertEqual(len(await tracks()), 30)
-            self.assertEqual(len(await tracks(q="!!!", limit="１００")), 60)
-            self.assertEqual(len(await tracks(limit="-1")), 1)
+            # Expected sizes are part of these cases. Do not repeat the page's limit calculation.
+            for size, params in ((30, {}), (60, {"q": "!!!", "limit": "１００"}), (1, {"limit": "-1"})):
+                with self.subTest(size=size):
+                    self.assertEqual(len(await tracks(page_size=size, **params)), size)
             self.assertEqual(set(await tracks(q="Palette")), {VIDEO, OTHER_VIDEO})
             # The channel's "IU" can match an individual short word. "Genius" cannot.
             self.assertEqual(set(await tracks(q="IU")), {VIDEO, OTHER_VIDEO, f"apple:{APPLE}"})

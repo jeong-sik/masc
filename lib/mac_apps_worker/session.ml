@@ -17,8 +17,14 @@ let longest_to_be_listed = 1.
 (* At a window that is to have the keyboard. *)
 let most_looks = 10
 
+(* For a field for a password to let the keyboard go when a run is over. *)
+let longest_at_a_password = 7.
+
 (* The window of an app that somebody sees over the others, and the keyboard. *)
 type top = Has_it | Lacks_it of window | Unknown
+
+(* Who has used something while a field for a password had the keyboard in the app in front. *)
+type at_a_password = Somebody | Nobody | Nobody_so_far
 
 module Make (Mac : S) = struct
   module Windows_of = Windows.Make (Mac)
@@ -78,6 +84,7 @@ module Make (Mac : S) = struct
     mutable step_began : float;
     mutable came : (int * come) list;
         (* what lay over the window that somebody is in at the last look, and that one itself if it has come so *)
+    mutable was_at_a_password : bool;  (* somebody could have been typing one there when the run looked last *)
     longest : float;
     began : float;
   }
@@ -674,6 +681,19 @@ module Make (Mac : S) = struct
       run.turn <- Option.map (are_in (window.number, itself)) run.turn in
     Option.iter go (on_top_of pid)
 
+  (* They have pressed something in it just before the run brought its own one up over it. *)
+  let have_gone_to run pid (window : window) =
+    let { by_hand_since; last_shortcut; of_a_step; seen = _ } = how_it_came run pid window in
+    (not of_a_step || what_they_did run ~last_shortcut ~since:by_hand_since = Hands.Went_somewhere)
+    && Mac.app_in_front () = Some pid
+
+  (* What the run has brought up over that one is not theirs. *)
+  let move_to run (turn : turn) ((number, _) as theirs) =
+    let now = are_in theirs turn in
+    run.came <- List.remove_assoc number run.came;
+    let is_the_runs over = List.mem over (numbers run.been_in) in
+    run.turn <- Some { now with under = List.filter (Fun.negate is_the_runs) now.under }
+
   (* They have gone to what has come over their window, or it has come of what the run has done and goes back. The one
      that the run is in does so at once when it covers theirs, and any other one as soon as they write. While they only
      look on, that can wait until the turn ends: some close when they lose the keyboard, and the run can go on there. A
@@ -685,11 +705,18 @@ module Make (Mac : S) = struct
     match those_in_their_way run pid number there with
     | Some [] -> false
     | None -> not can_wait && lift_theirs_again run turn
-    | Some (top :: _) ->
+    | Some (top :: below) ->
       let { by_hand_since; last_shortcut; of_a_step; seen = _ } = how_it_came run pid top in
       let is_its_own = is_the_runs run top in
       let is_brought_up_by_the_run = is_its_own && (by_a_press || run.changed >= run.before.since) in
       let has_to_go_back = not can_wait || is_covered run number in
+      (* Under the one of the run there can be another one that they have just gone to. *)
+      let went_to = lazy (
+        let is_next (window : window) = not (is_the_runs run window) in
+        match if is_its_own then List.find_opt is_next below else None with
+        | Some next when (has_to_go_back || is_covered run next.number) && have_gone_to run pid next ->
+          Option.map (fun itself -> next.number, itself) (listed next)
+        | Some _ | None -> None) in
       let lay_over_it = numbers (over_window top.number) in
       let since = if is_its_own then Float.max by_hand_since (has_brought_it_up_at run) else by_hand_since in
       let they_did ~sure = what_they_did run ~sure ~last_shortcut ~since in
@@ -706,8 +733,11 @@ module Make (Mac : S) = struct
         go_along run pid;
         false
       end
-      else if (has_to_go_back || (not is_its_own && Lazy.force deed = Hands.Wrote)) && not (have_gone_on ()) then begin
-        lift_theirs run theirs;
+      else if (has_to_go_back || Option.is_some (Lazy.force went_to)
+               || (not is_its_own && Lazy.force deed = Hands.Wrote))
+           && not (have_gone_on ()) then begin
+        Option.iter (move_to run turn) (Lazy.force went_to);
+        lift_theirs run (Option.value (Lazy.force went_to) ~default:theirs);
         true
       end
       else false
@@ -774,12 +804,23 @@ module Make (Mac : S) = struct
       end
     | None, (Some _ | None) -> ()
 
-  (* What comes of it can be there at once. *)
+  let asks_for_a_password pid = Option.fold (Tree_of.focused pid) ~none:false ~some:Tree_of.hides
+
+  (* A terminal hides what is typed without such a field, and an app in the back that takes itself for the one in front
+     can have one, which keeps nothing there. *)
+  let waits_for_a_password run pid =
+    Mac.hides_what_is_typed ()
+    && (asks_for_a_password pid || not (List.exists asks_for_a_password (Active.told run.shared.active)))
+
+  (* What comes of it can be there at once. Whoever goes on typing a password there can have left the field before the run
+     looks again. *)
   let does run what =
     let from = run.shared.clock.now () in
     run.did <- from, from;
     let done_ = what () in
     run.did <- from, run.shared.clock.now ();
+    if has_the_screen run then
+      run.was_at_a_password <- Option.fold (Mac.app_in_front ()) ~none:false ~some:(waits_for_a_password run);
     give_way run;
     done_
 
@@ -855,8 +896,8 @@ module Make (Mac : S) = struct
     let over_it (window : window) =
       if window.on_screen && window.layer > 0 && window.pid <> in_front && Windows.is_big_enough window
       then Some window.pid else None in
-    let asks pid = Option.fold (Tree_of.focused pid) ~none:false ~some:Tree_of.hides in
-    List.exists asks (List.sort_uniq Int.compare (List.filter_map over_it (Mac.windows ~on_screen_only:true)))
+    let over_all = List.filter_map over_it (Mac.windows ~on_screen_only:true) in
+    List.exists asks_for_a_password (List.sort_uniq Int.compare over_all)
 
   (* While a field for a password has the keyboard in the app in front, macOS lets no other app come there that asks for
      it itself: the rest of what somebody types would go to that one. This is in an app that the run has brought up, and
@@ -870,14 +911,18 @@ module Make (Mac : S) = struct
       Option.map (fun held -> now, held) (Option.bind (Tree_of.focused now) Typing_of.password)
     | Some _ | None -> None
 
-  (* When they have used nothing either since they could see it, nobody types there, and they are to have their own app
-     again. *)
+  (* Since they could see what the run has brought up. *)
+  let have_used_something run ~sure =
+    let since = took_the_screen_at run +. Hands.half_second in
+    what_they_did run ~sure ~since <> Hands.Nothing
+    || Hands_of.are_far_away run.turns.hands run.shared.clock ~since
+
+  (* When they have used nothing either, nobody types there, and they are to have their own app again. *)
   let way_past_a_password run ~theirs =
-    let could_see_it = took_the_screen_at run +. Hands.half_second in
     let password = if has_the_screen run && Mac.app_in_front () <> theirs then password_in_front run else None in
-    if Option.is_some password && not (is_by_hand run ~since:could_see_it)
-       && not (Hands_of.are_far_away run.turns.hands run.shared.clock ~since:could_see_it)
-    then Option.map (fun theirs -> theirs, password) theirs else None
+    let somebody_types = Option.is_some password && have_used_something run ~sure:true in
+    if somebody_types then run.was_at_a_password <- true;
+    if Option.is_some password && not somebody_types then Option.map (fun theirs -> theirs, password) theirs else None
 
   (* As if they had gone back to it themselves. From there every other app comes up when it asks. It has taken half a
      second to be sure that they have used nothing. What they have done meanwhile macOS can tell later still, but it
@@ -888,6 +933,28 @@ module Make (Mac : S) = struct
       Result.iter (fun () ->
           ignore (Clock.until run.shared.clock ~every:Aim.moment ~most:longest_way_to_an_app is_there : bool))
         (Mac.go_to_app theirs)
+    else run.was_at_a_password <- true
+
+  (* There macOS lets every other app go by that asks to come to the front. It lets the next one through as soon as
+     somebody has left the field, and what they type then would go to that one. So none asks until the field is gone and
+     nobody has used anything. They can have left it since the last look, too. *)
+  let wait_at_a_password run ~theirs ~most =
+    let { Looks.clock; ending; _ } = run.shared in
+    let is_there () = match Mac.app_in_front () with
+      | Some now -> theirs <> Some now && not (Ending.is_over ending) && waits_for_a_password run now
+      | None -> false in
+    let was_there = run.was_at_a_password && Mac.app_in_front () <> theirs in
+    let look () =
+      if Ending.is_over ending then Some Nobody
+      else if have_used_something run ~sure:false then Some Somebody
+      else if is_there () then None
+      else Some (if have_used_something run ~sure:true then Somebody else Nobody) in
+    let who =
+      if was_there || is_there () then
+        Option.value (Clock.find clock ~every:Aim.moment ~most look) ~default:Nobody_so_far
+      else Nobody in
+    run.was_at_a_password <- who = Nobody_so_far;
+    who
 
   (* Whoever has taken it in the meantime keeps it, also when that was some steps ago. The cursor goes first, because
      the app that was in front can take its time. The window that they were in comes last, to be the one with the
@@ -895,18 +962,25 @@ module Make (Mac : S) = struct
   let give_back run ~before ~window ~cursor () =
     (* They can go on to another app while it waits to be sure. *)
     let past_a_password = way_past_a_password run ~theirs:before in
+    let wait () = wait_at_a_password run ~theirs:before ~most:longest_at_a_password in
+    let at_a_password = if has_the_screen run && Option.is_none past_a_password then wait () else Nobody in
     let now = Mac.app_in_front () in
-    let stays = has_lost_the_screen run || Option.fold now ~none:false ~some:(is_theirs run) in
+    let stays =
+      has_lost_the_screen run || at_a_password = Somebody || Option.fold now ~none:false ~some:(is_theirs run) in
     (* A step of this run has brought it up, and the other runs see it for as long as the way back takes. *)
     if not stays then Option.iter (has_started run) now;
     run.turns.lent <- None;
     if not stays then begin
       Mac.place_cursor cursor;
       Option.iter (go_past_it run) past_a_password;
-      List.iter (fun ((top : window), itself) ->
-          if Some top.number <> Option.map fst window && is_out_of_sight run top then
-            come_back run (top.number, itself)) run.tops;
-      Option.iter (bring_back ~most:longest_way_to_an_app ~window run) before
+      (* It does not go when somebody has begun to type meanwhile. *)
+      let at_a_password = if Option.is_some past_a_password then wait () else at_a_password in
+      if at_a_password = Nobody then begin
+        List.iter (fun ((top : window), itself) ->
+            if Some top.number <> Option.map fst window && is_out_of_sight run top then
+              come_back run (top.number, itself)) run.tops;
+        Option.iter (bring_back ~most:longest_way_to_an_app ~window run) before
+      end
     end
 
   (* Until then they go on, while the run waits for its turn or for an app to open. *)
@@ -932,7 +1006,8 @@ module Make (Mac : S) = struct
           started = [];
           running = List.map (fun (window : window) -> window.pid) before.windows; before;
           tops = (if front then on_top () else []); opened = [];
-          did = (neg_infinity, neg_infinity); step_began = shared.clock.now (); came = []; longest;
+          did = (neg_infinity, neg_infinity); step_began = shared.clock.now (); came = [];
+          was_at_a_password = false; longest;
           began = shared.clock.now () } in
       let they = they_are_in run in
       if they <> before.in_front then run.before <- as_it_is shared.clock they;
@@ -960,8 +1035,18 @@ module Make (Mac : S) = struct
     let (_ : bool) = get_it_listed run window in
     if not run.front then Ok ()
     else begin
-      if Mac.app_in_front () <> Some window.pid then
-        Option.iter (go_past_it run) (way_past_a_password run ~theirs:run.before.in_front);
-      Aim_of.bring_to_front aim
+      let at_a_password =
+        if Mac.app_in_front () = Some window.pid then Nobody
+        else begin
+          let theirs = run.before.in_front in
+          Option.iter (go_past_it run) (way_past_a_password run ~theirs);
+          wait_at_a_password run ~theirs ~most:longest_way_to_an_app
+        end in
+      (* They are in that app now, also when they have left the field. *)
+      if at_a_password = Somebody then follow run (see run);
+      match at_a_password with
+      | Nobody -> Aim_of.bring_to_front aim
+      | Somebody | Nobody_so_far ->
+        Error "the app in front waits for a password, and somebody at the Mac can be typing it: no other one comes up"
     end
 end

@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from stage import (
-    ARROW_RIGHT, ASKS_FOR_PASSWORDS, BLUE, GREEN, HERE, KEY_X, OVER_ALL, RED, Answer, Colour, Diary, Report, Row, Spot,
-    Stage, Worker, build_apps, choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen,
-    open_by_hand, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand,
-    slide_by_hand, step, switch_by_hand, ticket_of, type_by_hand, type_from_afar, wait_for, write,
+    ARROW_RIGHT, ASKS_FOR_PASSWORDS, BLUE, GREEN, HERE, KEY_X, OVER_ALL, RED, TAB, Answer, Colour, Diary, Report, Row,
+    Spot, Stage, Worker, build_apps, choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of,
+    on_the_screen, open_by_hand, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs,
+    seconds_since_a_hand, slide_by_hand, step, switch_by_hand, ticket_of, type_by_hand, type_from_afar, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -753,14 +753,21 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
                     f"{' and goes on' if goes_on else ''}, while they {'type' if they_type else 'look on'}")
             s.fact(f"where their keys went {when}", dict(keys(s) - before))
             they_are_in(s, "Edge", when)
-        for window in ("Details", "Things"):
+        # Things lies over Details when the run presses in it on macOS 26, and there nobody can click Details.
+        slowly, at_once = [save, wait, wait, save], [save, step("waitForTimeout", milliseconds=300)] * 6
+        moments = [("Edge", "Things", slowly, 2.0), ("Details", "Edge", slowly, 2.0)]
+        moments += [("Details", "Edge", at_once, tenths / 10) for tenths in range(10, 18)]
+        for start, window, steps, seconds in moments:
             they_go_to(s, "Edge")
-            call = s.worker.begin("mac_run", {"window": s.window, "steps": [save, wait, wait, save]}, "ada")
-            time.sleep(2)
-            s.fact(f"the windows as they go to {window}, which lies in the same place as the other one", windows(s))
-            click_by_hand(bars(s)[window])
+            if start == "Details":
+                s.went_well(s.run(second))
+                they_go_to(s, "Details")
+            bar = bars(s)[window]
+            call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+            time.sleep(seconds)
+            click_by_hand(bar)
             s.went_well(s.worker.finish(call))
-            they_are_in(s, window, "when they have gone there in a run")
+            they_are_in(s, window, f"when they have gone there from {start}, {seconds} seconds into a run")
     finally:
         put_up_cover(s.cover)
         put_pointer(pointed)
@@ -1275,6 +1282,34 @@ def whoever_types_their_password_stays_there(s: Stage) -> None:
             s.expect(s.target.is_in_front(), f"they are still in {called} when the run is over", s.target.rows())
             they_type(types, f"and go on in {called}")
             s.expect(not s.cover.rows("input"), f"nothing for {called} goes to their other app", s.cover.rows())
+        finally:
+            put_up_cover(s.cover)
+
+
+def whoever_leaves_the_field_for_their_password_stays_there(s: Stage) -> None:
+    """With Tab, at once or some time after the last key. Until then macOS lets no other app come up that asks."""
+    secret = s.look().number('secure text field "Secret"')
+    for pause in (0.0, 1.0, 2.0):
+        s.target.forget()
+        s.cover.forget()
+        steps = [click(secret), step("waitForTimeout", milliseconds=3000)]
+        call = s.worker.begin("mac_run", {"window": s.window, "front": True, "steps": steps}, "ada")
+        try:
+            s.expect(wait_for(s.target.is_in_front, 5), "the run is in front", s.target.rows())
+            began = time.monotonic()
+            while time.monotonic() < began + 3.3:
+                time.sleep(0.2)
+                type_by_hand(KEY_X)
+            s.expect("x" in str(s.texts().get("Secret")), "they type their password", s.texts())
+            time.sleep(pause)
+            type_by_hand(TAB)
+            s.went_well(s.worker.finish(call))
+            time.sleep(1)
+            type_by_hand(KEY_X)
+            time.sleep(0.5)
+            stay = f"they stay in the app when they leave the field after {pause} seconds"
+            s.expect(s.target.is_in_front(), stay, s.target.rows())
+            s.expect(not s.cover.rows("input"), "and no key goes to their other app", s.cover.rows())
         finally:
             put_up_cover(s.cover)
 
@@ -1949,7 +1984,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_password_in_front_does_not_keep_the_screen, nor_does_one_in_the_back,
     nobody_is_taken_from_a_password_that_they_type,
     whoever_is_asked_for_their_password_again_stays_there, whoever_answers_macos_writes_into_no_other_app,
-    whoever_types_their_password_stays_there,
+    whoever_types_their_password_stays_there, whoever_leaves_the_field_for_their_password_stays_there,
     whoever_takes_the_screen_back_keeps_it, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,

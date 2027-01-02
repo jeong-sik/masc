@@ -1222,6 +1222,28 @@ let whoever_presses_in_theirs_before_a_run_does_goes_on_there () =
         (S.on_top (), S.notes.main))
     (List.init 12 (fun more -> 24 + more))
 
+(* They go on to a third window just before the press of the run brings up its own one over both of theirs. macOS tells
+   of a press half a second later. *)
+let whoever_goes_to_a_third_window_before_a_run_presses_stays_there () =
+  List.iter (fun (they_write, left) ->
+      for twentieths = 50 to 80 do
+        let module S = Scene () in
+        S.Mac.is_macos_26 := true;
+        let their_window number title left =
+          ignore (S.Mac.window S.notes ~number ~title { S.frame with left } [] : element) in
+        their_window 3 "Drafts" left;
+        their_window 2 "Recipes" 300.;
+        S.Mac.bring_up S.notes.pid;
+        S.Mac.raise_window 2;
+        if they_write then S.Mac.on_sleep := S.Mac.writes;
+        let seconds = Float.of_int twentieths /. 20. in
+        S.Mac.after seconds (fun () -> S.Mac.by_hand (); S.Mac.raise_window 3);
+        let press = click (there (10., 10.)) in
+        went_well (S.run [ press; wait 3_000; press; wait 2_000 ]);
+        check where (Printf.sprintf "when they have pressed it after %.2f seconds" seconds) (3, Some 3)
+          (S.on_top (), S.notes.main)
+      done) [ false, 200.; true, 200.; false, 1_000. ]
+
 let whoever_leaves_the_app_of_a_run_sees_the_other_one () =
   List.iter (fun is_macos_26 ->
       let module S = Scene () in
@@ -4283,6 +4305,43 @@ let whoever_can_be_typing_a_password_stays_there () =
       "and it leaves the wrong one there, to be typed over", fill, [ 3., It_selects_all ], 10;
       "the app hangs, and nobody knows", fill, [ 3., It_hangs ], 10 ]
 
+(* As with Tab, to the next field. macOS lets the next app that asks come up from then on. *)
+let whoever_leaves_a_field_for_a_password_stays_in_its_app () =
+  List.iter (fun (they_write, goes_on) ->
+      for tenths = 15 to 75 do
+        let module S = Scene () in
+        S.open_mail ();
+        let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+        add S.window secret;
+        let number = on (number_of (S.look 1) "secure text field") in
+        let leaves_at = Float.of_int tenths /. 10. in
+        let has_come = ref false and goes_elsewhere = ref None in
+        S.Mac.on_front := (fun pid ->
+            if pid = S.notes.pid && not !has_come then begin
+              has_come := true;
+              let write () = S.Mac.writes (); S.Mac.write_over secret "x" in
+              List.iter (fun at -> if at < leaves_at then S.Mac.after at write) they_write;
+              S.Mac.after leaves_at (fun () -> S.Mac.writes (); S.Mac.put_caret S.body)
+            end
+            else if !has_come then goes_elsewhere := Some pid);
+        let more = if goes_on then [ step "open" [ "app", `String "Mail" ] ] else [] in
+        let (_ : answer) = S.run ~front:true (click [ number ] :: more) in
+        S.Mac.sleep 3.;
+        check (option int) (Printf.sprintf "no other app comes up when they leave it after %.1f seconds" leaves_at) None
+          !goes_elsewhere
+      done)
+    (List.concat_map (fun goes_on ->
+         [ List.init 64 (fun more -> 1.2 +. (Float.of_int more /. 10.)), goes_on; [], goes_on ]) [ false; true ])
+
+(* The app has taken the password and goes on by itself. *)
+let whoever_has_left_a_password_to_a_run_has_their_app_again () =
+  let module S = Scene () in
+  add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+  let secret = on (number_of (S.look 1) "secure text field") in
+  S.Mac.on_front := (fun pid -> if pid = S.notes.pid then S.Mac.after 4. (fun () -> S.Mac.put_caret S.body));
+  went_well (S.run ~front:true [ click [ secret ] ]);
+  check int "the person has their app again" 7 !S.Mac.front
+
 (* What they type there comes in as the keys of this worker do. So the next one that it sends hides it. *)
 let whoever_types_a_password_on_another_computer_stays_there () =
   List.iter (fun goes_on ->
@@ -4308,6 +4367,7 @@ let whoever_goes_to_a_password_at_the_last_moment_stays_there () =
       check int "they are still in it" 10 !S.Mac.front) [ 1; 2; 3; 4; 5 ]
 
 type asks = Another_app of { holds : string; by_hand : bool } | The_same_app | Macos | Nobody_and_they_type
+          | Nobody_and_they_leave_it
 
 (* The worker waits to be sure that they have used nothing, and the apps go on. *)
 let whoever_is_asked_for_another_password_stays_there () =
@@ -4320,7 +4380,7 @@ let whoever_is_asked_for_another_password_stays_there () =
         let keychain = S.Mac.new_app ~pid:30 "Keychain" in
         let held = match asks with
           | Another_app { holds; by_hand = _ } -> holds
-          | The_same_app | Macos | Nobody_and_they_type -> "" in
+          | The_same_app | Macos | Nobody_and_they_type | Nobody_and_they_leave_it -> "" in
         let another = for_a_password (S.field held (at 910. 50. 60. 20.)) in
         let place = { left = 900.; top = 0.; wide = 100.; high = 90. } in
         let (_ : element) = S.Mac.window keychain ~number:300 ~title:"Unlock" place [ another ] in
@@ -4337,7 +4397,13 @@ let whoever_is_asked_for_another_password_stays_there () =
             S.Mac.change 300 (fun window -> { window with layer = 1000 });
             S.Mac.raise_window ~over_all:true 300
           | Macos -> S.Mac.bring_up keychain.pid
-          | Nobody_and_they_type -> S.Mac.writes (); S.Mac.write_over secret "x" in
+          | Nobody_and_they_type -> S.Mac.writes (); S.Mac.write_over secret "x"
+          (* When nobody has typed until then, the run has gone on from there through their own app. *)
+          | Nobody_and_they_leave_it when !S.Mac.front <> S.notes.pid -> are_asked := false
+          | Nobody_and_they_leave_it ->
+            S.Mac.writes ();
+            S.Mac.write_over secret "x";
+            S.Mac.after 0.3 (fun () -> S.Mac.writes (); S.Mac.put_caret S.body) in
         S.Mac.on_front := (fun pid ->
             if pid = S.terminal.pid && !are_asked then are_taken_away := true;
             if pid = S.notes.pid && not !has_begun then begin
@@ -4354,7 +4420,9 @@ let whoever_is_asked_for_another_password_stays_there () =
       "another app, which remembers one", Another_app { holds = "remembered"; by_hand = false }, false;
       "another app, and they go there", Another_app { holds = ""; by_hand = true }, true;
       "the same app", The_same_app, false; "macOS", Macos, false; "macOS, and the run goes on", Macos, true;
-      "nobody, and they type", Nobody_and_they_type, false ]
+      "nobody, and they type", Nobody_and_they_type, false;
+      "nobody, and they leave it", Nobody_and_they_leave_it, false;
+      "nobody, and they leave it as the run goes on", Nobody_and_they_leave_it, true ]
 
 (* Some terminals hide what is typed at such a prompt, and tell of their text as ever. *)
 let whoever_types_a_password_in_a_terminal_stays_there () =
@@ -5346,6 +5414,8 @@ let () =
       case "what comes up by a press does not stay over theirs" what_comes_up_by_a_press_does_not_stay_over_theirs;
       case "whoever presses in theirs before a run does goes on there"
         whoever_presses_in_theirs_before_a_run_does_goes_on_there;
+      case "whoever goes to a third window before a run presses stays there"
+        whoever_goes_to_a_third_window_before_a_run_presses_stays_there;
       case "what lay over their window stays there" what_lay_over_their_window_stays_there;
       case "whoever leaves the app of a run sees the other one" whoever_leaves_the_app_of_a_run_sees_the_other_one;
       case "whoever is in the app has the keyboard again when the worker ends"
@@ -5531,6 +5601,9 @@ let () =
       case "a press waits for the space of its app" a_press_in_front_waits_for_the_space_of_its_app;
       case "a field for a password does not keep the front" a_field_for_a_password_does_not_keep_the_front;
       case "whoever can be typing a password stays there" whoever_can_be_typing_a_password_stays_there;
+      case "whoever leaves a field for a password stays in its app" whoever_leaves_a_field_for_a_password_stays_in_its_app;
+      case "whoever has left a password to a run has their app again"
+        whoever_has_left_a_password_to_a_run_has_their_app_again;
       case "whoever types a password on another computer stays there"
         whoever_types_a_password_on_another_computer_stays_there;
       case "whoever goes to a password at the last moment stays there"

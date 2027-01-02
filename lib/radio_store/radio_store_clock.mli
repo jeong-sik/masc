@@ -60,10 +60,24 @@ val inspect :
 val programme_end : context -> float option
 (** A continuous channel has no programme boundary. *)
 
+type broadcast = private {
+  regime : Laws.regime;
+  slot : Laws.slot;
+  air : Laws.playing;
+  stage_audio : bool;
+  segment : string option;
+}
+
+val broadcast :
+  Radio_store_stage.t -> Radio_station.Config.t -> channel:string -> at:float ->
+  (broadcast, string) result
+(** Observe the recorded programme, active segment and multimedia stage
+    in one station snapshot. The remaining queue and in-memory offers
+    belong to the tick. This observation cannot decide the next sound. *)
+
 val read :
   Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> ('a available, string) result) ->
-  classify:(context -> Radio_store_piece.kept -> (Laws.playing, string) result) ->
   live_question:(context -> Radio_store_ask.kept -> (bool, string) result) ->
   current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
   ('a decision, string) result
@@ -77,7 +91,7 @@ val read :
     The shadow worker observes the queue before removal and cannot supply
     this input directly.
     The first id and the channel's playing row are read in this transaction.
-    [classify] identifies the recording of a still active row.
+    The station's material catalogue classifies a still active row.
     [recording_request] names the programme and request being recorded.
     [answer_by] and [next_minute] are absolute deadlines. [served] and the
     booked occurrence are identifiers in whole seconds. In a forecast at

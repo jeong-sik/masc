@@ -647,14 +647,55 @@ module Make (Mac : S) = struct
     | Some theirs when showed theirs -> Some theirs
     | Some _ | None -> None
 
-  (* With this window: macOS stays in the space that it is in when the app has another one there. No longer than the
-     worker is there, and not for an app that has ended. *)
+  let asks_for_a_password pid = Option.fold (Tree_of.focused pid) ~none:false ~some:Tree_of.hides
+
+  (* As macOS itself does over all windows, when it needs an administrator. That window does not get the keyboard while
+     the app in front has it in such a field. So whoever answers without a click first writes into the app in front. *)
+  let another_asks_for_a_password ~in_front =
+    let over_it (window : window) =
+      if window.on_screen && window.layer > 0 && window.pid <> in_front && Windows.is_big_enough window
+      then Some window.pid else None in
+    List.exists asks_for_a_password
+      (List.sort_uniq Int.compare (List.filter_map over_it (Mac.windows ~on_screen_only:true)))
+
+  (* While a field for a password has the keyboard in the app in front, macOS lets no other app come there that asks for
+     it itself: the rest of what somebody types would go to that one. This is in an app that the run has brought up, and
+     [None] when somebody is to type a password. *)
+  let password_in_front run = match Mac.app_in_front () with
+    | Some now when Mac.hides_what_is_typed () && List.mem_assoc now run.brought
+                    (* There is no time to ask an app any more. *)
+                    && not (Ending.is_over run.shared.ending)
+                    && not (another_asks_for_a_password ~in_front:now) ->
+      (* This comes last, because somebody can begin to type there while the others answer. *)
+      Option.map (fun held -> now, held) (Option.bind (Tree_of.focused now) Typing_of.password)
+    | Some _ | None -> None
+
+  (* No longer than the worker is there. *)
+  let comes_up run ~most pid =
+    Clock.until run.shared.clock ~every:Aim.moment ~most (fun () ->
+        Mac.app_in_front () = Some pid || Ending.is_over run.shared.ending)
+
+  (* Whether their own app can come back, and their window in it. Asked for more than once, it would do so as soon as
+     somebody has typed a password in the app in front and gone on to the next field, and get the rest. So they are left
+     alone as long as the keyboard is in a field for one, unless nobody types there: [past] is what it holds then, and
+     macOS takes them back as if they had gone themselves. A terminal hides what is typed without such a field. So does
+     an app in the back, which is in nobody's way. Then theirs is asked for once. *)
+  let can_come_back ?past run pid = match Mac.app_in_front () with
+    | Some now when Mac.hides_what_is_typed () && not (Ending.is_over run.shared.ending) ->
+      let comes = function
+        | Ok () | Error No_answer -> comes_up run ~most:longest_way_to_an_app pid
+        | Error (Gone | Not_offered | Code _) -> false in
+      if not (asks_for_a_password now) then now = pid || comes (Aim_of.call_to_the_front pid)
+      else Option.is_some past && password_in_front run = past && (now = pid || comes (Mac.go_to_app pid))
+    | Some _ | None -> true
+
+  (* With this window: macOS stays in the space that it is in when the app has another one there. Not for an app that
+     has ended. *)
   let bring_back ?(most = longest_to_come_up) ~window run pid =
     let is_in_front () = Mac.app_in_front () = Some pid in
     match Aim_of.call_to_the_front pid with
     | Ok () | Error No_answer ->
-      let (_ : bool) = Clock.until run.shared.clock ~every:Aim.moment ~most (fun () ->
-          is_in_front () || Ending.is_over run.shared.ending) in
+      let (_ : bool) = comes_up run ~most pid in
       let is_there number = Option.fold (Windows_of.find number) ~none:true ~some:Windows_of.has_arrived in
       let has_it (number, _) = is_in_front () && Active_of.focused_window pid = Some number && is_there number in
       Option.iter (fun theirs -> if not (has_it theirs) then come_back run theirs) window
@@ -665,14 +706,18 @@ module Make (Mac : S) = struct
     let go_on (window : window) = if window.pid = pid then ignore (keep_it_listed run window : bool) in
     Result.iter go_on (window run)
 
-  (* They have gone to another one themselves, as to that of the run, and it is on top of the others now. Where they
-     have been before, they are not by chance. *)
+  (* They have gone to this one themselves. Where they have been before, they are not by chance. What the run has
+     brought up over it is not theirs. *)
+  let have_gone_to run (number, itself) =
+    let go (turn : turn) =
+      if List.mem_assoc number turn.theirs then run.came <- List.remove_assoc number run.came;
+      let now = are_in (number, itself) turn and its_own = numbers run.been_in in
+      { now with under = List.filter (fun over -> not (List.mem over its_own)) now.under } in
+    run.turn <- Option.map go run.turn
+
+  (* To the one that is on top of the others now, as to that of the run. *)
   let go_along run pid =
-    let go ((window : window), itself) =
-      let were_there (turn : turn) = List.mem_assoc window.number turn.theirs in
-      if Option.fold run.turn ~none:false ~some:were_there then run.came <- List.remove_assoc window.number run.came;
-      run.turn <- Option.map (are_in (window.number, itself)) run.turn in
-    Option.iter go (on_top_of pid)
+    Option.iter (fun ((window : window), itself) -> have_gone_to run (window.number, itself)) (on_top_of pid)
 
   (* They have gone to what has come over their window, or it has come of what the run has done and goes back. The one
      that the run is in does so at once when it covers theirs, and any other one as soon as they write. While they only
@@ -685,32 +730,45 @@ module Make (Mac : S) = struct
     match those_in_their_way run pid number there with
     | Some [] -> false
     | None -> not can_wait && lift_theirs_again run turn
-    | Some (top :: _) ->
-      let { by_hand_since; last_shortcut; of_a_step; seen = _ } = how_it_came run pid top in
-      let is_its_own = is_the_runs run top in
-      let is_brought_up_by_the_run = is_its_own && (by_a_press || run.changed >= run.before.since) in
+    | Some (top :: _ as over) ->
+      let is_brought_up_by_the_run window =
+        is_the_runs run window && (how_it_came run pid window).of_a_step
+        && (by_a_press || run.changed >= run.before.since) in
       let has_to_go_back = not can_wait || is_covered run number in
       let lay_over_it = numbers (over_window top.number) in
-      let since = if is_its_own then Float.max by_hand_since (has_brought_it_up_at run) else by_hand_since in
-      let they_did ~sure = what_they_did run ~sure ~last_shortcut ~since in
-      let deed = lazy (
-        let so_far = they_did ~sure:false in
-        if has_to_go_back || (so_far <> Hands.Nothing && not is_its_own) then they_did ~sure:true else so_far) in
-      (* To be sure takes a moment. Whoever has left by then has pressed something for that, and whoever has gone on to
-         another window stays there. *)
-      let have_gone_there () = Lazy.force deed = Hands.Went_somewhere && Mac.app_in_front () = Some pid in
       let have_gone_on () = List.exists (fun (window : window) ->
           window.pid = pid && not (List.mem window.number lay_over_it)) (over_window top.number) in
-      (* When the run had done nothing for seconds before, it is theirs, or has come by itself. *)
-      if not of_a_step || (not is_brought_up_by_the_run && have_gone_there ()) then begin
-        go_along run pid;
-        false
-      end
-      else if (has_to_go_back || (not is_its_own && Lazy.force deed = Hands.Wrote)) && not (have_gone_on ()) then begin
-        lift_theirs run theirs;
-        true
-      end
-      else false
+      let deed_at window =
+        let { by_hand_since; last_shortcut; of_a_step; seen = _ } = how_it_came run pid window in
+        let is_its_own = is_the_runs run window in
+        let since = if is_its_own then Float.max by_hand_since (has_brought_it_up_at run) else by_hand_since in
+        let they_did ~sure = what_they_did run ~sure ~last_shortcut ~since in
+        let so_far () =
+          let deed = they_did ~sure:false in
+          if has_to_go_back || (deed <> Hands.Nothing && not is_its_own) then they_did ~sure:true else deed in
+        (* When the run had done nothing for seconds before, it is theirs, or has come by itself. *)
+        if not of_a_step then Hands.Went_somewhere
+        else match so_far () with
+          (* To be sure takes a moment. Whoever has left by then has pressed something for that. *)
+          | Went_somewhere when Mac.app_in_front () <> Some pid -> Hands.Nothing
+          | (Went_somewhere | Wrote | Nothing) as deed -> deed in
+      (* So does whoever has gone on to another window, and stays there. *)
+      let goes_back ~has_to (number, itself) =
+        let goes = has_to && not (have_gone_on ()) in
+        if goes then lift_theirs run (number, itself);
+        goes in
+      (* They can have gone to one just before the run has brought up its own over that. *)
+      match List.find_opt (Fun.negate is_brought_up_by_the_run) over with
+      | None -> goes_back theirs ~has_to:has_to_go_back
+      | Some window ->
+        match deed_at window with
+        | Nothing -> goes_back theirs ~has_to:has_to_go_back
+        | Wrote -> goes_back theirs ~has_to:(has_to_go_back || not (is_the_runs run window))
+        | Went_somewhere when window.number = top.number -> go_along run pid; false
+        | Went_somewhere ->
+          Option.fold (listed window) ~none:false ~some:(fun itself ->
+              have_gone_to run (window.number, itself);
+              goes_back (window.number, itself) ~has_to:(not can_wait || is_covered run window.number))
 
   (* They are in another window of that app. What it opens takes the screen to its space, or lies over theirs in the
      same one, and so does the window that gets the keyboard when something closes or, on macOS 26, when the run takes
@@ -754,7 +812,8 @@ module Make (Mac : S) = struct
     | Some _, _ when run.front && not (has_lost_the_screen run) -> ()
     | Some was, Some now when was <> now ->
       if is_theirs run now then follow run (see run)
-      else if Option.is_none (other_with run now) then
+      else if Option.is_none (other_with run now)
+           && can_come_back run (Option.value run.turns.lent ~default:was) then
         (match run.turns.lent with
          | Some lent -> bring_back run lent ~window:(Active_of.window_in_use lent)
          | None ->
@@ -849,52 +908,22 @@ module Make (Mac : S) = struct
       | [] -> true in
     look (documents ())
 
-  (* As macOS itself does over all windows, when it needs an administrator. That window does not get the keyboard while
-     the app in front has it in such a field. So whoever answers without a click first writes into the app in front. *)
-  let another_asks_for_a_password ~in_front =
-    let over_it (window : window) =
-      if window.on_screen && window.layer > 0 && window.pid <> in_front && Windows.is_big_enough window
-      then Some window.pid else None in
-    let asks pid = Option.fold (Tree_of.focused pid) ~none:false ~some:Tree_of.hides in
-    List.exists asks (List.sort_uniq Int.compare (List.filter_map over_it (Mac.windows ~on_screen_only:true)))
-
-  (* While a field for a password has the keyboard in the app in front, macOS lets no other app come there that asks for
-     it itself: the rest of what somebody types would go to that one. This is in an app that the run has brought up, and
-     [None] when somebody is to type a password. *)
-  let password_in_front run = match Mac.app_in_front () with
-    | Some now when Mac.hides_what_is_typed () && List.mem_assoc now run.brought
-                    (* There is no time to ask an app any more. *)
-                    && not (Ending.is_over run.shared.ending)
-                    && not (another_asks_for_a_password ~in_front:now) ->
-      (* This comes last, because somebody can begin to type there while the others answer. *)
-      Option.map (fun held -> now, held) (Option.bind (Tree_of.focused now) Typing_of.password)
-    | Some _ | None -> None
-
   (* When they have used nothing either since they could see it, nobody types there, and they are to have their own app
-     again. *)
-  let way_past_a_password run ~theirs =
+     again. It takes half a second to be sure of that. What they do meanwhile macOS can tell later still, but it shows
+     in the field, and another one can have the keyboard by then. So [can_come_back] looks at the field once more. *)
+  let past_a_password run =
     let could_see_it = took_the_screen_at run +. Hands.half_second in
-    let password = if has_the_screen run && Mac.app_in_front () <> theirs then password_in_front run else None in
+    let password = if has_the_screen run then password_in_front run else None in
     if Option.is_some password && not (is_by_hand run ~since:could_see_it)
        && not (Hands_of.are_far_away run.turns.hands run.shared.clock ~since:could_see_it)
-    then Option.map (fun theirs -> theirs, password) theirs else None
-
-  (* As if they had gone back to it themselves. From there every other app comes up when it asks. It has taken half a
-     second to be sure that they have used nothing. What they have done meanwhile macOS can tell later still, but it
-     shows in the field, and another one can have the keyboard by now. *)
-  let go_past_it run (theirs, password) =
-    let is_there () = Mac.app_in_front () = Some theirs || Ending.is_over run.shared.ending in
-    if password_in_front run = password then
-      Result.iter (fun () ->
-          ignore (Clock.until run.shared.clock ~every:Aim.moment ~most:longest_way_to_an_app is_there : bool))
-        (Mac.go_to_app theirs)
+    then password else None
 
   (* Whoever has taken it in the meantime keeps it, also when that was some steps ago. The cursor goes first, because
      the app that was in front can take its time. The window that they were in comes last, to be the one with the
      keyboard. The next run waits for its app, or it would take this one for theirs. *)
   let give_back run ~before ~window ~cursor () =
     (* They can go on to another app while it waits to be sure. *)
-    let past_a_password = way_past_a_password run ~theirs:before in
+    let past = past_a_password run in
     let now = Mac.app_in_front () in
     let stays = has_lost_the_screen run || Option.fold now ~none:false ~some:(is_theirs run) in
     (* A step of this run has brought it up, and the other runs see it for as long as the way back takes. *)
@@ -902,11 +931,12 @@ module Make (Mac : S) = struct
     run.turns.lent <- None;
     if not stays then begin
       Mac.place_cursor cursor;
-      Option.iter (go_past_it run) past_a_password;
-      List.iter (fun ((top : window), itself) ->
-          if Some top.number <> Option.map fst window && is_out_of_sight run top then
-            come_back run (top.number, itself)) run.tops;
-      Option.iter (bring_back ~most:longest_way_to_an_app ~window run) before
+      if Option.fold before ~none:true ~some:(can_come_back ?past run) then begin
+        List.iter (fun ((top : window), itself) ->
+            if Some top.number <> Option.map fst window && is_out_of_sight run top then
+              come_back run (top.number, itself)) run.tops;
+        Option.iter (bring_back ~most:longest_way_to_an_app ~window run) before
+      end
     end
 
   (* Until then they go on, while the run waits for its turn or for an app to open. *)
@@ -960,8 +990,11 @@ module Make (Mac : S) = struct
     let (_ : bool) = get_it_listed run window in
     if not run.front then Ok ()
     else begin
+      (* From their own app any other one comes up when it asks. *)
       if Mac.app_in_front () <> Some window.pid then
-        Option.iter (go_past_it run) (way_past_a_password run ~theirs:run.before.in_front);
+        Option.iter (fun theirs ->
+            Option.iter (fun past -> ignore (can_come_back ~past run theirs : bool)) (past_a_password run))
+          run.before.in_front;
       Aim_of.bring_to_front aim
     end
 end

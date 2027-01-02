@@ -88,7 +88,7 @@ module Make (Mac : S) : sig
 
   val has_the_keyboard : t -> Mac.element -> bool
 
-  val give_the_keyboard : t -> Mac.element -> unit
+  val give_the_keyboard : ?press:(unit -> unit) -> t -> Mac.element -> unit
   (** A field of this app, which stays where it is. Whether the field took it shows in
       what is read next. *)
 

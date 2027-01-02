@@ -435,12 +435,14 @@ module Make (Mac : S) = struct
     | Ok [ role ] -> List.mem (text role) choosers && is_in field element
     | Ok _ | Error _ -> false
 
-  let is_in_a_page element =
+  let page_around element =
     let rec up left element = match Mac.read element [ "AXRole"; "AXParent" ] with
-      | Ok [ role; _ ] when text role = web_area -> true
-      | Ok [ _; parent ] when left > 0 -> Option.fold (Value.element parent) ~none:false ~some:(up (left - 1))
-      | Ok _ | Error _ -> false in
+      | Ok [ role; _ ] when text role = web_area -> Some element
+      | Ok [ _; parent ] when left > 0 -> Option.bind (Value.element parent) (up (left - 1))
+      | Ok _ | Error _ -> None in
     up deepest element
+
+  let is_in_a_page element = Option.is_some (page_around element)
 
   (* A page knows exactly what is at a place. Other apps tell of what they draw over something else, too, and a press
      goes through that: Chrome has a group without a name over its tabs, and Safari shows an address as a text over the

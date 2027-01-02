@@ -1222,6 +1222,34 @@ let whoever_presses_in_theirs_before_a_run_does_goes_on_there () =
         (S.on_top (), S.notes.main))
     (List.init 12 (fun more -> 24 + more))
 
+(* To a third one, which lies over theirs or beside it. That of the run comes up over both: on macOS 26 by its press,
+   and elsewhere with a sheet that opens in it. *)
+let whoever_goes_to_a_third_window_before_a_run_presses_stays_there () =
+  List.iter (fun (is_macos_26, left) ->
+      for twentieths = 0 to 100 do
+        let module S = Scene () in
+        S.Mac.is_macos_26 := is_macos_26;
+        let window number title left =
+          ignore (S.Mac.window S.notes ~number ~title { S.frame with left } [] : element) in
+        window 3 "Drafts" left;
+        window 2 "Recipes" 1_000.;
+        let new_one = click [ on (number_of (S.look 1) "button \"New\"") ] in
+        let open_a_sheet () =
+          let place = { left = 300.; top = 300.; wide = 400.; high = 300. } in
+          S.Mac.raise_window 1;
+          add S.window (S.Mac.window S.notes ~number:4 ~role:"AXSheet" place []) in
+        S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.2 open_a_sheet; Ok ()) ];
+        S.Mac.bring_up S.notes.pid;
+        S.Mac.raise_window 2;
+        let seconds = Float.of_int twentieths /. 20. in
+        S.Mac.after seconds (fun () -> S.Mac.by_hand (); S.Mac.raise_window 3);
+        let press = click (there (10., 10.)) in
+        went_well (S.run (if is_macos_26 then [ press; wait 3_000; press; wait 4_000 ]
+                          else [ wait 3_000; new_one; wait 4_000 ]));
+        check where (Printf.sprintf "when they have pressed after %g seconds, at %g" seconds left) (3, Some 3)
+          (S.on_top (), S.notes.main)
+      done) [ true, 300.; true, 1_900.; false, 300.; false, 1_900. ]
+
 let whoever_leaves_the_app_of_a_run_sees_the_other_one () =
   List.iter (fun is_macos_26 ->
       let module S = Scene () in
@@ -2893,6 +2921,7 @@ module Page () = struct
   let reported_range = ref (fun from length -> Some (from, length))
   let empty_paragraph_only = ref false
   let hint : string option ref = ref None  (* of a field for a password in Safari *)
+  let frame_around : element option ref = ref None  (* the draft can be in one *)
   let choosing_takes = ref 0.  (* seconds until what was chosen in the menu is done *)
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
@@ -2923,7 +2952,10 @@ module Page () = struct
           "AXSelectedTextRange", range; "AXSelectedText", unless_hidden (Text chosen_text) ];
       set send "AXEnabled" (Flag is_ready);
       has_now draft parts;
-      has_now page (!bar @ draft :: send :: note @ !others);
+      let draft_as_it_is = match !frame_around with
+        | Some frame -> has_now frame [ draft ]; frame
+        | None -> draft in
+      has_now page (!bar @ draft_as_it_is :: send :: note @ !others);
       if has_the_caret then Mac.put_caret draft
 
   let is_asked () = Mac.after 0.05 (telling ())
@@ -3040,11 +3072,13 @@ module Page () = struct
   (* Its fields say, too, that they take a text as a whole. Its input method answers for one key after the other, and
      for a line break later than for the letters behind it. When the app hears that it is in front, it draws its window
      anew and answers nothing until then, and its page hears of it after that. *)
-  let is_of_safari ?(seconds_for_a_key = 0.) ?(draws_for = 0.) ?(in_the_address = false) () =
+  let is_of_safari ?(seconds_for_a_key = 0.) ?(draws_for = 0.) ?(in_the_address = false) ?(in_a_frame = false) () =
     chat.itself.takes <- [];
+    let frame = element "AXWebArea" (at 1_050. 680. 600. 80.) in
+    if in_a_frame then frame_around := Some frame;
     List.iter (fun it ->
         it.has <- List.remove_assoc "ChromeAXNodeId" it.has;
-        set it "_AXPrimaryScreenHeight" (Number 1_080.)) [ page; draft; send ];
+        set it "_AXPrimaryScreenHeight" (Number 1_080.)) [ page; frame; draft; send ];
     has_now window [ address; view ];
     has_now view [ page ];
     let takes = !Mac.on_key and answered = ref 0. in
@@ -3052,8 +3086,17 @@ module Page () = struct
         answered := Float.max !answered !Mac.time +. seconds_for_a_key;
         let later = if code = Keys.line_break.code then 0.2 else 0. in
         Mac.after (!answered +. later -. !Mac.time) (fun () -> takes ~code ~text held));
-    let page_has_it = ref (not in_the_address) and page_hears_at = ref neg_infinity in
-    let hears_after seconds = page_hears_at := Float.max !page_hears_at (!Mac.time +. seconds) in
+    (* A page and a frame in it say so themselves, and only one of them has the keyboard. *)
+    let its_page = if in_a_frame then frame else page in
+    let has_it = ref (if in_the_address then None else Some page) and hears_at = ref neg_infinity in
+    let tell () =
+      let says it = !Mac.time >= !hears_at && Option.fold !has_it ~none:false ~some:(Mac.same it) in
+      List.iter (fun it -> set it "AXFocused" (Flag (says it))) [ page; frame ] in
+    let hears_after seconds =
+      hears_at := Float.max !hears_at (!Mac.time +. seconds);
+      tell ();
+      Mac.after seconds tell in
+    tell ();
     if in_the_address then Mac.put_caret address;
     if draws_for > 0. then begin
       Mac.answers_all_the_same := is_in_the_page;
@@ -3063,28 +3106,28 @@ module Page () = struct
           Mac.after 0.001 (fun () -> Mac.busy := Some (pid, until)))
     end;
     view.keeps <- Some (fun _ _ ->
-        if not !page_has_it then begin
-          page_has_it := true;
+        if Option.is_none !has_it then begin
+          has_it := Some page;
           Mac.put_caret page;
           hears_after 0.01
         end);
     Mac.on_write := (fun it name ->
-        if it.id = draft.id && name = "AXFocused" && (not !page_has_it || !Mac.time < !page_hears_at) then
-          Mac.bring_up chat.pid;
+        if it.id = draft.id && name = "AXFocused" && get its_page "AXFocused" <> Flag true then Mac.bring_up chat.pid;
         Ok ());
     (* In the back the app says a moment after the field that it has the keyboard. *)
     let keeps = Option.get draft.keeps in
     draft.keeps <- Some (fun name value ->
         if name = "AXFocused" then begin
-          page_has_it := true;
+          has_it := Some its_page;
+          tell ();
           set draft name value;
           Mac.caret_stays := true;
           Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()))
         end;
         keeps name value)
 
-  let has_a_password_of_safari ?draws_for ?in_the_address ~hint:told now =
-    is_of_safari ?draws_for ?in_the_address ();
+  let has_a_password_of_safari ?draws_for ?in_the_address ?in_a_frame ~hint:told now =
+    is_of_safari ?draws_for ?in_the_address ?in_a_frame ();
     hint := Some told;
     set draft "AXSubrole" (Text "AXSecureTextField");
     set draft "AXPlaceholderValue" (Text told);
@@ -3158,22 +3201,35 @@ let safari_gets_every_line_in_its_turn () =
       check bool "and nobody waits for what does not come" true (!P.Mac.time -. began < 4.))
     [ "Rye", "Rye\n귀리\n\nSpelt"; "Slow bread", "\n귀리\nSpelt" ]
 
-(* A page has it come to the front for a field that gets the keyboard before the page has it, and knows that. *)
+(* A page has it come to the front for a field that gets the keyboard before the page has it, and knows that. So has a
+   frame in the page. *)
 let safari_stays_in_the_back_when_a_field_gets_the_keyboard () =
-  let try_it ~hides ~in_the_address hundredths =
+  let try_it ~hides (in_the_address, in_a_frame) hundredths =
     let module P = Page () in
     let draws_for = Float.of_int hundredths /. 100. and came_up = ref false in
-    if hides then P.has_a_password_of_safari ~draws_for ~in_the_address ~hint:"Hidden" ""
-    else (P.is_of_safari ~draws_for ~in_the_address (); P.has ~rich:false "");
+    if hides then P.has_a_password_of_safari ~draws_for ~in_the_address ~in_a_frame ~hint:"Hidden" ""
+    else (P.is_of_safari ~draws_for ~in_the_address ~in_a_frame (); P.has ~rich:false "");
     P.Mac.on_front := (fun pid -> if pid = P.chat.pid then came_up := true);
     let field = number_of (P.look ()) (if hides then "secure text field \"Draft\"" else "text area \"Draft\"") in
     went_well (P.run [ step "fill" [ on field; "text", `String "s3cret" ] ]);
     check string "the field has the text" "s3cret" !P.text;
-    check bool (Printf.sprintf "it has come up, after %d hundredths of a second, hides: %b, in the address: %b"
-                  hundredths hides in_the_address) false !came_up in
+    check bool (Printf.sprintf "it has come up, after %d hundredths of a second, hides: %b, in the address: %b, in a \
+                                frame: %b" hundredths hides in_the_address in_a_frame) false !came_up in
   List.iter (fun hides ->
-      List.iter (fun in_the_address -> List.iter (try_it ~hides ~in_the_address) [ 1; 3; 6; 10; 20; 40 ])
-        [ false; true ]) [ false; true ]
+      List.iter (fun place -> List.iter (try_it ~hides place) [ 1; 3; 6; 10; 20; 40 ])
+        [ false, false; true, false; false, true; true, true ]) [ false; true ]
+
+(* A press would go to what lies over it, so the app comes up for a moment. *)
+let a_field_in_a_frame_is_filled_under_something_else () =
+  let module P = Page () in
+  P.is_of_safari ~in_a_frame:true ();
+  P.has ~rich:false "";
+  P.others := [ P.button "Accept" (at 1_050. 680. 600. 80.) ];
+  P.telling () ();
+  went_well (P.fill "Rye");
+  check string "the field has the text" "Rye" !P.text;
+  check (list string) "nothing else is pressed" [] !P.pressed;
+  check int "the person has their app" 7 !P.Mac.front
 
 (* The first line takes longer than the page is waited for when nothing moves. *)
 let lines_are_typed_beside_what_is_there () =
@@ -4363,6 +4419,60 @@ let whoever_types_a_password_in_a_terminal_stays_there () =
   went_well (S.run ~front:true [ click [ on (number_of (S.look 1) "text area") ] ]);
   check int "the one that asks is still in front" 10 !S.Mac.front
 
+type typed_in = A_field | A_terminal | An_alert | A_field_beside_another_display
+
+(* Their own app would get the rest if it came up as soon as they have left the field. *)
+let whoever_goes_on_from_a_password_stays_there () =
+  List.iter (fun (what, typed_in) ->
+      for tenths = 0 to 80 do
+        let module S = Scene () in
+        let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+        let next = S.field "" (at 720. 280. 100. 20.) in
+        let press_it window = click [ on (number_of (S.look window) "secure text field") ] in
+        let window, press, pid, go_on = match typed_in with
+          | A_field ->
+            List.iter (add S.window) [ secret; next ];
+            1, press_it 1, S.notes.pid, (fun () -> S.Mac.put_caret next)
+          | A_terminal ->
+            S.Mac.hides_all := Some S.notes.pid;
+            1, click [ on (number_of (S.look 1) "text area") ], S.notes.pid, (fun () -> S.Mac.hides_all := None)
+          | An_alert ->
+            let keychain = S.Mac.new_app ~pid:30 "Keychain" in
+            let (_ : element) = S.Mac.window keychain ~number:300 ~title:"Unlock" S.frame [ secret; next ] in
+            S.Mac.put_caret secret;
+            S.Mac.on_press := (fun _ -> S.Mac.bring_up keychain.pid);
+            1, click (there (10., 10.)), keychain.pid, (fun () -> S.Mac.put_caret next)
+          | A_field_beside_another_display ->
+            S.Mac.edge := { x = 2_000.; y = 2_000. };
+            S.Mac.second_display := Some { left = 2_000.; top = 0.; wide = 2_000.; high = 2_000. };
+            let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" { S.frame with left = 2_100. } [] in
+            S.Mac.close 70;
+            let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ secret; next ] in
+            200, press_it 200, S.mail.pid, (fun () -> S.Mac.put_caret next) in
+        (* The cursor goes back as the run ends. *)
+        let has_pressed = ref false in
+        S.Mac.on_sleep := (fun () ->
+            if !S.Mac.pointer <> still then has_pressed := true
+            else if !has_pressed then begin
+              has_pressed := false;
+              S.Mac.after (Float.of_int tenths /. 10.) (fun () -> S.Mac.writes (); go_on ())
+            end);
+        went_well (S.run ~front:true ~window:(Some window) [ press ]);
+        S.Mac.sleep 10.;
+        check int (Printf.sprintf "they have left %s after %d tenths of a second" what tenths) pid !S.Mac.front
+      done)
+    [ "a field", A_field; "a terminal", A_terminal; "an alert", An_alert;
+      "a field, with another display", A_field_beside_another_display ]
+
+(* One that takes itself for the app in front hides what is typed, and gets nothing of it. *)
+let a_password_in_the_back_keeps_nobody_from_their_app () =
+  let module S = Scene () in
+  S.open_mail ();
+  S.mail.active <- true;
+  S.Mac.hides_all := Some S.mail.pid;
+  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+  check int "the person has their app again" 7 !S.Mac.front
+
 let no_run_takes_the_front_from_a_password () =
   let module S = Scene () in
   let theirs = for_a_password (S.field "" (at 10. 50. 60. 20.)) in
@@ -5347,6 +5457,8 @@ let () =
       case "whoever presses in theirs before a run does goes on there"
         whoever_presses_in_theirs_before_a_run_does_goes_on_there;
       case "what lay over their window stays there" what_lay_over_their_window_stays_there;
+      case "whoever goes to a third window before it presses stays there"
+        whoever_goes_to_a_third_window_before_a_run_presses_stays_there;
       case "whoever leaves the app of a run sees the other one" whoever_leaves_the_app_of_a_run_sees_the_other_one;
       case "whoever is in the app has the keyboard again when the worker ends"
         whoever_is_in_the_app_has_the_keyboard_again_when_the_worker_ends;
@@ -5457,6 +5569,7 @@ let () =
       case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
       case "Safari stays in the back when a field gets the keyboard"
         safari_stays_in_the_back_when_a_field_gets_the_keyboard;
+      case "a field in a frame is filled under something else" a_field_in_a_frame_is_filled_under_something_else;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "lines go to the field that was pressed when nobody says where the caret is"
@@ -5537,6 +5650,8 @@ let () =
         whoever_goes_to_a_password_at_the_last_moment_stays_there;
       case "whoever is asked for another password stays there" whoever_is_asked_for_another_password_stays_there;
       case "whoever types a password in a terminal stays there" whoever_types_a_password_in_a_terminal_stays_there;
+      case "whoever goes on from a password stays there" whoever_goes_on_from_a_password_stays_there;
+      case "a password in the back keeps nobody from their app" a_password_in_the_back_keeps_nobody_from_their_app;
       case "no run takes the front from a password" no_run_takes_the_front_from_a_password;
       case "nor from that of another run" no_run_takes_the_front_from_a_password_of_another_one;
       case "a space still sliding is not arrival" a_space_still_sliding_is_not_arrival;

@@ -154,17 +154,19 @@ module Make (Mac : S) = struct
     | Some now -> Tree_of.is_in now element
     | None -> says_that_it_has_it element
 
-  (* WebKit has the app come to the front when a field of a page gets the keyboard while the page is without it, or has
-     not heard yet that it has it:
+  (* WebKit has the app come to the front when a field gets the keyboard before its page says that it has it:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.cpp
-     The view around the page is the app's own, and takes the keyboard where the app is. *)
-  let give_the_keyboard run element =
-    let to_its_page view =
-      try_to_write view "AXFocused" (Flag true);
-      let has_it () = Active_of.focused_window run.pid = Mac.window_of view in
-      (* The app draws its window anew before it answers, and tells the page after that. *)
-      if until run ~most:longest_to_hear has_it then run.clock.sleep moment in
-    if not run.front then Option.iter to_its_page (Pages_of.view_around element);
+     The view around the page is the app's own, and takes the keyboard where the app is. Then the page has it, or a
+     frame in it, and only a press brings it from one to another. *)
+  let give_the_keyboard ?(press = ignore) run element =
+    let to_its_page view page =
+      let has_it () = says_that_it_has_it page in
+      if not (has_it ()) then begin
+        try_to_write view "AXFocused" (Flag true);
+        if not (until run ~most:longest_to_hear has_it) then press ()
+      end in
+    let bring_it_to view = Option.iter (to_its_page view) (Tree_of.page_around element) in
+    if not run.front then Option.iter bring_it_to (Pages_of.view_around element);
     try_to_write element "AXFocused" (Flag true)
 
   let is_missing run { goal; before } =

@@ -165,10 +165,13 @@ let test_receipt_not_signal_authority () = with_fixture (fun fixture ->
   let pid = start fixture a "a-started" in
   let owner = Filename.concat directory "owner.json" in
   let original = In_channel.with_open_bin owner In_channel.input_all in
+  let actual = (live a).started in
   write_owner directory "a" pid "darwin:1.000000" [];
   rejected (Lease.request_termination a);
   Unix.kill pid 0;
-  write_owner directory "a" pid "darwin:1.000000" ["kernel_boot",`String prior_boot];
+  let started = match String.split_on_char ':' actual with
+    | ["darwin";_] -> actual | _ -> "darwin:1.000000" in
+  write_owner directory "a" pid started ["kernel_boot",`String prior_boot];
   rejected (Lease.request_termination a);
   rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"b");
   write owner original;
@@ -199,6 +202,8 @@ let test_reused_group () = with_fixture (fun fixture ->
      ["kernel_boot",`String prior_boot;"confirmed_boot",`String prior_boot]];
   darwin ["kernel_boot",`String prior_boot];
   ok (Lease.request_termination old);settled old;
+  darwin ["confirmed_boot",`String prior_boot];
+  settled (ok (Lease.reopen ~directories:[directory] ~instance_id:"old"));
   write_owner directory "old" pid ("proc:" ^ prior_boot ^ ":1") [];
   settled (ok (Lease.current ~directories:[directory]));
   let next = prepare [directory] "next" in

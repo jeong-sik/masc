@@ -487,35 +487,39 @@ let confirm_previous_boot ~directory ~(expected:process) ~previous_boot =
         let* history = with_history slot t.instance_id (fun fd -> read_history fd t.instance_id) in
         if history.state <> Consumed then refused "the instance did not consume its admission" else
         let* owner = read_owner slot in
-        (match owner with
-         | Some {process;boot=Unnamed} when process=expected ->
-             let* holder = lease_holder slot in
-             if Option.is_some holder then refused "the native lease is held" else
-             (match Unix.kill process.pid 0 with
-              | () -> refused "the process number is still in use"
-              | exception Unix.Unix_error (Unix.ESRCH,_,_) ->
-                  (match darwin_time process.started,
-                         Option.bind (Posix_spawn_detached.process_start 1) darwin_time with
-                   | Some start,Some init when start < init ->
-                       write_metadata slot "owner.json" (owner_json process (Confirmed boot));
-                       Ok ()
-                   | Some _,Some _ | None,_ | Some _,None ->
-                       refused "cannot confirm a Darwin start before this boot"))
-         | Some _ | None -> refused "expected the exact owner receipt without a boot identity")
+        let* process = match owner with
+          | Some {process;boot=Unnamed} when process=expected -> Ok process
+          | Some {boot=(Unnamed | Linux _ | Darwin _ | Confirmed _);_} | None ->
+              refused "expected the exact owner receipt without a boot identity" in
+        let* holder = lease_holder slot in
+        if Option.is_some holder then refused "the native lease is held" else
+        (match Unix.kill process.pid 0 with
+         | () -> refused "the process number is still in use"
+         | exception Unix.Unix_error (Unix.ESRCH,_,_) ->
+             match darwin_time process.started,
+                   Option.bind (Posix_spawn_detached.process_start 1) darwin_time with
+             | Some start,Some init when start < init ->
+                 write_metadata slot "owner.json" (owner_json process (Confirmed boot));
+                 Ok ()
+             | Some _,Some _ | None,_ | Some _,None ->
+                 refused "cannot confirm a Darwin start before this boot")
     | [] | _::_::_ -> refused "expected one native installation slot")
+let live_holder {process;boot} =
+  match boot with
+  | Confirmed _ ->
+      Error (State_invalid "a confirmed previous boot cannot own a current kernel lease")
+  | Unnamed | Linux _ | Darwin _ ->
+      let* different = other_boot boot in
+      let* alive = original_alive process in
+      if alive && not different then Ok (Live process)
+      else Error (State_invalid "kernel lease holder has a different process incarnation")
 let slot_status t slot =
   let* retired = check_current t slot in
   let* owner = read_owner slot in
   let* holder = lease_holder slot in
   match owner with
-  | Some {boot=Confirmed _;_} when Option.is_some holder ->
-      Error (State_invalid "a confirmed previous boot cannot own a current kernel lease")
-  | Some ({process=owner;boot} as receipt) when owner.instance_id=t.instance_id ->
-      if holder=Some owner.pid then
-        let* alive = original_alive owner in
-        let* different = other_boot boot in
-        if alive && not different then Ok (Live owner)
-        else Error (State_invalid "kernel lease holder has a different process incarnation")
+  | Some ({process=owner;_} as receipt) when owner.instance_id=t.instance_id ->
+      if holder=Some owner.pid then live_holder receipt
       else if Option.is_some holder then Error (State_invalid "native receipt differs from kernel lease holder")
       else let* gone = cleared receipt in
         if gone then Ok (if retired then Settled else Cleanup_pending owner)

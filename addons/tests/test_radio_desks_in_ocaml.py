@@ -528,9 +528,10 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         update = {"tool": "radio_settings", "arguments": {
             "action": "save", "revision": revision, "values": [{"key": "song_cooldown_hours", "integer": 22}]}}
         caller = {"kind": "keeper", "name": "operator"}
-        keeper, changed = await self.host._exchange(["lane_call", False, {"caller": caller, **update}])
-        self.assertFalse(changed)
-        self.assertEqual(keeper["structuredContent"]["code"], "operator_only")
+        keeper = await self.host._exchange(["lane_call", False, {"caller": caller, **update}])
+        self.assertFalse(keeper.settings_changed)
+        self.assertFalse(keeper.signals_ready)
+        self.assertEqual(keeper.reply["structuredContent"]["code"], "operator_only")
         confused, changed = await self.host.operator({**update, "tool": "radio_configure"}, previous_pending=False)
         self.assertFalse(changed)
         self.assertEqual(confused["structuredContent"]["result"]["code"], "unknown_tool")

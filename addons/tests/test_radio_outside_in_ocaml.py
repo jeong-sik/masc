@@ -192,8 +192,8 @@ def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
             return ["articles", key], Page(text.encode(), headers={"Content-Type": "application/rss+xml"})
         case "summary":
             _, key, address, headline, text = feeds.page(rng)
-            assert isinstance(text, str) and isinstance(address, str)
-            asked = feeds.spoiled_address(rng, address) if rng.random() < 0.15 else address
+            assert isinstance(text, str) and isinstance(address, str) and isinstance(key, str)
+            asked = feeds.spoiled_address(rng, news_wire.FEEDS[key].publisher, address) if rng.random() < 0.15 else address
             return ["summary", key, asked, headline], Page(text.encode(), headers={"Content-Type": "text/html"})
         case _:
             found = {"title": rng.choice(("팔레트", "밤편지")), "results": rng.sample(range(1_000), rng.randint(0, 9))}
@@ -294,7 +294,8 @@ def found_by_python(question: list[object]) -> object:
     """None when there is nothing to use."""
     match question:
         case ["articles", str() as key]:
-            return feeds.answer(["articles", key, asyncio.run(news_wire.fetch_feed(key)).decode()]).get("ok")
+            raw = asyncio.run(news_wire._publisher_bytes(news_wire.FEEDS[key].url))
+            return feeds.expected_articles(key, raw)
         case ["summary", str() as key, str() as address, str() as headline]:
             item = {"source": {"url": address, "source_id": key}, "title": headline}
             return asyncio.run(news_wire.read_summary(item))

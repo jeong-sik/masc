@@ -238,6 +238,30 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'workflow-toml') return await checkWorkflowToml({ page, origin, size, capture })
     if (journey === 'runtime-cache') return await checkRuntimeCache({ page, origin, size, capture })
     if (journey === 'model-accounts') return await checkModelAccounts({ page, origin, size, capture })
+    if (journey === 'keeper-roster-pin') {
+      // The pin itself can preload the wall on hover or focus. Keep those
+      // requests pending until the mouse click and its state change finish.
+      const wallAsset = /\/keeper-split-wall(?:-[^/]+)?\.(?:js|css|ts)(?:\?|$)/
+      let releaseWall
+      const wallMayLoad = new Promise(resolve => { releaseWall = resolve })
+      await page.route(wallAsset, async route => {
+        await wallMayLoad
+        await route.continue()
+      })
+      try {
+        await page.goto(origin + '/dashboard/#' + ROUTE.keepers)
+        const pin = page.getByTestId('keeper-pin-btn-dawn')
+        await Promise.all([
+          page.waitForRequest(wallAsset, { timeout: 5000 }),
+          pin.click({ timeout: 5000 }),
+        ])
+        await page.getByTestId('keeper-pin-btn-dawn').and(page.locator('[aria-pressed="true"]')).waitFor({ timeout: 5000 })
+        console.info('Keeper roster pin clicked before Split Wall loaded', size)
+      } finally {
+        releaseWall()
+      }
+      return
+    }
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -516,6 +540,7 @@ try {
   // Walked in this order. --journeys chooses some of them, and a name after a minus sign leaves that one out.
   const journeys = [
     'keeper-prompt',
+    'keeper-roster-pin',
     'keeper-services',
     'model-accounts',
     'world',

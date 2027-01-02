@@ -124,7 +124,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(current.fields(NOW)["receiver_code"], "same")
 
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
-        for name, inputs in (("traffic", ("traffic-bulletin.toml",)),
+        for name, inputs in (("models", ("station-reader.toml",)),
+                             ("traffic", ("traffic-bulletin.toml",)),
                              ("news_wire", ("news-sources.toml",)),
                              ("store", ("station-schema.sql",)),
                              ("store_readings", ("playlist.sql",)),

@@ -1,0 +1,4 @@
+# Time allowed for one local read of station.toml.
+timeout_seconds = 5.0
+# Wait between reload attempts when the reader is unavailable.
+retry_seconds = 1.0

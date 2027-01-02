@@ -4471,6 +4471,8 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(asked, [lookup])
             self.assertEqual((song["title"], song["ref"]),
                              ("Long URL Song", "https://music.apple.com/us/song/1559667895"))
+            offline = await self.pub_client.get("/discover", params={"q": long_apple}, headers=hdrs)
+            self.assertEqual((offline.status, await offline.json(), asked), (200, {"items": []}, [lookup]))
 
         # 2. P3: CSP updates dynamically when apple-music.jwt permissions loosen and recover after boot
         r_csp_ok = await self.pub_client.get("/station", headers=hdrs)

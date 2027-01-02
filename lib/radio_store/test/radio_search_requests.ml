@@ -119,7 +119,7 @@ let song id address (about : Tracks.details) =
   shown id about.de_artist about.de_title (Some about.de_seconds) about.de_channel address
 
 let offer : Public.offer -> Yojson.Safe.t = function
-  | Known { id; address; about; _ } -> song id address about
+  | Known entry -> shown entry.id entry.artist entry.title entry.seconds entry.channel entry.address
   | Sold { song = { place; about }; _ } -> song place.id place.address about
   | Described page -> shown page.place.id page.artist page.title page.seconds page.channel page.place.address
 

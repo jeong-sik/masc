@@ -2622,6 +2622,68 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_bad_host.status, 403)
         self._assert_security_headers(r_bad_host)
 
+    async def test_discovery_keeps_public_matches_when_a_catalogue_tag_is_damaged(self):
+        self.assertFalse(self.search.allow_live_network)
+        before = self.store.db.execute("PRAGMA data_version").fetchone()[0]
+        for query in ("Sakamoto", self.track["id"]):
+            reply = await self.client.get("/discover", params={"q": query})
+            self.assertEqual(reply.status, 200)
+            song, = (await reply.json())["items"]
+            self.assertEqual((song["id"], song["title"]), (self.track["id"], self.track["title"]))
+            self.assertFalse(song.keys() & {"tags", "local_path", "added_by", "added_at"})
+        self.assertEqual(self.store.db.execute("PRAGMA data_version").fetchone()[0], before)
+        with self.store.transaction():
+            self.store.db.execute("UPDATE tracks SET tags_json='not JSON' WHERE id=?", (self.track["id"],))
+        other = self.store.upsert_track(
+            track_id="aDifferent1", source=TrackSource.YOUTUBE, title="The other recording",
+            artist="Another artist", seconds=120, tags=["amber"],
+        )
+        for query, expected in (("Sakamoto", self.track), (self.track["id"], self.track), ("amber", other)):
+            reply = await self.client.get("/discover", params={"q": query})
+            self.assertEqual(reply.status, 200)
+            song, = (await reply.json())["items"]
+            self.assertEqual(song["id"], expected["id"])
+            self.assertNotIn("tags", song)
+
+    async def test_delayed_and_damaged_search_replies_do_not_block_the_next_reader(self):
+        waiting, release = asyncio.Event(), asyncio.Event()
+        create = radio_web._discovery_reader
+        children = []
+
+        def hold_one(*args):
+            child = create(*args)
+            children.append(child)
+            if len(children) == 1:
+                exchange = child.request_until
+
+                async def delayed(line, deadline):
+                    child.request_until = exchange
+                    reply = json.loads(await exchange(line, deadline))
+                    waiting.set()
+                    await release.wait()
+                    reply["items"][0]["added_by"] = "private person"
+                    return json.dumps(reply).encode()
+
+                child.request_until = delayed
+            return child
+
+        with patch.object(radio_web, "_discovery_reader", hold_one):
+            async with asyncio.timeout(15):
+                first = asyncio.ensure_future(self.client.get("/discover?q=Sakamoto"))
+                try:
+                    await waiting.wait()
+                    self.assertEqual((await self.client.get("/playlist?ch=main")).status, 200)
+                    parallel = await self.client.get("/discover?q=Sakamoto")
+                    self.assertEqual(parallel.status, 200)
+                    self.assertFalse(first.done())
+                finally:
+                    release.set()
+                    damaged = await first
+            self.assertEqual((damaged.status, await damaged.json()), (503, {"error": "Song search unavailable"}))
+            recovered = await self.client.get("/discover?q=Sakamoto")
+            self.assertEqual(recovered.status, 200)
+            self.assertEqual(len(children), 2)
+
     async def test_request_and_react_security_and_catalog_integrity(self):
         # Missing origin rejected (403)
         r_no_orig = await self.client.post("/request", json={"query": "hello"})

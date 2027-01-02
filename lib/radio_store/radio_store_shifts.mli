@@ -27,6 +27,13 @@ val shift :
 
 (** {1 Changes} *)
 
+type booking = private { kept : kept; written : bool }
+
+val book_with_effect :
+  Radio_store_database.writing -> Radio_shifts_laws.shift -> continues:bool -> at:float -> (booking, string) result
+(** [written] records whether this transaction assigned or confirmed the
+    shift. A known booking returns the existing record without writing. *)
+
 val book :
   Radio_store_database.writing -> Radio_shifts_laws.shift -> continues:bool -> at:float -> (kept, string) result
 (** Gives the shift its place, in the stead of the one that has it now. A

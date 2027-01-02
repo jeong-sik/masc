@@ -38,3 +38,14 @@ val invoke :
   request -> (Yojson.Safe.t, trouble) result
 (** The worker entry point. Establish membership in the live roster before
     reading or changing any shift, inside the same transaction. *)
+
+val invoke_wired :
+  Radio_store_database.t -> load:(unit -> (Radio_station.Config.t, string) result) ->
+  by:string option -> outputs:string list -> now:(unit -> float) ->
+  fits:(Yojson.Safe.t -> bool) -> mark_effect:(unit -> unit) ->
+  signal_ready:(unit -> unit) -> request -> (Yojson.Safe.t, trouble) result
+(** Resolve the invitation and return lines against the roster used for
+    the booking. An empty [outputs] means no installed lines were reported.
+    Check the actual receipt before committing a booking or change.
+    [mark_effect] precedes the commit attempt. Call [signal_ready] once
+    after a successful commit if the sender has a new invitation to handle. *)

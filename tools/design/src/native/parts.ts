@@ -126,7 +126,7 @@ function componentOf(group: readonly [Standing, ...Standing[]], name: string, de
 }
 /** Where there is one tap, its name is the same everywhere. */
 function doing(node: Node): Node {
-  const all = withEach(node, doing)
+  const held = withEach(node, doing), all = held.is === 'words' ? { ...held, runs: held.runs.map(run => (run.does === undefined ? run : { ...run, does: ACTION })) } : held
   return node.means.does === undefined ? all : { ...all, means: { ...all.means, does: ACTION } }
 }
 const hasOneTap = ({ takes }: Component): boolean => takes.some(one => one.is === 'action' && one.name === ACTION)

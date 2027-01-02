@@ -85,8 +85,11 @@ export interface Type {
 export interface Run {
   readonly text: string
   readonly type: Type
-  /** Where it leads. */
+  /** Where it leads, and which link it is: those with the same `mark` are one. In a component that leads elsewhere at each place, and `does` says what a tap on it does. */
   readonly to?: string
+  readonly mark?: string
+  readonly called?: string
+  readonly does?: string
   readonly ground?: Hex
   /** So many px above the line of the others, or below it. */
   readonly raised?: number

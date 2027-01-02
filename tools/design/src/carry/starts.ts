@@ -61,7 +61,7 @@ export interface Begins {
   readonly apps: { readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string> } | undefined
   /** Whether somebody writes in the page, so that the keyboard of a phone comes up over it. */
   readonly isTyped: boolean
-  /** Whether some words among others are a link. */
+  /** Whether some words of the page itself are a link. What one in a part does is for the part to take. */
   readonly isLinked: boolean
   readonly files: ReadonlySet<string>
   /** Those of them that each kind of code needs. */

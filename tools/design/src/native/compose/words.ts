@@ -3,7 +3,7 @@ import { call, type Code, number } from '../code.ts'
 import { type Field, type FieldKind, leadOf, type Node, type Run, type Taken, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Given, type Links, made, nameFor, quoted, sp, worn } from './code.ts'
-import { changeOf, isHeard, isTick, type Kept, sayingBy, type Says } from './component.ts'
+import { changeOf, isHeard, isTick, type Kept, sayingBy, type Says, tapOf } from './component.ts'
 import type { Remembered } from './remembered.ts'
 import type { Ink, Theme } from './theme.ts'
 
@@ -30,7 +30,7 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
   /** Some of the words among others: what they have that those have not. */
   const appended = (run: Run, main: Run): string => {
     // How far something is raised is told by its own size.
-    const { text, made, type, ground, raised, to } = run, around = { face: raised ? '' : faceOf(main), size: raised ? '' : sp(main.type.size), ...letters(main.type) }, more = [...apart({ face: faceOf(run), size: sp(type.size), ...letters(type) }, around), ...(ground === undefined ? [] : [`ground = ${ink(ground)}`]), ...(raised ? [`raised = ${sp(raised)}`] : []), ...(to === undefined ? [] : ['onClick = {}'])]
+    const { text, made, type, ground, raised, to, does } = run, around = { face: raised ? '' : faceOf(main), size: raised ? '' : sp(main.type.size), ...letters(main.type) }, more = [...apart({ face: faceOf(run), size: sp(type.size), ...letters(type) }, around), ...(ground === undefined ? [] : [`ground = ${ink(ground)}`]), ...(raised ? [`raised = ${sp(raised)}`] : []), ...(to === undefined ? [] : [`onClick = ${does === undefined ? '{}' : tapOf(does)}`])]
     return `append(${[says(text, made), ...more].join(', ')})`
   }
   const words = (node: Words): Draw => {

@@ -6,6 +6,8 @@ module Text = Radio_station.Text
 
 open Result.Syntax
 
+let protocol : Yojson.Safe.t = `Assoc [ "radio_daily", `Int 1 ]
+
 (* Only the private book builder supplies [content], which already contains
    escaped text and its markup. No path or database is accepted here. *)
 type publication =

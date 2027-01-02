@@ -77,6 +77,7 @@ let () =
   | "radio-install" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.main env arguments))
   | "radio-controller" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.Link.main env arguments))
   | "radio-patchbay" :: arguments -> exit (Masc_radio_patchbay.main arguments)
+  | [ "radio-daily"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_daily.protocol)
   | [ "radio-daily" ] -> exit (Radio_daily.main ())
   | "radio-signal" :: arguments -> exit (Masc_radio_signal.main arguments)
   | _ -> prerr_endline usage; exit 2

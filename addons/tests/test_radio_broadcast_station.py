@@ -185,7 +185,8 @@ class StationProgramTests(PublicationFixture):
                                            cwd=self.base, env=self.env, text=True, timeout=10)
         self.assertTrue(has_protocol(greeting, "radio_audience", 2))
         self.git("fetch", "-q", "origin")
-        files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker"]
+        files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker",
+                 package / "public-search.toml"]
 
         def installed():
             for path in files:
@@ -217,7 +218,19 @@ class StationProgramTests(PublicationFixture):
                 yield "radio-archive", f"echo {shlex.quote(reply)}\nexit 0"
             yield "radio-patchbay", "echo '{\"radio_patchbay\":6}'\nexit 0"
 
-        for command, response in (*probes(), *audience_probes()):
+        def discovery_probes():
+            command = "radio-discover"
+            reply = json.loads(subprocess.check_output([package / "masc-addon-worker", command, "--protocol"],
+                                                       cwd=self.base, env=self.env, timeout=10))
+            yield command, "exit 2"
+            # A pipe greeting alone cannot attest to the packaged search settings.
+            for invalid in ({"radio_discover": 1}, {"sha256": reply["sha256"]},
+                            *({**reply, "radio_discover": version} for version in (0, 2, True))):
+                yield command, f"echo {shlex.quote(json.dumps(invalid))}\nexit 0"
+            duplicate = '{"radio_discover":1,"radio_discover":1,"sha256":' + json.dumps(reply["sha256"]) + "}"
+            yield command, f"echo {shlex.quote(duplicate)}\nexit 0"
+
+        for command, response in (*probes(), *audience_probes(), *discovery_probes()):
             # Every other command runs the real companion.
             with self.subTest(command=command, response=response), self.companion_probe(
                     f'if [ "$1" = {command} ] && [ "$2" = --protocol ]; then\n{response}\nfi'):

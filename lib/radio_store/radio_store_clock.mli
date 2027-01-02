@@ -3,13 +3,7 @@
 
 module Laws = Radio_clock_laws
 
-type context = {
-  station : Radio_station.Config.t;
-  place : Radio_store_presenters.t;
-  programme : string option;
-  playing : Radio_store_piece.kept option;
-  at : float;
-}
+include module type of struct include Radio_store_clock_context end
 
 type 'a front = {
   id : string;
@@ -22,6 +16,10 @@ type 'a clip = { item : 'a; seconds : float }
 
 type 'a available = {
   stage_audio : bool;
+  outputs : string list;
+      (** Actual output names from the station manifest. An empty list
+          explicitly denotes a host with no reported lines, as in
+          {!Radio_store_script.wired}. *)
   turn_running : bool;
   recording_request : (string * string) option;
   first : 'a front option;
@@ -78,14 +76,18 @@ val broadcast :
 val read :
   Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> ('a available, string) result) ->
-  current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
   ('a decision, string) result
 (** Supply the settings file's station and the tick's Unix time. Dynamic
-    channels and timetables are read in this transaction. The callbacks read
+    channels and timetables are read in this transaction. [observe] reads
     the same programme and time without mutating the station.
     The station's own records determine whether a panel question still
     holds the floor. It must have aired, the reply window must be open
     and the guest must still be available for this programme.
+
+    A presenter script can reserve its pending request only in the
+    editorial programme it was written for. The clock checks assignment
+    and review lines at this cut. The first submission starts the hold.
+    An approved draft awaiting audio leaves room for fill.
 
     [first] is the queue head after expiry and withdrawals, including a
     private question still awaiting its recording. Its id must be first
@@ -110,7 +112,6 @@ val read :
 val replay :
   Radio_store_stage.t -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> stage_audio:bool -> ('a available, string) result) ->
-  current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
   ('a decision, string) result
 (** Evaluate the same decision as {!read} in a read transaction. [stage_audio]
     comes from the stage at [at]. Supply all other observations for this

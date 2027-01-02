@@ -6,6 +6,7 @@ module Mode = Radio_store_mode
 module Piece = Radio_store_piece
 module Playback = Radio_store_playback
 module Presenters = Radio_store_presenters
+module Programme = Radio_store_script_programme
 module Requests = Radio_store_requests
 module Schedule = Radio_station.Schedule
 module Script = Radio_store_script
@@ -15,13 +16,7 @@ open Result.Syntax
 
 module Laws = Radio_clock_laws
 
-type context = {
-  station : Radio_station.Config.t;
-  place : Radio_store_presenters.t;
-  programme : string option;
-  playing : Piece.kept option;
-  at : float;
-}
+include Radio_store_clock_context
 
 type 'a front = {
   id : string;
@@ -34,6 +29,7 @@ type 'a clip = { item : 'a; seconds : float }
 
 type 'a available = {
   stage_audio : bool;
+  outputs : string list;
   turn_running : bool;
   recording_request : (string * string) option;
   first : 'a front option;
@@ -221,7 +217,34 @@ let floor db ctx ~live ~hold (available : _ available) =
   { Laws.fl_line; fl_question; fl_pickup; fl_turn = available.turn_running;
     fl_announced = Option.is_some available.announced; fl_chime = Option.is_some available.chime }
 
-let requests db ctx ~now ~current_script recording =
+(* Only presenter copy can name a listener request. A guest reply and
+   a newsroom story cannot lend their authors' permissions to a draft.
+   The editorial identity includes credits and policy as well as the
+   booking, so matching the playout key alone would be insufficient. *)
+let reserved_request db ctx ~outputs ~since pending =
+  let* scripts = Script.requests_kept db ~channel:ctx.place.channel.id () in
+  match scripts with
+  | [] -> Ok false
+  | _ :: _ ->
+    let* programme = Programme.of_context ctx in
+    let eligible (kept : Script.kept) =
+      (* Once queued, the song owns the request if there is one. Only
+         a piece still waiting on this channel can retain that turn. *)
+      let request =
+        if Radio_scripts_laws.outstanding kept.script then Radio_store_copy.request kept.version.copy
+        else Option.map fst (Script.promised kept) in
+      match request with
+      | None -> Ok false
+      | Some id ->
+        let script = kept.script in
+        let* first = Instant.exact "first submission" kept.first_at in
+        if Laws.reserves since first (List.mem id pending) (Radio_scripts_laws.to_record script)
+           && String.equal script.sc_programme programme.id then
+          Programme.assigned db ctx ~outputs ~reader:false script.sc_author
+        else Ok false in
+    any eligible scripts
+
+let requests db ctx ~now ~outputs recording =
   let channel = ctx.place.channel.id in
   let start = match ctx.place.channel.air.ch_shows with
     | [] -> 0
@@ -232,17 +255,13 @@ let requests db ctx ~now ~current_script recording =
     | Some (key, id), Some active when String.equal key active -> Some id
     | Some _, _ | None, _ -> None in
   let* priority = Requests.priority db ~channel ~since ~recording in
-  let* reserved = match priority.pending with
-    | [] -> Ok []
-    | _ :: _ -> Script.requests_kept db ~channel () in
-  let in_time (script : Script.kept) =
-    let pending = Option.fold ~none:false
-        ~some:(fun id -> List.exists (String.equal id) priority.pending)
-        (Radio_store_copy.request script.version.copy) in
-    let* first = Instant.exact "first submission" script.first_at in
-    if Laws.reserves since first pending (Radio_scripts_laws.to_record script.script)
-    then current_script ctx script else Ok false in
-  let+ rq_reserved = any in_time reserved in
+  (* Consult the editorial queue only if the recording and the normal
+     listener hold would otherwise leave the floor open for fill. *)
+  let+ rq_reserved = match priority.pending with
+    | [] -> Ok false
+    | _ :: _ ->
+      if priority.recording || priority.holds then Ok false
+      else reserved_request db ctx ~outputs ~since priority.pending in
   { Laws.rq_pending = not (List.is_empty priority.pending); rq_recording = priority.recording;
     rq_holds = priority.holds; rq_reserved }
 
@@ -279,7 +298,7 @@ let start (available : _ available) floor action =
   | A_news -> clip available.news
   | A_read -> clip available.part
 
-let decide db station ~channel ~at ~observe ~current_script =
+let decide db station ~channel ~at ~observe =
   let* now = Instant.exact "clock" at in
   let* ctx = context db station ~channel ~at in
   let* (available : _ available) = observe ctx in
@@ -291,7 +310,7 @@ let decide db station ~channel ~at ~observe ~current_script =
     let* plan = programme db ctx ~stage:available.stage_audio in
     let* cut = deadline ctx available in
     let* floor = floor db ctx ~live:plan.pr_live ~hold available in
-    let* requests = requests db ctx ~now ~current_script available.recording_request in
+    let* requests = requests db ctx ~now ~outputs:available.outputs available.recording_request in
     let* offers = offers available in
     let* active, ends = active db ctx ~now in
     let world = Laws.world_of Instant.scale now hold cut plan
@@ -302,11 +321,11 @@ let decide db station ~channel ~at ~observe ~current_script =
 
 let read writing = decide (Database.reading writing)
 
-let replay stage station ~channel ~at ~observe ~current_script =
+let replay stage station ~channel ~at ~observe =
   Database.snapshot (Stage.database stage) (fun db ->
     let observe ctx =
       let* stage_audio = Stage.has_audio stage ~channel ~at in
       let* (available : _ available) = observe ctx ~stage_audio in
       if Bool.equal stage_audio available.stage_audio then Ok available
       else Error "The clock observation disagrees with the recorded stage" in
-    decide db station ~channel ~at ~observe ~current_script)
+    decide db station ~channel ~at ~observe)

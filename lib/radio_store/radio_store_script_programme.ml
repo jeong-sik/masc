@@ -1,4 +1,4 @@
-module Clock = Radio_store_clock
+module Clock = Radio_store_clock_context
 module Document = Radio_station.Document
 module Json = Addon_records.Json
 module Presenters = Radio_store_presenters

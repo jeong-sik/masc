@@ -1,20 +1,19 @@
 """The OCaml station keeps and finds songs as the Python station does.
 
-As in test_radio_store_in_ocaml.py, radio-store-driver and store.py do the same
-random work in a folder each, and must answer alike and leave the same rows.
+The driver and store.py do the same random work in separate folders. For a
+library import the generator also supplies the intended catalog identities.
+Only the driver sees the operator's export.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-import json
 from pathlib import Path
 import random
 import shutil
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -90,19 +89,23 @@ def ways(track: str) -> tuple[str, ...]:
             return (track,)
 
 
-def details(rng: random.Random) -> dict[str, object]:
+def sample_details(rng: random.Random) -> tuple[dict[str, object], str | None]:
+    """Return the description and the field, if any, deliberately spoiled."""
     said: dict[str, object] = {
         "artist": rng.choice(ARTISTS), "title": rng.choice(TITLES), "seconds": rng.choice((180, 181, 200, 14400)),
         "channel": rng.choice(CHANNELS), "tags": rng.choices(TAGS, k=rng.choice((0, 0, 2, 20))), "isrc": rng.choice(CODES),
         "album": rng.choice((None, None, "Palette", " ")), "release_year": rng.choice(YEARS), "local_path": None}
     if rng.random() < 0.08:
-        said.update(rng.choice(({"artist": " "}, {"title": "x" * 181}, {"seconds": 0}, {"seconds": 14401},
-                                {"tags": ["a\nb"]}, {"album": "x" * 181}, {"channel": "x" * 121}, {"title": "a\u200bb"})))
-    return said
+        key, invalid = rng.choice((("artist", " "), ("title", "x" * 181), ("seconds", 0), ("seconds", 14401),
+                                   ("tags", ["a\nb"]), ("album", "x" * 181), ("channel", "x" * 121), ("title", "a\u200bb")))
+        said[key] = invalid
+        return said, key
+    return said, None
 
 
 def song(rng: random.Random, track: str) -> dict[str, object]:
-    said = {**details(rng), "track": rng.choice(ways(track)), "source": source_of(track).value}
+    said, _ = sample_details(rng)
+    said.update(track=rng.choice(ways(track)), source=source_of(track).value)
     if source_of(track) == TrackSource.LOCAL and rng.random() < 0.95:
         said["local_path"] = rng.choice(("새 노래.mp3", "folder/b.flac"))
     if rng.random() < 0.05:
@@ -112,24 +115,40 @@ def song(rng: random.Random, track: str) -> dict[str, object]:
     return said
 
 
-def library(rng: random.Random) -> list[object]:
-    """An operator's list of songs, as exports of several ages write them."""
+def library(rng: random.Random) -> tuple[list[object], list[dict]]:
+    """Draw canonical songs alongside their spelling in different generations of exports."""
     entries: list[object] = [["no song"], {"artist": "IU", "title": "no id", "seconds": 60}]
+    expected = []
     for track in rng.sample(CATALOG, 8):
-        said = details(rng)
-        entry: dict[str, object] = {key: said[key] for key in ("artist", "title", "seconds", "channel", "tags")}
+        said, spoiled = sample_details(rng)
+        metadata = {key: said[key] for key in ("artist", "title", "seconds", "channel", "tags")}
+        entry = metadata.copy()
         source, way = source_of(track), rng.choice(ways(track))
+        declared = None
         if rng.random() < 0.7:
-            entry["source"] = source.value if rng.random() < 0.95 else "tape"
+            declared = source.value if rng.random() < 0.95 else "tape"
+            entry["source"] = declared
         own = {TrackSource.SPOTIFY: "spotify_uri", TrackSource.APPLE_MUSIC: "apple_song",
                TrackSource.SOUNDCLOUD: "soundcloud_url", TrackSource.YOUTUBE: "video"}.get(source, "id")
-        if own == "apple_song" and rng.random() < 0.5:
+        number = source is TrackSource.APPLE_MUSIC and rng.random() < 0.5
+        field = own if rng.random() < 0.7 else rng.choice(("id", "url"))
+        target: str | None = track
+        if number:
             way = track.removeprefix("apple:")
-        entry[own if rng.random() < 0.7 else rng.choice(("id", "url"))] = way
-        if own == "spotify_uri" and own in entry and rng.random() < 0.5:
+            # One of our three Apple numbers is also a video. Without a
+            # provider label only that number identifies a song.
+            if field != own and declared != source.value:
+                target = way if way in VIDEOS else None
+        entry[field] = way
+        if source is TrackSource.SPOTIFY and field == own and rng.random() < 0.5:
             entry["video"] = VIDEOS[0]
         entries.append(entry)
-    return entries
+        # Local files enter through a folder scan, never an operator's export.
+        if (target is not None and source is not TrackSource.LOCAL and spoiled not in metadata
+                and declared in (None, source.value)):
+            expected.append({**metadata, "channel": metadata["channel"] or "", "track_id": target,
+                             "source": source_of(target), "url": SOUNDCLOUD.get(target, "")})
+    return entries, expected
 
 
 def settings(rng: random.Random) -> dict[str, object]:
@@ -215,9 +234,6 @@ def meaning(store: RadioStore, request: Request) -> object:
             return names(store.matching_tracks(query, source=source if isinstance(source, str) else None))
         case ["count"]:
             return store.count_tracks()
-        case ["seed", list() as entries, float() as at]:
-            with mock.patch("store_tracks.time.time", return_value=at):
-                return store.seed_library_bytes(json.dumps(entries).encode())
         case _:
             raise AssertionError(f"not a request: {request}")
 
@@ -255,7 +271,8 @@ class CatalogInOcaml(unittest.TestCase):
         track, source = rng.choice(CATALOG), rng.choice((None, None, *(source.value for source in TrackSource)))
         files = [[one, path, pin] for one in (*LOCAL, *VAULT) for path in (None, "새 노래.mp3", "folder/b.flac")
                  for pin in (None, "1d" * 32) if rng.random() < 0.7]
-        clean = [{**details(random.Random(number)), "channel": rng.choice(CHANNELS), "artist": rng.choice(ARTISTS).strip(),
+        description, _ = sample_details(random.Random(number))
+        clean = [{**description, "channel": rng.choice(CHANNELS), "artist": rng.choice(ARTISTS).strip(),
                   "title": rng.choice(TITLES), "seconds": rng.choice((180, 200)), "tags": [], "album": None,
                   "track": video, "source": "youtube"} for video in rng.sample(VIDEOS, 2)]
         kinds: tuple[tuple[int, Request], ...] = (
@@ -286,7 +303,7 @@ class CatalogInOcaml(unittest.TestCase):
         first: list[Request] = [["add song", song(rng, track), None, float(at)]
                                 for at, track in enumerate(rng.sample(CATALOG, min(SONGS, len(CATALOG))), 1)]
         then = [self.step(rng, number, float(1000 + number), file) for number in range(STEPS)]
-        return [*first, *then, ["seed", library(rng), 9000.0], ["count"]]
+        return [*first, *then]
 
     def test_the_same_work_leaves_the_same_songs(self) -> None:
         rng = random.Random(62_700)
@@ -297,6 +314,17 @@ class CatalogInOcaml(unittest.TestCase):
             ours, theirs = self.folder / f"ocaml-{folder}", self.folder / f"python-{folder}"
             store = RadioStore(theirs)
             expected = [answer(store, request) for request in requests]
+            entries, accepted = library(rng)
+            at = 9000.0
+            for recording in accepted:
+                store.upsert_track(**recording, added_by="seed", now=at)
+            requests.append(["seed", entries, at])
+            expected.append({"ok": len(accepted)})
+            # Check the songs themselves, including earlier metadata pinned
+            # by active segments and rows an invalid entry cannot change.
+            after: list[Request] = [["count"], *[["song", track] for track in CATALOG]]
+            requests.extend(after)
+            expected.extend(answer(store, request) for request in after)
             store.close()
             for request, wanted, said in zip(requests, expected, records.ask(ours, requests), strict=True):
                 with self.subTest(folder=folder, request=request, python=wanted.get("refused"),
@@ -311,6 +339,32 @@ class CatalogInOcaml(unittest.TestCase):
         self.assertGreater(min(done.values()), 20, done)
         self.assertGreater(refused, FOLDERS)
         self.assertGreater(found, FOLDERS * 8)
+
+    def test_a_video_and_an_apple_song_can_share_a_number(self) -> None:
+        number = "12345678901"
+        apple = "apple:" + number
+        credits = {"artist": "IU", "seconds": 180}
+        entries = [
+            {**credits, "id": number, "title": "Live", "source": None, "spotify_uri": None,
+             "apple_song": None, "soundcloud_url": None, "video": None},
+            {**credits, "id": number, "source": "apple_music", "title": "Studio"},
+        ]
+        conflicts = [
+            {**credits, "source": "spotify", "apple_song": number, "title": "Wrong service"},
+            {**credits, "spotify_uri": apple, "id": number, "title": "Wrong provider field"},
+            *({**credits, "source": bad, "id": number, "title": "Unknown service"}
+              for bad in ("tape", "", 3)),
+            *({**credits, "apple_song": bad, "video": number, "title": "Invalid song"}
+              for bad in ("", 3)),
+        ]
+        added, skipped, count, video, song = records.ask(self.folder / "numbers", [
+            ["seed", entries, 10.0], ["seed", conflicts, 20.0], ["count"], ["song", number], ["song", apple],
+        ])
+        self.assertEqual((added, skipped, count), ({"ok": 2}, {"ok": 0}, {"ok": 2}))
+        for reply, wanted in ((video, (number, "youtube", "Live")), (song, (apple, "apple_music", "Studio"))):
+            row = reply.get("ok")
+            assert isinstance(row, dict), reply
+            self.assertEqual((row["id"], row["source"], row["title"]), wanted)
 
     def test_a_song_that_lacks_a_word_comes_last(self) -> None:
         for count in (5, 6):

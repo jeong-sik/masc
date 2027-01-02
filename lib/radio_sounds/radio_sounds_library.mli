@@ -1,5 +1,8 @@
 (** Supplied metadata and measured files for one catalogue reload. *)
 
+val protocol : Yojson.Safe.t
+(** Version of the private prepare and install exchange. *)
+
 type inputs = {
   seed_file : string option;
   music_dir : string option;

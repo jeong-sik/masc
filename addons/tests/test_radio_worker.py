@@ -29,6 +29,135 @@ from radio_tools import OPERATOR_ONLY_TOOLS, READ_TOOLS
 
 
 class Worker(BroadcastCase):
+    def library_song(self, title="First"):
+        path = self.data_dir / "library.json"
+        path.write_text(json.dumps([{"apple_song": "12345678901", "artist": "Band", "title": title,
+                                     "seconds": 173}]), encoding="utf-8")
+        path.chmod(0o600)
+        return path
+
+    async def test_catalogue_uses_the_prepared_edition_without_holding_the_writer(self):
+        from worker import import_library
+
+        path = self.library_song()
+
+        async def other_edit():
+            with self.store.transaction():
+                self.assertIsNone(self.store.get_track("apple:12345678901"))
+                self.library_song("Next")
+
+        counts = await import_library("masc-addon-worker", self.store.state_dir, seed_file=path,
+                                      music_dir=None, ffprobe=None, before_install=other_edit)
+        self.assertEqual(counts, {"seeded_tracks": 1, "local_tracks": 0, "skipped": 0})
+        self.assertEqual(self.store.get_track("apple:12345678901")["title"], "First")
+        reply = await self._call_op("radio_configure", {"action": "reload"})
+        result = reply["structuredContent"]
+        self.assertEqual(result["status"], "confirmed", result)
+        self.assertEqual((result["result"]["seeded_tracks"], result["result"]["local_tracks"]), (1, 0))
+        self.assertEqual(self.store.get_track("apple:12345678901")["title"], "Next")
+
+    async def test_a_fixed_column_export_preserves_null_and_counts_rejected_songs(self):
+        path = self.library_song()
+        song, = json.loads(path.read_text())
+        selected = dict(song, source="apple_music", spotify_uri=None, soundcloud_url=None)
+        other = dict(song, source=None, spotify_uri=None, apple_song=None, soundcloud_url=None,
+                     id="12345678901", video=None, title="Video")
+        rows = [selected, other, dict(other, source="tape"), dict(other, apple_song=3), dict(other, source="")]
+        path.write_text(json.dumps(rows), encoding="utf-8-sig")
+        response = (await self._call_op("radio_configure", {"action": "reload"}))["structuredContent"]
+        self.assertEqual(response["status"], "confirmed", response)
+        page = response["result"]
+        self.assertEqual((page["seeded_tracks"], page["local_tracks"], page["skipped"]), (2, 0, 3))
+        self.assertEqual(self.store.get_track("apple:12345678901")["title"], "First")
+        self.assertEqual(self.store.get_track("12345678901")["title"], "Video")
+
+    async def test_invalid_catalogue_names_the_input_only_on_the_private_error_stream(self):
+        path = self.library_song()
+
+        async def refused(option, content):
+            path.write_bytes(content)
+            child = await asyncio.create_subprocess_exec(
+                "masc-addon-worker", "radio-library", "--state", str(self.store.state_dir), option, str(path),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            out, err = await child.communicate()
+            self.assertNotEqual(child.returncode, 0)
+            self.assertEqual(json.loads(out), {"refused": "library"})
+            self.assertIn(path.name.encode(), err)
+            self.assertNotIn(b"private-content", err)
+            return err
+
+        malformed = await refused("--seed-file", b'[private-content')
+        wrong_shape = await refused("--seed-file", b'{"title":"private-content"}')
+        folder = await refused("--music-dir", b"private-content")
+        self.assertEqual(len({malformed, wrong_shape, folder}), 3)
+        self.assertIsNone(self.store.get_track("apple:12345678901"))
+
+    async def test_unreadable_library_and_rejected_settings_do_not_install_songs(self):
+        path = self.library_song()
+        moved = path.with_name("other.json")
+        path.rename(moved)
+        path.symlink_to(moved)
+
+        async def refused():
+            response = await self._call_op("radio_configure", {"action": "reload"})
+            self.assertEqual(response["structuredContent"]["status"], "failed_before_effect", response)
+            self.assertIsNone(self.store.get_track("apple:12345678901"))
+
+        await refused()
+        path.unlink()
+        path.write_bytes(b'{"tokens":"private text"}')
+        await refused()
+        self.library_song()
+        self.cfg_path.write_text("[station")
+        await refused()
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML)
+        answer = await self._call_op("radio_configure", {"action": "reload"})
+        self.assertEqual(answer["structuredContent"]["status"], "confirmed")
+        self.assertEqual(self.store.get_track("apple:12345678901")["seconds"], 173)
+
+    async def test_failed_local_registration_rolls_back_the_seed_rows_as_well(self):
+        self.library_song()
+        music = self.root / "music"
+        music.mkdir()
+        (music / "Band - On air.mp3").write_bytes(b"fixture")
+        probe = self.root / "probe"
+        probe.write_text("#!/bin/sh\necho 187\n")
+        probe.chmod(0o700)
+        self.search.music_dir, self.search.ffprobe = music, str(probe)
+        self.store.db.execute("""
+            CREATE TRIGGER refuse_local BEFORE INSERT ON tracks
+            WHEN NEW.source='local' AND EXISTS (SELECT 1 FROM tracks WHERE id='apple:12345678901')
+            BEGIN SELECT RAISE(ABORT, 'fixture failure after the seed'); END
+        """)
+        before = self.store.count_tracks()
+        answer = await self._call_op("radio_configure", {"action": "reload"})
+        self.assertEqual(answer["structuredContent"]["status"], "outcome_unknown", answer)
+        self.assertEqual(self.store.count_tracks(), before)
+        self.assertIsNone(self.store.get_track("apple:12345678901"))
+        self.store.db.execute("DROP TRIGGER refuse_local")
+        result = (await self._call_op("radio_configure", {"action": "reload"}))["structuredContent"]
+        self.assertEqual(result["status"], "confirmed", result)
+        self.assertEqual((result["result"]["seeded_tracks"], result["result"]["local_tracks"]), (1, 1))
+        self.assertEqual(self.store.count_tracks(), before + 2)
+
+    async def test_a_lost_catalogue_receipt_does_not_repeat_the_write(self):
+        self.library_song()
+        reader = publication_companion(self.root)
+        attempts = self.root / "attempts"
+        interrupted = self.root / "interrupted"
+        interrupted.write_text(
+            "#!/bin/sh\n"
+            f"echo start >> {shlex.quote(str(attempts))}\n"
+            f'{shlex.quote(reader)} "$@" | {{ IFS= read -r line && printf "%s\\n" "$line"; '
+            "IFS= read -r result; exit 1; }\n")
+        interrupted.chmod(0o700)
+        with patch.object(self.air, "companion", str(interrupted)):
+            reply = await self._call_op("radio_configure", {"action": "reload"})
+        self.assertEqual(reply["structuredContent"]["status"], "outcome_unknown", reply)
+        self.assertEqual(self.store.get_track("apple:12345678901")["title"], "First")
+        self.assertEqual(attempts.read_text().splitlines(), ["start"])
+
     async def test_concurrent_two_channel_broadcast_and_authority(self):
         # host-a broadcasts on main, host-b broadcasts simultaneously on cinema
         r_main = await self._call_keeper("host-a", "radio_speak", {

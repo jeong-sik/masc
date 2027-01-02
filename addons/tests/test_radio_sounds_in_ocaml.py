@@ -1,38 +1,50 @@
-"""The sound files of a radio station, as Python (addons/radio/audio_files.py and the
-scan of search.py) and OCaml (Radio_sounds) read them."""
+"""Voice and song reads, and the catalog built from a station's music folder."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import closing
 import hashlib
+import json
 import os
 from pathlib import Path
 import random
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "radio")]
 import audio_files  # noqa: E402
 from audio_files import read_local_track_slice_safe, read_voice_safe, stat_voice_safe  # noqa: E402
 from listening import LocalMaster  # noqa: E402
-import search  # noqa: E402
-from search import TrackSearcher  # noqa: E402
-from store import RadioStore  # noqa: E402
+from models import identity  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 
 TREES = 40
 PARTS = 12
 AT = 1_800_000_000.5
-NAMES = ("산울림 - 청춘", "Bjo\u0308rk - Jóga", "Nina - Sinnerman - Live", " - 제목", "가수 - ", " - ", "  ", "제목만",
-         "a-b", "One  -  Two", "점.있는.이름", ".숨김", "x" * 119 + " - y", "x" * 121 + " - y", "x" * 181,
-         "가수 - " + "y" * 180, "줄\n바꿈 - 노래", "e\u200bf - g", "")
+# Each stem comes with its expected credit. No credit means a bad name.
+# An absent artist in a credit means the title belongs to its folder.
+NAMES: tuple[tuple[str, tuple[str | None, str] | None], ...] = (
+    ("산울림 - 청춘", ("산울림", "청춘")), ("Bjo\u0308rk - Jóga", ("Björk", "Jóga")),
+    ("Nina - Sinnerman - Live", ("Nina", "Sinnerman - Live")), (" - 제목", ("Local Library", "제목")),
+    ("가수 - ", ("가수", "가수 -")), (" - ", ("Local Library", "-")), ("  ", None),
+    ("제목만", (None, "제목만")), ("a-b", (None, "a-b")), ("One  -  Two", ("One", "Two")),
+    ("점.있는.이름", (None, "점.있는.이름")), (".숨김", (None, ".숨김")),
+    ("x" * 119 + " - y", ("x" * 119, "y")), ("x" * 121 + " - y", None), ("x" * 181, None),
+    ("가수 - " + "y" * 180, ("가수", "y" * 180)), ("줄\n바꿈 - 노래", None), ("e\u200bf - g", None), ("", None),
+)
 FOLDERS = ("산울림", "Nina ", "앨범 - 하나", ".cache", "묶음.mp3")
-ENDINGS = (".mp3", ".MP3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".txt", "", ".mp3.part", ".")
-LENGTHS = ("183.500000", "62.5", "63.5", "0.5", "0.51", "0", "-3", "1", "1e2", "14400.5", "14400.51", "99999999999999",
-           "N/A", "nan", "inf", "", "fail", "  75.2  ")
+AUDIO = (".mp3", ".MP3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac")
+ENDINGS = AUDIO + (".txt", "", ".mp3.part", ".") + AUDIO[:4] * 3
+# Probe output and the accepted whole seconds, including ties and both limits.
+LENGTHS = (("183.500000", 184), ("62.5", 62), ("63.5", 64), ("0.5", None), ("0.51", 1),
+           ("0", None), ("-3", None), ("1", 1), ("1e2", 100), ("14400.5", 14400), ("14400.51", None),
+           ("99999999999999", None), ("N/A", None), ("nan", None), ("inf", None), ("", None),
+           ("fail", None), ("  75.2  ", 75))
 FFPROBE = """#!/bin/sh
 for file; do :; done
 IFS= read -r said < "$file"
@@ -173,34 +185,51 @@ class SoundsInOcaml(unittest.TestCase):
 
     # -- The folder. --
 
-    def test_the_same_folder_has_the_same_songs(self) -> None:
+    def test_scanning_registers_only_measured_songs_and_identifies_rejected_files(self) -> None:
         rng = random.Random(62_961)
         ffprobe = self.folder / "ffprobe"
         ffprobe.write_text(FFPROBE)
         ffprobe.chmod(0o700)
-        store = RadioStore(self.folder / "python")
-        self.addCleanup(store.close)
         self.driver.close()
+        state = self.folder / "ocaml"
+        expected = {}
         found = left = 0
         for number in range(TREES):
             music = self.folder / f"music-{number}"
             music.mkdir()
-            self.planted(rng, music)
-            songs = TrackSearcher(store, music_dir=music, ffprobe=str(ffprobe), allow_youtube=False)
-            entries = songs._scan_local_files_sync()
-            with patch.object(search.LOG, "debug"), patch("time.time", return_value=AT):
-                found += songs._commit_local_entries(entries)
+            rejected = []
+            for path, song in self.planted(rng, music):
+                relative = str(path.relative_to(music))
+                if song is None:
+                    rejected.append(relative)
+                else:
+                    # The same relative path in a new root updates the existing song.
+                    track = "local:" + identity("radio-local-track-v1", relative)
+                    expected[track] = (str(path), *song)
+                    found += 1
             with self.subTest(number=number):
-                said = records.ask(self.folder / "ocaml", [["scan", str(music), str(ffprobe), AT]])[0].get("ok")
-                assert isinstance(said, list), said
-                left += len(said)
-        ours, theirs = (records.rows(self.folder / side / "radio.sqlite3")["tracks"] for side in ("ocaml", "python"))
-        self.assertEqual(ours, theirs)
+                reply, = records.ask(state, [["scan", str(music), str(ffprobe), AT]])
+                omitted = reply.get("ok")
+                assert isinstance(omitted, list), reply
+                self.assertCountEqual(omitted, rejected)
+                left += len(omitted)
+                with closing(sqlite3.connect(state / "radio.sqlite3")) as db:
+                    stored = {track: (path, artist, title, seconds) for track, path, artist, title, seconds in
+                              db.execute("SELECT id, local_path, artist, title, seconds FROM tracks")}
+                    self.assertEqual(stored, expected)
+                    for source, channel, url, tags, by, at, isrc, album, year, credit in db.execute(
+                            "SELECT DISTINCT source, channel, url, tags_json, added_by, added_at, isrc, album, "
+                            "release_year, youtube_credit_names FROM tracks"):
+                        self.assertEqual((source, channel, url, json.loads(tags), by, at, isrc, album, year, credit),
+                                         ("local", "", "", ["local"], "local-scan", AT, None, "", None, ""))
         self.assertGreater(min(found, left), TREES)
 
-    def planted(self, rng: random.Random, folder: Path, depth: int = 0) -> None:
+    def planted(self, rng: random.Random, folder: Path, depth: int = 0) -> Iterator[tuple[Path, tuple[str, str, int] | None]]:
+        """Yield audio files only. None marks a file the station must report as rejected."""
+        owner = folder.name.strip() if depth else "Local Library"
         for _ in range(rng.randint(1, 6)):
-            path = folder / (rng.choice(NAMES) + rng.choice(ENDINGS + ENDINGS[:4] * 3))
+            (stem, credit), ending = rng.choice(NAMES), rng.choice(ENDINGS)
+            path = folder / (stem + ending)
             if path.name in (".", "..") or len(path.name.encode()) > 250 or os.path.lexists(path):
                 continue
             match rng.randrange(12):
@@ -209,11 +238,20 @@ class SoundsInOcaml(unittest.TestCase):
                 case 1:
                     path.mkdir()
                 case _:
-                    path.write_text(rng.choice(LENGTHS) + rng.choice(("\n", "")))
+                    output, seconds = rng.choice(LENGTHS)
+                    path.write_text(output + rng.choice(("\n", "")))
+                    # A dotfile named just ".mp3" has no extension.
+                    if not stem or ending not in AUDIO:
+                        continue
+                    if credit is None or seconds is None:
+                        yield path, None
+                    else:
+                        artist, title = credit
+                        yield path, (owner if artist is None else artist, title, seconds)
         for name in rng.sample(FOLDERS, rng.randint(0, 2) if depth < 2 else 0):
             if not os.path.lexists(folder / name):
                 (folder / name).mkdir()
-                self.planted(rng, folder / name, depth + 1)
+                yield from self.planted(rng, folder / name, depth + 1)
 
 
 if __name__ == "__main__":

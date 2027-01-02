@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 import contextlib
 import json
 import logging
@@ -40,7 +40,7 @@ from models import (
     AIR_TICK_SECONDS, HOST_PIPE_TIMEOUT_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX,
     STANDALONE_ROSTER, STATION_HANDSHAKE_TIMEOUT, ControlCommand, Delivery, LiveConfig,
     PlaybackMode, PresenterReview, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
-    plain, read_private_file, slug, token, workspace_root,
+    plain, slug, token, workspace_root,
 )
 from news_wire import news_loop, sync_feeds
 from newsroom import handle_newsroom
@@ -66,7 +66,7 @@ from spotify_bridge import Soloist, SpotifySync
 from station_files import reading_loop, reload_readings, reload_station_breaks, station_break_loop
 from stdio_decider import ExchangeFailure, StdioLineProcess, end_process
 from station_status import status_payload
-from store import MAX_SEED_BYTES, RadioStore
+from store import RadioStore
 from traffic import traffic_loop
 from voice import DialogueChime, DialogueModel, DialogueVoices, HandoverTone, VoiceSynthesizer
 from voice_desk import VoiceDesk
@@ -103,6 +103,62 @@ def _load_wired_outputs(manifest_path: Path) -> tuple[str, set[str]]:
         if isinstance(raw_out, dict):
             outputs = {str(k) for k in raw_out}
     return version, outputs
+
+
+async def import_library(
+    program: str, state: Path, *, seed_file: Path | None, music_dir: Path | None, ffprobe: str | None,
+    before_install: Callable[[], Awaitable[None]] | None = None,
+) -> dict[str, int]:
+    """Prepare once outside the writer. A failed settings reload discards the batch."""
+    if seed_file is None and music_dir is None:
+        if before_install is not None:
+            await before_install()
+        return {"seeded_tracks": 0, "local_tracks": 0, "skipped": 0}
+    locations = {"seed-file": seed_file, "music-dir": music_dir, "ffprobe": ffprobe}
+    try:
+        child = await asyncio.create_subprocess_exec(
+            program, "radio-library", "--state", str(state),
+            *(f"--{key}={path}" for key, path in locations.items() if path is not None),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, start_new_session=True,
+        )
+    except OSError:
+        raise Refusal("unavailable", "The station catalogue reader is unavailable") from None
+    try:
+        assert child.stdin is not None and child.stdout is not None
+        # The probe has its own deadline per song. The number of songs is unbounded.
+        try:
+            frame = decode_reply(await child.stdout.readline())
+        except (OSError, ValueError, RecursionError):
+            raise Refusal("unavailable", "The station catalogue was not prepared") from None
+        if frame == {"refused": "library"}:
+            raise Refusal("invalid_input", "Check the station catalogue and music folder")
+        if (not isinstance(frame, dict) or frame.keys() != {"prepared"}
+                or not isinstance(batch := frame["prepared"], dict)
+                or batch.keys() != {"seeded_tracks", "local_tracks", "skipped"}
+                or not all(type(n) is int and n >= 0 for n in batch.values())):
+            raise Refusal("unavailable", "Invalid station catalogue preview")
+        if before_install is not None:
+            await before_install()
+        # After this point losing the receipt cannot authorize another write.
+        async with asyncio.timeout(HOST_PIPE_TIMEOUT_SECONDS):
+            child.stdin.write(b'{"install":true}\n')
+            await child.stdin.drain()
+            child.stdin.close()
+            try:
+                receipt = decode_reply(await child.stdout.readline())
+            except (ValueError, RecursionError):
+                raise OSError("Station catalogue installation was not confirmed") from None
+            if (not isinstance(receipt, dict) or receipt.keys() != {"installed"}
+                    or receipt["installed"] is not True or await child.stdout.read(1) or await child.wait()):
+                raise OSError("Invalid station catalogue receipt")
+        if batch["skipped"]:
+            LOG.warning("Station catalogue skipped %d entries or unreadable files", batch["skipped"])
+        return batch
+    finally:
+        if child.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            await end_process(child)
 
 
 class HostExchange(NamedTuple):
@@ -335,25 +391,20 @@ class RadioWorker:
                 "spotify_web_api": await asyncio.to_thread(self.search.has_spotify_credentials),
             }
         if action == "reload":
-            # Pre-read optional seed library and validate optional spotify.toml outside event loop before mutating live config
-            seed_bytes = None
-            if self.config.seed_library_path and self.config.seed_library_path.exists():
-                seed_bytes = await asyncio.to_thread(
-                    read_private_file, self.config.seed_library_path, max_bytes=MAX_SEED_BYTES, secret=False
-                )
-            sp_ready = await asyncio.to_thread(_validate_optional_spotify_toml, self.search.spotify_toml)
-            info = await self.config.reload()
-            mark_effect()
-            self.search.invalidate_spotify_token()
-            seeded = self.store.seed_library_bytes(seed_bytes) if seed_bytes is not None else 0
-            local_scanned = await self.search.scan_local_music_async()
+            info = {}
+
+            async def apply_settings():
+                sp_ready = await asyncio.to_thread(_validate_optional_spotify_toml, self.search.spotify_toml)
+                info.update(await self.config.reload(), spotify_web_api=sp_ready)
+                mark_effect()
+                self.search.invalidate_spotify_token()
+
+            counts = await import_library(
+                self.air.companion, self.store.state_dir, seed_file=self.config.seed_library_path,
+                music_dir=self.search.music_dir, ffprobe=self.search.ffprobe, before_install=apply_settings,
+            )
             self.air.notify_change(None, "channel_config", category="config")
-            return {
-                **info,
-                "seeded_tracks": seeded,
-                "local_tracks": local_scanned,
-                "spotify_web_api": sp_ready,
-            }
+            return {**info, **counts}
 
         if action == "close_channel":
             cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")
@@ -1047,9 +1098,6 @@ async def run_station(args, sock):
             # Mark interrupted readings before the mode closes their segments.
             store.interrupt_open_readings(time.time())
             store.set_mode(PlaybackMode(args.mode))
-        if config.seed_library_path and config.seed_library_path.exists():
-            store.seed_library(config.seed_library_path)
-
         apple_origin = (
             (args.origin or f"http://127.0.0.1:{args.web_port}")
             if args.web_port
@@ -1066,9 +1114,9 @@ async def run_station(args, sock):
             apple_origin=apple_origin,
             recording_bin=args.recording,
         )
+        await import_library(program, args.state_dir, seed_file=config.seed_library_path,
+                             music_dir=search.music_dir, ffprobe=search.ffprobe)
         search.start_recording_decider()
-        if args.music_dir:
-            await search.scan_local_music_async()
 
         bgm_dirs = tuple(
             d for d in (((args.data_dir / "intervals") if args.data_dir else None), args.music_dir)

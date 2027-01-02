@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import logging
 import sqlite3
 import time
 from collections.abc import Callable, Iterable, Iterator
-from pathlib import Path
 from typing import overload
 
 from models import (
@@ -22,16 +20,12 @@ from models import (
     normalize_isrc,
     normalize_text,
     plain,
-    read_private_file,
     soundcloud_track_url,
     spotify_track_uri,
     token,
     video_id,
 )
 from store_session import StoreSession
-
-LOG = logging.getLogger("radio.store")
-MAX_SEED_BYTES = 4 * 1024 * 1024
 
 
 class TracksStoreMixin(StoreSession):
@@ -516,85 +510,3 @@ class TracksStoreMixin(StoreSession):
     def count_tracks(self) -> int:
         row = self.db.execute("SELECT COUNT(*) AS c FROM tracks").fetchone()
         return int(row["c"]) if row else 0
-
-    def seed_library_bytes(self, raw_bytes: bytes) -> int:
-        raw = json.loads(raw_bytes)
-        if not isinstance(raw, list):
-            return 0
-        imported = 0
-        with self.transaction():
-            for entry in raw:
-                if not isinstance(entry, dict):
-                    continue
-                raw_source = entry.get("source")
-                explicit_src = (
-                    TrackSource(raw_source)
-                    if isinstance(raw_source, str) and raw_source in {s.value for s in TrackSource}
-                    else None
-                )
-                vid: str | None = None
-                inferred_src: TrackSource | None = None
-                if isinstance(entry.get("spotify_uri"), str) and entry["spotify_uri"].strip():
-                    vid = entry["spotify_uri"].strip()
-                    inferred_src = TrackSource.SPOTIFY
-                elif isinstance(entry.get("apple_song"), str) and entry["apple_song"].strip():
-                    raw_ap = entry["apple_song"].strip()
-                    vid = f"apple:{raw_ap}" if APPLE_SONG_RE.fullmatch(raw_ap) else raw_ap
-                    inferred_src = TrackSource.APPLE_MUSIC
-                elif isinstance(entry.get("soundcloud_url"), str) and entry["soundcloud_url"].strip():
-                    vid = entry["soundcloud_url"].strip()
-                    inferred_src = TrackSource.SOUNDCLOUD
-                else:
-                    # Old exports can contain an unrelated video alongside
-                    # a canonical song ID. Resolve the selected provider first.
-                    for ref in (entry.get("id"), entry.get("url")):
-                        if not isinstance(ref, str) or not (value := ref.strip()):
-                            continue
-                        if spotify_track_uri(value):
-                            inferred_src = TrackSource.SPOTIFY
-                        elif (apple_song_id(value) or value.startswith("apple:")
-                              or (explicit_src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(value))):
-                            inferred_src = TrackSource.APPLE_MUSIC
-                        elif soundcloud_track_url(value):
-                            inferred_src = TrackSource.SOUNDCLOUD
-                        elif value.startswith("vault:"):
-                            inferred_src = TrackSource.VAULT
-                        elif video_id(value):
-                            inferred_src = TrackSource.YOUTUBE
-                        else:
-                            continue
-                        vid = value
-                        break
-                    if vid is None and explicit_src in (None, TrackSource.YOUTUBE):
-                        vid = video_id(entry.get("video"))
-                        inferred_src = TrackSource.YOUTUBE
-                artist = entry.get("artist")
-                title = entry.get("title")
-                seconds = entry.get("seconds")
-                if not (isinstance(vid, str) and isinstance(artist, str) and isinstance(title, str) and type(seconds) is int):
-                    continue
-                src = explicit_src or inferred_src or TrackSource.YOUTUBE
-                if src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(vid):
-                    vid = f"apple:{vid}"
-                try:
-                    self.upsert_track(
-                        track_id=vid,
-                        source=src,
-                        artist=artist,
-                        title=title,
-                        seconds=seconds,
-                        channel=entry.get("channel") or "",
-                        url=entry.get("url") or "",
-                        tags=entry.get("tags") if isinstance(entry.get("tags"), list) else [],
-                        added_by="seed",
-                    )
-                    imported += 1
-                except ValueError as exc:
-                    LOG.debug("Skipping invalid seed track %r: %s", vid, exc)
-        return imported
-
-    def seed_library(self, path: Path) -> int:
-        """Import a seed library.json without following symlinks."""
-        if not path.exists():
-            return 0
-        return self.seed_library_bytes(read_private_file(path, max_bytes=MAX_SEED_BYTES, secret=False))

@@ -103,7 +103,7 @@ let reloaded (station : Config.t) library ~spots ~spotify =
     ([ "station_name", `String station.name; "revision", `String revision;
        "channels", `List channels; "shows", `Int shows ]
      @ spots @ [ "seeded_tracks", `Int (Library.seeded library); "local_tracks", `Int (Library.local library);
-                 "spotify_web_api", `Bool spotify ])
+                 "skipped", `Int (Library.skipped library); "spotify_web_api", `Bool spotify ])
 
 let reload config db ~load ~now ~fits ~mark_effect =
   let* spotify = spotify config ~reload:true in

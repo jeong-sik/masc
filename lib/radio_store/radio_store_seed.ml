@@ -7,6 +7,13 @@ open Option.Syntax
 
 type entry = (string * Yojson.Safe.t) list
 
+(* Exports with fixed columns use JSON null for a missing selector.
+   An empty string or another supplied value still has to be valid. *)
+let supplied entry name =
+  match List.assoc_opt name entry with
+  | None | Some `Null -> false
+  | Some _ -> true
+
 let text (entry : entry) name = match List.assoc_opt name entry with
   | Some (`String value) when not (Json.is_blank value) -> Some (Json.stripped value)
   | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | None -> None
@@ -35,7 +42,9 @@ let place entry source =
   (* [Some None] is a supplied provider field that cannot name a track.
      An unrecognised generic id may still be accompanied by a good URL. *)
   let specific service read key =
-    Option.map (fun value -> of_source service (read value)) (written key) in
+    if supplied entry key then
+      Some (Option.bind (written key) (fun value -> of_source service (read value)))
+    else None in
   let generic key = Option.map Option.some (Option.bind (written key) (named source)) in
   Option.join
     (Laws.seed_reference
@@ -53,7 +62,10 @@ let texts = function
 
 let song : Yojson.Safe.t -> Tracks.song option = function
   | `Assoc entry ->
-    let source = Option.bind (text entry "source") Track.source_of_string in
+    let* source =
+      if supplied entry "source" then
+        Option.map Option.some (Option.bind (text entry "source") Track.source_of_string)
+      else Some None in
     let* place = place entry source in
     let* artist = text entry "artist" in
     let* title = text entry "title" in
@@ -90,7 +102,14 @@ let read file =
     | Some path -> Radio_station.File.read path ~most:(4 * 1024 * 1024) in
   match contents with
   | None -> Ok { songs = []; skipped = 0 }
-  | Some bytes -> Result.bind (Json.of_string bytes) prepare
+  | Some bytes ->
+    let bom = "\xEF\xBB\xBF" in
+    let offset = String.length bom in
+    let text = if String.starts_with ~prefix:bom bytes
+      then String.sub bytes offset (String.length bytes - offset) else bytes in
+    (* A parser's message can include the rejected content. *)
+    let* json = Result.map_error (fun _ -> "invalid UTF-8 JSON") (Json.of_string text) in
+    prepare json
 
 let install db batch ~at =
   let save song = Result.map ignore (Tracks.add db song ~by:(Some keeper) ~at) in

@@ -2,7 +2,7 @@
 
 Provides live search so hosts are never trapped inside a static track list:
 1. Local verified catalog (SQLite `tracks`, shared across channels)
-2. Local music directory scan (`music_dir`, safe non-escaping files)
+2. Local recordings measured by the station catalogue importer
 3. Live YouTube search via `yt-dlp` (cancellable subprocess, SQLite commits on main loop)
 4. Live public listener discovery via iTunes Search + YouTube oEmbed (strictly sanitized)
 """
@@ -19,11 +19,9 @@ from itertools import islice
 import json
 import logging
 import math
-import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import threading
 import time
@@ -32,7 +30,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from audio_files import LOCAL_TRACK_ID_RE, LOCAL_TRACK_MIME, read_local_track_slice_safe
+from audio_files import LOCAL_TRACK_ID_RE, read_local_track_slice_safe
 from listening import LocalMaster
 from media_vault import MediaVault
 from recording_decider import Pair, RecordingDecider, Tier
@@ -583,88 +581,6 @@ class TrackSearcher:
         while len(cache) > MAX_CACHE_ENTRIES:
             oldest = min(cache.items(), key=lambda kv: kv[1][0])[0]
             cache.pop(oldest, None)
-
-    def _scan_local_files_sync(self) -> list[dict]:
-        """Pure filesystem + ffprobe scan run inside worker thread (no SQLite calls)."""
-        if self.music_dir is None or not self.music_dir.is_dir():
-            return []
-        root = self.music_dir
-        results: list[dict] = []
-        unmeasured: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-            # Prune symlinked directories
-            safe_dirs = []
-            for d in dirnames:
-                p = Path(dirpath) / d
-                try:
-                    if not p.is_symlink():
-                        safe_dirs.append(d)
-                except OSError:
-                    pass
-            dirnames[:] = safe_dirs
-            for fname in filenames:
-                fpath = Path(dirpath) / fname
-                if fpath.suffix.lower() not in LOCAL_TRACK_MIME:
-                    continue
-                try:
-                    linfo = fpath.lstat()
-                    if stat.S_ISLNK(linfo.st_mode) or not stat.S_ISREG(linfo.st_mode):
-                        continue
-                    resolved = fpath.resolve(strict=True)
-                    if not resolved.is_relative_to(root):
-                        continue
-                except OSError:
-                    continue
-                rel = resolved.relative_to(root)
-                stem = resolved.stem
-                if " - " in stem:
-                    artist, title = stem.split(" - ", 1)
-                elif len(rel.parts) >= 2:
-                    artist, title = rel.parts[-2], stem
-                else:
-                    artist, title = "Local Library", stem
-                sec = _probe_duration_sync(self.ffprobe, resolved)
-                if sec is None:
-                    unmeasured.append(rel)
-                    continue
-                tid = "local:" + identity("radio-local-track-v1", str(rel))
-                results.append({
-                    "track_id": tid,
-                    "artist": artist.strip() or "Local Library",
-                    "title": title.strip() or stem,
-                    "seconds": sec,
-                    "local_path": str(resolved),
-                    "tags": ["local"],
-                })
-        if unmeasured:
-            LOG.warning("%d local files are not registered, because %s. The first is %s.", len(unmeasured),
-                        "ffprobe did not read their length" if self.ffprobe else "ffprobe is not on PATH",
-                        unmeasured[0])
-        return results
-
-    def _commit_local_entries(self, entries: list[dict]) -> int:
-        count = 0
-        with self.store.transaction():
-            for e in entries:
-                try:
-                    self.store.upsert_track(
-                        track_id=e["track_id"],
-                        source=TrackSource.LOCAL,
-                        artist=e["artist"],
-                        title=e["title"],
-                        seconds=e["seconds"],
-                        local_path=e["local_path"],
-                        tags=e["tags"],
-                        added_by="local-scan",
-                    )
-                    count += 1
-                except ValueError as exc:
-                    LOG.debug("Skipping local track %s: %s", e["local_path"], exc)
-        return count
-
-    async def scan_local_music_async(self) -> int:
-        entries = await asyncio.to_thread(self._scan_local_files_sync)
-        return self._commit_local_entries(entries)
 
     async def _credits(self, uploads: list[Upload]) -> list[tuple[str, str] | None]:
         """The artist and the song of each upload. None means that masc-radio-recording did not read its title."""

@@ -38,7 +38,7 @@ from models import (
 from news_wire import active_sources, publication_check, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from radio_mcp import SHARED_GUIDANCE
+from radio_mcp import read_guidance
 from shift_log import (aired_dialogue, earlier_wording, on_air_today, recent_host_lines, recent_invitations, review_line,
                        set_aside_recording)
 from song_rotation import expand, used_in_rotation
@@ -74,6 +74,9 @@ _SONG_SCRIPT_IDS = """
     WHERE seg.channel=?1 AND seg.status=?4
 """
 
+SHARED_GUIDANCE = read_guidance(Path(__file__).with_name("script-guidance.toml"), "shared", {})
+if SHARED_GUIDANCE.keys() != {"authored", "music_break"}:
+    raise ValueError("script-guidance.toml needs shared.authored and shared.music_break")
 MUSIC_BREAK_GUIDANCE = SHARED_GUIDANCE["music_break"]
 AUTHORED_GUIDANCE = SHARED_GUIDANCE["authored"]
 

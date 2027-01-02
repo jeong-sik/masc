@@ -1,19 +1,5 @@
 # Packaged MCP descriptions. Each list joins its entries with one space.
 # A shared passage can be included by name. Braces inside text are literal.
-[shared]
-music_break = [
-  "When show.review_music_breaks is on, a song you choose needs delivery=scripted with a private break_note.",
-  "For a listener's song, send its request_id to use delivery=ad_lib or scripted without a break_note.",
-  "If the request has only a title or link, check the version with radio_search first.",
-  "Curator offers still need review.",
-]
-
-authored = [
-  "A Keeper's list shows only scripts they wrote. Its count excludes assigned reviews.",
-  "For a radio_script_review, call radio_scripts with the full webhook_event_id",
-  "from the script_review output in Work Events.",
-]
-
 [tools]
 radio_scripts = [
   { include = "authored" },

@@ -1,13 +1,15 @@
 """The radio tools: their names, descriptions and argument schemas."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from media_vault import ASSET_KINDS, ORIGINS
 from models import PRIVATE_NOTE_MAX, SHOW_TEXT_LIMITS, Delivery, NewsroomStatus, SlotFormat
 from music_research import MUSIC_CHECK, MUSIC_SOURCES
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
-from radio_mcp import TOOL_DESCRIPTIONS, closed, tool_description
+from radio_mcp import closed, read_guidance, tool_description
 import report_excerpt
-from script_desk import Verdict
+from script_desk import SHARED_GUIDANCE, Verdict
 from shift_log import HOST_LINE_WINDOW
 from show_songs import ACTION as SONG_LIST_ACTION, SONGS
 from stage import CUE_MODES
@@ -406,4 +408,5 @@ def tool_specs(descriptions: dict[str, str]) -> dict[str, tuple[str, dict]]:
     return {name: (descriptions[name], schema) for name, schema in TOOL_SCHEMAS.items()}
 
 
+TOOL_DESCRIPTIONS = read_guidance(Path(__file__).with_name("tool-guidance.toml"), "tools", SHARED_GUIDANCE)
 TOOL_SPECS = tool_specs(TOOL_DESCRIPTIONS)

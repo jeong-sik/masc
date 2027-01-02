@@ -34,19 +34,14 @@ def closed(properties, required=()):
     }
 
 
-def read_tool_guidance(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+def read_guidance(path: Path, section: str, references: dict[str, str]) -> dict[str, str]:
     """Read packaged text. Only a separate include table can refer to a passage."""
     with path.open("rb") as source:
         document = tomllib.load(source)
-    if document.keys() != {"shared", "tools"}:
-        raise ValueError(f"{path.name} needs [shared] and [tools]")
-    shared, tools = document["shared"], document["tools"]
-    if not isinstance(shared, dict) or shared.keys() != {"authored", "music_break"}:
-        raise ValueError(f"{path.name} needs shared.authored and shared.music_break")
-    if not isinstance(tools, dict):
-        raise ValueError(f"{path.name} needs a [tools] table")
+    if document.keys() != {section} or not isinstance(document[section], dict):
+        raise ValueError(f"{path.name} needs [{section}]")
 
-    def passage(name: str, parts: object, references: dict[str, str]) -> str:
+    def passage(name: str, parts: object) -> str:
         if not isinstance(parts, list) or not parts:
             raise ValueError(f"{path.name} {name} needs a nonempty list")
         words = []
@@ -60,11 +55,7 @@ def read_tool_guidance(path: Path) -> tuple[dict[str, str], dict[str, str]]:
                 raise ValueError(f"{path.name} invalid entry in {name}")
         return " ".join(words)
 
-    passages = {name: passage(f"shared.{name}", parts, {}) for name, parts in shared.items()}
-    return passages, {name: passage(f"tools.{name}", parts, passages) for name, parts in tools.items()}
-
-
-SHARED_GUIDANCE, TOOL_DESCRIPTIONS = read_tool_guidance(Path(__file__).with_name("tool-guidance.toml"))
+    return {name: passage(f"{section}.{name}", parts) for name, parts in document[section].items()}
 
 
 def tool_description(name, description, schema, readonly=False, **additional):

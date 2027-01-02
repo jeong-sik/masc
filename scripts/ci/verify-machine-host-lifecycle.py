@@ -380,7 +380,7 @@ def main():
                 # The blob is the PNG file itself, stored under a .png name.
                 sha = screen['png']['sha256']
                 assert screen['png']['uri'] == 'lane-png:' + sha, screen['png']
-                evidence = base / '.masc/lane-addons/evidence'
+                evidence = base / '.masc/lane-addons/evidence' / sha[:2]
                 assert (evidence / (sha + '.png')).read_bytes() == picture
                 assert not (evidence / (sha + '.json')).exists()
                 receipt['instances'][machine]['live'] = {k: v for k, v in live.items() if k != 'screen'}

@@ -4,7 +4,7 @@
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | radio-news | radio-audience | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
-             radio-weather | radio-traffic | radio-archive | radio-discover | radio-library | radio-research | \
+             radio-weather | radio-traffic | radio-archive | radio-discover | radio-library | radio-local-voice | radio-research | \
              signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
 
 let () =
@@ -91,6 +91,17 @@ let () =
   | "radio-controller" :: arguments -> exit (Eio_main.run (fun env -> Radio_install.Link.main env arguments))
   | "radio-patchbay" :: arguments -> exit (Masc_radio_patchbay.main arguments)
   | "radio-library" :: arguments -> exit (Masc_radio_library.main arguments)
+  | [ "radio-local-voice"; "--protocol" ] ->
+    print_endline (Yojson.Safe.to_string Radio_voices.Local.protocol)
+  | [ "radio-local-voice"; "--data-dir"; directory ] ->
+    exit (Eio_main.run (fun env ->
+      let input = Eio.Buf_read.of_flow ~max_size:(Radio_voices.Local.maximum_request + 1) (Eio.Stdenv.stdin env) in
+      match Eio.Buf_read.take_all input with
+      | exception Eio.Buf_read.Buffer_limit_exceeded -> 1
+      | request ->
+        match Radio_voices.Local.command env ~directory request with
+        | Error _ -> 1
+        | Ok wave -> Eio.Flow.copy_string wave (Eio.Stdenv.stdout env); 0))
   | [ "radio-daily"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_daily.protocol)
   | [ "radio-daily" ] -> exit (Radio_daily.main ())
   | [ "radio-audience"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_web.Audience.protocol)

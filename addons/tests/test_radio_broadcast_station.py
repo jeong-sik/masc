@@ -328,6 +328,7 @@ fi"""):
         def probes():
             for command, field, version in (("radio-settings", "radio_settings", 1),
                                             ("radio-daily", "radio_daily", 1),
+                                            ("radio-local-voice", "radio_local_voice", 1),
                                             ("radio-library", "radio_library", 1),
                                             ("radio-archive", "radio_archive", 3),
                                             ("radio-research", "radio_research", 1)):

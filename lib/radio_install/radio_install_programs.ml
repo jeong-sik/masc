@@ -212,6 +212,7 @@ let stage ~source ~staging ~options =
           let* () = need "radio-patchbay" protocol_value in
           let* () = need "radio-settings" Radio_station.Inspect.protocol in
           let* () = need "radio-daily" Radio_daily.protocol in
+          let* () = need "radio-local-voice" Radio_voices.Local.protocol in
           let* () = need "radio-audience" Radio_web.Audience.protocol in
           let* () = Masc_result_list.iter (fun (bulletin, expected) ->
             need bulletin.command expected) bulletins in

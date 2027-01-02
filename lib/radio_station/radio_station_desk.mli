@@ -1,5 +1,5 @@
 (** The tool [radio_settings], with which the operator changes the station's
-    settings and its programmes on a page. *)
+    settings, its programmes and its people on a page. *)
 
 type request
 
@@ -10,7 +10,9 @@ val request : Yojson.Safe.t -> (request, string) result
     [revision] and the [programmes] to edit. Each has its [channel]. One with
     the [start_hour] that the file says and [values] changes, one with [values]
     alone is new, and one with [start_hour] and [remove] goes. A value is a
-    [key] with a [text], an [hour] or, for the panel, [names]. *)
+    [key] with a [text], an [hour] or, for the panel, [names]. ["add_person"]
+    takes that [revision], a Keeper's [name], its [roles] among [host], [panel]
+    and [newsroom], and can take the [credit] that listeners see. *)
 
 val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
@@ -37,7 +39,7 @@ val answer :
   (Yojson.Safe.t, string) result
 (** From the [station.toml] at this path: its revision, and every setting that
     {!Radio_station_edit.settings} gives, or every programme with the people
-    who can be on it. Nothing is saved when the file has another revision than
+    of the station. Nothing is saved when the file has another revision than
     the page showed, or when the saved page would exceed the worker's reply
     limit. *)
 

@@ -251,7 +251,8 @@ val edit_nested_scalar :
   string -> path:string list -> key:string -> value:value option ->
   (string, nested_edit_error) result
 (** Set a scalar on a standard, inline, dotted, or absent table. [None]
-    removes that exact key. Only the owning declaration is rewritten.
+    removes that exact key. Only the owning declaration is rewritten. Comments
+    between the texts of a list go above its new line.
     The parsed result must match the requested edit and preserve the other
     values in the document. *)
 

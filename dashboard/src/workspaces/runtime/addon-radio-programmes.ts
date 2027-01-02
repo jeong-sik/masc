@@ -1,9 +1,10 @@
-import { Check, Plus, RotateCw, Save, Trash2, Undo2 } from 'lucide-react'
+import { Check, Plus, RotateCw, Save, Trash2, Undo2, UserPlus } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
+import { AddRadioPerson } from './addon-radio-people'
 import {
   gapsOf, liveDrafts, newProgramme, planOf, rowsOf, TEXTS,
-  type Channel, type Draft, type Problem, type Row, type TextKey, type Timetable, type Values,
+  type Channel, type Draft, type NewPerson, type Problem, type Row, type TextKey, type Timetable, type Values,
 } from './radio-programmes'
 import type { RadioVoiceSession } from './radio-voices'
 
@@ -48,6 +49,7 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
   const [busy, setBusy] = useState<'loading' | 'saving' | null>('loading')
   const [issue, setIssue] = useState('')
   const [notice, setNotice] = useState('')
+  const [adding, setAdding] = useState(false)
   const lock = useRef(false)
   const added = useRef(0)
 
@@ -71,31 +73,17 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
     put(null, { kind: 'add', channel: channel.id, id, values: newProgramme(start, end) })
     setOpened(JSON.stringify([channel.id, id]))
   }
-  async function request(save: boolean) {
+  async function exchange(kind: 'loading' | 'saving', ask: () => Promise<Timetable>, show: (fresh: Timetable) => void) {
     if (lock.current || !session.current()) return
-    const change = save && data && plan?.edits.length && !plan.problems.length
-      ? { revision: data.revision, edits: plan.edits } : null
-    if (save && !change) return
     lock.current = true
-    setBusy(save ? 'saving' : 'loading')
+    setBusy(kind)
     setIssue('')
     setNotice('')
     try {
-      const fresh = change ? await session.saveProgrammes(change.revision, change.edits) : await session.programmes()
+      const fresh = await ask()
       if (!session.current()) return
       setData(fresh)
-      if (change) {
-        setTyped([])
-        setOpened('')
-        setNotice('저장했습니다. station.toml에 쓰고 편성표를 다시 읽었습니다.')
-      } else {
-        const kept = liveDrafts(fresh, drafts)
-        setTyped(kept)
-        if (kept.length < drafts.length) {
-          setOpened('')
-          setNotice(`편성표를 다시 읽었습니다. 원래 프로그램이 바뀌었거나 이미 반영된 초안 ${drafts.length - kept.length}건을 제외했습니다.`)
-        }
-      }
+      show(fresh)
     } catch (error) {
       if (session.current()) setIssue(message(error))
     } finally {
@@ -103,7 +91,35 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
       if (session.current()) setBusy(null)
     }
   }
-  useLayoutEffect(() => { void request(false) }, [session])
+  async function load() {
+    await exchange('loading', session.programmes, fresh => {
+      const kept = liveDrafts(fresh, drafts)
+      setTyped(kept)
+      if (kept.length < drafts.length) {
+        setOpened('')
+        setNotice(`편성표를 다시 읽었습니다. 원래 프로그램이 바뀌었거나 이미 반영된 초안 ${drafts.length - kept.length}건을 제외했습니다.`)
+      }
+    })
+  }
+  async function save() {
+    if (!data || !plan?.edits.length || plan.problems.length) return
+    await exchange('saving', () => session.saveProgrammes(data.revision, plan.edits), () => {
+      setTyped([])
+      setOpened('')
+      setNotice('저장했습니다. station.toml에 쓰고 편성표를 다시 읽었습니다.')
+    })
+  }
+  async function addPerson(person: NewPerson) {
+    if (!data) return
+    const known = data.people.find(item => item.name === person.name)
+    await exchange('saving', () => session.addPerson(data.revision, person), fresh => {
+      setAdding(false)
+      setNotice(`${person.name}: ${fresh.revision === data.revision ? '이미 명단에 있습니다.'
+        : person.roles.every(role => known?.[role]) ? '저장했습니다.'
+          : '명단에 넣었습니다. 방송국이 부를 수 있는 것은 다음 masc 설치 뒤부터입니다.'}`)
+    })
+  }
+  useLayoutEffect(() => { void load() }, [session])
 
   function hourField(channel: Channel, row: Row, key: 'start_hour' | 'end_hour') {
     const hour = row.now[key]
@@ -162,7 +178,7 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
         </div>
       </div>
       <p className="rv-hint">이 프로그램에만 등록된 사람은 편성에서 빼고 저장하면 목록에서도 사라집니다.
-        계속 고를 사람이나 새로 추가할 사람은 station.toml의 [participants]에 먼저 넣어 주세요.</p>
+        계속 고를 사람이나 새로 추가할 사람은 위의 「사람 추가」로 명단에 넣어 주세요.</p>
     `
   }
 
@@ -233,10 +249,14 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
     <div className="rv-desk rset-desk rprog-desk">
       <div className="rv-head">
         <p className="rv-hint">편성표는 station.toml 한 곳에 있습니다. 여기서 시간과 내용을 고치고, 프로그램을 넣거나 뺀 뒤 한 번에 저장합니다.</p>
-        <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
+        <button type="button" aria-expanded=${adding} disabled=${!!busy || !data} onClick=${() => setAdding(!adding)}>
+          <${UserPlus} size=${14} />사람 추가</button>
+        <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void load()}>
           <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : '다시 불러오기'}
         </button>
       </div>
+      ${adding && data && html`<${AddRadioPerson} people=${data.people} busy=${!!busy}
+        onAdd=${(person: NewPerson) => void addPerson(person)} />`}
       ${data?.channels.map(channel => {
         const rows = rowsOf(channel, drafts)
         const items = [
@@ -259,7 +279,7 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
           <div className="rv-actions">
             <button type="button" disabled=${!!busy} onClick=${() => { setTyped([]); setOpened(''); setIssue('') }}>모두 취소</button>
             <button className="rv-save" type="button" disabled=${!!busy || plan.problems.length > 0}
-              onClick=${() => void request(true)}>
+              onClick=${() => void save()}>
               <${Save} size=${15} />${busy === 'saving' ? '저장 중' : `바꾼 프로그램 ${plan.edits.length}개 저장`}
             </button>
           </div>

@@ -4439,14 +4439,19 @@ are rewritten, with the same refusals as above. A programme must stand below
 its own `[[channels.shows]]` or `[[shows]]` header. Comments stay when the
 programme below them goes.
 
-Hosts and panelists are chosen among those the file already names, because a
-new one also needs its webhook published. `format` is edited in the file. A
-brief and a song list prepared for a programme are asked for again after any
+Hosts and panelists are chosen among those the file already names. **사람 추가**
+lists every Keeper and puts the chosen one on `hosts`, `panelists` or
+`newsroom` of `[participants]`, with the name that listeners see. It saves at
+once and leaves the changes to the timetable that you have not saved. The next
+upgrade gives a new person their webhooks and cables, so until then the station
+cannot call them. `format` is edited in the file. A brief and a song list prepared for a programme are asked for again after any
 of its values changes. An opening in `programme-music.toml` names its
 programme by hour and title, so change it there too. A timetable set on the
 air with `radio_configure` covers the one in the file.
 
-In the tool, `programmes` lists the timetable and `save_programmes` takes the
+In the tool, `add_person` takes the revision of `programmes`, a `name`, the
+`roles` (`host`, `panel`, `newsroom`) and an optional `credit`. `programmes`
+lists the timetable and the people, and `save_programmes` takes the
 revision and the programmes to edit. `start_hour` is the one in the file:
 
 ```json

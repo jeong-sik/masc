@@ -21,9 +21,13 @@ const programme = Schema.Struct({
   format: Schema.Literal('hosted', 'reading'), start_hour: hour, end_hour: hour,
   ...texts, host: Schema.String, panelists: Schema.Array(name),
 })
+/** What somebody does on the station, as the lists of [participants] have it. */
+export const ROLES = ['host', 'panel', 'newsroom'] as const
+export type Role = (typeof ROLES)[number]
+const roles = { host: Schema.Boolean, panel: Schema.Boolean, newsroom: Schema.Boolean } satisfies Record<Role, unknown>
 const timetable = Schema.Struct({
   revision, limits: Schema.Struct(limits),
-  people: Schema.Array(Schema.Struct({ name, credit: name, host: Schema.Boolean, panel: Schema.Boolean })),
+  people: Schema.Array(Schema.Struct({ name, credit: name, ...roles })),
   channels: Schema.Array(Schema.Struct({
     id: name, name, enabled: Schema.Boolean, default_host: Schema.String, programmes: Schema.Array(programme),
   })),
@@ -57,6 +61,9 @@ export type ProgrammeEdit =
   | { readonly channel: string; readonly start_hour: number; readonly values: readonly Value[] }
   | { readonly channel: string; readonly start_hour: number; readonly remove: true }
   | { readonly channel: string; readonly values: readonly Value[] }
+
+/** A Keeper for the lists of the station. Without a credit listeners see the name or the one already there. */
+export type NewPerson = { readonly name: string; readonly roles: readonly Role[]; readonly credit?: string }
 
 export type Problem =
   | { readonly kind: 'untitled' }

@@ -146,6 +146,7 @@ async function query(url, init) {
         backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
       } })
     case 'KeeperGroupsQuery':
+    case 'DashboardShellGroupsQuery':
       return data({ keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: names } })
     case 'KeeperRosterRelayQuery':
     case 'KeeperRosterNamesQuery':

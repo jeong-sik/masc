@@ -22,6 +22,21 @@ val speaker : string -> string -> Radio_station_config.speech -> (string, string
 val speaker_section : string -> string -> bool
 (** Whether the speaker has a separate table header in the original file. *)
 
+(** {1 The people} *)
+
+type role = Presenter | Guest | Reporter
+(** Whose list of [participants] somebody is on: [hosts], [panelists] or
+    [newsroom]. *)
+
+val roles : role list
+val role_key : role -> string
+(** What a page calls it: [host], [panel] or [newsroom]. *)
+
+val add_person : string -> string -> role list -> credit:string option -> (string, string) result
+(** Put a Keeper behind the others on each of these lists, and say what
+    listeners see as their name. A list that has the Keeper stays as it is. The
+    next installation gives a new person their webhooks and cables. *)
+
 (** {1 The timetable} *)
 
 type said =

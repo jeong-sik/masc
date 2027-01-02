@@ -67,23 +67,48 @@ let nothing_said : Config.speech = { dialect = None; direction = None; models = 
 let speaker_section text name =
   Lines.has_table text ~path:(Lines.render_path [ "participants"; "speech"; name ])
 
-let speaker text name speech =
-  let* station = Config.of_toml text in
-  let before = Option.value (List.assoc_opt name station.speech) ~default:nothing_said in
-  let changes = fields before speech in
-  if changes = [] then Ok text
-  else
+(* The editor finds how the file writes each table below [participants]. A new
+   header beside an inline table would give them two tables, and Otoml takes
+   that. *)
+let in_participants text = function
+  | [] -> Ok text
+  | changes ->
     let* document = Otoml_strings.parse text in
     let* document = Table.table Table.whole_file document in
     let table = "participants" in
     let* text =
       if Option.is_some (Table.find document table) then Ok text
       else Result.map_error Lines.refusal_message (Lines.add_table text ~path:table) in
-    (* The editor finds how the file writes [speech]. A header for the speaker
-       beside an inline table would give them two tables, and Otoml takes that. *)
-    let edits = List.map (fun (key, value) -> Lines.render_path [ "speech"; name; key ], value) changes in
+    let edits = List.map (fun (path, value) -> Lines.render_path path, value) changes in
     let* text = Result.map_error Lines.nested_edit_error_message (Lines.edit_fields_in_table text ~table edits) in
     checked text
+
+let speaker text name speech =
+  let* station = Config.of_toml text in
+  let before = Option.value (List.assoc_opt name station.speech) ~default:nothing_said in
+  in_participants text (List.map (fun (key, value) -> [ "speech"; name; key ], value) (fields before speech))
+
+type role = Presenter | Guest | Reporter
+
+let roles = [ Presenter; Guest; Reporter ]
+let role_key = function Presenter -> "host" | Guest -> "panel" | Reporter -> "newsroom"
+
+let add_person text name wanted ~credit =
+  let* station = Config.of_toml text in
+  let list : role -> string * string list = function
+    | Presenter -> "hosts", station.hosts
+    | Guest -> "panelists", station.panelists
+    | Reporter -> "newsroom", station.newsroom in
+  let text_value text = Otoml.TomlString text in
+  let joined = List.filter_map (fun role ->
+    let key, names = list role in
+    if List.mem role wanted && not (List.mem name names)
+    then Some ([ key ], Some (Otoml.TomlArray (List.map text_value (names @ [ name ]))))
+    else None) roles in
+  let credited = match credit with
+    | Some credit when List.assoc_opt name station.credits <> Some credit -> [ [ "credits"; name ], Some (text_value credit) ]
+    | Some _ | None -> [] in
+  in_participants text (joined @ credited)
 
 type said =
   | Start of int

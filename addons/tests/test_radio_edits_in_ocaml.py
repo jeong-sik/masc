@@ -518,6 +518,49 @@ def add(channel: str, start: int, end: int, title: str, *values: Document) -> Do
     ]}
 
 
+class AddPersonTests(StationEditor):
+    async def test_a_person_goes_behind_the_others_and_every_other_line_stays(self) -> None:
+        self.path.write_text(TIMETABLE, encoding="utf-8")
+        await self.submit("add_person", name="cho", roles=["newsroom", "host", "panel"], credit="초")
+        updated = self.path.read_text(encoding="utf-8")
+        document = tomllib.loads(TIMETABLE)
+        document["participants"] = {"hosts": ["radio.dj", "cho"], "panelists": ["ann", "ben", "cho"],
+                                    "newsroom": ["cho"], "credits": {"ann": "앤", "cho": "초"}}
+        self.assertEqual(tomllib.loads(updated), document)
+        above, _, below = TIMETABLE.partition("[participants]\n")
+        self.assertTrue(updated.startswith(above))
+        self.assertTrue(updated.endswith(below[below.index("[[channels]]"):]))
+
+    async def test_a_host_of_one_programme_stays_after_it_goes(self) -> None:
+        self.path.write_text(TIMETABLE, encoding="utf-8")
+        for _ in range(2):  # The second time it changes nothing.
+            await self.submit("add_person", name="ben", roles=["host", "panel"])
+            participants = tomllib.loads(self.path.read_text(encoding="utf-8"))["participants"]
+            self.assertEqual(participants["hosts"], ["radio.dj", "ben"])
+            self.assertEqual(participants["panelists"], ["ann", "ben"])
+        await self.submit("save_programmes", programmes=[remove("cinema", 8)])
+        people = (await self.request({"action": "programmes"}))["people"]
+        self.assertIn({"name": "ben", "credit": "ben", "host": True, "panel": True, "newsroom": False}, people)
+
+    async def test_the_roster_can_be_written_in_other_ways_or_missing(self) -> None:
+        for source, hosts in (
+            ('[station]\nname = "a"\n', []),
+            ('participants = { hosts = ["radio.dj"] } # all\n[station]\nname = "a"\n', ["radio.dj"]),
+            ('[station]\nname = "a"\n[participants]\nhosts = [\n  "radio.dj", # first\n]\n'
+             '[participants.credits]\n"radio.dj" = "디제이"\n', ["radio.dj"]),
+        ):
+            with self.subTest(source=source):
+                self.path.write_text(source, encoding="utf-8")
+                await self.submit("add_person", name="new.host", roles=["host"], credit="새 진행자")
+                updated = self.path.read_text(encoding="utf-8")
+                expected = tomllib.loads(source)
+                participants = expected.setdefault("participants", {})
+                participants["hosts"] = [*hosts, "new.host"]
+                participants.setdefault("credits", {})["new.host"] = "새 진행자"
+                self.assertEqual(tomllib.loads(updated), expected)
+                self.assertEqual(re.findall("#.*", updated), re.findall("#.*", source))
+
+
 class EditTimetableTests(StationEditor):
     async def edit(self, *edits: Document, source: str = TIMETABLE, refusal: str | None = None) -> str:
         self.path.write_text(source, encoding="utf-8")

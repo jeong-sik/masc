@@ -731,11 +731,14 @@ TOOL_SPECS = {
         "each key; save_programmes takes that revision and the programmes to edit. channel, start_hour and "
         "values change the one that starts at that hour in the file, channel and values without a start_hour "
         "add one, and channel, start_hour and remove=true take one off. Each value is key plus text, hour for "
-        "start_hour and end_hour, or names for panelists. All of them are saved together or not at all. Both "
-        "saves keep every other line and refuse a result the station would not load.",
+        "start_hour and end_hour, or names for panelists. All of them are saved together or not at all. "
+        "add_person takes the programmes revision, a Keeper's name and its roles, and puts the Keeper on those "
+        "lists of [participants] with credit as the name listeners see. Every save keeps the other lines and "
+        "refuses a result the station would not load.",
         closed({
-            "action": {"type": "string", "enum": ["status", "save", "programmes", "save_programmes"]},
-            "revision": STR,
+            "action": {"type": "string", "enum": ["status", "save", "programmes", "save_programmes", "add_person"]},
+            "revision": STR, "name": STR, "credit": STR,
+            "roles": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["host", "panel", "newsroom"]}},
             "values": {"type": "array", "minItems": 1, "items": closed({
                 "key": STR, "boolean": BOOL, "integer": {"type": "integer"}, "text": {"type": "string"},
             }, ("key",))},

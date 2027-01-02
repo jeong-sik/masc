@@ -184,6 +184,13 @@
 .radio-voices .rprog-gap { border-style: dashed; background: transparent; }
 .rprog-desk .rset-field { align-content: start; }
 .rprog-hour-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 120px)); gap: var(--sp-2); }
+.rprog-person { padding: var(--sp-3); border: 1px solid var(--line-quiet); border-radius: var(--radius-sm); }
+.rprog-person-fields {
+  display: grid;
+  gap: var(--sp-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+.rprog-person .rset-switches { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); }
 .rprog-save {
   position: sticky;
   bottom: 0;

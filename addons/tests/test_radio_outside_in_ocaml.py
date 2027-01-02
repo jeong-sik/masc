@@ -396,6 +396,34 @@ class OutsideInOcaml(unittest.TestCase):
         self.assertEqual(second["ok"], [False, 2.0, [["seoul", edition], ["seoul-culture", None]]])
         self.assertEqual(third["ok"], [True, deadline, [["seoul", None], ["seoul-culture", []]]])
 
+    def test_a_blocked_resolver_cannot_extend_the_article_deadline(self) -> None:
+        limit = float(feeds.SOURCES["request_timeout_seconds"])
+        calls = [["article deadline", seconds] for seconds in (limit / 2, limit, 2 * limit)]
+        fast, edge, late = records.ask(self.folder() / "state", calls)
+        self.assertEqual(fast["ok"], [limit / 2, "confirmed"])
+        self.assertEqual(edge["ok"], [limit, None])
+        self.assertEqual(late["ok"], [limit, None])
+
+    def test_an_over_budget_head_never_publishes_partial_metadata(self) -> None:
+        from fed_program import BulletinError
+        from radio_fixture import observed_preview
+
+        url, title = "https://mediahub.seoul.go.kr/archives/42", "Friday"
+        head = (f'<!doctype html><html><head><meta property="og:url" content="{url}">'
+                f'<meta property="og:title" content="{title}">'
+                '<meta property="og:description" content="Morning edition">').encode()
+        tail = b"</head></html>"
+        def inspect(extra):
+            return observed_preview(head + extra + tail, title, url, "seoul")
+
+        self.assertEqual(inspect(b"")["summary"], "Morning edition")
+        for markup in (b'<meta name="a" name="b">' * (feeds.SOURCES["max_html_errors"] + 1),
+                       b"<template>" + b"<section>" * 110 + b"</section>" * 110 + b"</template>",
+                       b"<template>" + b"<b class=q>a<p>" * 2048 + b"</template>"):
+            with self.subTest(size=len(markup)), self.assertRaisesRegex(BulletinError, "article_unavailable"):
+                inspect(markup)
+        self.assertEqual(inspect(b"<template>template text</template>")["summary"], "Morning edition")
+
     def test_only_the_requested_publisher_page_can_supply_the_preview(self) -> None:
         key, title = "seoul", "주말 음악회"
         url = feeds.PREFIX[news_wire.FEEDS[key].publisher] + "1234"

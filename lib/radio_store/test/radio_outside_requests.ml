@@ -106,7 +106,22 @@ let edition steps =
         `List [words id; body] in
       `List [ `Bool expired; `Float (Eio.Time.now clock -. start); `List (List.map result responses) ]))
 
+let article delay =
+  Eio_mock.Backend.run_full (fun env ->
+    Eio.Switch.run (fun sw ->
+      let mono = env#mono_clock and clock = env#clock in
+      let start = Eio.Time.now clock in
+      let read () =
+        Eio.Cancel.protect (fun () -> Eio.Time.Mono.sleep mono delay);
+        Ok (words "confirmed") in
+      let answer = match Radio_newsroom.Fetch.article ~sw ~mono read with
+        | Some (Ok value) -> value
+        | Some (Error why) -> words why
+        | None -> `Null in
+      Ok (`List [ `Float (Eio.Time.now clock -. start); answer ])))
+
 let act db = function
+  | `List [ `String "article deadline"; `Float delay ] -> article delay
   | `List [ `String "news deadline"; `List steps ] -> edition steps
   | `List [ `String "ask others"; `List steps ] ->
     Eio_main.run (fun env ->

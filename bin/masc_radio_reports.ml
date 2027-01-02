@@ -101,6 +101,8 @@ module News = struct
     | Invalid -> `List [ text "invalid" ]
     | Ambiguous -> `List [ text "ambiguous" ]
 
+  let unavailable = `Assoc [ "refused", text "article_unavailable" ]
+
   (* The first line contains the exact address and title selected by the
      desk. A stored observation supplies the original bytes after that line.
      No arbitrary URL or response body can become a new fetch request. *)
@@ -117,7 +119,7 @@ module News = struct
       let response = match Fetch.run (fun () -> read input feed.publisher ~address ~headline) with
         | Ok (page : Articles.preview) ->
           `Assoc [ "ok", `Assoc [ "summary", text page.summary; "published", publication page.published ] ]
-        | Error _ -> `Assoc [ "refused", text "article_unavailable" ] in
+        | Error _ -> unavailable in
       write env response;
       0
     | Some _, (Ok _ | Error _) | None, _ -> invalid env
@@ -131,5 +133,12 @@ module News = struct
   let preview id env =
     article_request id env (fun input publisher ~address ~headline ->
       if not (Eio.Buf_read.at_end_of_input input) then Error "Unexpected observation"
-      else connected env (fun _ ask -> Radio_outside.Pages.preview ask publisher ~address ~headline))
+      else connected env (fun sw ask ->
+        let mono = Eio.Stdenv.mono_clock env in
+        match Fetch.article ~sw ~mono (fun () -> Radio_outside.Pages.preview ask publisher ~address ~headline) with
+        | Some response -> response
+        | None ->
+          (* As with the edition reader, DNS may still hold the switch. *)
+          write env unavailable;
+          Unix._exit 0))
 end

@@ -16,22 +16,32 @@ let editions ~fetch feeds =
 type 'a replies = (string * ('a, string) result) list
 type 'a collection = Complete of 'a replies | Deadline of 'a replies
 
-let collect ~sw ~mono ~fetch feeds =
-  let module Mono = Eio.Time.Mono in
+module Mono = Eio.Time.Mono
+
+let until mono seconds =
   let start = Mono.now mono in
-  let seconds = Radio_reports.Feeds.edition_timeout_seconds in
-  let deadline =
-    match Option.bind (Mtime.Span.of_float_ns (float_of_int seconds *. 1e9)) (Mtime.add_span start) with
-    | Some deadline -> deadline
-    | None -> invalid_arg "News deadline exceeds the monotonic clock range" in
+  match Option.bind (Mtime.Span.of_float_ns (float_of_int seconds *. 1e9)) (Mtime.add_span start) with
+  | Some deadline -> deadline
+  | None -> invalid_arg "News deadline exceeds the monotonic clock range"
+
+let submit ~sw ~mono ~deadline fetch =
   (* These requests belong to the caller's switch. The race below only
      waits on promises. Cancelling a waiter never joins a system resolver. *)
+  let answer, publish = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let value = run fetch in
+    Eio.Promise.resolve publish (if Mtime.compare (Mono.now mono) deadline < 0 then Some value else None));
+  answer
+
+let article ~sw ~mono fetch =
+  let deadline = until mono Radio_reports.Feeds.request_timeout_seconds in
+  let answer = submit ~sw ~mono ~deadline fetch in
+  Eio.Fiber.first (fun () -> Eio.Promise.await answer) (fun () -> Mono.sleep_until mono deadline; None)
+
+let collect ~sw ~mono ~fetch feeds =
+  let deadline = until mono Radio_reports.Feeds.edition_timeout_seconds in
   let request (feed : Radio_reports.Feeds.t) =
-    let answer, publish = Eio.Promise.create () in
-    Eio.Fiber.fork ~sw (fun () ->
-      let value = read ~fetch feed in
-      Eio.Promise.resolve publish (if Mtime.compare (Mono.now mono) deadline < 0 then Some value else None));
-    feed.id, answer in
+    feed.id, submit ~sw ~mono ~deadline (fun () -> fetch feed) in
   let pending = List.map request feeds in
   let wait () = List.iter (fun (_, answer) -> ignore (Eio.Promise.await answer)) pending in
   Eio.Fiber.first wait (fun () -> Mono.sleep_until mono deadline);

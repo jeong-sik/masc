@@ -1,3 +1,4 @@
+module Ask = Radio_store.Ask
 module Clock = Radio_store.Clock
 module Config = Radio_station.Config
 module Copy = Radio_store.Copy
@@ -10,6 +11,7 @@ module Question = Radio_store.Script_question
 module Questions = Radio_worker_questions
 module Script = Radio_store.Script
 module Shows = Radio_store.Shows
+module Sources = Radio_store.Script_sources
 module Verdict = Radio_store.Script_verdict
 
 open Result.Syntax
@@ -47,7 +49,7 @@ let settings ~station () =
       Excerpt.none in
   station, rights
 
-(* Registration belongs to the transaction that took the presenter's words.
+(* Registration belongs to the transaction that took the author's words.
    A script in review, even one without an editor invitation, is no request. *)
 let pending db only =
   let scope, values = match only with
@@ -77,34 +79,66 @@ let submission db r (kept : Script.kept) =
     if r.round = round + 1 && Laws.unjudged kept.script then Some Again else None
   | { outcome = None | Some ((Verdict.Ruled _ | Verdict.Dropped), _); _ } :: _ -> None
 
+(* In whose programme the words are heard. A guest answers in the programme of
+   the presenter who asked. *)
+type place = { host : string; desk : bool; ask : string option }
+
+let place db (kept : Script.kept) =
+  let author = kept.script.sc_author in
+  match kept.version.copy with
+  | Copy.Presents _ -> Ok (Some { host = author; desk = false; ask = None })
+  | Copy.Reads _ -> Ok (Some { host = author; desk = true; ask = None })
+  | Copy.Answers { about; _ } ->
+    let+ asked = Ask.find db about.ask in
+    Option.bind asked (fun (item : Ask.kept) ->
+      let its_own = Option.equal String.equal item.review (Some kept.script.sc_id) in
+      if its_own && String.equal item.ask.ak_guest author then
+        Some { host = item.ask.ak_host; desk = false; ask = Some about.ask }
+      else None)
+
 let programme db ~station ~at (kept : Script.kept) =
   let* station = Radio_store.Channels.on_air db station in
   let channel (ch : Config.channel) = String.equal ch.id kept.channel in
-  match List.find_opt channel station.channels with
-  | None -> Ok None
-  | Some ch ->
+  let* place = place db kept in
+  match List.find_opt channel station.channels, place with
+  | None, _ | Some _, None -> Ok None
+  | Some ch, Some { host; desk; ask } ->
     let* ctx = Clock.inspect db station ch ~at in
     (* Registration selects the patch. No editor lines need to be reported
-       to check the presenter's assignment to this programme. *)
-    let* assigned = Programme.assigned db ctx ~outputs:[] ~reader:false kept.script.sc_author in
+       to check who is assigned to this programme. *)
+    let* assigned = Programme.assigned db ctx ~outputs:[] ~reader:desk host in
     if not assigned then Ok None
     else
-      let+ current = Programme.of_context ctx in
+      let* current = Programme.of_context ctx in
+      let+ current = match ask with
+        | None -> Ok current
+        | Some ask -> Programme.reply current ~ask in
       if String.equal current.id kept.script.sc_programme then Some ctx else None
+
+type candidate = {
+  kept : Script.kept;
+  ctx : Clock.context;
+  how : submission;
+  rights : Excerpt.rights;
+  urls : string list;
+}
 
 let current db ~load ~now r =
   let* registered = pending db (Some r) in
   let* script = if List.is_empty registered then Ok None else Script.find db r.id in
   match script with
-  | Some kept when Script.is_presenters kept ->
+  | Some kept ->
     let* next = submission db r kept in
     (match next with
      | None -> Ok None
      | Some how ->
        let* station, rights = load () in
-       let+ context = programme db ~station ~at:(now ()) kept in
-       Option.map (fun ctx -> kept, ctx, how, rights) context)
-  | Some _ | None -> Ok None
+       let* context = programme db ~station ~at:(now ()) kept in
+       let+ cited = Sources.cited db kept in
+       match context, cited with
+       | Some ctx, Some urls -> Some { kept; ctx; how; rights; urls }
+       | None, _ | Some _, None -> None)
+  | None -> Ok None
 
 let cited db (ctx : Clock.context) ~rights (kept : Script.kept) id =
   let* show = Shows.prepared db ctx.station ctx.place ~current:true ~host:kept.script.sc_author in
@@ -145,7 +179,8 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
     let build reading =
       let* after = current reading ~load ~now r in
       match after with
-      | Some (kept, ctx, how, rights) when kept.script = original.script && kept.version = original.version ->
+      | Some { kept; ctx; how; rights; urls = _ }
+        when kept.script = original.script && kept.version = original.version ->
         let fetched url = Option.value (List.assoc_opt url readings) ~default:(Error "The cited address changed") in
         let desk = { Question.previous = Radio_store.Review_turns.previous reading;
                      passage = passage reading ctx ~rights:(Some rights); fetched;
@@ -167,9 +202,8 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
       let* candidate = current reading ~load ~now r in
       match candidate with
       | None -> Ok None
-      | Some (kept, ctx, _, rights) ->
-        let copy = kept.version.copy in
-        match Copy.sources copy, Copy.excerpt copy with
+      | Some { kept; ctx; rights; urls; how = _ } ->
+        match urls, Copy.excerpt kept.version.copy with
         | _ :: _, Some id ->
           (* Check before scheduling and again when the reader takes
              its turn. Filing still checks the grant after the HTTP read. *)
@@ -211,10 +245,10 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
             let* before = inspect ~load r in
             match before with
             | None -> Ok Questions.Ready
-            | Some (original, _, _, _) ->
-              match Copy.sources original.version.copy with
+            | Some { kept = original; urls; _ } ->
+              match urls with
               | [] -> Ok Questions.Ready
-              | _ :: _ as urls ->
+              | _ :: _ ->
                 (* At once. The next script waits for the slowest page alone. *)
                 store r original Initial (Eio.Fiber.List.map read urls) in
           Result.iter_error (fun why -> desk.report (explain r why)) (run ())));
@@ -227,9 +261,8 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
       let* before = inspect ~load:(fun () -> Lazy.force initial) r in
       match before with
       | None -> forget r; Ok Questions.Ready
-      | Some (original, _, _, _) ->
+      | Some { kept = original; urls; _ } ->
         let retained = Option.bind reader (fun desk -> Hashtbl.find_opt desk.unfiled r) in
-        let urls = Copy.sources original.version.copy in
         match retained with
         | Some readings when List.equal String.equal (List.map fst readings) urls ->
           store r original Retry readings

@@ -19,8 +19,7 @@ SELECT CASE
               AND length(trim(reviewer)) > 0 AND reviewer <> author
               AND reviewer IS NOT json_extract(copy_json, '$.newsroom.author')
          THEN 'invitation' ELSE 'invalid' END
-  WHEN round IS NULL OR round <= 0 OR json_type(copy_json, '$.newsroom') IS NOT NULL
-       OR json_type(copy_json, '$.panel_reply') IS NOT NULL THEN 'invalid'
+  WHEN round IS NULL OR round <= 0 THEN 'invalid'
   WHEN requested_at IS NOT NULL AND request_id IS NULL AND asked_at IS NULL THEN 'pending'
   WHEN request_id IS NOT (script_id || '-' || revision || '-' || round) THEN 'invalid'
   WHEN asked_at IS NOT NULL AND outcome IS NULL AND settled_at IS NULL THEN 'pending'

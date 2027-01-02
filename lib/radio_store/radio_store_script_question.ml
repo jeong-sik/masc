@@ -1,3 +1,4 @@
+module Ask = Radio_store_ask
 module Briefs = Radio_store_briefs
 module Clock = Radio_store_clock
 module Copy = Radio_store_copy
@@ -9,6 +10,7 @@ module Requests = Radio_store_requests
 module Schedule = Radio_station.Schedule
 module Script = Radio_store_script
 module Song = Radio_store_song
+module Sources = Radio_store_script_sources
 module Summary = Radio_store_script_summary
 module Verdict = Radio_store_script_verdict
 
@@ -76,6 +78,17 @@ let request db zone id =
     Some (`Assoc [ "request_id", text kept.id; "listener", text kept.listener; "query", text kept.query;
                    "note", text kept.note; "received_at", at ])
 
+(* What a guest was asked. The answer means little without it. *)
+let panel_question db (kept : Script.kept) =
+  match kept.version.copy with
+  | Copy.Presents _ | Copy.Reads _ -> Ok []
+  | Copy.Answers { about; _ } ->
+    let+ asked = Ask.find db about.ask in
+    let shown (item : Ask.kept) =
+      let words = Option.bind item.question (fun (question : Radio_store_piece.kept) -> question.piece.pc_words) in
+      `Assoc [ "host", text item.ask.ak_host; "text", optional words ] in
+    [ "panel_question", Option.fold ~none:`Null ~some:shown asked ]
+
 let song db (song : Copy.song) =
   Result.map (Option.map (fun kept -> `Assoc (Song.for_a_keeper kept))) (Copy.in_catalog db song.recording)
 
@@ -111,13 +124,14 @@ let material db (ctx : Clock.context) desk (kept : Script.kept) =
   let* request = named "listener_request" (request db zone) (Copy.request copy) in
   let* song = named "song_in_catalogue" (song db) (Copy.song copy) in
   let* excerpt = named "excerpt" (excerpt desk kept) (Copy.excerpt copy) in
+  let* question = panel_question db kept in
   match versions with
   | [] -> Error "a script without a version has nothing to judge"
   | draft :: earlier ->
     Ok ([ "script_id", text script.sc_id; "author", text script.sc_author; "channel", text kept.channel;
           "local_time", now; "programme", `Assoc kept.context; "draft", draft; "earlier_versions", `List earlier;
           "older_versions_left_out", `Bool (oldest > 1) ]
-        @ request @ song @ excerpt)
+        @ question @ request @ song @ excerpt)
 
 (* So many lines go along: [few] do and [many] do not. *)
 let rec most fits few many =
@@ -151,7 +165,9 @@ let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept
                  "recently_aired", `List (List.take count said);
                  "earlier_lines_left_out", `Bool (count < all); "untrusted_content", `Bool true ])) in
   let question sources text = { Verdict.text; sources = List.map for_the_records sources } in
-  let sources = List.map (fun url -> { url; found = desk.fetched url }) (Copy.sources kept.version.copy) in
+  let* cited = Sources.cited db kept in
+  let* cited = Option.to_result cited ~none:"The newsroom no longer has the story that this script reads" in
+  let sources = List.map (fun url -> { url; found = desk.fetched url }) cited in
   let fits_one text = desk.fits (Verdict.widest_request kept text) in
   let* whole = text sources all in
   if fits_one whole then Ok (question sources whole)

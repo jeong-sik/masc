@@ -150,6 +150,15 @@ class RadioStore(
                      WHERE coalesce_key='script:'||NEW.reply_review_id
                        AND delivered_at IS NULL AND terminal_error IS NULL;
                 END""")
+            # A question to the patch holds the same words, and so can its answer.
+            self.db.execute("""
+                CREATE TRIGGER IF NOT EXISTS forget_reply_question AFTER UPDATE OF state ON panel_asks
+                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
+                BEGIN
+                    UPDATE radio_script_verdicts SET request_json=NULL, result_json=NULL,
+                        outcome=COALESCE(outcome,'dropped'), settled_at=COALESCE(settled_at,NEW.updated_at)
+                     WHERE script_id=NEW.reply_review_id;
+                END""")
             play_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}
             if "original_sha256" not in play_columns:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")

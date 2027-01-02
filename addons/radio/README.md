@@ -4055,9 +4055,10 @@ connects one.
 1. In Patchbay, copy the template to an operator patch. Set its `keeper` to
    the independent editor. Set the two IDs in the source jack to the station's
    run ID and installation ID. Save and enable it. Keep `script_review` for
-   bulletins, guest replies and invitations that have already been issued.
+   invitations that have already been issued.
 2. Use the same installation options as before. Include `--data-dir` with
    `station.toml` and add `--presenter-review script_verdict` to the preview.
+   Presenter copy, bulletins and guest replies then all go to this jack.
    Without this option new copy goes to the invitation desk.
 3. Inspect `presenter_routes` in the preview. Check the direct `inputs` of
    every enabled patch wired to this jack, including those with no answering
@@ -4079,7 +4080,8 @@ set -- "$@" --presenter-review script_verdict
 "$publisher" radio-install --checkout "$checkout" "$@" --dry-run
 ```
 
-The station commits the handoff with the new presenter revision. It fetches
+The station commits the handoff with the new revision. A guest reply carries the
+question it answers, and a wire bulletin carries its article. The station fetches
 cited articles outside the write transaction and checks the programme,
 revision and permissions again before keeping the question. While it reads,
 the first request page carries `preparing: true` even if its list is empty.
@@ -4118,9 +4120,10 @@ the time it takes the worker to read sources.
 Recording checks the exact approval and follows submission order.
 A listener's song goes before the presenter's own pick that is not approved yet.
 Withdrawing a script closes the station's question and clears its stored
-request body there. It cannot recall a request already in flight or erase
+request body there. When a guest takes a reply back, the stored answer of the
+patch goes too. It cannot recall a request already in flight or erase
 the host's retained request, receipts or a provider's copy.
-To return new presenter copy to invitations, publish with
+To return new copy to invitations, publish with
 `--presenter-review script_review`. Keep the judge connected until earlier
 questions have been answered or their authors cancel them. Once the station
 uses invitations, revise any unjudged draft for the editor or cancel it.

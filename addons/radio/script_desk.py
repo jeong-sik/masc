@@ -1344,7 +1344,8 @@ class ScriptDesk:
             )
             self._version(script_id, 1, copy, now)
             row = self._get(script_id)
-            self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            if self._patch_request(row) is None:
+                self._signal(row, SignalKind.SCRIPT_REVIEW, now)
             return self._summary(row)
 
     def _check_music_choice(self, choice: bool | None) -> None:
@@ -1503,7 +1504,7 @@ class ScriptDesk:
                VALUES(?, ?, ?, ?, ?)""",
             (script_id, revision, json.dumps(copy, ensure_ascii=False), now, turn["id"] if turn else None),
         )
-        if self.presenter_review == PresenterReview.PATCH and "newsroom" not in copy and "panel_reply" not in copy:
+        if self.presenter_review == PresenterReview.PATCH:
             self._request_round(script_id, revision, 1, now)
 
     def _request_round(self, script_id: str, revision: int, round_number: int, now: float) -> None:

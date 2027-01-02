@@ -201,7 +201,7 @@ let stage ~source ~staging ~options =
           let* () = need "radio-daily" Radio_daily.protocol in
           let* () = Masc_result_list.iter (fun (bulletin, expected) ->
             need bulletin.command expected) bulletins in
-          let* () = need "radio-receipts" Radio_web.Receipts.protocol in
+          let* () = need "radio-archive" Radio_web.Archive.protocol in
           match options.station_socket with
           | None -> Ok ()
           | Some _ -> need "radio-controller" Radio_install_link.protocol in

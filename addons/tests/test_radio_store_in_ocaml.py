@@ -211,6 +211,32 @@ class StoreInOcaml(unittest.TestCase):
         self.assertEqual(shape(ours / "radio.sqlite3"), made)
         self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"))
 
+    def test_reopening_the_patch_desk_keeps_pending_and_direct_rounds_separate(self) -> None:
+        ask(self.folder, [])
+        with closing(RadioStore(self.folder)) as station, station.transaction():
+            station.db.execute("""INSERT INTO radio_scripts
+                (script_id,channel,author,programme,context_json,revision,state)
+                VALUES ('morning','main','host','breakfast','{}',1,'in_review')""")
+            station.db.execute("""INSERT INTO radio_script_versions
+                (script_id,revision,copy_json,submitted_at) VALUES ('morning',1,'{}',1)""")
+            station.db.execute("""INSERT INTO radio_script_patch_requests
+                (script_id,revision,round,requested_at) VALUES ('morning',1,2,5)""")
+            station.db.execute("""INSERT INTO radio_script_verdicts
+                (request_id,script_id,revision,round,sources_json,asked_at)
+                VALUES ('direct','morning',1,1,'[]',2)""")
+        ask(self.folder, [])
+        with closing(RadioStore(self.folder)) as reopened:
+            def rounds():
+                return [tuple(row) for row in reopened.db.execute(
+                    """SELECT round, requested_at, request_id, asked_at FROM radio_script_patch_rounds
+                         WHERE script_id='morning' AND revision=1 ORDER BY round""")]
+
+            self.assertEqual(rounds(), [(1, None, "direct", 2.0), (2, 5.0, None, None)])
+            reopened.db.execute("""INSERT INTO radio_script_verdicts
+                (request_id,script_id,revision,round,sources_json,asked_at)
+                VALUES ('through-patch','morning',1,2,'[]',6)""")
+            self.assertEqual(rounds(), [(1, None, "direct", 2.0), (2, 5.0, "through-patch", 6.0)])
+
     def test_legacy_starts_and_a_private_invitation_survive_both_reopens(self) -> None:
         payload = {"channel": "main", "ask_id": "a1", "guest": "dee", "host": "ann"}
         line = binding_id("panel", "dee")

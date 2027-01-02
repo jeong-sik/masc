@@ -561,7 +561,7 @@ CREATE INDEX IF NOT EXISTS idx_script_verdicts_open ON radio_script_verdicts(ask
 
 -- This station can also open a file in which the native submission desk
 -- asked directly. Such a round has an asked_at but no separate handoff.
-CREATE VIEW radio_script_patch_rounds AS
+CREATE VIEW IF NOT EXISTS radio_script_patch_rounds AS
 SELECT p.script_id, p.revision, p.round, p.requested_at, q.request_id, q.asked_at, q.outcome, q.settled_at
   FROM radio_script_patch_requests p LEFT JOIN radio_script_verdicts q USING(script_id, revision, round)
 UNION ALL

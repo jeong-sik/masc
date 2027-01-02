@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 import sys
 import unittest
@@ -14,7 +15,8 @@ from models import SegmentKind, TrackSource  # noqa: E402
 import radio_script_desk_case as desk  # noqa: E402
 from script_desk import Verdict  # noqa: E402
 from search import TrackSearcher  # noqa: E402
-from song_cards import SongCards  # noqa: E402
+from song_cards import NotesUnavailable, SongCards  # noqa: E402
+from stdio_decider import exchange_line  # noqa: E402
 from store import RadioStore  # noqa: E402
 from test_radio_song_cards import StationCards  # noqa: E402
 from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
@@ -567,6 +569,72 @@ id = "cinema"''')
                 self.assertEqual(directory.stat().st_mode & 0o777, mode)
             finally:
                 await cards.close()
+
+    async def test_the_researcher_restarts_without_a_search_and_never_replays_a_lost_request(self):
+        # This station has no tracks to fetch, even after the researcher reopens the queue.
+        records = RadioStore(self.home / "silent-station")
+        self.addCleanup(records.close)
+        directory = self.home / "silent-notes"
+        directory.mkdir(mode=0o700)
+        cards = SongCards("masc-addon-worker", records.state_dir, directory, "ko-KR")
+        self.addAsyncCleanup(cards.close)
+        greeted = asyncio.Queue()
+        accepts = cards._same_names
+
+        def observe(line):
+            if not accepts(line):
+                return False
+            greeted.put_nowait(cards._launching)
+            return True
+
+        async def lose_reply(process, line):
+            await exchange_line(process, line)
+            process.kill()
+            await process.wait()
+            return b""
+
+        async with asyncio.timeout(20):
+            with patch.object(cards, "_same_names", observe):
+                cards.start(restart_after=0.05)
+                first = await greeted.get()
+                first.kill()
+                await first.wait()
+                second = await greeted.get()
+                self.assertIsNot(second, first)
+                self.assertIs(cards._process, second)
+                # Now the exchange and the supervisor both observe the same exit.
+                with patch("stdio_decider.exchange_line", side_effect=lose_reply) as send:
+                    with self.assertRaises(NotesUnavailable):
+                        await cards.recent("main")
+                    third = await greeted.get()
+                    send.assert_awaited_once()
+                self.assertIsNot(third, second)
+                self.assertEqual(await cards.recent("main"), [])
+                self.assertIs(cards._process, third)
+                await cards.close()
+                self.assertIsNotNone(third.returncode)
+                self.assertFalse(cards.running)
+                self.assertTrue(cards._supervisor.done())
+                self.assertTrue(greeted.empty())
+
+    async def test_shutdown_interrupts_a_pending_restart_after_incomplete_startup(self):
+        # A missing catalogue makes the real researcher exit before its greeting.
+        cards = SongCards("masc-addon-worker", self.home / "no-catalogue", self.home, "ko-KR")
+        self.addAsyncCleanup(cards.close)
+        waiting = asyncio.Event()
+        stopped = cards._shutdown.wait
+
+        async def observe_wait():
+            waiting.set()
+            await stopped()
+
+        async with asyncio.timeout(10):
+            with (patch.object(cards._shutdown, "wait", observe_wait),
+                  patch("asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as launch):
+                cards.start(restart_after=60.0)  # Longer than the test, unless shutdown wakes it.
+                await waiting.wait()
+                await cards.close()
+                launch.assert_awaited_once()
 
     async def test_notes_are_collected_for_the_list_until_its_show_ends(self):
         clock = self.now

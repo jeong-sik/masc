@@ -1,9 +1,8 @@
 """Single-process NDJSON stdio line-protocol supervisor for awaited questions.
 
-recording_decider (masc-radio-recording) awaits its answers, so process spawn,
-greeting handshake, retirement, drain and serialized single-line exchanges share
-the event loop with the station. clock_decider (masc-radio-decide) must not let
-other work run before its answer, so it owns a blocking exchange instead.
+Process startup, greeting, retirement and serialized exchanges share the
+station's event loop. A helper with work outside the request stream can also
+be restarted on exit. The broadcast clock owns its own blocking exchange.
 """
 from __future__ import annotations
 
@@ -13,6 +12,7 @@ import contextlib
 from enum import StrEnum
 import errno
 import logging
+import math
 from typing import Generic, TypeVar
 
 RefusalT = TypeVar("RefusalT")
@@ -80,11 +80,17 @@ class StdioLineProcess(Generic[RefusalT]):
         self._process: asyncio.subprocess.Process | None = None
         self._launching: asyncio.subprocess.Process | None = None
         self._transition: asyncio.Task[None] | None = None
-        self._closed = False
+        self._shutdown = asyncio.Event()
+        self._supervisor: asyncio.Task[None] | None = None
+        self._restart_after: float | None = None
         # One question at a time on the pipe: an answer belongs to the line written before it.
         self._lock = asyncio.Lock()
         # Set once and kept: another version or a missing program will not change by retrying.
         self._refused: RefusalT | None = None
+
+    @property
+    def _closed(self) -> bool:
+        return self._shutdown.is_set()
 
     @property
     def refused(self) -> RefusalT | None:
@@ -95,9 +101,32 @@ class StdioLineProcess(Generic[RefusalT]):
         """It has named its keys and has not stopped answering since."""
         return self._process is not None
 
-    def start(self) -> None:
-        """Begin now, so that a program that cannot run is logged before the first question."""
+    def start(self, *, restart_after: float | None = None) -> None:
+        """Start now. Supervise helpers with independent work only when explicitly requested."""
+        if self._closed or self._refused is not None:
+            return
+        if restart_after is not None and self._supervisor is None:
+            if not math.isfinite(restart_after) or restart_after <= 0:
+                raise ValueError("The restart delay must be positive and finite")
+            self._restart_after = restart_after
+            self._supervisor = asyncio.create_task(self._supervise())
         self._ensure_start()
+
+    async def _supervise(self) -> None:
+        while not self._closed and self._refused is None:
+            pending = self._ensure_start()
+            if pending is not None:
+                await asyncio.shield(pending)
+                continue
+            process = self._process
+            assert process is not None
+            status = await process.wait()
+            # An exchange may still be consuming the last line, or may have
+            # arranged its own replacement. Only retire the child we waited for.
+            async with self._lock:
+                if not self._closed and self._process is process:
+                    self._log.warning("%s exited (%s). Scheduling a restart.", self._name, status)
+                    self._replace(process)
 
     def _ensure_start(self) -> asyncio.Task[None] | None:
         pending = self._transition
@@ -105,7 +134,8 @@ class StdioLineProcess(Generic[RefusalT]):
             return pending
         if self._closed or self._refused is not None or self._process is not None:
             return None
-        self._transition = asyncio.create_task(self._launch())
+        delay = self._restart_after if pending is not None else None
+        self._transition = asyncio.create_task(self._launch(delay=delay))
         return self._transition
 
     async def request_until(self, line: str, deadline: float) -> bytes | ExchangeFailure:
@@ -155,11 +185,15 @@ class StdioLineProcess(Generic[RefusalT]):
     def _replace(self, process: asyncio.subprocess.Process) -> None:
         # Detach synchronously before unlocking the exchange.
         self._process = None
-        self._transition = asyncio.create_task(self._launch(previous=process))
+        self._transition = asyncio.create_task(self._launch(previous=process, delay=self._restart_after))
 
-    async def _launch(self, *, previous: asyncio.subprocess.Process | None = None) -> None:
+    async def _launch(self, *, previous: asyncio.subprocess.Process | None = None, delay: float | None = None) -> None:
         if previous is not None:
             await end_process(previous)
+        # All callers join the same delayed launch. Shutdown interrupts the delay.
+        if delay is not None and not self._closed:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._shutdown.wait(), delay)
         if self._closed:
             return
         try:
@@ -190,10 +224,10 @@ class StdioLineProcess(Generic[RefusalT]):
                 async with asyncio.timeout(self.greeting_timeout):
                     first = await process.stdout.readline()
             except TimeoutError:
-                self._log.warning("%s timed out naming its keys. A later question can retry.", self._name)
+                self._log.warning("%s timed out naming its keys.", self._name)
                 return
             except OSError as exc:
-                self._log.warning("%s greeting failed (%s). A later question can retry.", self._name, type(exc).__name__)
+                self._log.warning("%s greeting failed (%s).", self._name, type(exc).__name__)
                 return
             except ValueError:
                 first = b""
@@ -223,7 +257,7 @@ class StdioLineProcess(Generic[RefusalT]):
                 await end_process(process)
 
     async def close(self) -> None:
-        self._closed = True
+        self._shutdown.set()
         if self._launching is not None:
             kill_process(self._launching)
         if self._process is not None:
@@ -235,3 +269,5 @@ class StdioLineProcess(Generic[RefusalT]):
                 self._replace(self._process)
                 assert self._transition is not None
                 await asyncio.shield(self._transition)
+        if self._supervisor is not None:
+            await asyncio.shield(self._supervisor)

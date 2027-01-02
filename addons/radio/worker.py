@@ -74,6 +74,8 @@ from voice_desk import VoiceDesk
 from weather_desk import weather_loop
 
 LOG = logging.getLogger("radio.worker")
+# Limit process churn if the independent song researcher repeatedly exits.
+RESEARCH_RESTART_SECONDS = 5.0
 
 
 class HostLogFormatter(logging.Formatter):
@@ -1271,7 +1273,7 @@ async def run_station(args, sock):
             asyncio.create_task(listener_loop(air)),
         ]
         if air.song_cards:
-            air.song_cards.start()
+            air.song_cards.start(restart_after=RESEARCH_RESTART_SECONDS)
         if getattr(args, "dialogue_chime", False):
             tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))
         for task in tasks:

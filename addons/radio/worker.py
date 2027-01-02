@@ -1007,11 +1007,10 @@ async def run_station(args, sock):
     review = args.presenter_review
     if review == PresenterReview.PATCH and args.data_dir is None:
         raise ValueError("script_verdict needs --data-dir with station.toml")
-    program = args.patchbay_worker
-    if (workspace and args.masc_port) or review == PresenterReview.PATCH:
-        program = shutil.which(program)
-        if program is None:
-            raise ValueError("Install masc-addon-worker or pass --patchbay-worker")
+    program = shutil.which(args.patchbay_worker)
+    if program is None:
+        raise ValueError("Install masc-addon-worker or pass --patchbay-worker")
+    program = os.path.abspath(program)
     store = RadioStore(args.state_dir)
     tasks: list[asyncio.Task] = []
     web_shutdown = None
@@ -1022,15 +1021,17 @@ async def run_station(args, sock):
         if sock is not None:
             from station_service import station_link
             ready = await connections.enter_async_context(station_link(sock, args))
-        if args.mode:
-            # Before the mode closes playing segments: a reading cut off by the restart reads again.
-            store.interrupt_open_readings(time.time())
-            store.set_mode(PlaybackMode(args.mode))
         config = LiveConfig(
             args.data_dir,
+            program=program,
             dynamic_provider=store.list_dynamic_channels,
             schedule_provider=store.list_channel_slots,
         )
+        if args.mode:
+            # Validate any supplied settings before changing the mode.
+            # Mark interrupted readings before the mode closes their segments.
+            store.interrupt_open_readings(time.time())
+            store.set_mode(PlaybackMode(args.mode))
         if config.seed_library_path and config.seed_library_path.exists():
             store.seed_library(config.seed_library_path)
 

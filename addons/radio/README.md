@@ -4517,6 +4517,19 @@ The same controls are the operator-only `radio_settings` tool. `status` lists
 the values, and `save` takes the revision with a list such as
 `[{ "key": "prefer_auto_sources", "boolean": false }]`.
 
+Publication and playback use the same native TOML reader. The worker gives
+the checked bytes of `station.toml` to its published `masc-addon-worker
+radio-settings --read`. It verifies the revision before accepting the
+result. An invalid edit leaves the last accepted schedule in place. The
+reader can reuse the last answer for identical bytes and the same executable,
+including an explicit refusal, so a broken edit does not start a new process
+on every tick. File ownership and permissions are checked before reuse.
+
+When running the station from source, put the matching `masc-addon-worker`
+on `PATH` or supply its full path with `--patchbay-worker`. The standalone
+voice server accepts `--station-reader`. Preparation commands for readings
+and breaks use the executable on `PATH`.
+
 The station uses its published `masc-addon-worker radio-patchbay` for
 these settings, the timetable and speech profiles. Publish the worker
 and companion together. The host reports when the file editor reaches

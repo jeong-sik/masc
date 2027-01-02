@@ -144,15 +144,30 @@ let private_file location state name =
    | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   match location with State -> check_file path | Data -> check_notes path
 
+let writer path setup =
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let close () = ignore (Sqlite3.db_close db : bool) in
+  match Db.caught (fun () -> setup db) with
+  | Ok () -> Ok db
+  | Error _ as error -> close (); error
+  | exception exn -> close (); raise exn
+
 let open_file location ~state ~name ~schema ~initialize ~durable =
   Db.caught (fun () ->
     let* path = private_file location state name in
-    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
-    let close () = ignore (Sqlite3.db_close db : bool) in
-    match Db.caught (fun () -> prepare db ~name ~schema ~initialize ~durable) with
-    | Ok () -> Ok db
-    | Error _ as error -> close (); error
-    | exception exn -> close (); raise exn)
+    writer path (fun db -> prepare db ~name ~schema ~initialize ~durable))
+
+(* The owner has already opened its station. A failed recovery must not
+   create a replacement database or commit initialization on its own. *)
+let resume ~state =
+  Db.caught (fun () ->
+    let* () = check_folder state in
+    let* path = check_file (Filename.concat state station_file) in
+    writer path (fun db ->
+      let* () = Sqlite_file.configure_lock_wait db in
+      let* () = check db ~name:station_file ~schema:Radio_store_ddl.text in
+      let* () = Db.run db "PRAGMA synchronous = FULL" in
+      Db.run db "PRAGMA foreign_keys = ON"))
 
 let station ~state ~durable =
   open_file State ~state ~name:station_file ~schema:Radio_store_ddl.text ~durable

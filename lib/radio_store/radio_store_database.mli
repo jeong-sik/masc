@@ -19,6 +19,10 @@ val open_ : state:string -> (t, string) result
     leave them out. A missing [tracks.youtube_credit_names] column is added
     when opening for writes. A refused file is not changed. *)
 
+val resume : state:string -> (t, string) result
+(** Write to an initialized station with full synchronization. Never
+    create or migrate a station in the owner's startup recovery step. *)
+
 val archive : state:string -> (t, string) result
 (** A separate read-only handle to an initialized station. Missing
     files, foreign schemas and non-private folders are refused. *)

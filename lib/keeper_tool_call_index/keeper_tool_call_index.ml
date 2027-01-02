@@ -518,50 +518,84 @@ let remove_database_files path =
   unlink_ignore_enoent (path ^ "-shm")
 ;;
 
-type lock_probe =
-  | Probe_free
-  | Probe_busy of string
+type lock_acquire =
+  | Lock_absent
+  | Lock_held of Unix.file_descr
+  | Lock_busy of string
 
 (* Caller MUST hold [.continuity.lock] and MUST already have closed this
-   process's own SQLite handle on [path] (so closing [fd] below cannot release
-   any POSIX lock held by this process's SQLite connection). POSIX
-   [lockf(F_TEST)] issues [fcntl(F_GETLK, F_WRLCK)] and reports [EAGAIN] /
-   [EWOULDBLOCK] / [EACCES] whenever ANY other process holds a shared or
-   exclusive lock on the DB or [-shm] file (including SQLite's WAL DMS lock). *)
-let probe_no_other_process_locks path =
+   process's own SQLite handle on [path] (so closing any fd below cannot
+   release POSIX locks of this process's SQLite connection). Because v11 uses
+   its own generation filename ([read-index-v11.sqlite3]) and every v11 reader
+   acquires [.continuity.lock] before opening SQLite, mixed-version v10 readers
+   ([read-index.sqlite3]) never open this path. Acquiring an exclusive
+   non-blocking [Unix.F_TLOCK] on [path], [-shm], and [-wal] and keeping every
+   locked descriptor open until AFTER [Unix.unlink] completes closes the
+   probe-to-unlink TOCTOU window even against external SQLite connections. *)
+let acquire_exclusive_lock path =
   match Unix.openfile path [ Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Probe_free
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Lock_absent
   | exception Unix.Unix_error (code, _, _) ->
-    Probe_busy
+    Lock_busy
       (Printf.sprintf "cannot verify exclusive access to %s: %s" path (Unix.error_message code))
   | fd ->
+    let kept = ref false in
     Fun.protect
-      ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+      ~finally:(fun () -> if not !kept then try Unix.close fd with Unix.Unix_error _ -> ())
       (fun () ->
-        match Unix.lockf fd Unix.F_TEST 0 with
-        | () -> Probe_free
+        match Unix.lockf fd Unix.F_TLOCK 0 with
+        | () ->
+          let same_file =
+            match Unix.fstat fd, Unix.lstat path with
+            | fd_stat, path_stat ->
+              fd_stat.st_dev = path_stat.st_dev && fd_stat.st_ino = path_stat.st_ino
+            | exception Unix.Unix_error _ -> false
+          in
+          if same_file then (
+            kept := true;
+            Lock_held fd)
+          else Lock_busy ("database file changed while acquiring exclusive lock on " ^ path)
         | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EACCES), _, _) ->
-          Probe_busy ("another process still holds an open SQLite handle on " ^ path)
+          Lock_busy ("another process still holds an open SQLite handle on " ^ path)
         | exception Unix.Unix_error (code, _, _) ->
-          Probe_busy
-            (Printf.sprintf "lock probe failed on %s: %s" path (Unix.error_message code)))
+          Lock_busy
+            (Printf.sprintf "exclusive lock failed on %s: %s" path (Unix.error_message code)))
+;;
+
+let close_fds_noerr fds =
+  List.iter (fun fd -> try Unix.close fd with Unix.Unix_error _ -> ()) fds
 ;;
 
 let try_remove_unshared_database_files ~path =
   let targets = [ path; path ^ "-shm"; path ^ "-wal" ] in
-  let busy =
-    List.find_map
-      (fun target ->
-        match probe_no_other_process_locks target with
-        | Probe_free -> None
-        | Probe_busy reason -> Some reason)
-      targets
-  in
-  match busy with
-  | Some reason -> Error reason
-  | None ->
-    remove_database_files path;
-    Ok ()
+  let held = ref [] in
+  Fun.protect
+    ~finally:(fun () -> close_fds_noerr !held)
+    (fun () ->
+      let rec lock_all = function
+        | [] -> Ok ()
+        | target :: rest ->
+          (match acquire_exclusive_lock target with
+           | Lock_absent -> lock_all rest
+           | Lock_held fd ->
+             held := fd :: !held;
+             lock_all rest
+           | Lock_busy reason -> Error reason)
+      in
+      let* () = lock_all targets in
+      (* All existing database/sidecar descriptors stay exclusively locked via
+         F_TLOCK across every unlink below and are closed only in [finally]. *)
+      try
+        remove_database_files path;
+        Ok ()
+      with
+      | Unix.Unix_error (code, operation, target) ->
+        Error
+          (Printf.sprintf
+             "remove index (%s %s): %s"
+             operation
+             target
+             (Unix.error_message code)))
 ;;
 
 let make_store ~path db =
@@ -588,8 +622,8 @@ let make_store ~path db =
    their inode or [-wal]/[-shm] sidecars. Transient failures (BUSY, FULL,
    READONLY, IOERR, etc.) preserve all files and return [Transient_failure].
    Unlinking [path] and its sidecars happens ONLY on permanent SQLite
-   corruption ([CORRUPT]/[NOTADB]/[FORMAT]) AND only after POSIX [F_TEST]
-   confirms zero other processes hold an open handle on [path] or [-shm]. *)
+   corruption ([CORRUPT]/[NOTADB]/[FORMAT]) AND only while POSIX [F_TLOCK]
+   exclusively locks every existing file in [path]/[-shm]/[-wal] across unlink. *)
 let open_store ~ledger_dir =
   let path = database_path ~ledger_dir in
   let open_or_reset () =
@@ -662,7 +696,8 @@ let get_store ~ledger_dir =
 (* Caller MUST hold [.continuity.lock]. Transient failures never unlink files.
    Consistency mismatches reset valid SQLite files in place without unlinking;
    permanent corruption and unrecoverable scan I/O failures unlink DB/WAL/SHM
-   ONLY when POSIX [F_TEST] proves no other process holds an open SQLite handle. *)
+   ONLY while POSIX [F_TLOCK] exclusively locks every existing file across
+   unlink. *)
 let discard_store_under_lock ~ledger_dir ~failure =
   let path = database_path ~ledger_dir in
   match failure with

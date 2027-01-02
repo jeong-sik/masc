@@ -280,14 +280,17 @@ val safe_filename : string -> string
     name goes through this, so a name cannot mean two files. *)
 
 val tool_call_read_index_basename : string
-(** File name of the derived SQLite read index that [Keeper_tool_call_index]
-    stores inside [<masc root>/tool_calls/]. Shared so the index owner and the
-    durable-source scanners agree on one spelling. *)
+(** File name of the active derived SQLite read index ([read-index-v11.sqlite3])
+    that [Keeper_tool_call_index] stores inside [<masc root>/tool_calls/].
+    Versioned so mixed-version v10 readers ([read-index.sqlite3]) never open or
+    contend with v11's database or sidecar lifecycle. Shared so the index owner
+    and durable-source scanners agree on one spelling. *)
 
 val is_tool_call_read_index_file : string -> bool
-(** Whether [path] (or a bare file name) names {!tool_call_read_index_basename}
-    or one of the sidecar files SQLite creates beside it while the WAL or
-    rollback journal is active ([-wal], [-shm], [-journal]). *)
+(** Whether [path] (or a bare file name) names {!tool_call_read_index_basename},
+    the legacy v10 [read-index.sqlite3], or one of the sidecar files SQLite
+    creates beside either while the WAL or rollback journal is active
+    ([-wal], [-shm], [-journal]). *)
 
 val tool_call_continuity_dirname : string
 (** Directory inside [<masc root>/tool_calls/] where [Keeper_tool_call_index]

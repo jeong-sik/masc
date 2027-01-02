@@ -1589,6 +1589,73 @@ let test_corrupt_db_replacement_respects_live_peer_process_lock () =
         1 (List.length rebuilt.changes))
 ;;
 
+let test_v11_generation_filename_isolates_legacy_v10_index () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let _path =
+    write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+      [ row "alpha" 100.0
+          [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", edit_input_json
+          ]
+      ]
+  in
+  let v11_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  Alcotest.(check string) "v11 uses generation-isolated basename"
+    "read-index-v11.sqlite3" (Filename.basename v11_path);
+  let legacy_files =
+    [ "read-index.sqlite3", "LEGACY-V10-DB-SENTINEL"
+    ; "read-index.sqlite3-wal", "LEGACY-V10-WAL-SENTINEL"
+    ; "read-index.sqlite3-shm", "LEGACY-V10-SHM-SENTINEL"
+    ]
+  in
+  let legacy_inodes =
+    List.map
+      (fun (name, sentinel) ->
+        let p = Filename.concat ledger_dir name in
+        Out_channel.with_open_bin p (fun oc -> output_string oc sentinel);
+        Alcotest.(check bool) (name ^ " recognized as index side file") true
+          (Common.is_tool_call_read_index_file p);
+        p, sentinel, (Unix.stat p).st_ino)
+      legacy_files
+  in
+  Alcotest.(check bool) "v11 DB recognized as index side file" true
+    (Common.is_tool_call_read_index_file v11_path);
+  Alcotest.(check bool) "v11 WAL recognized as index side file" true
+    (Common.is_tool_call_read_index_file (v11_path ^ "-wal"));
+  Alcotest.(check bool) "unrelated file not recognized as index side file" false
+    (Common.is_tool_call_read_index_file (Filename.concat ledger_dir "notes.txt"));
+  (* 1. Initial v11 build leaves legacy v10 files untouched and Dated_jsonl ignores both. *)
+  let initial =
+    require_ok "initial v11 build beside legacy v10 files"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "initial change count" 1 (List.length initial.changes);
+  Alcotest.(check bool) "Dated_jsonl strict read ignores both v10 and v11 index files" true
+    (Result.is_ok (Dated_jsonl.read_recent_result store 10));
+  (* 2. Trigger v11 corrupt replacement (F_TLOCK held across unlink): legacy v10 files untouched. *)
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  Out_channel.with_open_bin v11_path (fun oc -> output_string oc "CORRUPT-V11-ONLY!!");
+  let rebuilt =
+    require_ok "v11 corrupt rebuild leaves legacy v10 files untouched"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "rebuilt change count" 1 (List.length rebuilt.changes);
+  List.iter
+    (fun (p, sentinel, ino_before) ->
+      Alcotest.(check bool) (Filename.basename p ^ " still exists") true (Sys.file_exists p);
+      Alcotest.(check int) (Filename.basename p ^ " inode unchanged")
+        ino_before (Unix.stat p).st_ino;
+      Alcotest.(check string) (Filename.basename p ^ " contents untouched")
+        sentinel (Fs_compat.load_file p))
+    legacy_inodes
+;;
+
 let () =
   match Sys.argv with
   | [| _; "--hold-db-lock"; db_path; ready_path |] -> hold_db_lock ~db_path ~ready_path
@@ -1659,5 +1726,7 @@ let () =
             test_transient_reset_failure_preserves_db_and_sidecars;
           Alcotest.test_case "corrupt DB replacement refuses unlink while a live peer process holds a lock" `Quick
             test_corrupt_db_replacement_respects_live_peer_process_lock;
+          Alcotest.test_case "v11 generation filename isolates legacy v10 index files across rebuilds" `Quick
+            test_v11_generation_filename_isolates_legacy_v10_index;
         ] );
     ]

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 import json
+from unittest.mock import patch
 
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from air import AirEngine
 from models import (
+    HOST_PIPE_TIMEOUT_SECONDS,
     PlaybackMode,
     SegmentKind,
     SegmentStatus,
@@ -16,7 +19,6 @@ from models import (
     SignalKind,
 )
 from store import RadioStore
-from shift_booking import handle_shifts
 
 
 class Shifts(BroadcastCase):
@@ -382,15 +384,37 @@ id = "cinema" """))
         })
         ask = intro["structuredContent"]["panel_ask"]["ask_id"]
         before = set(self.store.audio_dir.iterdir())
-        def take_booth():
-            handle_shifts(self.air, None, {
+        synthesize = self.voice.synthesize
+        rendered = asyncio.get_running_loop().create_future()
+        resume = asyncio.Event()
+
+        async def hold_reply(*args, **kwargs):
+            audio = await synthesize(*args, **kwargs)
+            rendered.set_result(audio[0])
+            await resume.wait()
+            return audio
+
+        async with asyncio.TaskGroup() as group:
+            with patch.object(self.voice, "synthesize", new=hold_reply):
+                pending = group.create_task(self._call_keeper("guest-c", "radio_panel_reply", {
+                    "ask_id": ask, "decision": "accept", "text": "Late reply", "consent": True,
+                }))
+                filename = await asyncio.wait_for(rendered, HOST_PIPE_TIMEOUT_SECONDS)
+            self.assertIsNotNone(filename)
+            clip = self.store.audio_dir / filename
+            self.assertNotIn(clip, before)
+            self.assertTrue(clip.is_file())
+            booking = await self._call_op("radio_shifts", {
                 "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
-            }, lambda: None)
-        self.voice.on_before_finish = take_booth
-        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
-            "ask_id": ask, "decision": "accept", "text": "Late reply", "consent": True,
-        })
+            })
+            self.assertEqual(booking["structuredContent"]["status"], "confirmed")
+            shift = booking["structuredContent"]["result"]["shift"]
+            self.assertEqual((shift["channel"], shift["status"]), ("cinema", "on_air"))
+            self.assertEqual(self.store.active_shift_for_host("guest-c", self.now), shift)
+            resume.set()
+        reply = pending.result()
         self.assertTrue(reply["isError"])
+        self.assertEqual(reply["structuredContent"]["code"], "refused")
         self.assertEqual(set(self.store.audio_dir.iterdir()), before)
         self.assertFalse(self.store.queued_segments("main"))
         self.assertNotEqual(self.store.get_panel_ask(ask)["state"], "answered")

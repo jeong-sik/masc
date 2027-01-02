@@ -213,6 +213,20 @@ let decode content =
     Ok { campaign_id; generated_at; official_external; internal_smoke }
 ;;
 
+(* Cache the decoded projection per strict file metadata version so Pulse polls
+   do not re-read and re-parse an unchanged up-to-8 MB scorecard.json. Every
+   call still walks [artifacts/benchmarks] through owned reads so a newer,
+   removed, symlinked, or unreadable campaign wins or invalidates honestly. *)
+let scorecard_cache : t option File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
+;;
+
+let newer ((left_at, left_path) as left) ((right_at, right_path) as right) =
+  let by_time = Float.compare left_at right_at in
+  let cmp = if by_time <> 0 then by_time else String.compare left_path right_path in
+  if cmp >= 0 then left else right
+;;
+
 (* An absent file cannot win. A failed inspection leaves the newest
    campaign unknown, even if another campaign was readable. *)
 let read ~base_path =
@@ -230,14 +244,21 @@ let read ~base_path =
       | Ok None -> latest newest rest
       | Ok (Some file) ->
         let candidate = file.modified_at, path in
-        let newest = Option.fold ~none:candidate ~some:(max candidate) newest in
+        let newest = Option.fold ~none:candidate ~some:(newer candidate) newest in
         latest (Some newest) rest
   in
   let open Option.Syntax in
   let* names = Result.to_option (Fs_compat.read_owned_directory ~ownership_root:base_path dir) in
   let* _, path = latest None names in
-  match load ~max_bytes:(8 * 1024 * 1024) path with
-  | Ok (Some file) when not file.truncated && String.is_valid_utf_8 file.content ->
-    Result.to_option (decode file.content)
-  | Ok (Some _) | Ok None | Error _ -> None
+  let cached =
+    File_version_cache.Strict.load_lstat_regular scorecard_cache path ~decode:(fun () ->
+      match load ~max_bytes:(8 * 1024 * 1024) path with
+      | Ok (Some file) when not file.truncated && String.is_valid_utf_8 file.content ->
+        Ok (Result.to_option (decode file.content))
+      | Ok (Some _) -> Ok None
+      | Ok None | Error _ -> Error ())
+  in
+  match cached with
+  | Ok report -> report
+  | Error () -> None
 ;;

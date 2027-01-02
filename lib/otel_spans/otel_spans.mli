@@ -1,7 +1,8 @@
 (** OTel Spans — OpenTelemetry span lifecycle for masc.
 
-    While {!Otel_config.enabled}, creates spans and exports them over OTLP.
-    Otherwise every operation only runs its body.
+    While enabled via {!Otel_config.enabled} or {!set_runtime_enabled},
+    creates spans and exports them over OTLP. Otherwise every operation only
+    runs its body.
 
     @since 2.103.0 *)
 
@@ -27,9 +28,9 @@ val consecutive_failures : unit -> int
     supervisor remains: a reachable collector installs a fresh backend. *)
 val stop_current_export_backend : unit -> unit
 
-(** Persistently override the enabled resolution. [false] also retires the
-    exporter's probe supervisor on its next tick, so a runtime telemetry
-    disable fully stops OTel fibers. *)
+(** Persistently override the enabled resolution for span operations and the
+    exporter. [false] also retires the exporter's probe supervisor on its next
+    tick, so a runtime telemetry disable fully stops OTel fibers. *)
 val set_runtime_enabled : bool -> unit
 
 (** Setup OTLP exporter with a custom setup thunk.
@@ -80,9 +81,10 @@ val probe_endpoint :
 val shutdown : ?enabled:bool -> unit -> unit
 
 (** [with_span ~name ~kind ~attrs f] wraps [f] in an OTel span.
-    When disabled, calls [f] with a no-op trace-id extractor.
-    [f] receives a thunk that returns [Some trace_id_hex] inside a span,
-    [None] otherwise.
+    When disabled (by config or runtime override), calls [f] with a no-op
+    trace-id extractor.
+    [f] receives a thunk that returns [Some (trace_id_hex, span_id_hex)]
+    inside a span, [None] otherwise.
 
     [force_new_trace_id] starts a fresh trace root instead of nesting under
     the ambient parent. Use at operation boundaries to keep traces small. *)
@@ -113,7 +115,8 @@ val add_attrs : ?attrs:Opentelemetry.key_value list -> unit -> unit
     An individual attempt may still recover inside that operation. *)
 val mark_error : error_type:string -> unit
 
-(** Temporarily override event emission for focused tests. *)
+(** Temporarily override event emission and enabled resolution for focused
+    tests, restoring the previous override on return or exception. *)
 val with_test_event_emitter :
   enabled:bool ->
   emit_event:(name:string -> attrs:Opentelemetry.key_value list -> unit) ->
@@ -122,5 +125,12 @@ val with_test_event_emitter :
   (unit -> 'a) ->
   'a
 
-(** [current_trace_id ()] returns the active OTel trace ID as hex, or [None]. *)
+(** [current_trace_id ()] returns the active OTel trace ID as hex, or [None]
+    when disabled or when no ambient span exists. *)
 val current_trace_id : unit -> string option
+
+module For_testing : sig
+  (** Run [f] and restore the previous runtime-enabled override on return or
+      exception. *)
+  val preserve_runtime_enabled : (unit -> 'a) -> 'a
+end

@@ -5,10 +5,14 @@ module Json = Yojson.Safe.Util
 module Ref = Ids.Turn_ref
 module Rbac = Masc_test_rbac_fixture
 
-let workspace f =
+let workspace_env f =
   Eio_main.run @@ fun env ->
   Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) (fun config ->
-    f (Eio.Stdenv.process_mgr env) config)
+    f env config)
+;;
+
+let workspace f =
+  workspace_env (fun env config -> f (Eio.Stdenv.process_mgr env) config)
 ;;
 
 let ok = function Ok x -> x | Error message -> Alcotest.fail message
@@ -472,7 +476,7 @@ let test_privacy () =
 
 (* The selected fields of scorecard.py's v1 report. A smoke run has
    scored successes, the official run was an infrastructure error. *)
-let scorecard ?(episodes = 2) ?(passed = 2) ?(smoke_rate = 1.) ?(k = 3)
+let scorecard ?(campaign_id = "campaign-a") ?(episodes = 2) ?(passed = 2) ?(smoke_rate = 1.) ?(k = 3)
     ?(pass_at_1 = 1.) ?pass_at_k ?pass_hat_k ?revisions ~official_tag () =
   let metric = function Some p -> `Float p | None -> `Null in
   let evidence ?first ?any ?all tag suite episodes passed rate =
@@ -515,7 +519,7 @@ let scorecard ?(episodes = 2) ?(passed = 2) ?(smoke_rate = 1.) ?(k = 3)
       `Assoc (("cohorts_count", `Int 2) :: fields), [row first 1; row second 0]
   in
   `Assoc
-    [ "schema", `String "masc.benchmark_scorecard.v1"; "campaign_id", `String "campaign-a"
+    [ "schema", `String "masc.benchmark_scorecard.v1"; "campaign_id", `String campaign_id
     ; "generated_at", `Float 1781200000.
     ; "tier_summaries", `Assoc ["official_external", external_summary; "internal_smoke", internal_summary]
     ; "official_external_cohorts", `List [official]; "internal_smoke_cohorts", `List rows
@@ -655,6 +659,466 @@ let test_scorecard () =
   Alcotest.(check (float 1e-9)) "eligible tasks only" 0. (Json.member "passAtK" cohort |> Json.to_number)
 ;;
 
+let test_replay_budget_and_shared_verification_cache () =
+  workspace_env @@ fun env config ->
+  Rbac.with_fixture ~base_path:config.base_path ~operator_keepers:["alpha"; "beta"] @@ fun fx ->
+  let private_name = "private-cached" in
+  Rbac.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:private_name
+    ~engine_name:private_name;
+  let authz_state = (Authz_zone.snapshot fx.zone).state in
+  let admin =
+    Masc_test_deps.gate_caller ~role:Masc_domain.Admin
+      (Authz_types.User_id.to_string fx.admin_user_id)
+  in
+  let owner = Masc_test_deps.gate_caller (Authz_types.User_id.to_string fx.worker_user_id) in
+  let at = Unix.time () -. 20. in
+  let root = turn_ref "replay-root" and child = turn_ref "replay-child" in
+  let causal_origin = passage "replay-delivered" in
+  turn config "alpha" ~at ~request_latency_ms:120 root;
+  (* Populate more causal openings and deliveries than [max_nodes] (and default 64)
+     so multi-depth traversal relies on the decoupled replay key budget. *)
+  for i = 1 to 80 do
+    let noise_root = turn_ref ("noise-a-" ^ string_of_int i) in
+    let noise_child = turn_ref ("noise-b-" ^ string_of_int i) in
+    turn config "alpha" ~at:(at -. float_of_int i) noise_root;
+    turn config "beta" ~at:(at -. float_of_int i +. 0.2)
+      ~causal_origin:(delegated "alpha" noise_root) noise_child;
+    deliver config ~at:(at -. float_of_int i +. 0.1) ~sender:"alpha" ~receiver:"beta"
+      ~event_id:("noise-ev-" ^ string_of_int i) noise_root
+  done;
+  deliver config ~at:(at +. 1.) ~sender:"alpha" ~receiver:"beta"
+    ~event_id:"replay-delivered" root;
+  turn config "beta" ~at:(at +. 2.) ~causal_origin child;
+  submit config ~worker:"beta" ~id:"vrf-replay-public" ~causal_origin child;
+  let private_turn = turn_ref "private-turn" in
+  turn config private_name ~at:(at +. 3.) private_turn;
+  submit config ~worker:private_name ~id:"vrf-replay-private"
+    ~causal_origin:(delegated "alpha" root) private_turn;
+  (* Let verification files settle past File_version_cache.Strict's settle window. *)
+  Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+  let admin_reads keeper =
+    Keeper_access.check ~state:authz_state ~caller:(Keeper_access.Caller admin)
+      ~scope:Keeper_access_scope.Private_read ~keeper
+  in
+  let check_admin label =
+    let graph =
+      history ~authz_state ~caller:admin ~reads_keeper:admin_reads ~depth:6 ~nodes:4
+        config "alpha" root
+    in
+    let events = rows "nodes" graph in
+    Alcotest.(check (list string)) (label ^ ": full 4-node chain recovered")
+      ["TURN"; "PATCHBAY_PASSAGE"; "TURN"; "VERIFICATION"]
+      (List.map (string "kind") events);
+    Alcotest.(check bool) (label ^ ": exact page not truncated") false
+      (Json.member "truncated" graph |> Json.to_bool);
+    check_path graph events;
+    let keepers = List.map (string "keeper") events in
+    Alcotest.(check bool) (label ^ ": private verification never leaks to admin") false
+      (List.mem private_name keepers)
+  in
+  check_admin "first admin read populates shared listing cache";
+  check_admin "second admin read reuses warm shared listing cache";
+  let from_child =
+    history ~authz_state ~caller:admin ~reads_keeper:admin_reads ~depth:6 ~nodes:4
+      config "beta" child
+  in
+  Alcotest.(check int) "reverse traversal recovers all 4 nodes under small max_nodes"
+    4 (List.length (rows "nodes" from_child));
+  let owned =
+    history ~authz_state ~caller:owner ~reads_keeper:(String.equal private_name)
+      config private_name private_turn
+  in
+  Alcotest.(check (list string)) "owner sees private submission from shared warm cache"
+    ["TURN"; "VERIFICATION"] (List.map (string "kind") (rows "nodes" owned))
+;;
+
+let test_scorecard_cache_and_tiebreak () =
+  workspace_env @@ fun env config ->
+  let read () =
+    execute config
+      {|{ reliabilityScorecard { status campaignId } }|}
+    |> data "reliabilityScorecard"
+  in
+  let dir = Filename.concat config.base_path "artifacts/benchmarks" in
+  let path campaign = Filename.concat (Filename.concat dir campaign) "scorecard.json" in
+  let save file content =
+    Fs_compat.mkdir_p (Filename.dirname file);
+    Out_channel.with_open_bin file (fun channel -> output_string channel content)
+  in
+  let a = path "campaign-a" and b = path "campaign-b" and c = path "campaign-c" in
+  let d = path "campaign-d" in
+  save a (scorecard ~campaign_id:"campaign-a" ~official_tag:"official_external" ());
+  save b (scorecard ~campaign_id:"campaign-b" ~official_tag:"official_external" ());
+  let equal_mtime = Unix.time () -. 10. in
+  Unix.utimes a equal_mtime equal_mtime;
+  Unix.utimes b equal_mtime equal_mtime;
+  Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+  let first = read () in
+  Alcotest.(check string) "equal mtime picks deterministic path tiebreak"
+    "campaign-b" (string "campaignId" first);
+  let second = read () in
+  Alcotest.(check string) "settled repeated read stays available"
+    "campaign-b" (string "campaignId" second);
+  save b "{";
+  Alcotest.(check string) "corrupt overwrite invalidates settled cache"
+    "UNAVAILABLE" (string "status" (read ()));
+  save b (scorecard ~campaign_id:"campaign-b-v2" ~official_tag:"official_external" ());
+  Eio.Time.sleep (Eio.Stdenv.clock env) 0.06;
+  Alcotest.(check string) "repaired scorecard becomes available again"
+    "campaign-b-v2" (string "campaignId" (read ()));
+  Alcotest.(check string) "second settled read hits warm cache"
+    "campaign-b-v2" (string "campaignId" (read ()));
+  save c (scorecard ~campaign_id:"campaign-c" ~official_tag:"official_external" ());
+  Unix.utimes c (equal_mtime +. 5.) (equal_mtime +. 5.);
+  Alcotest.(check string) "newer campaign wins over cached older campaign"
+    "campaign-c" (string "campaignId" (read ()));
+  save d "{";
+  Unix.utimes d (equal_mtime +. 10.) (equal_mtime +. 10.);
+  Alcotest.(check string) "newer corrupt campaign returns UNAVAILABLE without resurrecting cache"
+    "UNAVAILABLE" (string "status" (read ()))
+;;
+
+let test_real_otel_span_emitters () =
+  let module Trace = Opentelemetry.Proto.Trace in
+  let module Common = Opentelemetry.Proto.Common in
+  let module Collector = Opentelemetry.Collector in
+  let with_captured_spans f =
+    let env_keys = [ Env_config_runtime.Otel.enabled_env; Env_config_runtime.Otel.endpoint_env ] in
+    let saved_env = List.map (fun k -> k, Sys.getenv_opt k) env_keys in
+    List.iter Unix.unsetenv env_keys;
+    Config_boot_overrides.reset_for_tests ();
+    Config_boot_overrides.set_typed
+      Env_config_runtime.Otel.enabled_env
+      (Config_boot_overrides.Bool true);
+    Otel_config.load ();
+    let spans = ref [] in
+    let module Backend = struct
+      include Collector.Noop_backend
+
+      let send_trace : Trace.resource_spans list Collector.sender =
+        { send =
+            (fun resources ~ret ->
+              List.iter
+                (fun (resource : Trace.resource_spans) ->
+                   List.iter
+                     (fun (scope : Trace.scope_spans) -> spans := !spans @ scope.spans)
+                     resource.scope_spans)
+                resources;
+              ret ())
+        }
+      ;;
+    end
+    in
+    Fun.protect
+      ~finally:(fun () ->
+        Collector.set_backend (module Collector.Noop_backend);
+        Config_boot_overrides.reset_for_tests ();
+        List.iter
+          (fun (k, prev) ->
+             match prev with
+             | Some v -> Unix.putenv k v
+             | None -> Unix.unsetenv k)
+          saved_env;
+        Otel_config.load ())
+      (fun () ->
+        Otel_spans.For_testing.preserve_runtime_enabled (fun () ->
+          Collector.set_backend (module Backend);
+          let result = f () in
+          result, !spans))
+  in
+  let string_attr key (span : Trace.span) =
+    List.find_map
+      (fun (kv : Common.key_value) ->
+         match kv.key, kv.value with
+         | k, Some (Common.String_value value) when String.equal k key -> Some value
+         | _ -> None)
+      span.attributes
+  in
+  let int_attr key (span : Trace.span) =
+    List.find_map
+      (fun (kv : Common.key_value) ->
+         match kv.key, kv.value with
+         | k, Some (Common.Int_value value) when String.equal k key -> Some value
+         | _ -> None)
+      span.attributes
+  in
+  let check_error_span label ~expected_name ~expected_error_type (span : Trace.span) =
+    Alcotest.(check string) (label ^ " span name") expected_name span.name;
+    Alcotest.(check bool) (label ^ " Status_code_error") true
+      (match span.status with
+       | Some { Trace.code = Trace.Status_code_error; message } ->
+         String.equal message expected_error_type
+       | Some _ | None -> false);
+    Alcotest.(check (option string)) (label ^ " error.type")
+      (Some expected_error_type) (string_attr "error.type" span)
+  in
+  workspace_env @@ fun env config ->
+  ignore (Workspace.init config ~agent_name:None);
+  Eio.Switch.run @@ fun sw ->
+  (* 1. patchbay.delivery: delivered, withheld, and refused -> Status_code_error + error.type *)
+  List.iter
+    (fun name ->
+       Masc_test_deps.declare_fixture_keeper ~base_path:config.base_path
+         ~sandbox_profile:None name)
+    [ "alpha"; "blocked" ];
+  let blocked_runtime = Filename.concat (Workspace.keepers_runtime_dir config) "blocked" in
+  Fs_compat.mkdir_p (Filename.dirname blocked_runtime);
+  Out_channel.with_open_bin blocked_runtime (fun ch -> output_string ch "not a directory");
+  let patches_dir = Filename.concat (Patchbay_routing.config_root_of config) "patches" in
+  Fs_compat.mkdir_p patches_dir;
+  Out_channel.with_open_bin (Filename.concat patches_dir "otel-delivery.toml") (fun ch ->
+    output_string ch
+      "[patch]\nname = \"OTel Delivery\"\ndescription = \"\"\nenabled = true\n\
+       operator_authority = false\n\n\
+       [[cables]]\nid = \"c-delivered\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:alpha.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+       exclude_actor = false\n\n\
+       [[cables]]\nid = \"c-withheld\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:nobody.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+       exclude_actor = false\n\n\
+       [[cables]]\nid = \"c-refused\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:blocked.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+       exclude_actor = false\n");
+  let envelope : Patchbay_signal.trigger_envelope =
+    { event_id = "otel-ev-1"
+    ; source = FC.Mod_tasks
+    ; subject_key = "task-otel"
+    ; fact = Patchbay_signal.Task_submitted
+    ; refs = []
+    ; actor = None
+    }
+  in
+  let _, patchbay_spans =
+    with_captured_spans (fun () ->
+      ignore (Patchbay_routing.emit_trigger ~config ~now:1_700_000_200.0 envelope))
+  in
+  let delivery_spans =
+    List.filter (fun (s : Trace.span) -> String.equal s.name "patchbay.delivery") patchbay_spans
+  in
+  Alcotest.(check int) "three patchbay.delivery spans captured" 3 (List.length delivery_spans);
+  let outcomes =
+    List.filter_map (string_attr "masc.patchbay.outcome") delivery_spans
+    |> List.sort String.compare
+  in
+  Alcotest.(check (list string)) "patchbay outcomes" [ "delivered"; "refused"; "withheld" ] outcomes;
+  let refused_span =
+    List.find (fun s -> string_attr "masc.patchbay.outcome" s = Some "refused") delivery_spans
+  in
+  check_error_span "patchbay.delivery refused"
+    ~expected_name:"patchbay.delivery" ~expected_error_type:"delivery_refused" refused_span;
+  (* 2. keeper.delegation: failure records Status_code_error + error.type = delegation_failed *)
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "otel-caller"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Keeper_publication_recovery_availability.non_runtime_provider
+    }
+  in
+  let delegate_res, delegate_spans =
+    with_captured_spans (fun () ->
+      Keeper_tool_surface_ops.handle_keeper_delegate
+        ~submitter:(Keeper_tool_surface_ops.Named_caller "otel-caller")
+        ctx (`Assoc []))
+  in
+  Alcotest.(check bool) "invalid delegation returns failure" false
+    (Tool_result.is_success delegate_res);
+  (match
+     List.filter (fun (s : Trace.span) -> String.equal s.name "keeper.delegation") delegate_spans
+   with
+   | [ span ] ->
+     check_error_span "keeper.delegation failed"
+       ~expected_name:"keeper.delegation" ~expected_error_type:"delegation_failed" span
+   | other -> Alcotest.failf "expected 1 keeper.delegation span, got %d" (List.length other));
+  (* 3. verifier.run: verdict, error Status_code_error + error.type, and Eio.Cancel.Cancelled *)
+  let module AR = Task.Anti_rationalization in
+  let module V = Verifier_review_original in
+  let module O = Verifier_review_owner in
+  let module W = Verifier_review_worker in
+  let module A = Verification_authority_tools in
+  let task_id = "task-otel-span" in
+  let producer = "alpha" in
+  let installation_id = "masc.verifier" and package_id = "masc.verifier.review" in
+  let addon_store =
+    Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons")
+  in
+  let question : AR.verdict_question =
+    { completion_contract = None
+    ; required_evidence = []
+    ; evidence_posture = AR.Note_only
+    ; few_shot_block = ""
+    ; confirmation = None
+    }
+  in
+  let review_req : AR.review_request =
+    { task_title = "OTel"; task_description = "D"; completion_notes = "N"
+    ; agent_name = producer; task_id; evidence_refs = []; evidence_images = []
+    }
+  in
+  let with_reviewer reviewer f =
+    let prev_rev = Atomic.get AR.run_llm_reviewer_fn in
+    let prev_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
+    Fun.protect
+      ~finally:(fun () ->
+        Atomic.set AR.run_llm_reviewer_fn prev_rev;
+        Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn prev_slots)
+      (fun () ->
+        Atomic.set AR.run_llm_reviewer_fn reviewer;
+        Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
+          (fun () -> Ok [ "fixture-reviewer", Types_core.Catalog_slot ]);
+        f ())
+  in
+  let run_verifier_attempt ~vrf_id ~attempt reviewer =
+    let evidence_access =
+      Workspace_verification_store.Evidence_available
+        { request = { id = vrf_id; task_id; worker = producer; created_at = 1. }; items = [] }
+    in
+    let authority =
+      A.create_task_review ~config ~verification_id:vrf_id ~task_id ~producer ~evidence_access
+      |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text
+      |> ok
+    in
+    let domain_notes result =
+      Completion_authority_agent.For_testing.review_notes
+        ~request:{ Verification.id = vrf_id; task_id; worker = producer; created_at = 1.
+                 ; output = `Null; criteria = []; origin_turn_ref = None; causal_origin = None }
+        ~evidence_access ~unread_images:[] ~result
+        ~authority:(Masc_domain.System_llm_agent
+          { agent_run_id = Completion_authority_agent.For_testing.authority_actor })
+    in
+    let orig =
+      V.prepare ~generator_runtime:None ~verification_id:vrf_id ~attempt ~question
+        ~lookup:(V.lookup_of_authority authority) review_req
+      |> ok
+    in
+    (match O.retain ~store:addon_store ~verification_id:vrf_id ~attempt
+             ~installation_id ~package_id orig with
+     | Ok () -> ()
+     | Error _ -> Alcotest.fail "failed to retain verifier original");
+    with_reviewer reviewer (fun () ->
+      W.run_attempt ~prepare_notes:domain_notes ~store:addon_store
+        ~verification_id:vrf_id ~attempt ~installation_id ~package_id
+        ~base_path:(A.task_review_base_path authority)
+        ~prepare_authority:(fun () -> Ok authority)
+        ~provider_rest:(fun _ -> AR.No_stated_rest) ())
+  in
+  let verifier_ok_res, verifier_ok_spans =
+    with_captured_spans (fun () ->
+      run_verifier_attempt ~vrf_id:"vrf-otel-ok" ~attempt:0
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_
+             ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+             ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+          Ok { AR.selected_runtime_id = "fixture-reviewer"
+             ; evaluator_execution = None
+             ; verdict = Some (AR.Approve "verified") }))
+  in
+  Alcotest.(check bool) "verifier approval run succeeded" true (Result.is_ok verifier_ok_res);
+  (match
+     List.filter (fun (s : Trace.span) -> String.equal s.name "verifier.run") verifier_ok_spans
+   with
+   | [ span ] ->
+     Alcotest.(check (option int64)) "verifier attempt 0" (Some 0L)
+       (int_attr "masc.verification.attempt" span);
+     Alcotest.(check (option string)) "verifier verdict attr"
+       (Some (AR.verdict_constructor_name (AR.Approve "verified")))
+       (string_attr "masc.verification.verdict" span);
+     Alcotest.(check bool) "successful verifier span is not error" true (Option.is_none span.status)
+   | other -> Alcotest.failf "expected 1 verifier.run ok span, got %d" (List.length other));
+  let verifier_err_res, verifier_err_spans =
+    with_captured_spans (fun () ->
+      run_verifier_attempt ~vrf_id:"vrf-otel-err" ~attempt:0
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_
+             ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+             ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+          Ok { AR.selected_runtime_id = "fixture-reviewer"
+             ; evaluator_execution = None
+             ; verdict = None }))
+  in
+  Alcotest.(check bool) "verifier invalid-verdict run completed" true (Result.is_ok verifier_err_res);
+  (match
+     List.filter (fun (s : Trace.span) -> String.equal s.name "verifier.run") verifier_err_spans
+   with
+   | [ span ] ->
+     check_error_span "verifier.run invalid_verdict"
+       ~expected_name:"verifier.run" ~expected_error_type:"invalid_verdict" span
+   | other -> Alcotest.failf "expected 1 verifier.run error span, got %d" (List.length other));
+  let (), verifier_cancel_spans =
+    with_captured_spans (fun () ->
+      (match
+         run_verifier_attempt ~vrf_id:"vrf-otel-cancel" ~attempt:0
+           (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_
+                ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+                ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+             Alcotest.(check bool) "verifier.run span open before cancel" true
+               (Option.is_some (Otel_spans.current_trace_id ()));
+             raise (Eio.Cancel.Cancelled Exit))
+       with
+       | _ -> Alcotest.fail "verifier.run swallowed Eio.Cancel.Cancelled"
+       | exception Eio.Cancel.Cancelled Exit -> ());
+      Alcotest.(check (option string)) "verifier.run span closed after cancellation" None
+        (Otel_spans.current_trace_id ()))
+  in
+  (match
+     List.filter (fun (s : Trace.span) -> String.equal s.name "verifier.run") verifier_cancel_spans
+   with
+   | [ span ] ->
+     Alcotest.(check (option int64)) "cancelled verifier attempt 0" (Some 0L)
+       (int_attr "masc.verification.attempt" span);
+     Alcotest.(check bool) "cancelled verifier span marked Status_code_error" true
+       (match span.status with
+        | Some { Trace.code = Trace.Status_code_error; _ } -> true
+        | Some _ | None -> false)
+   | other -> Alcotest.failf "expected 1 verifier.run cancel span, got %d" (List.length other));
+  (* 4. firecracker.ensure & firecracker.delete: launcher failure without external binary *)
+  Process_eio.reset_for_testing ();
+  let ensure_res, ensure_spans =
+    with_captured_spans (fun () ->
+      Keeper_firecracker_guest.ensure ~timeout_sec:1.0 ~base_path:config.base_path
+        ~plan:(`Assoc []) ~launch:Keeper_firecracker_guest.Reconcile)
+  in
+  Alcotest.(check bool) "firecracker.ensure fails cleanly without runtime" true
+    (Result.is_error ensure_res);
+  (match
+     List.filter (fun (s : Trace.span) -> String.equal s.name "firecracker.ensure") ensure_spans
+   with
+   | [ span ] ->
+     check_error_span "firecracker.ensure failed"
+       ~expected_name:"firecracker.ensure" ~expected_error_type:"guest_lifecycle_failed" span
+   | other -> Alcotest.failf "expected 1 firecracker.ensure span, got %d" (List.length other));
+  let guest : Keeper_firecracker_guest.t =
+    { name = "fc-guest"
+    ; keeper_name = "alpha"
+    ; network_mode = Keeper_types_profile_sandbox.Network_none
+    ; generation = "gen-1"
+    ; host_socket = "/tmp/fc-guest.sock"
+    ; owner_pid = Unix.getpid ()
+    ; owner_alive = true
+    ; image = "img"
+    ; revision = "rev-1"
+    ; memory_bytes = 256 * 1024 * 1024
+    ; cpus = 1
+    ; state = Keeper_firecracker_guest.Running
+    }
+  in
+  let delete_res, delete_spans =
+    with_captured_spans (fun () ->
+      Keeper_firecracker_guest.delete ~timeout_sec:1.0 ~base_path:config.base_path
+        ~last_save:Keeper_firecracker_guest.Found_silent guest)
+  in
+  Alcotest.(check bool) "firecracker.delete fails cleanly without runtime" true
+    (Result.is_error delete_res);
+  match
+    List.filter (fun (s : Trace.span) -> String.equal s.name "firecracker.delete") delete_spans
+  with
+  | [ span ] ->
+    check_error_span "firecracker.delete failed"
+      ~expected_name:"firecracker.delete" ~expected_error_type:"guest_lifecycle_failed" span
+  | other -> Alcotest.failf "expected 1 firecracker.delete span, got %d" (List.length other)
+;;
+
 let () =
   match Sys.argv with
   | [| _; "--read-waterfall"; base_path |] -> read_in_new_process base_path
@@ -669,8 +1133,17 @@ let () =
         ; test_case "expired and corrupt producer, followup and cancellation" `Quick test_retained_origins
         ; test_case "discovery errors respect Keeper scope" `Quick test_discovery_failures
         ; test_case "Person Keeper non-disclosure and cache isolation" `Quick test_privacy
+        ; test_case "decoupled replay budget and shared verification cache privacy" `Quick
+            test_replay_budget_and_shared_verification_cache
         ]
       ; "reliabilityScorecard",
-        [ test_case "separate tiers and unavailable reports" `Quick test_scorecard ]
+        [ test_case "separate tiers and unavailable reports" `Quick test_scorecard
+        ; test_case "settled cache, invalidation, and equal-mtime tiebreak" `Quick
+            test_scorecard_cache_and_tiebreak
+        ]
+      ; "otelSpans",
+        [ test_case "real span capture for patchbay, delegation, verifier, and firecracker" `Quick
+            test_real_otel_span_emitters
+        ]
       ]
 ;;

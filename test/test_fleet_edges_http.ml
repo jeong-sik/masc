@@ -433,6 +433,111 @@ let degraded () =
   check (list string) "no raw storage errors" ["turn_records"; "patchbay_passages"]
     (strings "degraded_sources" json)
 
+let check_wire_keys label json =
+  let keys = Json.keys json |> List.sort String.compare in
+  check (list string) (label ^ ": strict wire schema")
+    [ "degraded_sources"; "edges"; "max_edges"; "nodes"; "scope_notice"; "truncated"; "window_s" ]
+    keys
+
+let append_repeated_lines path line count =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let buf = Buffer.create (count * (String.length line + 1)) in
+  for _ = 1 to count do
+    Buffer.add_string buf line;
+    Buffer.add_char buf '\n'
+  done;
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_creat; Open_binary] 0o644 path
+    (fun ch -> Out_channel.output_string ch (Buffer.contents buf))
+
+let plain_turn_line ~at keeper =
+  let trace_id = "plain-budget" in
+  let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
+  let record : Turn_record.t =
+    { execution_ids = []; keeper; agent_name = keeper; turn_kind = Turn_record.Direct
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
+    ; trace_id; absolute_turn = 1; turn_ref; blocks = []; input_components = None
+    ; runtime_profile = "test"; selected_model = None; finish_reason = None
+    ; tool_surface_ref = None; context_window = None; provider_context_window = None
+    ; price_input_per_million = None; price_output_per_million = None
+    ; request_latency_ms = None; ttfrc_ms = None; request_wire_observation = None
+    ; model_input_window = None; response_observed_model_input = None
+    ; refused_model_input = None; raw_trace_run_ref = None; request_observations = []
+    ; sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+    ; usage = Turn_record.usage_unavailable; turn_output_tokens = None
+    ; causal_origin = None; ts = at
+    }
+  in
+  Yojson.Safe.to_string (Turn_record.to_json record)
+
+let excluded_passage_line ~at =
+  let line : Passage.t =
+    { at; patch_id = "rack"; patch_revision = None; cable_id = "wire"
+    ; ends = { from_end = { FC.owner = FC.Mod_keeper "alpha"; port = FC.Out_all }
+             ; to_end = { FC.target = FC.Mod_keeper "beta"; port = FC.In_keeper_inbox } }
+    ; envelope = { event_id = "excluded"; source = FC.Mod_keeper "alpha"
+                 ; subject_key = "noise"; fact = Patchbay_signal.Turn_closed
+                 ; refs = []; actor = None }
+    ; receiver = Passage.Keeper { name = "beta"; wake = FC.Wake_now }
+    ; outcome = Passage.Not_delivered Passage.Gate_shut
+    ; origin_turn_ref = None
+    }
+  in
+  Yojson.Safe.to_string (Passage.to_yojson line)
+
+let scan_budget_turns () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 10. in
+  delegate config ~at "beta" "gamma" 1;
+  let alpha_loc =
+    Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
+      ~keeper:"alpha" Dated_jsonl.Store.Keeper.Turn_records
+  in
+  let alpha_path = (Dated_jsonl.Store.dated_path alpha_loc ~ts:at).path in
+  let line = plain_turn_line ~at "alpha" in
+  append_repeated_lines alpha_path line 8192;
+  let exact = get (Fixture.admin_headers fx) "" |> body in
+  check_wire_keys "exact turn scan budget" exact;
+  check bool "exact per-keeper scan budget is not truncated" false
+    (Json.member "truncated" exact |> Json.to_bool);
+  check edge_list "sibling keeper edge remains visible"
+    [ ("beta", "gamma"), ("delegation", 1) ] (edges exact);
+  check (list string) "no degradation at budget" [] (strings "degraded_sources" exact);
+  append_repeated_lines alpha_path line 1;
+  let over = get (Fixture.admin_headers fx) "" |> body in
+  check_wire_keys "over turn scan budget" over;
+  check bool "exceeding per-keeper scan budget sets truncated" true
+    (Json.member "truncated" over |> Json.to_bool);
+  check edge_list "noisy keeper does not starve sibling keeper"
+    [ ("beta", "gamma"), ("delegation", 1) ] (edges over);
+  check (list string) "scan budget stop is not degradation" [] (strings "degraded_sources" over)
+
+let scan_budget_passages () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 10. in
+  delegate config ~at "alpha" "beta" 1;
+  let loc =
+    Dated_jsonl.Store.at (Workspace.dated_store_root config)
+      Dated_jsonl.Store.Root.Patchbay_passages
+  in
+  let path = (Dated_jsonl.Store.dated_path loc ~ts:at).path in
+  let line = excluded_passage_line ~at in
+  append_repeated_lines path line 32768;
+  let exact = get (Fixture.admin_headers fx) "" |> body in
+  check_wire_keys "exact passage scan budget" exact;
+  check bool "exact passage scan budget is not truncated" false
+    (Json.member "truncated" exact |> Json.to_bool);
+  check edge_list "turn edge remains visible at passage budget"
+    [ ("alpha", "beta"), ("delegation", 1) ] (edges exact);
+  append_repeated_lines path line 1;
+  let over = get (Fixture.admin_headers fx) "" |> body in
+  check_wire_keys "over passage scan budget" over;
+  check bool "exceeding passage scan budget sets truncated" true
+    (Json.member "truncated" over |> Json.to_bool);
+  check edge_list "turn edge still returned when passage scan stops at budget"
+    [ ("alpha", "beta"), ("delegation", 1) ] (edges over);
+  check (list string) "passage scan budget stop is not degradation" []
+    (strings "degraded_sources" over)
+
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run "Fleet collaboration" [
@@ -447,4 +552,6 @@ let () =
     ; test_case "both ends private, including shared Person Keepers" `Quick isolation
     ; test_case "damaged private passages do not change another caller's response" `Quick damaged_private_passages
     ; test_case "Read_auth and caller-scoped validators on the wire" `Quick cache
-    ; test_case "partial sources" `Quick degraded ]]
+    ; test_case "partial sources" `Quick degraded
+    ; test_case "per-keeper turn scan work budget" `Quick scan_budget_turns
+    ; test_case "shared passage scan work budget" `Quick scan_budget_passages ]]

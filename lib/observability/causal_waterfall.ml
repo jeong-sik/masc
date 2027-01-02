@@ -101,38 +101,63 @@ let delivery ~readable (line : Passage.t) =
 ;;
 
 (* Project away the submitted output before joining. In particular an
-   unreadable file of unknown ownership is never a gap or a counter. *)
-let requests ~base_path ~readable =
-  let listing =
-    Verification.listing ~project:(fun (req : Verification.verification_request) ->
-      if not (readable req.worker && Float.is_finite req.created_at) then Ok None
-      else
-        let* () = Verification.check_shown req in
-        let entry =
-          { worker = req.worker; verification_id = req.id; task_id = req.task_id;
-            producer = req.origin_turn_ref; submitted_at = req.created_at }
-        in
-        Ok (Some (entry, req.causal_origin))) ()
-  in
-  let* scan = discovery (Verification.list_projected listing base_path) in
-  Ok (List.filter_map Fun.id scan.readable)
+   unreadable file of unknown ownership is never a gap or a counter.
+   Share one caller-independent listing across requests so
+   [Verification.list_projected] reuses [File_version_cache.Strict] and
+   [Single_flight]; per-request Keeper authorization is enforced strictly on
+   read against [scan.readable], and [scan.unreadable] is never exposed. *)
+let request_listing =
+  Verification.listing ~project:(fun (req : Verification.verification_request) ->
+    if not (Float.is_finite req.created_at) then Ok None
+    else
+      let* () = Verification.check_shown req in
+      let entry =
+        { worker = req.worker; verification_id = req.id; task_id = req.task_id;
+          producer = req.origin_turn_ref; submitted_at = req.created_at }
+      in
+      Ok (Some (entry, req.causal_origin))) ()
 ;;
 
-(* Reverse references exist only on downstream ledger rows. Retain at
-   most one page of compact join keys within this request. If a scan
-   outgrows it, stream again at the next depth instead of cutting off old
-   rows or constructing an unbounded fleet graph. *)
+let requests ~base_path ~readable =
+  let* scan = discovery (Verification.list_projected request_listing base_path) in
+  Ok
+    (List.filter_map
+       (function
+        | Some ((entry, _) as pair) when readable entry.worker -> Some pair
+        | Some _ | None -> None)
+       scan.readable)
+;;
+
+(* Reverse references exist only on downstream ledger rows. Retain up to a
+   dedicated compact-key budget within this request, decoupled from
+   [max_nodes] so a small page does not re-parse every store on each BFS
+   layer. If a scan outgrows it, drop the buffer and stream again at the next
+   depth instead of cutting off old rows or constructing an unbounded fleet
+   graph. *)
+let max_replay_keys = 8192
+
 let replay ~limit scan =
   let saved = ref None in
   fun visit ->
     match !saved with
-    | Some rows -> Ok (List.iter visit rows)
+    | Some rows ->
+      let meter = Eio_guard.create_yield_meter () in
+      Ok
+        (List.iter
+           (fun row ->
+             Eio_guard.yield_step meter;
+             visit row)
+           rows)
     | None ->
       let left = ref limit and rows = ref [] in
       let* () =
         scan (fun row ->
-          if !left > 0 then rows := row :: !rows;
-          decr left;
+          if !left > 0 then (
+            rows := row :: !rows;
+            decr left)
+          else if !left = 0 then (
+            rows := [];
+            left := -1);
           visit row)
       in
       if !left >= 0 then saved := Some (List.rev !rows);
@@ -299,8 +324,8 @@ let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
   Eio_guard.check_if_ready ();
   let max_depth = Int.min 16 (Int.max 0 (Option.value max_depth ~default:6)) in
   let max_nodes = Int.min 256 (Int.max 1 (Option.value max_nodes ~default:64)) in
-  let* openings = openings config ~readable ~limit:max_nodes in
-  let deliveries = deliveries config ~readable ~limit:max_nodes in
+  let* openings = openings config ~readable ~limit:max_replay_keys in
+  let deliveries = deliveries config ~readable ~limit:max_replay_keys in
   let* requests = requests ~readable ~base_path:config.Workspace.base_path in
   let records = Hashtbl.create max_nodes in
   let record turn =

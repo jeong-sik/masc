@@ -312,7 +312,7 @@ let shutdown ?(enabled = Otel_config.enabled ()) () =
     of nesting under the ambient parent span. Use at operation boundaries
     (e.g. each tool dispatch) to keep traces small and readable. *)
 let with_span ~name ?kind ?(attrs = []) ?(force_new_trace_id = false) f =
-  if not (Otel_config.enabled ()) then f (fun () -> None)
+  if not (enabled ()) then f (fun () -> None)
   else
     OT.Trace.with_ ~force_new_trace_id ?kind name ~attrs (fun scope ->
       f (fun () ->
@@ -391,10 +391,17 @@ let with_test_event_emitter
 
 (** Get the current OTel trace ID as a hex string, or None if disabled / no active span. *)
 let current_trace_id () =
-  if not (Otel_config.enabled ()) then None
+  if not (enabled ()) then None
   else
     match OT.Scope.get_ambient_scope () with
     | Some scope ->
       let ctx = OT.Scope.to_span_ctx scope in
       Some (OT.Trace_id.to_hex (OT.Span_ctx.trace_id ctx))
     | None -> None
+
+module For_testing = struct
+  let preserve_runtime_enabled f =
+    let prev = Atomic.get enabled_override in
+    Eio_guard.protect ~finally:(fun () -> Atomic.set enabled_override prev) f
+  ;;
+end

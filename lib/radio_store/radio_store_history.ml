@@ -113,14 +113,17 @@ type script = {
   source : Story.source option;
 }
 
-let scripts_within reading ~channel ~kind ~cursor ~most =
+let script_page ~channel ~kind ~cursor ~most =
   let* () = if most > 0 then Ok () else Error "script page size must be positive" in
   let through, after = match cursor with
     | Latest -> "", []
     | Before time -> " AND s.started_at < ?", [ Db.real time ]
     | Before_piece (time, id) -> " AND (s.started_at, s.id) < (?, ?)", [ Db.real time; Db.text id ] in
+  (* Merge the ordered ranges directly. Joining a page of IDs back to
+     segments would need another sort to restore the order of ties. *)
   let range =
-    "SELECT s.id AS id, s.started_at AS at_time FROM segments s \
+    "SELECT " ^ Piece.columns "s" ^
+    " FROM segments s \
      WHERE s.channel = ? AND s.kind = ? AND s.started_at IS NOT NULL \
        AND TRIM(COALESCE(s.text, '')) != ''" ^ through in
   let kinds = match kind with
@@ -128,12 +131,13 @@ let scripts_within reading ~channel ~kind ~cursor ~most =
     | Voices -> [ Laws.Voice ]
     | Spots -> [ Laws.Spot ] in
   let values sort = Db.text channel :: Db.text (Piece.sort_to_string sort) :: after in
-  let sql =
-    Printf.sprintf
-      "WITH page AS (%s ORDER BY at_time DESC, id DESC LIMIT ?) \
-       SELECT %s FROM page JOIN segments s ON s.id = page.id ORDER BY page.at_time DESC, page.id DESC"
-      (String.concat " UNION ALL " (List.map (Fun.const range) kinds)) (Piece.columns "s") in
-  let* rows = Database.rows reading sql (List.concat_map values kinds @ [ Db.number most ]) heard in
+  let sql = String.concat " UNION ALL " (List.map (Fun.const range) kinds) ^
+            " ORDER BY started_at DESC, id DESC LIMIT ?" in
+  Ok (sql, List.concat_map values kinds @ [ Db.number most ])
+
+let scripts_within reading ~channel ~kind ~cursor ~most =
+  let* sql, values = script_page ~channel ~kind ~cursor ~most in
+  let* rows = Database.rows reading sql values heard in
   let id (piece : Piece.kept) = piece.piece.pc_id in
   let+ credit = duties reading (List.map (fun (piece, _) -> id piece) rows) in
   List.map (fun (spoken, at) ->
@@ -142,3 +146,9 @@ let scripts_within reading ~channel ~kind ~cursor ~most =
 
 let scripts db ~channel ~kind ~cursor ~most =
   Database.snapshot db (fun reading -> scripts_within reading ~channel ~kind ~cursor ~most)
+
+module For_testing = struct
+  let script_plan db ~channel ~kind ~cursor ~most =
+    let* sql, values = script_page ~channel ~kind ~cursor ~most in
+    Database.rows db ("EXPLAIN " ^ sql) values Result.ok
+end

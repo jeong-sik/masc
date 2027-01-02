@@ -55,3 +55,10 @@ val duty : Radio_store_database.t -> string -> (Laws.duty, string) result
 val standalone : Radio_store_database.t -> Radio_store_piece.kept -> (bool, string) result
 (** Whether these words may stand on their own, without an introduction,
     listener, question or special duty. *)
+
+module For_testing : sig
+  val script_plan :
+    Radio_store_database.t -> channel:string -> kind:kind -> cursor:cursor ->
+    most:int -> (Addon_database.row list, string) result
+  (** SQLite EXPLAIN instructions for the same bound page read as {!scripts}. *)
+end

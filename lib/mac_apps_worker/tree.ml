@@ -38,9 +38,10 @@ let on_and_off = [ "AXCheckBox"; "AXRadioButton"; "AXDisclosureTriangle" ]
 let turned = [ "AXCheckBox"; "AXDisclosureTriangle" ]
 
 (* What is typed goes into one of these. *)
+let text_field = "AXTextField"
 let text_area = "AXTextArea"
 let combo_box = "AXComboBox"
-let fields = [ "AXTextField"; text_area; combo_box ]
+let fields = [ text_field; text_area; combo_box ]
 
 (* These have the keyboard as a whole, and a press on something in them chooses it. *)
 let choosers = [ "AXList"; "AXOutline"; "AXTable"; "AXBrowser"; "AXGrid" ]
@@ -452,6 +453,21 @@ module Make (Mac : S) = struct
 
   let page_around element = first_of [ web_area ] element
   let is_in_a_page element = Option.is_some (page_around element)
+
+  (* A frame in a text is a page of its own, and a combo box is only what its field is in. *)
+  let text_around element =
+    let is_a_text around = match Mac.read around [ "AXRole" ] with
+      | Ok [ role ] -> text role <> web_area
+      | Ok _ | Error _ -> false in
+    match Option.bind (parent element) (first_of [ text_field; text_area; web_area ]) with
+    | Some around when is_a_text around -> Some around
+    | Some _ | None -> None
+
+  let is_a_part_of element text =
+    let rec up left part = match text_around part with
+      | Some around -> Mac.same around text || (left > 0 && up (left - 1) around)
+      | None -> false in
+    up most_up element
 
   (* A page knows exactly what is at a place. Other apps tell of what they draw over something else, too, and a press
      goes through that: Chrome has a group without a name over its tabs, and Safari shows an address as a text over the

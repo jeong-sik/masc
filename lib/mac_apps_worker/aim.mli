@@ -48,7 +48,7 @@ module Make (Mac : S) : sig
     touched : (int, unit) Hashtbl.t;
         (** The elements that the run has used. They can have another name since. *)
     missing : caret option ref;
-        (** The caret that did not come with the last press, or stays in a sheet over a field
+        (** The caret that did not come with the last press, or to the last field of a page
             that was filled in. *)
     pressed : Mac.element option ref;  (** The last field to which it did come. *)
     in_time : unit -> (unit, string) result;  (** An error says that nothing more begins in this run. *)
@@ -87,16 +87,25 @@ module Make (Mac : S) : sig
   val focused : t -> Mac.element option
   (** What has the keyboard in the app, if it says. *)
 
+  val says_that_it_has_it : Mac.element -> bool
+  (** The element itself does. In the back its app can say so a moment later. *)
+
   val has_the_keyboard : t -> Mac.element -> bool
+
+  val is_in_the_text_with_the_keyboard : t -> Mac.element -> bool
+  (** The caret can be in any other part of that text. *)
 
   val give_the_keyboard : ?press:(unit -> bool) -> t -> Mac.element -> unit
   (** A field of this app, which stays where it is. Whether the field took it shows in
       what is read next, and below a sheet it does not. [press] presses the field, if it
       may, and says whether it did. *)
 
+  val has_moved : t -> caret -> bool
+  (** Something has the keyboard that did not have it then. *)
+
   val is_missing : t -> caret -> bool
-  (** The caret stands where it was before the press. It can also have gone to
-      something that the press has opened, and the field can be gone itself, as
+  (** The caret stands where it was before that. It can also have gone to
+      something that a press has opened, and the field can be gone itself, as
       an item of a list that closes when one is chosen. *)
 
   val shows_caret : t -> caret -> most:float -> (unit -> bool) -> bool

@@ -108,9 +108,15 @@ module Make (Mac : S) = struct
 
   let in_field element = Option.map (fun field -> Aim_of.In_field field) (Tree_of.field_at element)
 
-  let with_the_caret (run : Aim_of.t) caret (done_ : Aim.done_) =
-    let comes caret =
-      Aim_of.shows_caret run caret ~most:longest_for_the_caret (fun () -> not (Aim_of.is_missing run caret)) in
+  (* The cell of a table in a text can be a field of its own, and the text has the keyboard for it. The mouse puts the
+     caret where it presses. When the app does the press, the caret can stay in another cell. *)
+  let with_the_caret (run : Aim_of.t) caret ~is_by_mouse (done_ : Aim.done_) =
+    let is_there ({ Aim_of.goal; before = _ } as caret) =
+      not (Aim_of.is_missing run caret)
+      || match goal with
+      | In_field field -> is_by_mouse && Aim_of.is_in_the_text_with_the_keyboard run field
+      | At_place _ -> false in
+    let comes caret = Aim_of.shows_caret run caret ~most:longest_for_the_caret (fun () -> is_there caret) in
     let is_only_chosen field = Option.fold ~none:false ~some:(fun before -> Tree_of.is_chosen_from before field) in
     let has_it ({ Aim_of.goal; before } as caret) =
       comes caret
@@ -140,11 +146,14 @@ module Make (Mac : S) = struct
       let took = match spot.under with
         | Some under when not (Mac.same under.element item.element || under.told = item.told) -> on_what spot
         | Some _ | None -> "" in
-      { (Aim_of.done_at run spot (Printf.sprintf "%s %s%s" (clicked how) called took)) with Aim.doubt } in
+      let said = Printf.sprintf "%s %s%s" (clicked how) called took in
+      with_the_caret run caret ~is_by_mouse:true { (Aim_of.done_at run spot said) with Aim.doubt } in
     let by_its_app () =
       let* window = Aim_of.current run in
       let doubt = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
-      let pressed doubt = Ok { Aim.said = "pressed " ^ called; doubt; outcome = Aim_of.landing run item } in
+      let pressed doubt =
+        let done_ = { Aim.said = "pressed " ^ called; doubt; outcome = Aim_of.landing run item } in
+        Ok (with_the_caret run caret ~is_by_mouse:false done_) in
       match Mac.perform item.element "AXPress" with
       | Ok () -> pressed doubt
       | Error No_answer -> pressed (Some Doubt.Unanswered)
@@ -152,8 +161,7 @@ module Make (Mac : S) = struct
       | Error Not_offered -> by_mouse ()
       | Error (Code code) ->
         Error (Printf.sprintf "%s: the app answered with error %d, and may have done it all the same" called code) in
-    let+ done_ = if is_for_the_app how ~front:run.front then by_its_app () else by_mouse () in
-    with_the_caret run caret done_
+    if is_for_the_app how ~front:run.front then by_its_app () else by_mouse ()
 
   let click run on how = match on with
     | Steps.Element number -> click_item run number how
@@ -165,7 +173,7 @@ module Make (Mac : S) = struct
       let caret = caret_for run how goal in
       let+ doubt = press run spot how in
       let said = Printf.sprintf "%s at %s%s" (clicked how) (Words.at at) (on_what spot) in
-      with_the_caret run caret { (Aim_of.done_at run spot said) with Aim.doubt }
+      with_the_caret run caret ~is_by_mouse:true { (Aim_of.done_at run spot said) with Aim.doubt }
 
   let drag (run : Aim_of.t) from to_ held =
     let* start, finish = Aim_of.both run from to_ in

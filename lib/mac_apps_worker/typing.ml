@@ -219,14 +219,15 @@ module Make (Mac : S) = struct
   (* What is typed after a press on a field is meant for this field, and so it is when nobody has read of it. *)
   let find_the_caret (run : Aim_of.t) = match !(run.missing) with
     | None -> Ok (None, None)
-    | Some { Aim_of.goal = In_field field; before = _ } when Tree_of.is_below_a_sheet ~pid:run.pid field ->
+    | Some ({ Aim_of.goal = In_field field; before = _ } as caret)
+      when Tree_of.is_below_a_sheet ~pid:run.pid field && not (Aim_of.has_moved run caret) ->
       Error (keys_go_to_the_sheet run ~over:(called_there field))
     | Some ({ goal = In_field _ | At_place _; before = _ } as caret) ->
-      let is_said () = Option.is_some (Aim_of.focused run) in
-      let (_ : bool) = Aim_of.shows_caret run caret ~most:Hand.longest_for_the_caret is_said in
+      let is_settled () = Option.is_some (Aim_of.focused run) && not (Aim_of.is_missing run caret) in
+      let (_ : bool) = Aim_of.shows_caret run caret ~most:Hand.longest_for_the_caret is_settled in
       (match Aim_of.focused run with
        | Some now when Aim_of.is_missing run caret ->
-         Error ("the caret is not where the last click was, and this would go to another place: "
+         Error ("the caret did not come with the last click or fill, and this would go to another place: "
                 ^ called_there now)
        | (Some _ | None) as now ->
          run.missing := None;
@@ -531,23 +532,39 @@ module Make (Mac : S) = struct
       writing run item.element text (fun () -> insert run item.element text)
     else Did_not_take
 
+  (* The caret can be in another part of the text around it, and then it says how far away that is. *)
+  let brings_the_caret run element =
+    Result.is_ok (Mac.write element "AXSelectedTextRange" (Span (0, 0)))
+    && Aim_of.shows run element ~most:longest_for_a_text_to_show (fun () -> match caret element with
+        | Some (_, 0, 0) -> true
+        | Some _ | None -> false)
+
   (* The same with keys. *)
   let by_hand (run : Aim_of.t) (item : Mac.element Tree.item) text =
     let element = item.element in
-    let has_the_keyboard () = Aim_of.has_the_keyboard run element in
-    let comes () = Aim_of.shows run element ~most:longest_for_a_text_to_show has_the_keyboard in
+    let is_a_part = Pages_of.is_in_a_text_of_webkit element in
+    (* The cell of a table in a text can be a field that takes no keyboard. The text has it while the caret is there. *)
+    let has_the_keyboard () =
+      Aim_of.has_the_keyboard run element || (is_a_part && Aim_of.is_in_the_text_with_the_keyboard run element) in
+    let comes () =
+      if is_a_part && not (has_the_keyboard ()) then Aim_of.try_to_write element "AXSelectedTextRange" (Span (0, 0));
+      Aim_of.shows run element ~most:longest_for_a_text_to_show has_the_keyboard in
     match strokes_for text ~in_lines:(item.role = Tree.text_area) with
     | Some strokes when comes () ->
       let is_empty = holds_nothing item in
+      let is_ready () =
+        if is_empty then not is_a_part || brings_the_caret run element else select_all run item in
       (match keyboard_for_a_text run with
        | Error _ -> Did_not_take
        | Ok _ when is_empty && List.is_empty strokes -> Took None
-       | Ok _ when not (is_empty || select_all run item) -> Did_not_take
+       | Ok _ when not (is_ready ()) -> Did_not_take
        | Ok { window; field = _; doubt = _ } ->
          let strokes = if List.is_empty strokes then [ Press Keys.backspace ] else strokes in
          match type_all run window strokes ~hides:item.hides ~break:(breaks_in run element) with
          | Error why -> Broke_off why
          | Ok () ->
+           (* What is typed next goes on there. *)
+           run.missing := None;
            let is_all_there () = holds item text in
            gets_there run element ~most:longest_for_a_text_to_show ~left:(List.length strokes) is_all_there;
            (* The letters that are still on their way would come in behind a value. *)
@@ -558,27 +575,34 @@ module Make (Mac : S) = struct
     | Some _ | None -> Did_not_take
 
   (* Chromium puts a value into a rich text without a word to its page, which goes on as if nothing were there or
-     breaks. It tells the page of every key, and in a plain field of the value, too. WebKit puts one where the caret is,
-     in place of all that is there, whatever it is for:
+     breaks. It tells the page of every key, and in a plain field of the value, too. WebKit tells its page:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityRenderObject.cpp
-     Only a field gets the caret first. *)
+     But it puts a value where the caret is, in place of the whole text around that, whatever the value is for. *)
   let write_over run (item : Mac.element Tree.item) text ~is_below_a_sheet =
     let element = item.element in
+    let is_of_webkit = Pages_of.is_of_webkit element in
+    let is_a_part = Pages_of.is_in_a_text_of_webkit element in
+    let has_the_caret () =
+      Aim_of.until run ~most:Hand.longest_for_the_caret (fun () -> Aim_of.says_that_it_has_it element) in
     let set_it () = set run element (Text text) ~wanted:text in
-    let set_in_its_page () = match set_it () with
-      (* Safari tells its page, and a plain field has a part there, too. *)
-      | Took _ when is_rich element && not (Pages_of.is_of_webkit element) -> Took (Some Doubt.Unheard_by_its_page)
-      | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took in
+    let set_in_its_page () =
+      if is_of_webkit && not (has_the_caret ()) then Did_not_take
+      else match set_it () with
+        (* A plain field of Safari has a part there, too. *)
+        | Took _ when is_rich element && not is_of_webkit -> Took (Some Doubt.Unheard_by_its_page)
+        | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took in
     match type_over run item text with
     | (Took _ | Shows_nothing | Broke_off _) as took -> took
     | Did_not_take when not (Tree_of.is_in_a_page element) -> set_it ()
-    | Did_not_take when Pages_of.is_of_webkit element && not (Tree.is_field item) -> Did_not_take
+    | Did_not_take when is_of_webkit && not (Tree.is_field item) -> Did_not_take
     | Did_not_take when is_below_a_sheet ->
-      let hears_only_keys = if Pages_of.is_of_webkit element then item.hides else is_rich element in
-      if hears_only_keys then Broke_off (keys_go_to_the_sheet run ~over:"it") else set_in_its_page ()
+      let takes_only_keys = if is_of_webkit then item.hides || is_a_part else is_rich element in
+      (match if takes_only_keys then Did_not_take else set_in_its_page () with
+       | Did_not_take -> Broke_off (keys_go_to_the_sheet run ~over:"it")
+       | (Took _ | Shows_nothing | Broke_off _) as took -> took)
     (* Safari tells its page nothing of a value that it puts into a field for a password:
        https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/html/HTMLInputElement.h *)
-    | Did_not_take when is_rich element || (item.hides && Pages_of.is_of_webkit element) -> by_hand run item text
+    | Did_not_take when is_rich element || (is_of_webkit && (item.hides || is_a_part)) -> by_hand run item text
     | Did_not_take when item.hides -> set_it ()
     | Did_not_take ->
       (match if holds_nothing item then by_hand run item text else Did_not_take with
@@ -594,16 +618,18 @@ module Make (Mac : S) = struct
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
-    (* A combo box opens by it. *)
-    let press () =
-      item.role <> Tree.combo_box
-      && Result.is_ok (Result.bind (Aim_of.at_item run item) (fun spot ->
-          Hand_of.press run spot { Steps.button = Left; count = 1; held = [] })) in
+    (* A combo box opens by it, and a button or a link in the text does what it is for. *)
+    let press () = match Aim_of.at_item run item with
+      | Ok ({ Aim_of.there = Some there; _ } as spot) when item.role <> Tree.combo_box ->
+        Option.fold (Tree_of.field_at there) ~none:false ~some:(Mac.same item.element)
+        && Result.is_ok (Hand_of.press run spot { Steps.button = Left; count = 1; held = [] })
+      | Ok _ | Error _ -> false in
     Aim_of.give_the_keyboard run item.element ~press;
     let is_below_a_sheet = Tree_of.is_below_a_sheet ~pid:run.pid item.element in
-    (* The keys that come next would go to the sheet. *)
-    if is_below_a_sheet then run.missing := Some { Aim_of.goal = In_field item.element; before = Aim_of.focused run }
-    else if Aim_of.has_the_keyboard run item.element then run.missing := None;
+    (* Otherwise the keys that come next would go to the sheet, or to what else has the keyboard in the page. *)
+    if not is_below_a_sheet && Aim_of.has_the_keyboard run item.element then run.missing := None
+    else if is_below_a_sheet || Pages_of.is_of_webkit item.element then
+      run.missing := Some { Aim_of.goal = In_field item.element; before = Aim_of.focused run };
     let called = Words.called ~number item.told in
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in
@@ -619,10 +645,10 @@ module Make (Mac : S) = struct
       | Broke_off why -> Error (called ^ ": " ^ why)
       | Did_not_take ->
         (* Somebody can have brought up another app before the first key. *)
-        let refused = Fun.const (refused ^ instead) in
+        let refused = Fun.const (refused ^ instead ()) in
         Error (called ^ Result.fold (Aim_of.still_in_front run) ~ok:refused ~error:(fun why -> ": " ^ why))
       | (Took _ | Shows_nothing) as took ->
-        let missing what = Error (called ^ what ^ ", though the app says that it took the value" ^ instead) in
+        let missing what = Error (called ^ what ^ ", though the app says that it took the value" ^ instead ()) in
         (* Its letters can come one after the other, and only their number tells when all of them are there. *)
         let has_it () = match answer_of item with
           | Says now -> is_it wanted now
@@ -653,10 +679,15 @@ module Make (Mac : S) = struct
          https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilitySlider.cpp *)
       let content = if is_a_slider_of_webkit item then Text (Printf.sprintf "%.15g" number) else Number number in
       Result.map filled
-        (put wanted ~refused:" takes no value" ~instead:"" (fun () -> set run item.element content ~wanted))
+        (put wanted ~refused:" takes no value" ~instead:(Fun.const "") (fun () ->
+             set run item.element content ~wanted))
     | Some _, None -> Error (called ^ " holds a number, and this is none")
     | None, _ ->
-      let by_keys = ": click it, press Meta+a and type" in
+      (* Meta+a selects all of the text that it is a part of, and a press by the app leaves the caret where it was. *)
+      let by_keys () =
+        if Tree.is_field item && Option.is_none (Tree_of.text_around item.element) then
+          ": click it, press Meta+a and type"
+        else ": with front, click where the text goes, and type" in
       let put_text text =
         put text ~refused:" does not take a text as a whole" ~instead:by_keys
           (fun () -> write_over run item text ~is_below_a_sheet) in
@@ -664,6 +695,7 @@ module Make (Mac : S) = struct
       let hides_as_many = item.hides && not (holds_nothing item) && holds item text in
       let* (_ : Doubt.t option) = if hides_as_many then put_text "" else Ok None in
       if hides_as_many && not (holds_nothing item) then
-        Error (called ^ " does not say that it is empty, and the new text has as many letters as the old one" ^ by_keys)
+        Error (called ^ " does not say that it is empty, and the new text has as many letters as the old one"
+               ^ by_keys ())
       else Result.map filled (put_text text)
 end

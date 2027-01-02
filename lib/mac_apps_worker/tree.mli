@@ -127,6 +127,13 @@ module Make (Mac : S) : sig
 
   val is_in_a_page : Mac.element -> bool
 
+  val text_around : Mac.element -> Mac.element option
+  (** What somebody writes there, when this is a part of it: a heading, or the cell of a table
+      that is a field of its own. *)
+
+  val is_a_part_of : Mac.element -> Mac.element -> bool
+  (** The second is the text around the first, or one around that. *)
+
   val in_the_way_of : Mac.element -> Mac.element -> Mac.element item option
   (** [in_the_way_of element there] is what gets a press that is meant for [element]
       when their app says that [there] is at the place. [None] when one of them is in

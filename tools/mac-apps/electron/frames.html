@@ -5,12 +5,15 @@
 <style>
   body { margin: 20px; font: 16px/1.5 sans-serif; }
   input { display: block; box-sizing: border-box; width: 320px; padding: 6px; border: 1px solid #888; }
+  div div { min-height: 24px; }
   h2, p { margin: 0; font-size: 16px; }
   iframe { width: 400px; height: 200px; margin-block-start: 12px; border: 1px solid #888; }
   output { position: fixed; bottom: 8px; left: 20px; color: transparent; }
 </style>
 <input aria-label="Outside">
-<div contenteditable role="textbox" aria-label="Diary"><h2>2026</h2><p>Rye bread</p></div>
+<div contenteditable role="textbox" aria-label="Diary"><h2>2026</h2><p>Rye bread</p>
+  <div contenteditable role="textbox" aria-label="Day">Oat</div>
+  <div contenteditable role="textbox" aria-label="Night"></div></div>
 <iframe id="near"></iframe>
 <iframe id="far" sandbox="allow-scripts"></iframe>
 <output>Ready</output>

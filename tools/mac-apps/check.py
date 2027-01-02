@@ -1960,9 +1960,9 @@ def load_again(s: Stage, window: int) -> None:
 def fields_are_filled_below_a_sheet(s: Stage, window: int) -> None:
     """Safari can ask in one whether to save a password when the page that it was typed in goes. The sheet gets all
     keys as long as it is there."""
-    def fills(name: str, text: str, *, is_refused: bool = False, is_hidden: bool = False) -> Way:
-        return Way(f"fills {name}", [step("fill", element=look.named(name), text=text)], f"text {name} {text}",
-                   is_refused=is_refused, is_hidden=is_hidden)
+    def fills(name: str, text: str, *, told: str | None = None, is_hidden: bool = False) -> Way:
+        return Way(f"fills {name}", [step("fill", element=look.named(name), text=text)],
+                   f"text {name} {text}" if told is None else told, is_refused=told is not None, is_hidden=is_hidden)
     look = s.worker.look(window)
     s.went_well(s.worker.run(window, step("fill", element=look.named("Near secret"), text="rye-and-oats-7")))
     load_again(s, window)
@@ -1970,8 +1970,9 @@ def fields_are_filled_below_a_sheet(s: Stage, window: int) -> None:
     look = s.worker.look(window)
     for where, front, text in (("in the back", False, "rye"), ("in front", True, "oat")):
         use_a_page(s, f"Safari below a sheet, {where}", window,
-                   [*(fills(name, text) for name in ("Outside", "Near text", "Far text", "Near rich", "Near area")),
-                    fills("Near secret", text, is_refused=True)], front=front)
+                   [*(fills(name, text) for name in ("Outside", "Near text", "Near rich", "Near area", "Far text")),
+                    fills("Near secret", text, told="text Near secret .*"), fills("Day", text, told="text D.*")],
+                   front=front)
     entered = s.worker.run(window, step("fill", element=look.named("Outside"), text="rye"), press("Enter"))
     below = s.worker.look(window)
     s.expect(entered.failure is not None and below.tells('button "Not Now"'), "Enter does not go to the sheet",
@@ -2000,10 +2001,17 @@ def fields_in_frames_are_filled(s: Stage) -> None:
 
     fill_in("in the back", texts, "rye")
     look = s.worker.look(ran.window)
-    use_a_page(s, "Safari", ran.window, [
-        Way("puts no number for a heading in place of the text around it",
-            [click(look.named("Rye bread")), step("fill", element=look.named("2026"), text="2027")],
-            "text Diary .*", is_refused=True)])
+    use_a_page(s, "Safari, in a text", ran.window, [
+        Way("fills a part that holds something", [step("fill", element=look.named("Day"), text="Spelt")],
+            r"text Diary 2026\W+Rye bread\W+Spelt\W*"),
+        Way("fills an empty part", [step("fill", element=look.named("Night"), text="Millet")],
+            r"text Diary 2026\W+Rye bread\W+Spelt\W+Millet\W*"),
+        Way("puts no number for a heading in there", [step("fill", element=look.named("2026"), text="2027")],
+            "text Diary 2027.*", is_refused=True)])
+    typed = s.worker.run(ran.window, click(look.named("Day")), write(" bread"), front=True)
+    s.expect(typed.failure is None
+             and re.search(r'"last: text Diary 2026\W+Rye bread\W+Spelt\W+bread\W+Millet\W*"', typed.words) is not None,
+             "Safari, in a text: what is typed goes to where the mouse has pressed", [typed.failure, typed.words])
     load_again(s, ran.window)
     fill_in("in front", texts, "rye", front=True)
     load_again(s, ran.window)

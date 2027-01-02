@@ -56,6 +56,10 @@ module Make (Mac : S) : sig
   val is_of_webkit : Mac.element -> bool
   (** Only what is in a page: Safari's own fields are like those of any app. *)
 
+  val is_in_a_text_of_webkit : Mac.element -> bool
+  (** As the cell of a table that is a field of its own. The text around it has the caret,
+      and gets what is put in as a whole. *)
+
   val view_around : Mac.element -> Mac.element option
   (** What the app has around a page of WebKit, for something in that page. *)
 end

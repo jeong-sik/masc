@@ -2915,6 +2915,7 @@ module Page () = struct
   let is_ready = ref false and has_arrived = ref false
   let sent : string list ref = ref []
   let others : element list ref = ref []  (* what else is in the page *)
+  let parts_of_the_draft : (unit -> element list) ref = ref (Fun.const [])  (* and in the draft *)
   let bar : element list ref = ref []  (* comes first in the page, and lies over the rest *)
   let values = ref 0  (* so many were put into the draft as a whole *)
   let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
@@ -2924,6 +2925,7 @@ module Page () = struct
   let hint : string option ref = ref None  (* of a field for a password in Safari *)
   let frame_around : element option ref = ref None  (* the draft can be in one *)
   let choosing_takes = ref 0.  (* seconds until what was chosen in the menu is done *)
+  let marked : element option ref = ref None  (* the app names it while the draft gets what is typed *)
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2943,7 +2945,8 @@ module Page () = struct
     let range = match !reported_range from length with
       | Some (at, amount) -> Span (at, amount)
       | None -> Nothing in
-    let parts = if (!is_rich || !has_a_part) && !text <> "" then [ label !text place ] else [] in
+    let words = if (!is_rich || !has_a_part) && !text <> "" then [ label !text place ] else [] in
+    let parts = words @ !parts_of_the_draft () in
     let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
     let has_the_caret = !has_the_caret and is_ready = !is_ready and scrolled = !scrolled in
     fun () ->
@@ -2957,7 +2960,7 @@ module Page () = struct
         | Some frame -> has_now frame [ draft ]; frame
         | None -> draft in
       has_now page (!bar @ draft_as_it_is :: send :: note @ !others);
-      if has_the_caret then Mac.put_caret draft
+      if has_the_caret then Mac.put_caret (Option.value !marked ~default:draft)
 
   let is_asked () = Mac.after 0.05 (telling ())
   let changes what =
@@ -3070,6 +3073,45 @@ module Page () = struct
   let view = element "AXGroup" [] ~takes:[ "AXFocused" ]
   let address = element "AXTextField" (("AXTitle", Text "Address") :: at 1_000. 170. 400. 24.)
 
+  (* WebKit puts a value where the caret is, whatever the value is for. *)
+  let writes_over_the_draft it =
+    set it "_AXPrimaryScreenHeight" (Number 1_080.);
+    it.keeps <- Some (fun name value -> match name, value with
+        | "AXValue", Text now -> changes (fun () -> put_in now)
+        | _, _ -> ())
+
+  (* The cell of a table in the draft, from this letter on. It is a field of its own. The caret stays where it was when
+     the cell takes the keyboard, if it does that, and when the app says that it has pressed the cell. The mouse brings
+     the caret there, behind the last letter. Once it is there, the draft has the keyboard for the cell. *)
+  let has_a_cell ?(takes_the_keyboard = false) ~from () =
+    let cell = element "AXTextArea" (("AXTitle", Text "Cell") :: at 1_100. 710. 200. 20.)
+        ~takes:((if takes_the_keyboard then [ "AXFocused" ] else []) @ [ "AXValue"; "AXSelectedTextRange" ])
+        ~does:[ "AXPress", Fun.const (Ok ()) ] in
+    set cell "_AXPrimaryScreenHeight" (Number 1_080.);
+    let gives name value = Option.iter (fun keeps -> keeps name value) draft.keeps in
+    let has_the_keyboard it =
+      set cell "AXFocused" (Flag it);
+      marked := if it then Some cell else None in
+    cell.keeps <- Some (fun name value -> match value with
+        | Span (at, length) -> has_the_keyboard false; gives name (Span (from + at, length))
+        | Flag true -> has_the_keyboard true; gives name value
+        | _ -> gives name value);
+    Mac.on_press := (fun at ->
+        if Option.fold (frame_of cell) ~none:false ~some:(fun frame -> holds frame at) then begin
+          has_the_keyboard false;
+          gives "AXFocused" (Flag true);
+          changes (fun () -> choose (String.length !text) 0)
+        end);
+    parts_of_the_draft := (fun () ->
+        let from = min from (String.length !text) and at, length = !chosen in
+        let held = String.sub !text from (String.length !text - from) in
+        (* It says how far away both ends of that are, before it and behind it. *)
+        let away = abs (at - from) in
+        List.iter (fun (name, value) -> set cell name value)
+          [ "AXValue", Text held; "AXNumberOfCharacters", Number (Float.of_int (String.length held));
+            "AXSelectedTextRange", Span (away, abs (at + length - from) - away) ];
+        [ cell ])
+
   let presses_on it =
     List.length (List.filter (function
         | Mouse { motion = Down Left; on_screen; _ } ->
@@ -3143,12 +3185,16 @@ module Page () = struct
       Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()));
       keeps "AXFocused" (Flag true) in
     (* What is selected in a plain field takes it there from anywhere, and in a rich text only from the same page. Below
-       the sheet nothing gets it before that is answered, and a value goes to what is selected. *)
+       the sheet nothing gets it before that is answered. The field says that it has it all the same, and a value goes
+       to what is selected. *)
     let is_chosen = ref false in
     draft.keeps <- Some (fun name value ->
-        if name <> "AXValue" && is_below_it () then is_chosen := true
-        else if name = "AXFocused" || (name = "AXSelectedTextRange" && (not !is_rich || is has_it its_page)) then
-          gets_it ();
+        let takes_it = name = "AXFocused" || (name = "AXSelectedTextRange" && (not !is_rich || is has_it its_page)) in
+        if name <> "AXValue" && is_below_it () then begin
+          is_chosen := true;
+          if takes_it then set draft "AXFocused" (Flag true)
+        end
+        else if takes_it then gets_it ();
         if name <> "AXFocused" && (!is_chosen || not (is_below_it ())) then keeps name value);
     if keyboard = A_sheet then begin
       let user = element "AXTextField" (("AXTitle", Text "User Name") :: at 1_100. 300. 200. 24.)
@@ -3274,17 +3320,19 @@ let safari_stays_in_the_back_when_a_field_gets_the_keyboard () =
          (fun keyboard ->
             each [ false; true ] (fun in_a_frame -> each [ 1; 3; 6; 10; 20; 40 ] (try_it field keyboard in_a_frame))))
 
-(* Only a press brings the keyboard to it, and that would go to what lies over it. So the app comes up for a moment. *)
-let a_rich_text_in_a_frame_is_filled_under_something_else () =
-  let module P = Page () in
-  P.is_of_safari ~in_a_frame:true ();
-  P.has ~rich:true "";
-  P.others := [ P.button "Accept" (at 1_050. 680. 600. 80.) ];
-  P.telling () ();
-  went_well (P.fill "Rye");
-  check string "the field has the text" "Rye" !P.text;
-  check (list string) "nothing else is pressed" [] !P.pressed;
-  check int "the person has their app" 7 !P.Mac.front
+(* Only a press brings the keyboard to it, and that would go to the button. So the app comes up for a moment. *)
+let a_button_over_a_rich_text_is_not_pressed_to_fill_that () =
+  List.iter (fun is_a_part ->
+      let module P = Page () in
+      P.is_of_safari ~in_a_frame:true ();
+      P.has ~rich:true "";
+      let accept = P.button "Accept" (at 1_050. 680. 600. 80.) in
+      if is_a_part then P.parts_of_the_draft := Fun.const [ accept ] else P.others := [ accept ];
+      P.telling () ();
+      went_well (P.fill "Rye");
+      check string "the field has the text" "Rye" !P.text;
+      check int "presses on the button" 0 (P.presses_on accept);
+      check int "the person has their app" 7 !P.Mac.front) [ false; true ]
 
 (* The Keeper can take one of them for a field. A press on it does something, and the keyboard is of no use there. A
    combo box without a field of its own tells of a selection, and nothing comes of writing it. *)
@@ -3308,7 +3356,6 @@ let what_holds_no_text_is_not_pressed_to_fill_it () =
     [ "AXPopUpButton", "pop up button \"Size\"", []; "AXButton", "button \"Size\"", [];
       "AXComboBox", "combo box \"Size\"", [ "AXSelectedTextRange", Span (0, 0) ] ]
 
-(* WebKit would put it where the caret is, in place of the draft. *)
 let a_text_goes_only_to_a_field_of_safari () =
   List.iter (fun (role, value, called) ->
       let module P = Page () in
@@ -3316,16 +3363,112 @@ let a_text_goes_only_to_a_field_of_safari () =
       P.has ~rich:true "Rye";
       let other = element role (("AXTitle", Text "Year") :: ("AXValue", value) :: at 1_100. 300. 200. 30.)
           ~takes:[ "AXFocused"; "AXValue" ] in
-      set other "_AXPrimaryScreenHeight" (Number 1_080.);
-      other.keeps <- Some (fun _ value -> match value with
-          | Text text -> P.changes (fun () -> P.put_in text)
-          | _ -> ());
+      P.writes_over_the_draft other;
       P.others := [ other ];
       P.telling () ();
       stops_at 0 (P.run [ step "fill" [ on (number_of (P.look ()) called); "text", `String "2027" ] ]);
       check string ("the draft after a fill of the " ^ called) "Rye" !P.text)
     [ "AXHeading", Number 1., "heading \"Year\""; "AXSlider", Number 5., "slider \"Year\"";
       "AXGroup", Text "", "group \"Year\"" ]
+
+(* A value would go in place of all of the draft, and below a sheet no key comes there. What is typed next goes on in
+   the cell. *)
+let a_cell_in_a_text_of_safari_is_filled_by_itself () =
+  let try_it held takes_the_keyboard (keyboard, is_in_the_text) =
+    let module P = Page () in
+    P.is_of_safari ~keyboard ();
+    P.has_a_cell ~takes_the_keyboard ~from:4 ();
+    P.has ~rich:true ("Rye " ^ held);
+    let told = P.look () in
+    if is_in_the_text then went_well (P.run [ click [ P.draft_in told ] ]);
+    let cell = on (number_of told "text area \"Cell\"") in
+    let ran = P.run [ step "fill" [ cell; "text", `String "Oat" ]; write " rolls" ] in
+    let is_filled = keyboard <> A_sheet in
+    if is_filled then went_well ran else stops_at 0 ran;
+    check string "the text with the cell" ("Rye " ^ if is_filled then "Oat rolls" else held) !P.text in
+  List.iter (fun held ->
+      List.iter (fun takes_the_keyboard ->
+          List.iter (try_it held takes_the_keyboard)
+            [ Another_field, false; Another_field, true; Only_the_page, false; The_address, false;
+              Nothing_since_it_loaded, false; A_sheet, false ]) [ false; true ])
+    [ "Spelt"; "" ]
+
+(* The draft has the keyboard before the press and after it, and the caret is still somewhere else in there. *)
+let a_text_goes_to_no_other_cell_than_the_one_that_was_pressed () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has_a_cell ~from:4 ();
+  P.has ~rich:true "Rye Spelt";
+  let told = P.look () in
+  went_well (P.run [ click [ P.draft_in told ]; write "Oat " ]);
+  P.Mac.sleep 1.;
+  let held = !P.text in
+  stops_at 1 (P.run [ click [ on (number_of told "text area \"Cell\"") ]; write "Oat " ]);
+  P.Mac.sleep 1.;
+  check string "the text with the cell" held !P.text
+
+(* The draft has the keyboard all the time. *)
+let a_text_goes_to_where_the_mouse_has_pressed_in_a_cell () =
+  List.iter (fun takes_the_keyboard ->
+      let module P = Page () in
+      P.is_of_safari ();
+      P.has_a_cell ~takes_the_keyboard ~from:4 ();
+      P.has ~rich:true "Rye Spelt";
+      let told = P.look () in
+      went_well (P.run ~front:true [ click [ P.draft_in told ] ]);
+      went_well (P.run ~front:true [ click [ on (number_of told "text area \"Cell\"") ]; write " rolls" ]);
+      check string "the text with the cell" "Rye Spelt rolls" !P.text) [ false; true ]
+
+(* Safari says then that the item has the keyboard, and the keys go to the field. *)
+let a_field_with_an_item_marked_is_filled_and_sent () =
+  let module P = Page () in
+  P.is_of_safari ();
+  let item = P.label "Rye bread" (at 1_100. 300. 200. 20.) in
+  P.others := [ item ];
+  P.marked := Some item;
+  P.has_a_part := true;
+  P.has ~rich:false "";
+  let draft = P.draft_in (P.look ()) and began = !P.Mac.time in
+  let looks_for name = went_well (P.run [ step "fill" [ draft; "text", `String name ]; press "Enter" ]) in
+  looks_for "Rye";
+  check bool "nobody waits for the keyboard" true (!P.Mac.time -. began < 3.);
+  looks_for "Oat";
+  check (list string) "what was looked for" [ "Rye"; "Oat" ] !P.sent
+
+(* Its text is no part of it. *)
+let a_page_that_is_a_text_gets_a_value_below_a_sheet () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ();
+  P.has ~rich:true "";
+  P.page.takes <- "AXValue" :: P.page.takes;
+  went_well (P.fill "Rye");
+  check string "the page has the text" "Rye" !P.heard
+
+(* As one that only opens the real one. *)
+let a_field_of_safari_that_passes_the_keyboard_on_is_not_filled () =
+  List.iter (fun (keyboard, held) ->
+      let module P = Page () in
+      P.is_of_safari ~keyboard ();
+      P.has ~rich:false "Rye";
+      let has = ("AXTitle", Text "Search") :: ("AXValue", Text held) :: at 1_100. 300. 200. 30. in
+      let search = element "AXTextField" has ~takes:[ "AXFocused"; "AXValue"; "AXSelectedTextRange" ] in
+      P.writes_over_the_draft search;
+      P.others := [ search ];
+      P.telling () ();
+      stops_at 0 (P.run [ step "fill" [ on (number_of (P.look ()) "text field \"Search\""); "text", `String "Oat" ] ]);
+      check string "the field that has the keyboard" "Rye" !P.text)
+    [ Another_field, "Spelt"; Another_field, ""; A_sheet, "Spelt"; A_sheet, "" ]
+
+(* It does not say then whether the caret is in it, and no press gets there. *)
+let a_rich_text_in_another_frame_waits_for_the_sheet () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ~in_a_frame:true ();
+  P.has ~rich:true "";
+  stops_at 0 (P.fill "Rye");
+  check string "nothing is in it" "" !P.text;
+  went_well (P.run [ click [ on (number_of (P.look ()) "button \"Not Now\"") ] ]);
+  went_well (P.fill "Rye");
+  check string "the page has the text" "Rye" !P.heard
 
 (* A key would go to the sheet, and a line break can press a button there. *)
 let a_field_below_a_sheet_is_filled_without_the_keyboard () =
@@ -3385,9 +3528,26 @@ let keys_after_a_fill_in_a_sheet_go_there () =
   check bool "the key is sent" true
     (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
 
-let a_slider_of_safari_is_set () =
-  let module P = Page () in
-  P.is_of_safari ();
+(* The caret did not come with the press, and what has the keyboard since then is another thing. *)
+let a_name_goes_to_the_sheet_that_a_menu_opens () =
+  let module S = Scene () in
+  let title = S.field "" (at 720. 250. 100. 20.) and name = S.field "" (at 750. 320. 100. 20.) in
+  add S.window title;
+  let asks_for_a_name () =
+    let place = { left = 740.; top = 300.; wide = 200.; high = 100. } in
+    add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place [ name ]);
+    S.Mac.caret_stays := false;
+    S.Mac.put_caret name;
+    Ok () in
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "File" ~opens:(menu [ entry "Save" ~does:asks_for_a_name ]));
+  set S.notes.itself "AXMenuBar" (Element bar);
+  S.Mac.put_caret S.body;
+  S.Mac.caret_stays := true;
+  went_well (S.run [ click (there (670., 60.)); choose [ "File"; "Save" ]; write "Rye" ]);
+  check (list string) "the texts" [ ""; "Rye" ] [ held title; held name ]
+
+let slider_of_safari () =
   let size = element "AXSlider" (("AXTitle", Text "Size") :: ("AXValue", Number 10.) :: at 1_100. 300. 200. 30.)
       ~takes:[ "AXValue" ] in
   add size (element "AXValueIndicator" (at 1_110. 305. 20. 20.));
@@ -3395,10 +3555,27 @@ let a_slider_of_safari_is_set () =
   size.keeps <- Some (fun name value -> match value with
       | Text text -> set size name (Number (float_of_string text))
       | _ -> ());
+  size
+
+let a_slider_of_safari_is_set () =
+  let module P = Page () in
+  let size = slider_of_safari () in
+  P.is_of_safari ();
   P.others := [ size ];
   P.telling () ();
   went_well (P.run [ step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "1234.567" ] ]);
   check bool "it has the number" true (get size "AXValue" = Number 1_234.567)
+
+(* It is set without the keyboard, which the address has. *)
+let keys_after_a_slider_of_safari_go_to_no_other_field () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:The_address ();
+  P.others := [ slider_of_safari () ];
+  P.telling () ();
+  let fill = step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "70" ] in
+  stops_at 1 (P.run [ fill; press "Enter" ]);
+  check bool "a key is sent" false
+    (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
 
 (* The first line takes longer than the page is waited for when nothing moves. *)
 let lines_are_typed_beside_what_is_there () =
@@ -5825,16 +6002,27 @@ let () =
       case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
       case "Safari stays in the back when a field gets the keyboard"
         safari_stays_in_the_back_when_a_field_gets_the_keyboard;
-      case "a rich text in a frame is filled under something else"
-        a_rich_text_in_a_frame_is_filled_under_something_else;
+      case "a button over a rich text is not pressed to fill that"
+        a_button_over_a_rich_text_is_not_pressed_to_fill_that;
       case "what holds no text is not pressed to fill it" what_holds_no_text_is_not_pressed_to_fill_it;
       case "a text goes only to a field of Safari" a_text_goes_only_to_a_field_of_safari;
+      case "a cell in a text of Safari is filled by itself" a_cell_in_a_text_of_safari_is_filled_by_itself;
+      case "a text goes to no other cell than the one that was pressed"
+        a_text_goes_to_no_other_cell_than_the_one_that_was_pressed;
+      case "a text goes to where the mouse has pressed in a cell" a_text_goes_to_where_the_mouse_has_pressed_in_a_cell;
+      case "a field with an item marked is filled and sent" a_field_with_an_item_marked_is_filled_and_sent;
+      case "a page that is a text gets a value below a sheet" a_page_that_is_a_text_gets_a_value_below_a_sheet;
+      case "a rich text in another frame waits for the sheet" a_rich_text_in_another_frame_waits_for_the_sheet;
+      case "a field of Safari that passes the keyboard on is not filled"
+        a_field_of_safari_that_passes_the_keyboard_on_is_not_filled;
       case "a plain field of Safari is not taken for a rich one" a_plain_field_of_safari_is_not_taken_for_a_rich_one;
       case "a field below a sheet is filled without the keyboard"
         a_field_below_a_sheet_is_filled_without_the_keyboard;
       case "keys after a fill do not go to a sheet on a sheet" keys_after_a_fill_do_not_go_to_a_sheet_on_a_sheet;
       case "keys after a fill in a sheet go there" keys_after_a_fill_in_a_sheet_go_there;
+      case "a name goes to the sheet that a menu opens" a_name_goes_to_the_sheet_that_a_menu_opens;
       case "a slider of Safari is set" a_slider_of_safari_is_set;
+      case "keys after a slider of Safari go to no other field" keys_after_a_slider_of_safari_go_to_no_other_field;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "lines go to the field that was pressed when nobody says where the caret is"

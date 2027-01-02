@@ -611,7 +611,7 @@ class PublishedController(unittest.IsolatedAsyncioTestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
-        address = root / "desk.sock"
+        address = root / "run" / "desk.sock"
         state = root / "state"
         command = [PROGRAM, "radio-controller", "--state-dir", str(state),
                    "--max-reply-bytes", "524288", "--station-socket", str(address)]
@@ -619,22 +619,25 @@ class PublishedController(unittest.IsolatedAsyncioTestCase):
         (root / "radio-service.toml").write_text(document({"command": invocation}))
         config = root / "station-link.toml"
         config.write_text("handshake_seconds = 0.25\nconnect_retry_seconds = 0.01\n")
+        loop = asyncio.get_running_loop()
+        before = loop.time()
         absent = await self.spawn(root, command)
         output, error = await asyncio.wait_for(absent.communicate(b"early"), 5)
         self.assertNotEqual(absent.returncode, 0, error)
         self.assertEqual(output, b"")
         self.assertFalse(state.exists())
+        self.assertFalse(address.parent.exists())
+        self.assertGreaterEqual(loop.time() - before, tomllib.loads(config.read_text())["handshake_seconds"])
 
         # Drive the socket directly. Do not let the fixture consume or
         # echo a single byte of stdio before a complete greeting.
+        address.parent.mkdir(mode=0o700)
         server = socket.socket(socket.AF_UNIX)
         self.addCleanup(server.close)
         server.setblocking(False)
         server.bind(str(address))
         address.chmod(0o600)
         server.listen()
-        loop = asyncio.get_running_loop()
-
         async def receive():
             peer, _ = await loop.sock_accept(server)
             reader, writer = await asyncio.open_unix_connection(sock=peer)

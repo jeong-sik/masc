@@ -13,15 +13,19 @@ let identity (info : Eio.File.Stat.t) = info.dev, info.ino
 
 let endpoint fs path =
   let stat name = Eio.Path.stat ~follow:false Eio.Path.(fs / name) in
-  let directory = stat (Filename.dirname path) in
-  if not (private_entry `Directory directory) then
-    Error "The radio socket needs a private directory owned by this user"
-  else
-    match stat path with
-    | socket when private_entry `Socket socket -> Ok (Some (identity directory, identity socket))
-    | _ -> Error "The radio endpoint must be a private Unix socket owned by this user"
-    | exception ((Eio.Io _ | Unix.Unix_error _) as exn)
-      when Errno.errno_of_exn exn = Some Errno.Enoent -> Ok None
+  (* The service owns both entries. On reboot even its runtime directory
+     can be absent until the supervisor starts it. Never create either. *)
+  try
+    let directory = stat (Filename.dirname path) in
+    if not (private_entry `Directory directory) then
+      Error "The radio socket needs a private directory owned by this user"
+    else
+      let socket = stat path in
+      if private_entry `Socket socket then Ok (Some (identity directory, identity socket))
+      else Error "The radio endpoint must be a private Unix socket owned by this user"
+  with
+  | (Eio.Io _ | Unix.Unix_error _) as exn
+    when Errno.errno_of_exn exn = Some Errno.Enoent -> Ok None
 
 let startup_error exn =
   let error = Errno.errno_of_exn exn in
@@ -34,7 +38,8 @@ let greet socket greeting =
   match Flow.read_exact socket echo with
   | () when String.equal greeting (Cstruct.to_string echo) -> Ok (Some socket)
   | () -> Error "The station does not match this radio controller"
-  | exception End_of_file -> Error "The station closed during the radio handshake"
+  | exception End_of_file ->
+    Error "The station closed during the radio handshake. Check that it runs from this package and has a free controller slot."
 
 let connect ~sw env path greeting =
   let fs = Eio.Stdenv.fs env in

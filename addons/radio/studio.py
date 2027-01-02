@@ -17,7 +17,7 @@ from studio_sound import Cue, Masters, PanelReply, Speech, check_input
 from studio_stream import Programme, Studios
 
 # The local controls, programme reads and WebSockets stay here. Only the
-# stateless painters and clock also have public routes in site_routes.
+# stateless painters and clock also have public routes in site-routes.toml.
 FILES = MappingProxyType({
     STUDIO_PATH: ("studio.html", "text/html"),
     "/studio/style.css": ("studio.css", "text/css"),

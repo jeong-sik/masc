@@ -271,6 +271,7 @@ class ReportTests(unittest.TestCase):
                              ("traffic", ("traffic-bulletin.toml",)),
                              ("web", ("site-routes.toml", "public-search.toml")),
                              ("news_wire", ("news-sources.toml",)),
+                             ("radio_mcp", ("tool-guidance.toml",)),
                              ("spot_mix", ("spot-mix.toml",)),
                              ("store", ("station-schema.sql",)),
                              ("store_readings", ("playlist.sql",)),

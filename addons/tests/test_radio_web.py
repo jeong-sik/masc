@@ -125,6 +125,33 @@ class InstallerAndCliTests(unittest.TestCase):
         self.assertEqual(set(tools["read_tools"]), READ_TOOLS & set(tools["export"]))
         self.assertEqual(tools["callers"], "keeper")
 
+    def test_guidance_changes_only_the_words_offered_to_a_keeper(self):
+        from radio_mcp import read_tool_guidance
+        from radio_tools import TOOL_SCHEMAS, TOOL_SPECS, export_tool, tool_specs
+
+        shared = '[shared]\nauthored = ["My scripts"]\nmusic_break = ["One", "song"]\n'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tool-guidance.toml"
+            path.write_text(shared + "[tools]\n" + "".join(
+                f'{name} = ["{{song}}", {{include = "music_break"}}, "{{previous_song}}"]\n'
+                for name in TOOL_SCHEMAS), encoding="utf-8")
+            passages, descriptions = read_tool_guidance(path)
+            self.assertEqual(passages, {"authored": "My scripts", "music_break": "One song"})
+            for name, (words, schema) in tool_specs(descriptions).items():
+                self.assertEqual(words, "{song} One song {previous_song}")
+                self.assertIs(schema, TOOL_SCHEMAS[name])
+                self.assertEqual(export_tool(name, words, schema),
+                                 {**export_tool(name, *TOOL_SPECS[name]), "description": words})
+
+            for wrong in ({"extra": "new tool", **descriptions}, {"radio_status": "only one"}):
+                with self.assertRaises(ValueError):
+                    tool_specs(wrong)
+            for field in ('[]', '["   "]', '[false]', '"text"', '[{include="unknown"}]',
+                          '[{include="authored", readOnlyHint=true}]', '[{include=["music_break"]}]'):
+                path.write_text(shared + f"[tools]\nradio_status = {field}\n", encoding="utf-8")
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    read_tool_guidance(path)
+
     def test_radio_ctl_auditions_exactly_one_model_to_a_new_private_file(self):
         import io
 

@@ -5,7 +5,7 @@ import { authSession } from '../core/auth'
 import { runOutboxMutation } from '../core/mutation-outbox'
 import { apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import { isRecord } from '../lib/type-guards'
+import { isKeeperRequestId, isRecord } from '../lib/type-guards'
 
 type AskAnswerRefusal = 'answered' | 'withdrawn' | 'recording_unconfirmed' | 'keeper_shutting_down'
 
@@ -62,8 +62,8 @@ export function askNeedsRecheck(ask: Target, error: ApiError): boolean {
 export async function recordKeeperAnswer(ask: Target, answers: AskAnswers): Promise<Result<void, ApiError>> {
   const session = authSession.peek()
   const ids = new Set(answers.map(answer => answer.question_id))
-  if (session.kind !== 'signed_in' || !session.accountId.trim() || !ask.keeper.trim() || !ask.askId.trim()
-    || !ids.size || ids.size !== answers.length || answers.some(answer => !answer.question_id.trim())) {
+  if (session.kind !== 'signed_in' || !session.accountId.trim() || !ask.keeper.trim() || !isKeeperRequestId(ask.askId)
+    || !ids.size || ids.size !== answers.length || answers.some(answer => !isKeeperRequestId(answer.question_id))) {
     return err({ kind: 'validation', status: null, code: 'invalid_answer_target',
       message: '답변할 계정과 질문 항목을 다시 확인하세요.', retryable: false })
   }

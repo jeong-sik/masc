@@ -174,7 +174,8 @@ async function readToolApprovalWaits(signal: AbortSignal, noStore: boolean): Pro
 async function readOpenKeeperAsksRelay(signal: AbortSignal, noStore: boolean): Promise<Result<KeeperAskItem[], ApiError>> {
   const res = await readOpenKeeperAsks({ signal, noStore })
   if (!res.ok) return res
-  return ok(res.value.filter((ask) => ask.questions.length > 0))
+  // Keep a future question kind visible even if none of its controls can be drawn.
+  return ok([...res.value])
 }
 
 /** A call held for others' text that the judge may not answer, while the workspace mode lets it answer such calls. */

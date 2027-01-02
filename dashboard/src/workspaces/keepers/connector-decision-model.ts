@@ -67,7 +67,7 @@ function row(source: DecisionSource, decision: Decision, keeper: string, request
 }
 
 function unique(ids: readonly string[]) {
-  return ids.every(isNonBlank) && new Set(ids).size === ids.length
+  return ids.every(isKeeperRequestId) && new Set(ids).size === ids.length
 }
 
 export function inputRow(item: InputRequest): TimelineDecision {
@@ -77,7 +77,7 @@ export function inputRow(item: InputRequest): TimelineDecision {
 }
 
 export function askRow(ask: TimelineAsk): TimelineDecision | null {
-  if (!isNonBlank(ask.keeperName) || !isNonBlank(ask.askId) || !Number.isFinite(ask.askedAt)
+  if (!isNonBlank(ask.keeperName) || !isKeeperRequestId(ask.askId) || !Number.isFinite(ask.askedAt)
     || !ask.questions?.length || !unique(ask.questions.map(q => q.questionId))
     || !ask.questions.every(q => isNonBlank(q.header) && isNonBlank(q.prompt)
       && (q.mode === 'SINGLE' || q.mode === 'MULTI') && typeof q.freeText?.allowed === 'boolean'

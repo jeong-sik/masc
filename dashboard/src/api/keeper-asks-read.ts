@@ -17,6 +17,7 @@ import type { KeeperAskResolutionQuery } from '../__generated__/KeeperAskResolut
 import { fetchRelaySnapshot, type FetchRelayQueryOptions, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { isKeeperRequestId } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 import { decodeFailed } from '../core/transport'
 
@@ -168,9 +169,10 @@ type RelayOpenAskRow = Extract<
 
 /** Whether the question still waits, or `null` for a state this build does not know. */
 function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean | null {
+  if (!resolution) return null
   switch (resolution.__typename) {
     case 'KeeperAskOpen':
-      return true
+      return resolution.open === true ? true : null
     case 'KeeperAskAnswered':
     case 'KeeperAskWithdrawn':
       return false
@@ -180,6 +182,13 @@ function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean
       return null
     }
   }
+}
+
+/** The server treats identifiers as opaque. Never redirect an answer by trimming one. */
+function uniqueAskPart(value: string, seen: Set<string>): boolean {
+  if (!isKeeperRequestId(value) || seen.has(value)) return false
+  seen.add(value)
+  return true
 }
 
 export function mapRelayOpenKeeperAsksResult(
@@ -194,7 +203,17 @@ export function mapRelayOpenKeeperAsksResult(
         return err(decodeFailed('Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.'))
       }
       const asks: OpenKeeperAsk[] = []
-      for (const row of result.asks) {
+      // Each journal issues its own Ask IDs. Do not merge namesakes or
+      // change the spelling of a key the store compares literally.
+      const byKeeper = new Map<string, Set<string>>()
+      for (const [index, row] of result.asks.entries()) {
+        const invalid = () => err(decodeFailed(
+          `Keeper 질문 목록 ${index + 1}번째 요청의 대상이나 문항을 확인할 수 없습니다.`, 'invalid_keeper_ask',
+        ))
+        if (!row || !asNonEmptyString(row.keeperName) || row.keeperName !== row.keeperName.trim()) return invalid()
+        const seen = byKeeper.get(row.keeperName) ?? new Set<string>()
+        if (!uniqueAskPart(row.askId, seen)) return invalid()
+        byKeeper.set(row.keeperName, seen)
         const open = isOpenAskResolution(row.resolution)
         // A state added on the server after this build may still wait on a person, so the list is not
         // given without it.
@@ -202,45 +221,38 @@ export function mapRelayOpenKeeperAsksResult(
           return err(decodeFailed('알 수 없는 Keeper 질문 상태입니다. 페이지를 다시 불러오세요.', 'unknown_keeper_ask_resolution'))
         }
         if (!open) continue
-        const askId = asNonEmptyString(row.askId)
-        const keeper = asNonEmptyString(row.keeperName)
-        if (!askId || !keeper) continue
-
-        const rawQuestions = Array.isArray(row.questions as unknown) ? row.questions : []
+        const { askId, keeperName: keeper, questions: rawQuestions } = row
+        const askedAt = asFiniteNumber(row.askedAt)
+        if (askedAt === null || !Array.isArray(rawQuestions as unknown) || !rawQuestions.length) return invalid()
         const questions: OpenKeeperAskQuestion[] = []
-        let fallbackQuestionPrompt: string | null = null
+        const seenQuestions = new Set<string>()
         for (const q of rawQuestions) {
-          const qPrompt = asNonEmptyString(q.prompt)
-          if (!fallbackQuestionPrompt && qPrompt) fallbackQuestionPrompt = qPrompt
-          const qid = asNonEmptyString(q.questionId)
-          if (!qid || !qPrompt) continue
+          if (!q || !uniqueAskPart(q.questionId, seenQuestions) || !asNonEmptyString(q.prompt)
+            || !asNonEmptyString(q.header) || !Array.isArray(q.choices as unknown)
+            || !asNonEmptyString(q.mode)) return invalid()
           const mode = mapKeeperAskMode(q.mode)
           if (mode === null) continue
           const choices: OpenKeeperAskChoice[] = []
-          if (Array.isArray(q.choices as unknown)) {
-            for (const c of q.choices) {
-              const cid = asNonEmptyString(c.choiceId)
-              const label = asNonEmptyString(c.label)
-              if (!cid || !label) continue
-              choices.push({
-                choiceId: cid,
-                label,
-                description: asNonEmptyString(c.description),
-              })
-            }
+          const seenChoices = new Set<string>()
+          for (const choice of q.choices) {
+            if (!choice || !uniqueAskPart(choice.choiceId, seenChoices) || !asNonEmptyString(choice.label)) return invalid()
+            choices.push({
+              choiceId: choice.choiceId,
+              label: choice.label,
+              description: asNonEmptyString(choice.description),
+            })
           }
           questions.push({
-            questionId: qid,
-            header: typeof q.header === 'string' && q.header.trim() ? q.header : qid,
-            prompt: qPrompt,
+            questionId: q.questionId,
+            header: q.header,
+            prompt: q.prompt,
             mode,
             freeTextHint: asNonEmptyString(q.freeText?.hint),
             choices,
           })
         }
 
-        const askedAt = asFiniteNumber(row.askedAt)
-        const promptSummary = questions[0]?.prompt ?? fallbackQuestionPrompt
+        const promptSummary = questions[0]?.prompt ?? asNonEmptyString(rawQuestions[0]?.prompt)
         asks.push({
           askId,
           keeper,
@@ -248,11 +260,11 @@ export function mapRelayOpenKeeperAsksResult(
           context: asNonEmptyString(row.context),
           returnsTo: row.returnsTo,
           promptSummary,
-          questionCount: Math.max(1, rawQuestions.length),
+          questionCount: rawQuestions.length,
           questions,
-          revision: `a-${askedAt ?? 0}`,
-          pushedToOperator: row.pushedToOperator ?? null,
-          viewerCanAnswer: row.viewerCanAnswer,
+          revision: `a-${askedAt}`,
+          pushedToOperator: typeof row.pushedToOperator === 'boolean' ? row.pushedToOperator : null,
+          viewerCanAnswer: row.viewerCanAnswer === true,
         })
       }
       return ok(asks)
@@ -296,28 +308,26 @@ export function mapRelayKeeperAskResolutionResult(
   switch (result.__typename) {
     case 'KeeperAsksList': {
       if (!Array.isArray(result.asks as unknown)) return null
-      for (const row of result.asks) {
-        if (row.askId !== askId) continue
-        const resolution = row.resolution
-        switch (resolution.__typename) {
-          case 'KeeperAskAnswered':
-            return { state: 'answered', at: secondsToMs(resolution.answeredAt) }
-          case 'KeeperAskWithdrawn':
-            return {
-              state: 'withdrawn',
-              at: secondsToMs(resolution.withdrawnAt),
-              reason: typeof resolution.reason === 'string' ? resolution.reason : null,
-            }
-          case 'KeeperAskOpen':
-            return null
-          default: {
-            const unnamed: '%other' = resolution.__typename
-            void unnamed
-            return null
+      const matches = result.asks.filter(row => row?.askId === askId)
+      const resolution = matches[0]?.resolution
+      if (matches.length !== 1 || !resolution) return null
+      switch (resolution.__typename) {
+        case 'KeeperAskAnswered':
+          return { state: 'answered', at: secondsToMs(resolution.answeredAt) }
+        case 'KeeperAskWithdrawn':
+          return {
+            state: 'withdrawn',
+            at: secondsToMs(resolution.withdrawnAt),
+            reason: typeof resolution.reason === 'string' ? resolution.reason : null,
           }
+        case 'KeeperAskOpen':
+          return null
+        default: {
+          const unnamed: '%other' = resolution.__typename
+          void unnamed
+          return null
         }
       }
-      return null
     }
     case 'KeeperAsksNotFound':
     case 'KeeperAsksUnavailable':

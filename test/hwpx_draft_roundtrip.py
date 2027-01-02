@@ -366,6 +366,15 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertIn("=2*3", notes["B2"])
         self.assertIn("HYPERLINK", notes["B3"])
 
+    def word_look(self, path: Path) -> tuple[str, str]:
+        """The foot of each page, and the color of a heading of a part."""
+        with zipfile.ZipFile(path) as document:
+            foot, = ["".join(ET.fromstring(document.read(name)).itertext()) for name in document.namelist() if re.fullmatch(r"word/footer\d+\.xml", name)]
+            styles = ET.fromstring(document.read("word/styles.xml"))
+        heading, = [style for style in styles.iter(WORD + "style") if style.get(WORD + "styleId") == "Heading2"]
+        color, = heading.iter(WORD + "color")
+        return foot, color.get(WORD + "val", "")
+
     def check_word(self, path: Path) -> None:
         with zipfile.ZipFile(path) as document:
             body = ET.fromstring(document.read("word/document.xml"))
@@ -373,6 +382,10 @@ class DraftRoundtrip(unittest.TestCase):
             footers = [name for name in document.namelist() if re.fullmatch(r"word/footer\d+\.xml", name)]
         self.assertIn('compatibilityMode', settings)
         self.assertEqual(len(footers), 1)
+        # The title of the page though a heading says something else, and the color it has on paper, not on a dark screen.
+        foot, color = self.word_look(path)
+        self.assertTrue(foot.startswith("12월 결산"), foot)
+        self.assertEqual(color, "0B6B57")
         self.assertEqual(len(list(body.iter(WORD + "footerReference"))), 1)
         # A cell of a Word table cuts off a picture that is wider than itself.
         tables = list(body.iter(WORD + "tbl"))
@@ -419,6 +432,10 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertEqual([part.get("descr") for part in table.iter(DRAWING + "docPr")], ["막대", "막대", "상승"])
 
     def check_page_that_ends_with_a_table(self, root: Path) -> None:
+        # This page has no title, and no color for the document to take.
+        foot, color = self.word_look(root / "ended.docx")
+        self.assertTrue(foot.startswith("점검"), foot)
+        self.assertEqual(color, "1D4F91")
         text = (root / "ended.md").read_text(encoding="utf-8")
         below = ("표 다음 글", "표 다음 목록")
         for word in ("서울", *below, "끝 칸"):

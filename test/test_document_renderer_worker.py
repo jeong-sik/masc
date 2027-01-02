@@ -605,6 +605,39 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             word_reference.reference(packed({**parts, "word/settings.xml": "<w:settings/>"}))
 
+        made_once = word_reference.reference(packed(parts))
+        with zipfile.ZipFile(io.BytesIO(word_reference.dressed(made_once, "A & <B>", (11, 107, 87)))) as dressed:
+            self.assertEqual(dressed.read("word/theme/theme1.xml"), b"<theme/>")
+            self.assertEqual(len(dressed.namelist()), len(set(dressed.namelist())))
+            self.assertIn("A & <B>", "".join(ET.fromstring(dressed.read("word/footer1.xml")).itertext()))
+
+    def test_a_word_heading_takes_only_a_color_that_can_be_read(self) -> None:
+        def colors(accent: tuple[int, int, int]) -> tuple[str, str]:
+            styles = ET.fromstring(f'<w:styles xmlns:w="{word_reference.W}">{word_reference.styles(accent)}</w:styles>')
+            named = {style.get(WORD + "styleId"): style for style in styles.iter(WORD + "style")}
+            return named["Heading2"].find(f".//{WORD}color").get(WORD + "val"), named["Heading1"].find(f".//{WORD}bottom").get(WORD + "color")
+
+        self.assertEqual(colors((0, 107, 87)), ("006B57", "006B57"))
+        self.assertEqual(colors((255, 210, 0)), (word_reference.INK, "FFD200"))
+
+    def test_a_document_is_named_by_its_title_or_its_first_heading(self) -> None:
+        def header(text: str) -> dict[str, object]:
+            return {"t": "Header", "c": [2, ["", [], []], words(text)]}
+
+        title = {"title": {"t": "MetaInlines", "c": words("예산안")}}
+        for meta, blocks, expected in (
+            (title, [header("머리")], "예산안"), ({}, [para("글"), header(""), header("머리"), header("둘째")], "머리"), ({}, [para("글")], ""),
+        ):
+            with self.subTest(expected):
+                self.assertEqual(page_blocks.document_name({"meta": meta, "blocks": blocks}), expected)
+        tagged = header("제목")
+        tagged["c"][2] = [{"t": "RawInline", "c": ["html", "<b>"]}, *tagged["c"][2], {"t": "RawInline", "c": ["html", "</b>"]}]
+        self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [{"t": "RawBlock", "c": ["html", "<div>"]}, tagged]}), "제목")
+        # The page keeps its title to itself where a heading says it, so the browser is asked.
+        self.assertEqual(page_blocks.document_name({"meta": {}, "blocks": [header("1. 배경")]}, " 1분기\n예산안\x01 "), "1분기 예산안")
+        named = ET.fromstring(word_reference.footer("긴" * 200))
+        self.assertEqual("".join(named.itertext()).split("…")[0], "긴" * (word_reference.LONGEST_FOOTER_TITLE - 1))
+
     def test_formatted_draft_keeps_the_unformatted_scaffold_and_controls(self) -> None:
         def bold(text: str) -> dict[str, object]:
             return {"text": text, "bold": True, "italic": False, "link": None}
@@ -1044,7 +1077,7 @@ class PageTests(unittest.TestCase):
                 self.assertEqual(page_blocks.word_document({"meta": {}, "blocks": before}), {"meta": {}, "blocks": after})
 
         # pandoc makes up a plain style for a name that its reference lacks.
-        styles = ET.fromstring(f'<w:styles xmlns:w="{word_reference.W}">{word_reference.STYLES}</w:styles>')
+        styles = ET.fromstring(f'<w:styles xmlns:w="{word_reference.W}">{word_reference.styles()}</w:styles>')
         spaces = {
             style.find(f"{WORD}name").get(f"{WORD}val"): style.find(f"{WORD}pPr/{WORD}spacing")
             for style in styles.iter(f"{WORD}style")

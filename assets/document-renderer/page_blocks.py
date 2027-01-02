@@ -715,6 +715,27 @@ def apart_from_tables(
     return spaced, after_table
 
 
+def without_tags(node: object) -> object:
+    """The same content without the HTML tags that a Markdown draft has in it, as pandoc writes it into Word."""
+    match node:
+        case list(items):
+            return [without_tags(item) for item in items if not (isinstance(item, dict) and item.get("t") in ("RawInline", "RawBlock"))]
+        case dict(fields):
+            return {name: without_tags(value) for name, value in fields.items()}
+        case _:
+            return node
+
+
+def document_name(document: dict[str, object], said: str = "") -> str:
+    """What the page [said] it is called, the title of the document, or else its first heading."""
+    match without_tags(document):
+        case {"meta": dict(meta), "blocks": list(blocks)}:
+            headings = (one_line([block]) for block in blocks if isinstance(block, dict) and block.get("t") == "Header")
+            return " ".join(UNPRINTABLE.sub("", said).split()) or page_title(meta) or next(filter(None, headings), "")
+        case _:
+            raise ValueError("expected a pandoc document")
+
+
 def word_document(document: dict[str, object]) -> dict[str, object]:
     """The same document in the shapes that pandoc writes well into Word."""
     match figures_in_a_column(document):

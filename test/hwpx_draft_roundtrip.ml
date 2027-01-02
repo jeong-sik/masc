@@ -120,7 +120,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
   let page =
     Printf.sprintf
       {|<!doctype html><html lang="ko" data-masc-foundation="on"><head><meta charset="utf-8">
-<title>운영 보고</title><style>.kpi span { display: block }</style></head><body>
+<title>12월 결산</title><style>.kpi span { display: block }</style></head><body style="--accent: light-dark(#0b6b57, #4fd1b0)">
 <h1>운영 보고</h1><p class="kpi"><span>매출</span><span>12억</span></p>
 <p style="display: flex; gap: 8px"><span>읽는 데 5분</span><span>·</span><span>대상 지점장</span></p>
 <p style="display: flex; align-items: end; gap: 8px; width: 240px"><span style="width: 120px">점검이 두 줄로 길게 이어지는 설명</span><span>끝남</span></p>

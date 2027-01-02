@@ -42,7 +42,7 @@ CAMLprim value caml_masc_stage_flock_lock_ex(value v_fd, value v_path)
   CAMLreturn(Val_unit);
 }
 
-CAMLprim value caml_masc_stage_flock_is_held(value v_path)
+static value probe_flock(value v_path, int mode)
 {
   CAMLparam1(v_path);
   char *path = caml_stat_strdup(String_val(v_path));
@@ -56,7 +56,7 @@ CAMLprim value caml_masc_stage_flock_is_held(value v_path)
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
       int rc;
       do {
-        rc = flock(fd, LOCK_EX | LOCK_NB);
+        rc = flock(fd, mode | LOCK_NB);
       } while (rc < 0 && errno == EINTR);
       if (rc < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
         held = 1;
@@ -69,4 +69,14 @@ CAMLprim value caml_masc_stage_flock_is_held(value v_path)
   caml_leave_blocking_section();
   caml_stat_free(path);
   CAMLreturn(Val_bool(held));
+}
+
+CAMLprim value caml_masc_stage_flock_is_held(value v_path)
+{
+  return probe_flock(v_path, LOCK_EX);
+}
+
+CAMLprim value caml_masc_stage_flock_is_exclusive(value v_path)
+{
+  return probe_flock(v_path, LOCK_SH);
 }

@@ -38,6 +38,6 @@ let with_studio act =
           let studio = Reading.create env {
             folder; numbers = (fun () -> Ok [ "rin", !(service.number) ]);
             eleven = { address = ""; model = ""; key_file = Some supplied; connect; dialogue_address = "" };
-            masc = None; preset = None; say = None; ffmpeg = None } in
+            masc = None; preset = None; local_directory = None; say = None; ffmpeg = None } in
           act ~folder service studio;
           Ok ())))

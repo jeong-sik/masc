@@ -4752,11 +4752,23 @@ revision and the programmes to edit. `start_hour` is the one in the file:
 
 See [Local Radio voices](VOICE-MODELS.md) for model setup, supported drivers and preset examples.
 Each local model requires a running companion on the same machine and
-FFmpeg for mastering. The worker sends the approved line, language and
-selected voice over an owner-only Unix socket. Choose a distinct lowercase
-model name and a registered voice key. Change `version` and restart the
+FFmpeg for mastering. The station sends each approved line through
+`masc-addon-worker radio-local-voice` on standard input. The client checks
+the selected model, version and voice against `station.toml`. It sends
+the words to that model over an owner-only Unix socket, accepts a single
+bounded mono PCM16 reply and returns a WAV for mastering. The model process
+stays warm. The installer checks the client protocol before publishing.
+The voice page (radio-patchbay protocol 10) checks FFmpeg, the private
+socket and the companion's exclusive reservation for the configured
+version and voice keys. It does not synthesize a line. Use a preview to
+hear the model. Upgrade the host and the station package together.
+
+Choose a distinct lowercase model name and a registered voice key. Change `version` and restart the
 companion when replacing weights or changing how presets sound. A stale
 companion, unavailable model or timeout advances only to a listed fallback.
+The next line can try that model again. The client and model process share
+the monotonic deadline used by the model server, which excludes sleep on
+macOS. Failures return a fixed diagnostic without the text or file paths.
 The default timeout is 30 seconds, adjustable from 1 to 900 seconds.
 
 Add `--prepare-panel` to the installer or worker to send the named guest

@@ -7,6 +7,9 @@ external lock_exclusive_fd : Unix.file_descr -> path:string -> unit
 external is_path_flocked : string -> bool
   = "caml_masc_stage_flock_is_held"
 
+external is_path_exclusively_flocked : string -> bool
+  = "caml_masc_stage_flock_is_exclusive"
+
 module Descriptor = Directory_descriptor
 
 external unlink_at : Unix.file_descr -> Capability_leaf.t -> bool

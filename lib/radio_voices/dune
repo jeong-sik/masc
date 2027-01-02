@@ -2,13 +2,15 @@
 
 ;; What a radio station's presenters say, read aloud and kept as MP3 files (radio
 ;; RFC #60381 layer 3): the voice service, MASC's own voices, a preset voice on this
-;; machine and the voice of the system. masc.radio_voices_laws decides who reads.
-;; addons/radio/voice.py does the same in Python until the core moves.
+;; machine, local model companions and the voice of the system.
+;; masc.radio_voices_laws decides who reads. The current station also uses the
+;; local client through masc-addon-worker.
 
 (library
  (name radio_voices)
  (public_name masc.radio_voices)
- (libraries base64 digestif eio eio.unix unix yojson masc.addon_records masc.agent_core.http_retry_after masc.fs_compat masc.http_client
+ (foreign_stubs (language c) (names radio_voice_clock_stubs))
+ (libraries base64 cstruct digestif eio eio.unix fs_compat_internal unix yojson masc.addon_records masc.agent_core.http_retry_after masc.fs_compat masc.http_client
   masc.masc_random_id masc.radio_outside masc.radio_schedule_laws masc.radio_sounds masc.radio_station
   masc.radio_news_laws masc.radio_panel_laws masc.radio_scripts_laws masc.radio_store
   masc.radio_voices_laws masc.radio_worker_laws masc.result_list masc.wss_connection otoml))

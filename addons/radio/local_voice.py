@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 import fcntl
-import io
 import json
 import logging
 import math
@@ -15,9 +14,8 @@ import socket
 import stat
 import struct
 import time
-import wave
 
-from models import MAX_LOCAL_VOICE_TIMEOUT, LocalVoiceEngine, VoiceRoute, canonical, identity, plain, spoken
+from models import MAX_LOCAL_VOICE_TIMEOUT, LocalVoiceEngine, VoiceRoute, identity, plain, spoken
 
 LOG = logging.getLogger("radio.local_voice")
 Render = Callable[[str, str, str], tuple[int, bytes]]
@@ -68,28 +66,6 @@ def check_pcm(rate: int, size: int):
         raise ValueError("Invalid local audio format or length")
 
 
-def synthesize_local(data_dir: Path, route: VoiceRoute, words: str, language: str) -> bytes:
-    if not (route.timeout_seconds and route.version and route.voice):
-        raise ValueError("Incomplete local voice registration")
-    deadline = time.monotonic() + route.timeout_seconds
-    request = canonical({"model": route.model, "version": route.version, "voice": route.voice,
-                         "language": language, "text": words, "deadline": deadline})
-    if len(request) > MAX_REQUEST_BYTES:
-        raise ValueError("Local voice request too long")
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(route.timeout_seconds)
-        conn.connect(str(bound_socket(data_dir, route.model)))
-        conn.sendall(struct.pack("!I", len(request)) + request)
-        rate, size = HEADER.unpack(receive(conn, HEADER.size, deadline))
-        check_pcm(rate, size)
-        pcm = receive(conn, size, deadline)
-    out = io.BytesIO()
-    with wave.open(out, "wb") as wav:
-        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-        wav.writeframes(pcm)
-    return out.getvalue()
-
-
 @contextmanager
 def reserve_model(data_dir: Path, model: str):
     """Claim the model before loading it and leave no discoverable stale socket."""
@@ -119,20 +95,6 @@ def listener(slot, engine: LocalVoiceEngine):
             yield server
         finally:
             path.unlink(missing_ok=True)
-
-
-def engine_running(data_dir: Path, model: str, engine: LocalVoiceEngine) -> bool:
-    """Check a live lock and registration without queueing a synth or touching the model."""
-    try:
-        lock_file = bound_socket(data_dir, model).with_suffix(".lock")
-        with os.fdopen(os.open(lock_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return lock.read(65) == engine_stamp(engine)
-    except (ValueError, OSError):
-        pass
-    return False
 
 
 def serve_request(conn: socket.socket, model: str, engine: LocalVoiceEngine, render: Render):

@@ -24,6 +24,7 @@ from search import TrackSearcher
 from store import RadioStore
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 from voice_health import Engine, Reason
+import local_voice
 import test_radio_store_in_ocaml as records
 
 SOURCE = """# keep this note
@@ -389,19 +390,30 @@ sys.exit(2 if code == b"provider_http_402" else 1)
         query = {"tool": "radio_voices", "arguments": {"action": "status"}}
         self.config.voices_path.write_text('{"studio":"notForThePipe1"}')
         with (patch.dict(self.voices.options, ffmpeg="ffmpeg"),
-              patch("voice_desk.engine_running", return_value=True),
+              local_voice.reserve_model(self.root, "qwen") as slot,
+              local_voice.listener(slot, self.config.station.local_voices["qwen"]) as server,
               patch.object(self.host, "_exchange", wraps=self.host._exchange) as sent):
             page = await self.invoke("status")
-        frame, = sent.await_args.args
+            frame, = sent.await_args.args
+            # A stale endpoint with the right stamp and a concurrent reader
+            # has no exclusive owner. Neither status read may contact the model.
+            fcntl.flock(slot[1], fcntl.LOCK_SH | fcntl.LOCK_NB)
+            stale = await self.invoke("status")
+            self.assertIs(next(m["available"] for m in stale["models"] if m["model"] == "qwen"), False)
+            server.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                server.accept()
         self.assertEqual(frame[:3], ["lane_operator", False, query])
         equipment = frame[3]["voice_equipment"]
         for secret in ("notForThePipe1", "fake-private-key", str(self.root)):
             self.assertNotIn(secret, json.dumps(frame))
         self.assertIs(equipment["elevenlabs_key"], True)
         self.assertEqual(page["default_model"], "runtime")
-        self.assertEqual(equipment["local_running"], ["qwen"])
+        self.assertIs(equipment["ffmpeg"], True)
+        self.assertNotIn("local_running", equipment)
         self.assertIs(next(m["available"] for m in page["models"] if m["model"] == "qwen"), True)
-        for invalid in (None, {}, {**equipment, "runtime": 1}, {**equipment, "local_running": ["unknown"]},
+        for invalid in (None, {}, {**equipment, "runtime": 1}, {**equipment, "ffmpeg": 1},
+                        {**equipment, "local_running": ["qwen"]},
                         {**equipment, "presets": ["../bad"]}, {**equipment, "voices": {"studio": "ab"}}):
             with self.subTest(invalid=invalid):
                 answer, changed = await self.host.operator(query, equipment=invalid, previous_pending=False)

@@ -11,7 +11,6 @@ import secrets
 import tempfile
 
 from inputs import fields, require_enum
-from local_voice import engine_running
 from protocol import encode_output
 from models import DialogueModel, LiveConfig, VoiceRoute, handle, identity, read_private_file, spoken, token
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer, VoiceTimeouts
@@ -81,13 +80,12 @@ class VoiceDesk:
     def equipment(self):
         """Only observed capabilities cross the pipe. The host reads and edits the files itself."""
         client = self._client()
-        station = self.config.station
+        _ = self.config.station  # Refresh validation before reading last_error.
         if self.config.last_error:
             raise ValueError("Fix the station configuration before editing voices")
         return {
             "default_model": self.voices.default,
-            "local_running": [name for name, engine in station.local_voices.items()
-                              if client.ffmpeg and engine_running(self.config.data_dir, name, engine)],
+            "ffmpeg": bool(client.ffmpeg),
             "supertonic": bool(client.ffmpeg and client.voice_python),
             "presets": _installed_styles(client),
             "runtime": bool(client.base_path and client._resolve_runtime_tts_bin()),
@@ -113,7 +111,7 @@ class VoiceDesk:
         # commands of a Codex Keeper may write.
         with tempfile.TemporaryDirectory(prefix="radio-audition-", dir=self.voices.options["audio_dir"]) as tmp:
             options = {**self.voices.options, "audio_dir": Path(tmp)}
-            client = VoiceSynthesizer(dialogue_model=route, local_data_dir=self.config.data_dir,
+            client = VoiceSynthesizer(dialogue_model=route, config=self.config,
                                       voice_snapshot=aliases, timeouts=timeouts, **options)
             if _revision(read_private_file(self.config.station_path), client._load_voices()) != revision:
                 raise ValueError(STALE)

@@ -7,6 +7,7 @@ import asyncio
 import base64
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import asdict, dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+import wave
 from unittest import mock
 
 try:
@@ -30,7 +32,8 @@ except ImportError as missing:
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "radio")]
 import test_radio_store_in_ocaml as records  # noqa: E402
-from models import SpeechProfile, VoiceRoute  # noqa: E402
+import local_voice  # noqa: E402
+from models import SpeechProfile, StationConfig, VoiceRoute  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 import voice  # noqa: E402
 
@@ -518,6 +521,72 @@ class VoicesInOcaml(unittest.TestCase):
         self.folder = Path(folder.name).resolve()
         self.driver = Driver(self.folder / "ocaml")
         self.addCleanup(self.driver.close)
+
+    def test_local_models_with_one_voice_name_are_separate_routes(self) -> None:
+        station = Station(self.folder / "studio", self.folder, Story(names={}, key=None))
+        settings = station.kept("station.toml", """
+[participants]
+hosts = ["dj"]
+[local_voices.offline]
+version = "v1"
+voices = { day = "Morning" }
+[local_voices.onsite]
+version = "v2"
+voices = { day = "Afternoon" }
+[participants.speech.dj]
+models = [{model = "offline", voice = "day"}, {model = "onsite", voice = "day"}]
+""")
+        config = StationConfig.load(settings)
+        engine = config.local_voices["onsite"]
+        equipment = dict(folder=str(station.audio), log=str(station.log.path), names=str(station.names),
+                         key=None, address="", workspace=str(station.folder), model=str(station.model),
+                         script=SCRIPT, masc=None, python=None, say=None, ffmpeg=station.program("ffmpeg"),
+                         station=str(settings), most=1048576, live=None, local_directory=str(station.folder))
+        line = Line("dj", "반갑습니다.", "", "ko", "NORMAL", None, "station", None)
+        status = ["radio_voices", {"action": "status"}]
+        read = ["broadcast", asdict(line)]
+        said = []
+        pcm = b"\x02\x00\xfe\xff" * 3000
+
+        def render(voice, words, language):
+            said.append((voice, words, language))
+            return 24000, pcm
+
+        def available(answer):
+            return {m["model"]: m["available"] for m in answer["ok"]["models"]}
+
+        with local_voice.reserve_model(station.folder, "onsite") as slot, local_voice.listener(slot, engine) as server:
+            server.settimeout(6)
+
+            def answer_one():
+                conn, _ = server.accept()
+                with conn:
+                    local_voice.serve_request(conn, "onsite", engine, render)
+
+            with ThreadPoolExecutor(max_workers=1) as caller:
+                rendering = caller.submit(answer_one)
+                result = self.driver.ask(["visit", equipment, [status, read, read]])
+                rendering.result(timeout=7)
+            page, first, repeated = result["ok"]
+            self.assertIs(available(page)["offline"], False)
+            self.assertIs(available(page)["onsite"], True)
+            self.assertEqual(said, [("day", line.words, line.language)])
+            failure = {"by": "engine", "why": "endpoint_unavailable", "rest": None}
+            self.assertEqual(first[1], [failure])
+            self.assertEqual(repeated[1], [failure])
+            self.assertEqual(first[0], repeated[0])
+            name, _seconds = first[0]
+            # The test encoder copies its input unchanged, so we can inspect the WAV.
+            with wave.open(str(station.audio / name), "rb") as source:
+                self.assertEqual((source.getnchannels(), source.getsampwidth(), source.getframerate()), (1, 2, 24000))
+                self.assertEqual(source.readframes(source.getnframes()), pcm)
+            original = settings.read_text()
+            settings.write_text(original.replace('"v2"', '"v3"'))
+            stale, = self.driver.ask(["visit", equipment, [status]])["ok"]
+            self.assertIs(available(stale)["onsite"], False)
+            settings.write_text(original)
+        stopped, = self.driver.ask(["visit", equipment, [status]])["ok"]
+        self.assertIs(available(stopped)["onsite"], False)
 
     def test_the_same_recordings_are_whole_and_as_long(self) -> None:
         rng, seen = random.Random(63_000), Counter[str]()

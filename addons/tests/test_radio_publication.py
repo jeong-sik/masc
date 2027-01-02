@@ -612,10 +612,10 @@ class PublishTests(PublicationFixture):
         library = subprocess.check_output([shipped, "radio-library", "--protocol"],
                                           cwd=self.base, env=self.env, text=True, timeout=10)
         self.assertTrue(patchbay_signal.has_protocol(library, "radio_library", 1))
-        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 9, "radio_patchbay": 9}',
+        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 10, "radio_patchbay": 10}',
                       '{"radio_patchbay": 1}', '{"radio_patchbay": 2}', '{"radio_patchbay": 3}',
                       '{"radio_patchbay": 4}', '{"radio_patchbay": 5}', '{"radio_patchbay": 7}',
-                      '{"radio_patchbay": 8}'):
+                      '{"radio_patchbay": 8}', '{"radio_patchbay": 9}'):
             # An incompatible Patchbay greeting must fail even when all other readers agree.
             probe = ('if [ "$1" = radio-patchbay ] && [ "$2" = --protocol ]; then\n'
                      f'echo {shlex.quote(reply)}\nexit 0\nfi')

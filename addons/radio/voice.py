@@ -36,7 +36,6 @@ import urllib.request
 
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
 from fed_program import run_fed
-from local_voice import synthesize_local
 from models import (
     DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS,
     FFMPEG_ENCODE_TIMEOUT_SECONDS,
@@ -47,6 +46,7 @@ from models import (
     SpeechProfile,
     StationConfig,
     VoiceRoute,
+    canonical,
     identity,
     read_private_file,
 )
@@ -486,7 +486,6 @@ class VoiceSynthesizer:
         elevenlabs_key_file: Path | None = None,
         elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
         dialogue_model: DialogueModel | str | VoiceRoute | None = None,
-        local_data_dir: Path | None = None,
         voice_snapshot: dict[str, str] | None = None,
         exclusive: bool = False,
         supertonic_voice: str | None = None,
@@ -507,7 +506,6 @@ class VoiceSynthesizer:
         self.elevenlabs_key_file = Path(elevenlabs_key_file) if elevenlabs_key_file else None
         self.elevenlabs_model = elevenlabs_model
         self.route = dialogue_model if isinstance(dialogue_model, VoiceRoute) else None
-        self.local_data_dir = local_data_dir
         self._voice_snapshot = dict(voice_snapshot) if voice_snapshot is not None else None
         if self.route:
             self.dialogue_model = self.route.model
@@ -727,11 +725,28 @@ class VoiceSynthesizer:
         *,
         encode_timeout_seconds: float | None = None,
     ) -> bool:
-        if not (self.ffmpeg and self.local_data_dir and self.route):
+        if not (self.ffmpeg and self.config and self.config.data_dir and self.route
+                and self.route.voice and self.route.version and self.route.timeout_seconds):
             return False
         try:
-            wav = synthesize_local(self.local_data_dir, self.route, words, language)
-            mp3 = self._master_audio_bytes(wav, ".wav", timing=timing, encode_timeout_seconds=encode_timeout_seconds)
+            request = canonical({"route": self.route.document(), "version": self.route.version,
+                                 "text": words, "language": language})
+            reply = run_fed([self.config.program, "radio-local-voice", "--data-dir", str(self.config.data_dir)],
+                            request, timeout=self.route.timeout_seconds)
+            if reply.returncode:
+                # Never replay arbitrary child output in the station log.
+                if reply.stderr in (
+                    b"clock_unavailable\n", b"invalid_request\n", b"invalid_station\n", b"unregistered_route\n",
+                    b"unsafe_endpoint\n", b"endpoint_changed\n", b"endpoint_unavailable\n",
+                    b"timeout\n", b"invalid_pcm\n", b"incomplete_pcm\n", b"trailing_data\n",
+                ):
+                    reason = reply.stderr[:-1].decode("ascii")
+                else:
+                    reason = f"exit {reply.returncode}"
+                LOG.warning("Local speech model %s unavailable (%s)", self.route.model, reason)
+                return False
+            mp3 = self._master_audio_bytes(reply.stdout, ".wav", timing=timing,
+                                           encode_timeout_seconds=encode_timeout_seconds)
             _mp3_frame_duration(mp3)
             _atomic_write_mp3(dest, mp3)
             return True
@@ -1327,7 +1342,7 @@ class DialogueVoices:
             if key not in self.clients:
                 self.clients[key] = VoiceSynthesizer(
                     dialogue_model=route if explicit else route.model,
-                    local_data_dir=self.config.data_dir, config=self.config, health=self.health, **self.options,
+                    config=self.config, health=self.health, **self.options,
                 )
             routes.append(self.clients[key])
         return tuple(routes)

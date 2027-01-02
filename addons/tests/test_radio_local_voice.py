@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+import wave
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
@@ -187,6 +188,97 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("/studioVoice1/", post.call_args_list[0].args[0].full_url)
             self.assertIn("/studioVoice2/", post.call_args_list[1].args[0].full_url)
 
+    def local_request(self, *, directory=None, **changes):
+        query = {"route": {"model": "qwen", "voice": "sohee"}, "version": "v2",
+                 "language": "ko", "text": "공개되지 않은 문장"}
+        return subprocess.run([self.config.program, "radio-local-voice", "--data-dir", str(directory or self.root)],
+                              input=canonical({**query, **changes}), capture_output=True, timeout=6)
+
+    def test_native_client_rejects_stale_or_unknown_routes_before_sending_words(self):
+        wrong = (({"route": {"model": "qwen", "voice": "other"}}, b"unregistered_route\n"),
+                 ({"route": {"model": "other", "voice": "sohee"}}, b"unregistered_route\n"),
+                 ({"version": "v1"}, b"unregistered_route\n"),
+                 ({"route": {"model": "runtime"}}, b"unregistered_route\n"),
+                 ({"text": "a" * 17000}, b"invalid_request\n"), ({"path": "/other"}, b"invalid_request\n"))
+        with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine) as server:
+            # A second station can register the same names and version.
+            # Its client cannot use this station's endpoint.
+            other = self.root / "other"
+            other.mkdir(mode=0o700)
+            (other / "station.toml").write_text(CONFIG)
+            refused = self.local_request(directory=other)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(refused.stderr, b"endpoint_unavailable\n")
+            for fields, reason in wrong:
+                with self.subTest(fields=list(fields)):
+                    result = self.local_request(**fields)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual((result.stdout, result.stderr), (b"", reason))
+            path = local_voice.bound_socket(self.root, "qwen")
+            path.chmod(0o666)
+            try:
+                refused = self.local_request()
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertEqual(refused.stderr, b"unsafe_endpoint\n")
+            finally:
+                path.chmod(0o600)
+            server.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                server.accept()
+
+    def test_only_complete_client_status_codes_reach_the_station_log(self):
+        route = self.config.station.speech["dj"].models[0]
+        client = VoiceSynthesizer(self.root, dialogue_model=route, config=self.config, ffmpeg="ffmpeg")
+        for raw, reason in ((b"timeout\n", "timeout"), (b"timeout\nprivate text", "exit 1"),
+                            (b"private text", "exit 1"), (b"\xff", "exit 1")):
+            receipt = subprocess.CompletedProcess([], 1, stdout=b"private text", stderr=raw)
+            with self.subTest(raw=raw), patch("voice.run_fed", return_value=receipt), self.assertLogs("radio.voice") as log:
+                self.assertFalse(client._synth_local_sync("private text", self.root / "out", "ko", SpeechTiming.NORMAL))
+                message, = log.records
+                self.assertEqual(message.getMessage(), f"Local speech model qwen unavailable ({reason})")
+
+    async def test_native_client_rejects_malformed_pcm_and_expires_without_a_retry(self):
+        self.path.write_text(CONFIG.replace('version = "v2"', 'version = "v2"\ntimeout_seconds = 1'))
+        header = local_voice.HEADER.pack
+        valid = header(24000, 2) + b"\x00\x00"
+        with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine) as server:
+            server.settimeout(4)
+
+            def reply(body):
+                conn, _ = server.accept()
+                with conn:
+                    until = time.monotonic() + 3
+                    length, = struct.unpack("!I", local_voice.receive(conn, 4, until))
+                    asked = json.loads(local_voice.receive(conn, length, until))
+                    self.assertEqual((asked["model"], asked["voice"], asked["version"]), ("qwen", "sohee", "v2"))
+                    received = time.monotonic()
+                    self.assertGreater(asked["deadline"], received)
+                    # A deadline made with a clock that includes macOS sleep can be too far ahead.
+                    self.assertLessEqual(asked["deadline"], received + 1)
+                    if body is None:
+                        conn.settimeout(4)
+                        self.assertEqual(conn.recv(1), b"")
+                    else:
+                        conn.sendall(body)
+
+            invalid = (header(7999, 2), header(48001, 2), header(24000, 0), header(24000, 3), header(48000, 0xffffffff))
+            cases = [(body, b"incomplete_pcm\n") for body in (b"", valid[:7], valid[:-1])]
+            cases.extend((body, b"invalid_pcm\n") for body in invalid)
+            cases.extend([(valid + b"x", b"trailing_data\n"), (None, b"timeout\n"), (valid, b"")])
+            for body, reason in cases:
+                with self.subTest(body=body):
+                    result, _ = await asyncio.gather(asyncio.to_thread(self.local_request), asyncio.to_thread(reply, body))
+                    if body == valid:
+                        self.assertEqual(result.returncode, 0)
+                        with wave.open(io.BytesIO(result.stdout), "rb") as output:
+                            self.assertEqual((output.getframerate(), output.readframes(2)), (24000, b"\x00\x00"))
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual((result.stdout, result.stderr), (b"", reason))
+            server.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                server.accept()
+
     def test_stale_or_unregistered_local_work_never_enters_model(self):
         render = Mock()
         for override in ({"version": "v1"}, {"model": "runtime"}, {"deadline": 0}, {"voice": "other"}):
@@ -212,10 +304,6 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_protocol_rejects_truncation_and_unsafe_destinations(self):
         with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine):
-            self.assertTrue(local_voice.engine_running(self.root, "qwen", self.engine))
-            self.path.write_text(CONFIG.replace('"v2"', '"v3"'))
-            new_engine = StationConfig.load(self.path).local_voices["qwen"]
-            self.assertFalse(local_voice.engine_running(self.root, "qwen", new_engine))
             with self.assertRaises(BlockingIOError), local_voice.reserve_model(self.root, "qwen"):
                 self.fail("two owners")
             path = local_voice.bound_socket(self.root, "qwen")
@@ -223,7 +311,6 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 local_voice.bound_socket(self.root, "qwen")
         self.assertFalse(path.exists())
-        self.assertFalse(local_voice.engine_running(self.root, "qwen", self.engine))
         for rate, size in ((24000, 3), (24000, 0), (24000, 2 ** 32 - 2), (1, 48000)):
             with self.assertRaises(ValueError):
                 local_voice.check_pcm(rate, size)

@@ -50,12 +50,16 @@ let execute ~root ~random args =
 
 let run env args =
   match args with
+  | [ "--publication"; package ] when package <> "" ->
+    let stamp = Sys.getenv_opt "MASC_RADIO_SOURCE" in
+    Radio_install_source.readings ~package ~stamp |> Yojson.Safe.to_string |> print_endline;
+    Ok ()
   | "--checkout" :: root :: rest when root <> "" ->
     let root = Unix.realpath root in
     let random length =
       Eio.Buf_read.take length (Eio.Buf_read.of_flow ~max_size:length (Eio.Stdenv.secure_random env)) in
     execute ~root ~random rest
-  | _ -> Error "usage: masc-addon-worker radio-install --checkout REPO [upgrade] [options]"
+  | _ -> Error "usage: masc-addon-worker radio-install (--checkout REPO [upgrade] [options] | --publication DIR)"
 
 let main env args =
   ignore (Unix.umask 0o077);

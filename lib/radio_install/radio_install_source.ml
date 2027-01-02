@@ -71,6 +71,8 @@ let create staging name contents =
 
 (* A shallow Git boundary identifies the source but provides no evidence
    of when it first changed. The two missing fields must agree. *)
+type change = { commit : string; changed_at : int }
+
 let parse_record bytes =
   let* value = Json.of_string bytes in
   let* () = Result.map_error Json.describe (Json.writable value) in
@@ -80,9 +82,9 @@ let parse_record bytes =
     let field name = List.assoc_opt name fields in
     (match field "source", field "commit", field "changed_at" with
      | Some (`String id), Some `Null, Some `Null when Git.object_id id -> Ok (id, None)
-     | Some (`String id), Some (`String commit), Some (`Int seconds)
-       when Git.object_id id && Git.object_id commit && String.length id = String.length commit && seconds >= 0 ->
-       Ok (id, Some commit)
+     | Some (`String id), Some (`String commit), Some (`Int changed_at)
+       when Git.object_id id && Git.object_id commit && String.length id = String.length commit && changed_at >= 0 ->
+       Ok (id, Some { commit; changed_at })
      | _ -> invalid)
   | _ -> invalid
 
@@ -94,8 +96,77 @@ let installed_commit ~package =
     | Ok None -> missing
     | Ok (Some bytes) ->
       match parse_record bytes with
-      | Ok (_, Some commit) -> Ok commit
+      | Ok (_, Some change) -> Ok change.commit
       | Ok (_, None) | Error _ -> missing)
+
+let reported_source text =
+  match String.split_on_char '@' text with
+  | [ id; "unknown" ] when Git.object_id id -> Some (id, None)
+  | [ id; at ] when Git.object_id id && String.length at > 0 && String.length at <= 12 &&
+                   String.for_all (function '0' .. '9' -> true | _ -> false) at ->
+    Option.map (fun seconds -> id, Some seconds) (int_of_string_opt at)
+  | _ -> None
+
+type version = Same | Older | Newer | Different | Unknown
+
+let version source change stamp =
+  match Option.bind stamp reported_source with
+  | None -> Unknown
+  | Some (id, _) when String.equal id source -> Same
+  | Some (_, None) -> Different
+  | Some (_, Some built_at) ->
+    match change with
+    | None -> Different
+    | Some { changed_at; _ } ->
+      if changed_at = built_at then Different
+      else if changed_at < built_at then Older else Newer
+
+let version_field version =
+  let name = match version with
+    | Same -> "same" | Older -> "older" | Newer -> "newer" | Different -> "different" | Unknown -> "unknown" in
+  "radio_version", `String name
+
+let local_minute seconds =
+  let time = Unix.localtime seconds in
+  Printf.sprintf "%04d-%02d-%02d %02d:%02d"
+    (time.tm_year + 1900) (time.tm_mon + 1) time.tm_mday time.tm_hour time.tm_min
+
+let read_card package =
+  let path = package / record_name in
+  let describe (error : Fs_compat.owned_regular_file_read_error) =
+    match error.failure with
+    | Ownership_boundary_rejected _ | Owned_path_owner_mismatch _ | Owned_path_writable_by_others _ ->
+      "check package ownership and write permissions"
+    | Path_is_not_regular_file _ -> "expected a regular source file"
+    | Filesystem_identity_changed _ -> "the source file changed while reading"
+    | Owned_file_operation_failed _ -> "cannot read source file" in
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | _ ->
+    Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ())
+      ~ownership_root:package path
+    |> Result.map_error describe
+
+(* Publication time belongs to the descriptor that supplied the record.
+   Only the source and its commit time participate in the comparison. *)
+let readings ~package ~stamp : Yojson.Safe.t =
+  let unknown = `Assoc [ version_field Unknown ] in
+  let observe () =
+    let* file = read_card (absolute package) in
+    match file with
+    | None -> Ok unknown
+    | Some file ->
+      let+ source, change = Result.map_error (fun _ -> "invalid source record") (parse_record file.content) in
+      let published = "radio_published", `String (local_minute file.snapshot.modified_at) in
+      let commit = Option.map (fun value -> "radio_commit", `String (Git.short value.commit)) change in
+      `Assoc (version_field (version source change stamp) :: published :: Option.to_list commit) in
+  let warn why =
+    prerr_endline ("Radio publication: " ^ why);
+    unknown in
+  match observe () with
+  | Ok fields -> fields
+  | Error reason -> warn reason
+  | exception (Unix.Unix_error _ | Sys_error _) -> warn "cannot inspect source file"
 
 let contains ~root ~descendant ~commit =
   protect (fun () -> Git.contains ~root:(absolute root) ~descendant ~commit)

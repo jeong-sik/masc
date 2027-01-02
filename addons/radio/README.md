@@ -3761,6 +3761,14 @@ items. Verification is the presenting Keeper's attestation.
 
 ## Installation & Patchbay Wiring
 
+The station reads its publication card once at startup with
+`masc-addon-worker radio-install --publication DIR`. Here `DIR` is the
+published package. The reader uses `source.json` and `MASC_RADIO_SOURCE`.
+The publication time is displayed in the station's local time. Only the
+source IDs and their commit times determine the comparison. Missing
+evidence leaves the comparison unknown or undated, and the station
+continues to start. The installer still checks the checkout before an upgrade.
+
 Upgrade MASC to a server that supports `world.tools.replacement_check` before
 publishing this package. When both workers opt in, a DJ whose turn spans a
 replacement can read the fresh `radio_status`. Search and playout require a

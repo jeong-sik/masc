@@ -15,8 +15,6 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "addons/radio"))
-from build_version import OBJECT_ID  # noqa: E402
 
 DECIDER_TARGETS = ("bin/masc_radio_decide.exe", "bin/masc_radio_recording.exe")
 
@@ -127,7 +125,7 @@ class SourceIdDuneClosureTests(unittest.TestCase):
     def test_real_checkout_emits_valid_json_and_ocaml_stamp(self):
         script = ROOT / "scripts/lib/radio-source-id.sh"
         record = json.loads(subprocess.check_output(["sh", str(script), str(ROOT)], text=True))
-        self.assertRegex(record["source"], rf"\A(?:{OBJECT_ID.pattern})\Z")
+        self.assertRegex(record["source"], r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
         stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=ROOT, text=True)
         watched = subprocess.check_output(["sh", str(script), "--paths"], cwd=ROOT, text=True).splitlines()
         pathspecs = [

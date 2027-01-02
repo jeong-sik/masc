@@ -15,7 +15,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
-from build_version import MASC_SOURCE, RECORD, readings  # noqa: E402
 import clock_model  # noqa: E402
 import recording_decider  # noqa: E402
 import test_radio_publication as publication  # noqa: E402
@@ -23,13 +22,28 @@ import test_radio_publication as publication  # noqa: E402
 SOURCE, OTHER = "a" * 40, "b" * 40
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 CHANGED = 1797210000
+MASC_SOURCE = "MASC_RADIO_SOURCE"
+RECORD = "source.json"
+
+
+def readings(folder: Path, env: dict[str, str], *, warning: str | None = None) -> dict[str, str]:
+    run_env = os.environ.copy()
+    run_env.pop(MASC_SOURCE, None)
+    run_env.update(env)
+    reply = subprocess.run(
+        ["masc-addon-worker", "radio-install", "--publication", str(folder)],
+        env=run_env, capture_output=True, text=True, check=True, timeout=10,
+    )
+    if reply.stderr.strip() != (f"Radio publication: {warning}" if warning else ""):
+        raise AssertionError(reply.stderr)
+    return json.loads(reply.stdout)
 
 
 class ReadingTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.package = Path(temp.name)
+        self.package = Path(temp.name).resolve()
 
     def record(self, **changes):
         record = {"source": SOURCE, "commit": COMMIT, "changed_at": CHANGED, **changes}
@@ -60,10 +74,10 @@ class ReadingTests(unittest.TestCase):
             {"commit": None}, {"changed_at": None}, {"changed_at": "yesterday"},
             {"changed_at": False}, {"changed_at": -1}, {"commit": "b" * 64},
         ):
-            with self.subTest(changes=changes), self.assertLogs("radio.build_version", "WARNING"):
+            with self.subTest(changes=changes):
                 self.record(**changes)
                 for source in (SOURCE, OTHER):
-                    self.assertEqual(readings(self.package, {MASC_SOURCE: f"{source}@{CHANGED}"}),
+                    self.assertEqual(readings(self.package, {MASC_SOURCE: f"{source}@{CHANGED}"}, warning="invalid source record"),
                                      {"radio_version": "unknown"})
 
     def test_a_long_object_id_matches_the_build(self) -> None:
@@ -88,8 +102,79 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(readings(self.package, {MASC_SOURCE: f"{SOURCE}@1"}), {"radio_version": "unknown"})
         for broken in ("{", "[]", '{"source": "a"}'):
             (self.package / RECORD).write_text(broken)
-            with self.assertLogs("radio.build_version", "WARNING"):
-                self.assertEqual(readings(self.package, {MASC_SOURCE: f"{SOURCE}@1"}), {"radio_version": "unknown"})
+            with self.subTest(broken=broken):
+                self.assertEqual(readings(self.package, {MASC_SOURCE: f"{SOURCE}@1"}, warning="invalid source record"),
+                                 {"radio_version": "unknown"})
+
+    def test_a_link_cannot_supply_another_stations_card(self):
+        self.record()
+        record = self.package / RECORD
+        actual = record.rename(self.package / "another-station.json")
+        record.symlink_to(actual)
+        self.assertEqual(readings(self.package, {MASC_SOURCE: f"{SOURCE}@1"}, warning="expected a regular source file"),
+                         {"radio_version": "unknown"})
+        self.assertTrue(record.is_symlink())
+        self.assertEqual(json.loads(actual.read_bytes())["commit"], COMMIT)
+
+    def test_an_absent_record_is_quiet_but_a_writable_package_warns_for_an_existing_record(self):
+        self.package.chmod(0o770)
+        self.assertEqual(readings(self.package, {}), {"radio_version": "unknown"})
+        self.record()
+        self.assertEqual(readings(self.package, {}, warning="check package ownership and write permissions"),
+                         {"radio_version": "unknown"})
+
+    def test_publication_time_is_local_and_does_not_decide_source_order(self):
+        import datetime
+
+        self.record()
+        os.utime(self.package / RECORD, (CHANGED + 100, CHANGED + 100))
+        for tz, hours in (("UTC", 0), ("Asia/Seoul", 9)):
+            with self.subTest(zone=tz):
+                card = readings(self.package, {MASC_SOURCE: f"{OTHER}@{CHANGED + 1}", "TZ": tz})
+                zone = datetime.timezone(datetime.timedelta(hours=hours))
+                expected = datetime.datetime.fromtimestamp(CHANGED + 100, zone).strftime("%Y-%m-%d %H:%M")
+                self.assertEqual(card, {"radio_version": "older", "radio_commit": COMMIT[:11],
+                                       "radio_published": expected})
+
+
+class StationCardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_station_accepts_the_publishers_fields_without_reinterpreting_its_date(self):
+        from unittest import mock
+        from worker import publication as card
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (folder / RECORD).write_text(json.dumps({"source": SOURCE, "commit": COMMIT, "changed_at": CHANGED}))
+        stamp = {MASC_SOURCE: f"{OTHER}@{CHANGED + 1}"}
+        expected = readings(folder, stamp)
+        with mock.patch.dict(os.environ, stamp):
+            self.assertEqual(await card("masc-addon-worker", folder), expected)
+
+    async def test_unavailable_program_or_an_extra_observation_field_cannot_change_the_station(self):
+        from worker import publication as card
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        program = folder / "test-publisher"
+        unknown = {"radio_version": "unknown"}
+        self.assertEqual(await card(str(program), folder), unknown)
+        for data in ('{"radio_version":"same","queued_segments":"0"}', '[]', 'null', '{}', 'bad'):
+            with self.subTest(data=data):
+                program.write_text("#!/bin/sh\nprintf '%s\\n' " + shlex.quote(data) + "\n")
+                program.chmod(0o700)
+                with self.assertLogs("radio.worker", "WARNING"):
+                    self.assertEqual(await card(str(program), folder), unknown)
+
+    async def test_a_stalled_launcher_cannot_extend_the_card_deadline_through_its_child(self):
+        import asyncio
+        from unittest import mock
+        import worker
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        program = folder / "publisher-with-helper"
+        program.write_text("#!/bin/sh\nsleep 15 &\nwait\n")
+        program.chmod(0o700)
+        with mock.patch.object(worker, "STATION_HANDSHAKE_TIMEOUT", 0.25), self.assertLogs("radio.worker", "WARNING"):
+            async with asyncio.timeout(4):
+                self.assertEqual(await worker.publication(str(program), folder), {"radio_version": "unknown"})
 
 
 class PublishedRecordTests(unittest.TestCase):

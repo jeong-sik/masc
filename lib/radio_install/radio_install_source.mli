@@ -14,6 +14,18 @@ val head : t -> string
 val source : t -> string
 (** The radio source id to compare with the executable's build stamp. *)
 
+val reported_source : string -> (string * int option) option
+(** Parse a complete [source@timestamp] stamp. An unknown timestamp gives
+    [Some (source, None)]. An invalid stamp, including stray whitespace,
+    gives [None]. *)
+
+val readings : package:string -> stamp:string option -> Yojson.Safe.t
+(** The station card's version, local publication time and short commit.
+    [stamp] is the host's unmodified build stamp, or [None] if absent.
+    An absent or invalid stamp leaves the comparison unknown. An absent
+    publication record gives only an unknown version, as does a damaged
+    record, which also produces a warning. *)
+
 val manifest : t -> string
 (** The exact bytes of the original [addons/radio/lane.toml]. *)
 

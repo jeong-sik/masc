@@ -7,5 +7,6 @@ module Publish = Radio_install_publish
 module Retention = Radio_install_retention
 
 val main : Eio_unix.Stdenv.base -> string list -> int
-(** Arguments start at [--checkout], after the [radio-install] selector.
-    Runs one command in this process, without launching a station. *)
+(** [--publication DIR] reads the package record for the operator's card
+    without a checkout. [--checkout REPO] selects a publication command.
+    Neither command launches a station. *)

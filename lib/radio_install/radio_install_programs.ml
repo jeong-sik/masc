@@ -1,7 +1,6 @@
 module Disk = Addon_records.Disk
 module File = Process_output_capture.Checked_file
 module Fs = Fs_compat
-module Git = Radio_install_git
 module Json = Addon_records.Json
 module Options = Radio_install_options
 module Paths = Radio_install_paths
@@ -96,17 +95,6 @@ let agrees expected bytes =
     Result.is_ok (Json.writable value) &&
     Yojson.Safe.equal (Yojson.Safe.sort expected) (Yojson.Safe.sort value)
 
-(* A shallow build still identifies its radio source. The second field
-   is the commit time when the build knows it. *)
-let reported_source text =
-  let timestamp value =
-    String.equal value "unknown" ||
-    (String.length value > 0 && String.length value <= 12 &&
-     String.for_all (function '0' .. '9' -> true | _ -> false) value) in
-  match String.split_on_char '@' (String.trim text) with
-  | [ id; at ] when Git.object_id id && timestamp at -> Some id
-  | _ -> None
-
 let probe ~package program written args =
   let key = name program in
   let* path = executable ~package program in
@@ -124,9 +112,9 @@ let decider ~source ~key ~path ~names run =
     Error (Printf.sprintf "%s names other keys than this package. Pass the one built from this commit: %s" key path)
   else
     let* status, reported = run [ "--source-id" ] in
-    match status, reported_source reported with
-    | Unix.WEXITED 0, Some id when String.equal source id -> Ok ()
-    | WEXITED 0, Some id ->
+    match status, Radio_install_source.reported_source (String.trim reported) with
+    | Unix.WEXITED 0, Some (id, _) when String.equal source id -> Ok ()
+    | WEXITED 0, Some (id, _) ->
       Error (Printf.sprintf "%s was built from radio source %s. Expected %s for %s" key id source path)
     | (WEXITED _ | WSIGNALED _ | WSTOPPED _), (None | Some _) ->
       Error (Printf.sprintf "%s does not report a valid radio source ID. Pass the one built from this commit: %s" key path)

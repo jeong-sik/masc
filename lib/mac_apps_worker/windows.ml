@@ -31,28 +31,32 @@ let beside (over : frame) (it : frame) = match Tree.cut over it with
 type mine = { own : window list; parts : window list }
 
 module Make (Mac : S) = struct
+  module Tree_of = Tree.Make (Mac)
+
+  (* Where an app does not tell of a window of its own, macOS lists what is in it, as with the offers that Safari has
+     below its address. For the app that lies in another window. So does a sheet, and the app names it in place of its
+     window while the sheet has the keyboard. *)
+  let numbered elements =
+    let is_a_window element = Option.fold (Tree_of.window_itself element) ~none:true ~some:(Mac.same element) in
+    let with_number element = Option.map (fun number -> number, element) (Mac.window_of element) in
+    List.filter_map with_number (List.filter is_a_window elements)
+
   (* macOS lists those of the space that shows, and names the ones in use wherever they are. An app that fills the screen
      has a space of its own. *)
   let elements ~pid = match Mac.read (Mac.app pid) [ "AXWindows"; "AXMainWindow"; "AXFocusedWindow" ] with
     | Ok [ windows; main; focused ] ->
-      let numbered window = Option.map (fun number -> number, window) (Mac.window_of window) in
-      let listed = List.filter_map numbered (Value.elements windows) in
+      let listed = numbered (Value.elements windows) in
       (* What shows and is not listed is a part of another window. *)
       let is_elsewhere (number, _) =
         Option.fold (Mac.numbered number) ~none:false ~some:(fun (window : window) -> not window.on_screen) in
-      (* So is a sheet. While it has the keyboard, the app names it in place of its window. *)
-      let is_a_part (_, window) = match Mac.read window [ "AXRole" ] with
-        | Ok [ role ] -> List.mem (Tree.text role) Tree.on_top
-        | Ok _ | Error _ -> false in
-      let in_use = List.filter_map numbered (List.filter_map Value.element [ main; focused ]) in
-      Ok (listed @ List.filter (fun window -> is_elsewhere window && not (is_a_part window)) in_use)
+      Ok (listed @ List.filter is_elsewhere (numbered (List.filter_map Value.element [ main; focused ])))
     | Ok _ -> Ok []
     | Error trouble -> Error trouble
 
   (* The numbers of those that the app lists, and of the one with the keyboard. *)
   let listed_and_in_use ~pid = match Mac.read (Mac.app pid) [ "AXWindows"; "AXFocusedWindow" ] with
     | Ok [ windows; focused ] ->
-      Ok (List.filter_map Mac.window_of (Value.elements windows), Option.bind (Value.element focused) Mac.window_of)
+      Ok (List.map fst (numbered (Value.elements windows)), Option.bind (Value.element focused) Mac.window_of)
     | Ok _ -> Ok ([], None)
     | Error trouble -> Error trouble
 

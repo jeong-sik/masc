@@ -87,6 +87,7 @@ module Make () = struct
   let links : (string * string) list ref = ref []  (* paths, and where they lead *)
   let nothing_at : string list ref = ref []
   let put_away : int list ref = ref []  (* windows that are in no space *)
+  let listed_too : element list ref = ref []  (* in place of a window that its app does not tell of *)
   let without_colour : int list ref = ref []  (* on the screen for macOS, and for nobody else *)
   let spaces = ref (1, 2)  (* the one that shows, or comes, and the other one *)
   let in_the_other_space : int list ref = ref []
@@ -392,7 +393,7 @@ module Make () = struct
     | Some _ | None ->
       let one name = match app_with it, name with
         | _, "AXEnabled" when !omits_enabled_in_bulk && List.length names > 1 -> Nothing
-        | Some _, "AXWindows" -> elements (List.filter is_a_window (inside it))
+        | Some _, "AXWindows" -> elements (!listed_too @ List.filter is_a_window (inside it))
         | Some app, "AXFrontmost" -> Flag app.active
         | Some app, "AXMainWindow" ->
           Option.fold (main_window app) ~none:Nothing ~some:(fun number -> listed_window (snd (with_number number)))

@@ -4274,6 +4274,28 @@ let an_app_with_a_sheet_is_seen_as_a_whole () =
   check int "in the window that the sheet hangs from" 1 window;
   check (list bool) "with what is in both" [ true; true ] (List.map (tells seen) [ "button \"New\""; "button \"Save\"" ])
 
+(* Safari has such a window below its address, with pictures beside it. *)
+let what_is_listed_in_place_of_a_window_is_in_another_one () =
+  let module S = Scene () in
+  let rye = S.button "Rye" (at 320. 260. 60. 20.) in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      let place = { left = 300.; top = 220.; wide = 400.; high = 300. } in
+      let offers = [ element "AXImage" (at 310. 230. 20. 20.);
+                     S.Mac.window S.notes ~number:3 ~role:"AXScrollArea" place [ rye ] ] in
+      List.iter (add S.window) offers;
+      S.Mac.listed_too := offers;
+      Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; step "waitForWindow" [] ] in
+  went_well ran;
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the run stays in the window" 1 window;
+  let seen = S.look 1 in
+  check (list bool) "a look has what is in both" [ true; true ]
+    (List.map (tells seen) [ "button \"New\""; "button \"Rye\"" ]);
+  went_well (S.run [ click [ on (number_of seen "button \"Rye\"") ] ]);
+  check (list string) "and what is offered can be used" [ "Rye" ] !S.pressed
+
 let what_opens_in_another_app_is_named () =
   let module S = Scene () in
   let reply = S.button "Reply" (at 110. 210. 60. 24.) in
@@ -5771,6 +5793,8 @@ let () =
       case "the window that a step has opened need not open again" the_window_that_a_step_has_opened_need_not_open_again;
       case "a sheet belongs to its window" a_sheet_belongs_to_its_window;
       case "an app with a sheet is seen as a whole" an_app_with_a_sheet_is_seen_as_a_whole;
+      case "what is listed in place of a window is in another one"
+        what_is_listed_in_place_of_a_window_is_in_another_one;
       case "what opens in another app is named" what_opens_in_another_app_is_named;
       case "a window that an app keeps is not open" a_window_that_an_app_keeps_is_not_open;
       case "a window that closes ends the steps in it" a_window_that_closes_ends_the_steps_in_it ];

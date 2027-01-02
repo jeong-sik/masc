@@ -785,11 +785,20 @@ def with_head(made: dict[str, object], columns: int) -> dict[str, object]:
 class SlideTests(unittest.TestCase):
     """Each slide is a heading and what stands under it until the next one."""
 
+    @staticmethod
+    def spoken(count: int) -> list[dict[str, object]]:
+        return [part for number in range(count) for part in ({"t": "Space"}, *words(f"낱말{number}"))][1:]
+
+    def assert_held(self, found: list[tuple[str, list[dict[str, object]]]]) -> None:
+        for title, blocks in found:
+            with self.subTest(title):
+                self.assertTrue(slide_plan.fits([atom for block in blocks for atom in slide_plan.whole_atoms(block)], slide_reference.BODY))
+
     def slides(self, *blocks: dict[str, object]) -> tuple[dict[str, object], list[tuple[str, list[dict[str, object]]]]]:
         made = slide_plan.deck({"meta": {}, "blocks": list(blocks)})
         found: list[tuple[str, list[dict[str, object]]]] = []
         for block in made["blocks"]:
-            if block["t"] == "Header":
+            if block["t"] == "Header" and block["c"][0] <= 2:
                 found.append((page_blocks.one_line([block]), []))
             else:
                 found[-1][1].append(block)
@@ -812,25 +821,117 @@ class SlideTests(unittest.TestCase):
         self.assertEqual([title for title, _ in found], [f"긴 글 ({number}/{len(found)})" for number in range(1, len(found) + 1)])
         self.assertEqual([slide_plan.words_of([block]) for _, blocks in found for block in blocks], [one.strip() for one in said])
         for _, blocks in found:
-            self.assertTrue(slide_plan.fits([atom for block in blocks for atom in slide_plan.atoms(block, 0)], slide_reference.BODY))
+            self.assertTrue(slide_plan.fits([atom for block in blocks for atom in slide_plan.atoms(block)], slide_reference.BODY))
 
-    def test_a_note_to_a_heading_is_told_once(self) -> None:
-        noted = header(2, "긴 글")
-        noted["c"][2].append({"t": "Note", "c": [para("각주")]})
-        _, found = self.slides(noted, *[para("길게 이어진다 " * 30)] * 8)
-        self.assertGreater(len(found), 1)
-        self.assertEqual([place for place, (title, _) in enumerate(found) if "각주" in title], [0])
+    def test_notes_are_numbered_and_take_as_many_slides_as_they_fill(self) -> None:
+        def noted(block: dict[str, object], note: str) -> dict[str, object]:
+            said = block["c"] if block["t"] == "Para" else block["c"][2]
+            said.append({"t": "Note", "c": [para(note)]})
+            return block
+
+        notes = [f"출처{number} " + "길게 적은 출처 " * 12 for number in range(1, 25)]
+        made = slide_plan.deck({"meta": {}, "blocks": [noted(header(2, "글"), notes[0]), *(noted(para("말"), note) for note in notes[1:])]})
+        headings = [(place, block["c"]) for place, block in enumerate(made["blocks"]) if block["t"] == "Header"]
+        [(first, [_, [anchor, *_], _]), *others] = [(place, held) for place, held in headings if page_blocks.one_line([{"t": "Plain", "c": held[2]}]).startswith("각주")]
+        self.assertGreater(len(others), 0)
+        self.assertEqual([held[1][0] for _, held in others], [""] * len(others), "two slides with one address")
+        listed = [block for block in made["blocks"][first:] if block["t"] == "OrderedList"]
+        self.assertEqual([slide_plan.words_of(item) for block in listed for item in block["c"][1]], [note.strip() for note in notes])
+        self.assertEqual([block["c"][0][0] for block in listed], [1 + sum(len(block["c"][1]) for block in listed[:place]) for place in range(len(listed))])
+        for block in listed:
+            self.assertTrue(slide_plan.fits([*slide_plan.whole_atoms(block)], slide_reference.BODY))
+
+        def links(node: object) -> list[tuple[str, str]]:
+            match node:
+                case {"t": "Link", "c": [_, inner, [to, _]]}:
+                    return [(page_blocks.one_line([{"t": "Plain", "c": inner}]), to)]
+                case dict():
+                    return [link for value in node.values() for link in links(value)]
+                case list():
+                    return [link for value in node for link in links(value)]
+                case _:
+                    return []
+
+        self.assertEqual(list(dict.fromkeys(links(made["blocks"][:first]))), [(str(number), f"#{anchor}") for number in range(1, 25)])
+
+    def test_two_lists_of_one_quotation_stay_two(self) -> None:
+        def numbered(*items: str, mark: str = "Period", start: int = 1) -> dict[str, object]:
+            return {"t": "OrderedList", "c": [[start, {"t": "Decimal"}, {"t": mark}], [[para(item)] for item in items]]}
+
+        dashes = {"t": "BulletList", "c": [[para("셋")], [para("넷")]]}
+        for lists in (
+            [numbered("하나", "둘"), dashes],
+            [dashes, numbered("하나", "둘")],
+            [numbered("하나", "둘"), numbered("셋", "넷", mark="OneParen")],
+            [dashes, dashes],
+        ):
+            with self.subTest([held["t"] for held in lists]):
+                _, [(_, shown)] = self.slides(header(2, "인용"), {"t": "BlockQuote", "c": lists})
+                self.assertEqual(shown, lists)
+
+    def test_words_after_a_wide_table_do_not_move_over_it(self) -> None:
+        wide = with_head(table(
+            [(1, 1, f"{number}번째 열의 이름") for number in range(6)], *[[(1, 1, "값을 적은 칸")] * 6] * 3, caption="표 이름",
+        ), 6)
+        for before in ([], [para("앞의 글")]):
+            with self.subTest(len(before)):
+                _, found = self.slides(header(2, "표"), *before, wide, para("위 표의 수치는 감사 전이다"))
+                told = [slide_plan.words_of([block]) for _, blocks in found for block in blocks]
+                self.assertEqual(told[-1], "위 표의 수치는 감사 전이다")
+                self.assertEqual(told[:len(before)], ["앞의 글"][:len(before)])
+
+    def test_a_long_paragraph_in_one_piece_of_dress_is_shared_out_in_it(self) -> None:
+        plain = {"t": "Str", "c": "앞"}
+        address = ["https://example.com", ""]
+        for dress, count in (
+            (lambda inner: {"t": "Strong", "c": inner}, 1),
+            (lambda inner: {"t": "Quoted", "c": [{"t": "DoubleQuote"}, inner]}, 1),
+            (lambda inner: {"t": "Link", "c": [["", [], []], [{"t": "Emph", "c": inner}], address]}, 2),
+        ):
+            kind = dress([])["t"]
+            with self.subTest(kind):
+                _, found = self.slides(header(2, "긴 글"), {"t": "Para", "c": [plain, {"t": "Space"}, dress(self.spoken(900))]})
+                self.assertGreater(len(found), 1)
+                self.assert_held(found)
+                said = [block["c"] for _, blocks in found for block in blocks]
+                self.assertEqual(" ".join(slide_plan.words_of([{"t": "Plain", "c": one}]).strip("“”").replace("“", "") for one in said).split(),
+                                 ["앞", *(f"낱말{number}" for number in range(900))])
+                # Once around all the words of a slide, and not around each of them.
+                self.assertEqual([[part["t"] for part in one] for one in said], [["Str", "Space", kind], *[[kind]] * (len(said) - 1)])
+                self.assertEqual({len(next(slide_plan.leaves(one)).inside) for one in said[1:]}, {count})
+
+    def test_a_heading_goes_on_with_what_it_is_over(self) -> None:
+        wide = with_head(table([(1, 1, f"{number}번째 열의 이름") for number in range(6)], *[[(1, 1, "값을 적은 칸")] * 6] * 9), 6)
+        long = [{"t": "Para", "c": self.spoken(900)}, {"t": "BulletList", "c": [[{"t": "Plain", "c": self.spoken(900)}]]}, wide]
+        for before in ([], [para("앞의 글은 길다 " * 30)]):
+            for under in long:
+                with self.subTest(under["t"], before=len(before)):
+                    _, found = self.slides(header(2, "장"), *before, header(3, "소제목"), under)
+                    for _, blocks in found:
+                        self.assertNotEqual(blocks[-1]["t"], "Header")
+
+    def test_a_line_of_code_ends_sooner_than_a_line_of_words(self) -> None:
+        box = slide_reference.BODY
+        said = "가" * round((box.width - 2 * slide_reference.BOX_SIDE - slide_reference.INDENT / 2) * slide_plan.FILLED / box.letters)
+        code = slide_plan.Atom({"t": "CodeBlock", "c": [["", [], []], said]}, said)
+        self.assertGreater(code.height(box), slide_plan.Atom(para(said), said).height(box))
+
+    def test_words_that_are_the_heading_again_are_kept(self) -> None:
+        _, [(_, shown)] = self.slides(header(2, "완료"), para("완료"))
+        self.assertEqual(shown, [para("완료")])
+
+    def test_a_rule_ends_a_slide(self) -> None:
+        rule = {"t": "HorizontalRule"}
+        _, found = self.slides(header(2, "둘"), para("앞"), rule, para("뒤"), rule, picture("그림"), rule, para("끝"))
+        self.assertEqual([slide_plan.words_of(blocks) for _, blocks in found], ["앞", "뒤", "", "끝"])
 
     def test_one_paragraph_code_or_item_longer_than_a_slide_is_shared_out(self) -> None:
-        def spoken(count: int) -> list[dict[str, object]]:
-            return [part for number in range(count) for part in ({"t": "Space"}, *words(f"낱말{number}"))][1:]
-
         told = [f"낱말{number}" for number in range(900)]
-        nested = {"t": "BulletList", "c": [[{"t": "Plain", "c": spoken(20)}]] * 20}
+        nested = {"t": "BulletList", "c": [[{"t": "Plain", "c": self.spoken(20)}]] * 20}
         for block, expected in (
-            ({"t": "Para", "c": spoken(900)}, told),
+            ({"t": "Para", "c": self.spoken(900)}, told),
             ({"t": "CodeBlock", "c": [["", [], []], "\n".join(told)]}, told),
-            ({"t": "OrderedList", "c": [[4, {"t": "Decimal"}, {"t": "Period"}], [[{"t": "Plain", "c": spoken(900)}]]]}, told),
+            ({"t": "OrderedList", "c": [[4, {"t": "Decimal"}, {"t": "Period"}], [[{"t": "Plain", "c": self.spoken(900)}]]]}, told),
             ({"t": "BulletList", "c": [[para("위"), nested]]}, ["위", *told[:20] * 20]),
         ):
             with self.subTest(block["t"]):
@@ -839,16 +940,19 @@ class SlideTests(unittest.TestCase):
                 # The reader writes the mark of an item too.
                 said = " ".join(slide_plan.words_of(blocks) for _, blocks in found).split()
                 self.assertEqual([word for word in said if word not in ("-", "4.")], expected)
-                for _, blocks in found:
-                    self.assertTrue(slide_plan.fits([atom for part in blocks for atom in slide_plan.whole_atoms(part, 0)], slide_reference.BODY))
+                self.assert_held(found)
 
     def test_a_numbered_list_keeps_its_numbers_on_the_next_slide(self) -> None:
         items = [[para(f"{number} " + "할 일을 길게 적는다 " * 12)] for number in range(1, 15)]
         _, found = self.slides(header(2, "순서"), {"t": "OrderedList", "c": [[1, {"t": "Decimal"}, {"t": "Period"}], items]})
         self.assertGreater(len(found), 1)
-        for _, [numbered] in found:
-            [start, *_], held = numbered["c"]
-            self.assertEqual(slide_plan.words_of(held[0]).split()[0], str(start))
+        told = [block["c"] for _, blocks in found for block in blocks]
+        # LibreOffice gives the first number of a list to each of its items, unless that is 1.
+        self.assertEqual([len(held) for [start, *_], held in told if start > 1], [1] * (len(told) - 1))
+        self.assertEqual(
+            [start + place for [start, *_], held in told for place in range(len(held))],
+            [int(slide_plan.words_of(item).split()[0]) for _, held in told for item in held],
+        )
 
     def test_a_long_table_goes_on_under_its_head_and_keeps_joined_rows_together(self) -> None:
         rows = [[(1, 1, "지점"), (1, 1, "달"), (1, 1, "매출")]]

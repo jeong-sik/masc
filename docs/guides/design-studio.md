@@ -512,9 +512,15 @@ HTML과 스크립트는 글자로 보여 줍니다. 그림과 글꼴은 내려�
 | **React Native** | React Native 0.87 이상, Expo를 쓰면 SDK 58 이상 | `react-native/SlowBreadScreen.tsx` |
 | **Flutter** | Flutter 3.47 이상 | `lib/src/slow_bread_screen.dart` |
 
-버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 할 일은 화면 파일에 적습니다.
-iOS는 `Button {}` 안, Android는 `clickable(role = Role.Button) {}` 안, React Native는 `onPress`, Flutter는 `onPressed`입니다.
-링크가 가던 주소는 `screen.json`에 있습니다.
+버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 할 일은 화면 파일에 적습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
+
+| 앱 | 버튼과 상자로 꾸민 링크 | 글 속의 링크 |
+| --- | --- | --- |
+| iOS | `Button {}` 안 | `.onLink { to in }` 안. 주소가 `to`로 들어옵니다 |
+| Android | `clickable(role = Role.Button) {}` 안 | `onClick = {}` 안 |
+| React Native | `onPress` | `<Text role="link">`의 `onPress` |
+| Flutter | `Press`의 `onTap`, 부품은 `onPressed` | `onTap: () {}` 안 |
+
 이름이 같은 라디오 단추는 하나를 켜면 나머지가 꺼집니다. 한 묶음이 페이지와 화면에 붙은 막대에 나뉘어 있을 때만 서로 꺼지지 않으니, 그때는 앱에서 하나로 묶습니다.
 고르는 목록(`<select>`)은 누르면 열리고, 고른 글로 바뀝니다. 닫힌 모습은 시안 그대로이고, 열린 모습은 휴대폰마다 다릅니다.
 처음부터 펼쳐 둔 목록(`multiple`이나 `size`를 준 것)은 글을 적는 칸으로 나오니 앱의 고르개로 바꿉니다. 묶음 이름(`<optgroup>`)은 나오지 않습니다.

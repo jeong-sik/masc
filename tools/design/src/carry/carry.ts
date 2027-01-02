@@ -138,7 +138,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   if (native) add(PACKAGE, packageFile({ design: name, code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
   // Whoever takes one kind of code has the guide to it as well, and what that opens first.
   for (const kit of [...takes.keys()]) taking(kit, [GUIDE, drawn])
-  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), takes, address: from(`${name}/pictures/`) }, starts = startsOf(begins)
+  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, isLinked: native?.isLinked ?? false, files: new Set([...files.keys(), list]), takes, address: from(`${name}/pictures/`) }, starts = startsOf(begins)
   add(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))

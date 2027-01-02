@@ -1,16 +1,16 @@
 // What a touch goes through, to what lies behind it.
 import { heldBy, type Node, nodesIn, withEach } from './screen.ts'
-import { isOpening, isPressed } from './seen.ts'
+import { isLinked, isOpening, isPressed } from './seen.ts'
 import type { Miss } from './styles.ts'
 
 type Through = NonNullable<Node['through']>
 
 /** Whether a touch goes on from it to what lies behind it. */
 export const isThrough = ({ through }: Pick<Node, 'through'>): boolean => through === 'all' || through === 'itself'
-/** Whether nothing that it holds here takes a touch either. */
+/** Whether nothing that it holds here takes a touch either. A link among its words does. */
 function isWhole(node: Node, around: Through): boolean {
   const own = node.through ?? around, held = heldBy(node)
-  return own === 'all' || (own === 'itself' && (held.length > 0 || node.mark === undefined) && held.every(one => isWhole(one, own)))
+  return own === 'all' || (own === 'itself' && (held.length > 0 || (node.mark === undefined && !isLinked(node))) && held.every(one => isWhole(one, own)))
 }
 const unsaid = ({ through, ...node }: Node): Node => withEach(node as Node, unsaid)
 

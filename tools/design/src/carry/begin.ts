@@ -34,29 +34,29 @@ function inReact({ name, foundation, components, called, apps, files }: Begins, 
 }
 
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
-function inApps({ name, files, takes, isTyped }: Begins, parts: readonly Component[], { called, widgets }: NonNullable<Begins['apps']>, lines: Fenced): string[] {
+function inApps({ name, files, takes, isTyped, isLinked }: Begins, parts: readonly Component[], { called, widgets }: NonNullable<Begins['apps']>, lines: Fenced): string[] {
   const firstIn = (names: ReadonlyMap<string, string>) => parts.map(one => names.get(one.name)).find(one => one !== undefined), isDrawn = files.has('react-native/drawings.ts'), part = firstIn(called), widget = firstIn(widgets), drawing = [...takes.get('other') ?? []].find(file => file.startsWith('drawings/'))
   const own = (what: string, folder: string, ending: string, its = part, file = its) => (its ? `Each part of the design is ${what} of its own, such as \`${its}\` in \`${folder}/${file}.${ending}\`, and the page shows them in use. ` : '')
-  const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`
+  const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`, waitsToo = (where: string) => (isLinked ? ` So does a link among other words, ${where}.` : '')
   return [
     '### On iOS, in SwiftUI',
     `In Xcode ${SINCE.Xcode} or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS ${SINCE.iOS} on.`,
     ...lines('swiftui'),
-    `${own('a view', 'swift', 'swift')}${waits('Button {}', 'action')} A link is one of them, and \`screen.json\` has where it leads.`,
+    `${own('a view', 'swift', 'swift')}${waits('Button {}', 'action')} A link is one of them, and \`screen.json\` has where it leads.${isLinked ? ' One among other words waits in \`.onLink { to in }\` instead, which is told that.' : ''}`,
     '### On Android, in Jetpack Compose',
     `Put this folder into the project of the app, which needs the Android Gradle plugin ${SINCE['Android Gradle plugin']} or later. It brings its fonts and pictures, and runs from Android ${SINCE.Android} on.${isTyped ? ' What somebody writes in stays above the keyboard where the activity has the two lines for that below.' : ''}`,
     ...lines('compose'),
-    `${own('a function', 'compose', 'kt')}${waits('clickable(role = Role.Button) {}', 'onClick')}`,
+    `${own('a function', 'compose', 'kt')}${waits('clickable(role = Role.Button) {}', 'onClick')}${waitsToo('in its \`onClick = {}\`')}`,
     '### In React Native',
     `Put this folder into the app, which needs React Native ${SINCE['React Native']} or later, or Expo SDK ${SINCE['Expo SDK']}. Of the ${WHOLE}, leave \`components/\` out: TypeScript reads whatever lies in the app, and those are for a site. An app that was made without Expo needs this first, once:`,
     ...lines('react-native', 'shell-without-expo'),
     `The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before \`${screenIn(name)}\`:`,
     ...lines('react-native', 'shell', 'start'),
-    `${own('a component', 'react-native', 'tsx')}${waits('Pressable', 'onPress')}`,
+    `${own('a component', 'react-native', 'tsx')}${waits('Pressable', 'onPress')}${waitsToo('which is a \`<Text role="link">\`')}`,
     '### In Flutter',
     `Put this folder into the app, which needs Flutter ${SINCE.Flutter} or later, and add it to the packages of the app. It brings its fonts and pictures.`,
     ...lines('flutter'),
-    `${own('a widget', 'lib/src', 'dart', widget, widget && snaked(widget))}${waits('Press', 'onPressed')}`,
+    `${own('a widget', 'lib/src', 'dart', widget, widget && snaked(widget))}${waits('Press', 'onPressed')}${waitsToo('in its \`onTap: () {}\`')}`,
     OTHER,
     `\`screen.json\` has the page as it is on a phone: rows, columns, words, pictures and fields, each with its size and its look. \`screen.d.ts\` says what every word in it means, so read that first. ${part ? 'Each part of the design is a \`Component\` there, with what it takes. Build those before the \`body\`, which shows them in use. ' : ''}${drawing ? `\`${drawing}\` shows how it has to look, and \`page.html\` does at any width.` : '\`page.html\` shows how it has to look.'}`,
     'Besides the fields, only this can be pressed: what \`means\` calls a button or a link, every run of words that has a \`to\`, which is a link too, and the first thing in whatever \`folds\`, which opens and closes the rest. What a button does is still to be written, and a link has where it leads.',

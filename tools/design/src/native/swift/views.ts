@@ -67,7 +67,7 @@ struct Lines: ViewModifier {
     }
   }
 }
-/// Lines that are drawn closer to each other than they stand, or with room for letters \`below\` the last of them.
+/// Lines as they stand, or drawn closer to each other than that, or with room for letters \`below\` the last of them.
 private struct Drawn: TextRenderer {
   var closer: CGFloat = 0, below: CGFloat = 0
   var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: below, trailing: 0) }
@@ -122,6 +122,14 @@ extension Text {
     all.backgroundColor = ground
     self.init(all)
   }
+  /// Words that lead to that address of the page. \`onLink\` says what a press on them does.
+  init(_ words: String, to address: String, ink: Color, on ground: Color? = nil) {
+    var all = AttributedString(words)
+    all.link = URL(string: address)
+    all.foregroundColor = ink
+    all.backgroundColor = ground
+    self.init(all)
+  }
   /// Words that are set in more than one way, one after the other.
   init(of runs: Text...) { self = runs.dropFirst().reduce(runs[0]) { Text("\($0)\($1)") } }
 }
@@ -132,6 +140,15 @@ extension View {
     overlay(alignment: .topLeading) {
       if shows { words.lineLimit(many ? nil : 1).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
     }
+  }
+  /// What a press on a link among these words does, with the address that it has on the page.
+  func onLink(_ act: @escaping (_ to: String) -> Void) -> some View {
+    environment(\.openURL, OpenURLAction { url in
+      act(url.relativeString.removingPercentEncoding ?? url.relativeString)
+      return .handled
+    })
+    // Where the system draws words with a link, their lines are as close as the font has them, whatever they are told.
+    .textRenderer(Drawn())
   }
   /// Whoever touches the box around a field writes in it. \`edge\` is how far that box goes on below the line.
   func focusesOnTap(edge: CGFloat = 0) -> some View { modifier(FocusesOnTap(edge: edge)) }

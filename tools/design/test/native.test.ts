@@ -763,7 +763,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
   assert.match(native, /^function SlowBreadScreen2\(\) \{$/m)
   const inNative = 'react-native/SlowBreadScreen.tsx'
-  const untold = ([[inNative, 'a field with a picker'], [inNative, 'a link among other words'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
+  const untold = ([[inNative, 'a field with a picker'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
   assert.deepEqual(untold, [])
   // What stays on the screen while the page moves is in a view of its own, which has all that it shows and keeps.
   for (const view of swift.split(/^(?=(?:public )?struct )/m).slice(1)) {

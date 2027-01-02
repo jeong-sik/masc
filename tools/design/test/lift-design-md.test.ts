@@ -267,7 +267,7 @@ keep contrast(ink, paper) >= 7  because it is read by candlelight
 keep area(glaze) <= 4%
 `
 function ours(source: string): string {
-  const given = decided(source), begins = { name: 'bowls', foundation: given.read.name, components: new Map(), called: new Map(), apps: undefined, isTyped: false, files: new Set(['foundation.css']), takes: new Map(), address: () => undefined }
+  const given = decided(source), begins = { name: 'bowls', foundation: given.read.name, components: new Map(), called: new Map(), apps: undefined, isTyped: false, isLinked: false, files: new Set(['foundation.css']), takes: new Map(), address: () => undefined }
   return guide({ ...begins, version: '1.0.0', decided: given, starts: startsOf(begins), fonts: new Map(), lost: [] })
 }
 

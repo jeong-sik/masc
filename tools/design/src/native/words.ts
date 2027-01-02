@@ -101,7 +101,7 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
     /** From the outside to the inside. What it keeps free within its own colour has that too. */
     const beside = (side: 'left' | 'right'): readonly Piece[] => { const { out, pad } = roomOf(side); return its ? [...space(out), ...space(pad, its)] : space(out + pad) }
     if (spaceIn(own)) miss('room beside a few words', 'A space of about that width keeps it free.', 'approximated')
-    const link = kid.tag === 'a' ? kid.attributes['href'] : undefined, isOff = link !== undefined && kid.attributes['disabled'] !== undefined
+    const link = kid.tag === 'a' ? kid.attributes['href'] : undefined, isOff = link !== undefined && (kid.attributes['disabled'] !== undefined || own['pointer-events'] === 'none')
     if (isOff) miss('a link among words that is turned off', 'It is words alone there, and nobody hears that it is a link.', 'approximated')
     return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: isOff ? undefined : link ?? around.to, ground: its ?? around.ground, lined, raised }, goesOn, miss), ...beside('right').toReversed()]
   })
@@ -116,8 +116,8 @@ export function tidied(runs: readonly Run[]): Run[] {
     if (last && text.startsWith('\n')) all[all.length - 1] = { ...last, text: last.text.replace(/ +$/, '') }
     if (!text) continue
     const end = all.at(-1)
-    // A space or a break looks the same in any type, but for what is drawn along it or behind it.
-    if (end && (alike(end, run) || (!text.trim() && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
+    // A space or a break looks the same in any type, but for what is drawn along it or behind it. Beside a link it is none.
+    if (end && (alike(end, run) || (!text.trim() && end.to === run.to && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
     else all.push({ ...run, text })
   }
   const last = all.at(-1)

@@ -94,14 +94,7 @@ let () =
   | [ "radio-local-voice"; "--protocol" ] ->
     print_endline (Yojson.Safe.to_string Radio_voices.Local.protocol)
   | [ "radio-local-voice"; "--data-dir"; directory ] ->
-    exit (Eio_main.run (fun env ->
-      let input = Eio.Buf_read.of_flow ~max_size:(Radio_voices.Local.maximum_request + 1) (Eio.Stdenv.stdin env) in
-      match Eio.Buf_read.take_all input with
-      | exception Eio.Buf_read.Buffer_limit_exceeded -> 1
-      | request ->
-        match Radio_voices.Local.command env ~directory request with
-        | Error _ -> 1
-        | Ok wave -> Eio.Flow.copy_string wave (Eio.Stdenv.stdout env); 0))
+    exit (Eio_main.run (fun env -> Radio_voices.Local.run env ~directory))
   | [ "radio-daily"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_daily.protocol)
   | [ "radio-daily" ] -> exit (Radio_daily.main ())
   | [ "radio-audience"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_web.Audience.protocol)

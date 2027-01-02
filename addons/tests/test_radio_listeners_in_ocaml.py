@@ -24,6 +24,7 @@ import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from models import ReactionKind, RequestStatus, SegmentKind, SegmentStatus  # noqa: E402
+from radio_fixture import seed_request  # noqa: E402
 
 FOLDERS = 16
 STEPS = 200
@@ -58,8 +59,14 @@ class Station(signals.Station):
             case ["request", str() as name, str() as channel, str() as listener, str() as query, str() as note, song,
                   float() as at]:
                 with store.transaction():
-                    row = store.add_listener_request(channel=channel, listener_name=listener, query_text=query,
-                                                     note=note, track_id=panel.optional(song), now=at)
+                    # Requests with a queued reply still occupy a place until they air.
+                    pending, = store.db.execute(
+                        "SELECT COUNT(*) FROM listener_requests WHERE channel=? AND status='pending'", (channel,)
+                    ).fetchone()
+                    if pending >= MOST:
+                        raise ValueError("Listener request queue is full for this channel")
+                    row = seed_request(store, channel=channel, listener_name=listener, query_text=query,
+                                       note=note, track_id=panel.optional(song), now=at)
                     store.db.execute("UPDATE listener_requests SET id=? WHERE id=?", (name, row["id"]))
                 return request_row({**row, "id": name})
             case ["find request", str() as name]:
@@ -87,7 +94,12 @@ class Station(signals.Station):
             case ["aired", str() as name, float() as at]:
                 return self.aired(self.piece(name), at)
             case ["react", str() as channel, int() as start, str() as kind]:
-                store.add_reaction(channel, start, ReactionKind(kind))
+                with store.transaction():
+                    store.db.execute(
+                        "INSERT INTO reactions(channel, slot_start, kind, count) VALUES(?, ?, ?, 1) "
+                        "ON CONFLICT(channel, slot_start, kind) DO UPDATE SET count = count + 1",
+                        (channel, start, ReactionKind(kind).value),
+                    )
                 return None
             case ["reactions", str() as channel, int() as start]:
                 return store.reaction_counts(channel, start)
@@ -128,7 +140,7 @@ class ListenersInOcaml(unittest.TestCase):
         store = station.store
 
         def request(channel: str) -> str:
-            return store.add_listener_request(channel=channel, listener_name="Lee", query_text="Hello", now=DAWN)["id"]
+            return seed_request(store, channel=channel, listener_name="Lee", query_text="Hello", now=DAWN)["id"]
 
         def voice(channel: str) -> dict:
             return store.enqueue_segment(channel=channel, kind=SegmentKind.VOICE, duration=3.0, now=DAWN)

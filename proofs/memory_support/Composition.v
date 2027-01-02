@@ -254,3 +254,215 @@ Theorem other_target_as_root_mutant :
     [true;false] [true;false] = false.
 Proof. repeat split; reflexivity. Qed.
 End Cycle.
+
+(** Proposed ordinary memory delivery after compaction. This composition
+    does not add an extraction target. A natural number stands for one exact
+    identity, never a count or threshold. [version] identifies all rendered
+    bytes, including source and category. [lifetime] changes on removal and
+    reinsertion even when the claim and its memory ID return unchanged. *)
+Module AfterCompaction.
+
+Record row := Row { key : nat; lifetime : nat; version : nat }.
+Record boundary := Boundary {
+  workspace : nat; principal : nat; keeper : nat; runtime : nat;
+  account : nat; session : nat; settlement : nat; window : nat
+}.
+
+Definition same_row (x y : row) : {x = y} + {x <> y}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+Definition same_boundary (x y : boundary) : {x = y} + {x <> y}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+
+Definition present (rs : list row) (r : row) : bool :=
+  if in_dec same_row r rs then true else false.
+
+Lemma present_iff rs r : present rs r = true <-> In r rs.
+Proof. unfold present. destruct (in_dec same_row r rs); intuition congruence. Qed.
+
+(** Only a settled client attestation can identify surviving rows. A
+    compaction event, a successful call and a transcript match cannot. *)
+Inductive evidence :=
+| Unknown
+| Attested (where_ : boundary) (survivors : list row).
+
+Definition usable (wanted : boundary) (e : evidence) : list row :=
+  match e with
+  | Unknown => []
+  | Attested actual rows =>
+      if same_boundary wanted actual then rows else []
+  end.
+
+(** At settlement retain only rows of the authorized digest that the
+    client attests at the exact resulting boundary. Never union windows. *)
+Definition settle (expected : boundary) (current : list row) (e : evidence) :=
+  match e with
+  | Unknown => Unknown
+  | Attested actual rows =>
+      if same_boundary expected actual
+      then Attested expected (filter (present rows) current)
+      else Unknown
+  end.
+
+Theorem settled_origin wanted expected current evidence_in r :
+  In r (usable wanted (settle expected current evidence_in)) ->
+  wanted = expected /\ In r current /\
+  exists rows, evidence_in = Attested expected rows /\ In r rows.
+Proof.
+  destruct evidence_in as [|actual rows]; [intros []|].
+  unfold settle. destruct (same_boundary expected actual) as [E|N]; [|intros []].
+  subst actual. unfold usable. destruct (same_boundary wanted expected) as [D|F]; [|intros []].
+  intro H. apply filter_In in H as [A B]. apply present_iff in B.
+  split; [exact D|]. split; [exact A|]. exists rows. auto.
+Qed.
+
+(** The header, withdrawals and lookup notices stay outside the split.
+    [can_name] means the codec can name each reference unambiguously.
+    The partitions retain order within each list. No order between the
+    two lists, or model understanding of either, is assumed. *)
+Definition named can_name known r := andb can_name (present known r).
+Definition bodies can_name known := filter (fun r => negb (named can_name known r)).
+Definition references can_name known := filter (named can_name known).
+
+Definition faithful (current resident sent refs : list row) :=
+  (forall r, In r current <-> In r sent \/ In r refs) /\
+  (forall r, In r refs -> In r resident /\ ~ In r sent).
+
+Theorem partition_safe current resident known can_name :
+  incl known resident ->
+  faithful current resident (bodies can_name known current)
+    (references can_name known current).
+Proof.
+  intro Sub. unfold faithful, bodies, references. split.
+  - intro r. rewrite !filter_In, negb_true_iff.
+    destruct (named can_name known r); intuition discriminate.
+  - intros r H. apply filter_In in H as [_ E]. split.
+    + apply Sub. unfold named in E. apply andb_true_iff in E as [_ P].
+      now apply present_iff.
+    + intro Bad. apply filter_In in Bad as [_ B]. rewrite E in B. discriminate.
+Qed.
+
+(** Minimal by inclusion of row bodies, not by bytes. If the client could
+    hold exactly the attested set, no universally safe plan can omit a row
+    outside it. In particular the client could hold nothing. *)
+Theorem minimum_bodies current known sent refs :
+  (forall resident, incl known resident -> faithful current resident sent refs) ->
+  incl (bodies true known current) sent.
+Proof.
+  intro Safe. destruct (Safe known (incl_refl _)) as [All Valid].
+  intros r H. apply filter_In in H as [I B].
+  destruct (proj1 (All r) I) as [Snt|Ref]; [exact Snt|].
+  apply Valid in Ref as [Kept _]. apply present_iff in Kept.
+  unfold named in B. rewrite Kept in B. discriminate.
+Qed.
+
+Theorem unproved_sends_all current wanted can_name :
+  bodies can_name (usable wanted Unknown) current = current /\
+  references can_name (usable wanted Unknown) current = [].
+Proof.
+  unfold bodies, references, named, usable.
+  induction current as [|r rs [Send Name]]; [split; reflexivity|].
+  destruct can_name; cbn in *; now rewrite Send, Name.
+Qed.
+
+Theorem render_failure_sends_all current known :
+  bodies false known current = current /\ references false known current = [].
+Proof.
+  unfold bodies, references, named.
+  induction current as [|r rs [Send Name]]; [split; reflexivity|].
+  cbn in *. now rewrite Send, Name.
+Qed.
+
+(** Bind both kinds of output to the actual inventory movement and its
+    derivability certificate. An observation of an older version cannot
+    authorize it. Current membership alone need not imply selection. *)
+Section Authority.
+Context {Store : Type}.
+Variable has : nat -> Store -> bool.
+Variables erase put : nat -> Store -> Store.
+Hypothesis deletes : forall k x s,
+  has k (erase x s) = true <-> k <> x /\ has k s = true.
+Hypothesis inserts : forall k x s,
+  has k (put x s) = true <-> k = x \/ has k s = true.
+
+Theorem authorized_after_update cap before n movement after total
+    rules seeds targets order current can_name known r :
+  S.update has erase put cap (before,n) movement = Some (after,total) ->
+  M.certify has put rules seeds targets order = true ->
+  (forall x, In x current -> has (key x) after = true /\ In (key x) targets) ->
+  In r (bodies can_name known current) \/ In r (references can_name known current) ->
+  M.grounded has rules seeds (key r) /\
+  (In (key r) (S.gains movement) \/
+   (~ In (key r) (S.losses movement) /\ has (key r) before = true)).
+Proof.
+  intros Move Cert Current Out.
+  pose proof (partition_safe current known known can_name (incl_refl _)) as [Parts _].
+  destruct (Current r (proj2 (Parts r) Out)) as [Present Target].
+  split.
+  - exact (M.sound has put rules inserts seeds targets order Cert (key r) Target).
+  - exact (proj1 (Inventory.membership has erase put deletes inserts
+      cap before n movement after total (key r) Move) Present).
+Qed.
+End Authority.
+
+(** The adapter must authenticate the evidence. [resident] names the rows
+    actually available at each boundary. Failed attempts and windows with
+    no authoritative survivor list supply [Unknown]. *)
+Definition valid (resident : boundary -> list row) (e : evidence) :=
+  forall b, incl (usable b e) (resident b).
+
+Record turn := Turn {
+  incoming : boundary; outgoing : boundary; digest : list row;
+  labels : bool; receipt : evidence
+}.
+
+Definition next (t : turn) := settle (outgoing t) (digest t) (receipt t).
+
+Lemma next_valid resident t :
+  valid resident (receipt t) -> valid resident (next t).
+Proof.
+  intros V b r H. unfold next in H.
+  apply settled_origin in H as [E [_ [rows [R Kept]]]].
+  subst b. apply (V (outgoing t)). rewrite R. unfold usable.
+  destruct (same_boundary (outgoing t) (outgoing t)); [exact Kept|contradiction].
+Qed.
+
+Fixpoint safe_trace (resident : boundary -> list row) (e : evidence) (ts : list turn) : Prop :=
+  match ts with
+  | [] => True
+  | t :: rest =>
+    let known := usable (incoming t) e in
+    faithful (digest t) (resident (incoming t))
+      (bodies (labels t) known (digest t)) (references (labels t) known (digest t)) /\
+    safe_trace resident (next t) rest
+  end.
+
+Theorem across_turns resident ts e :
+  valid resident e ->
+  Forall (fun t => valid resident (receipt t)) ts ->
+  safe_trace resident e ts.
+Proof.
+  revert e. induction ts as [|t rest IH]; intros e Valid Receipts.
+  - exact I.
+  - inversion Receipts as [|u us Head Tail]; subst.
+    cbn [safe_trace]. split.
+    + apply partition_safe. apply Valid.
+    + apply IH; [now apply next_valid|exact Tail].
+Qed.
+
+(** A concrete counterexample to using just the matching ID or the recorded
+    session. Compaction can leave the ID in a summary without its row. *)
+Definition old := Row 1 1 1.
+Definition later := Row 1 2 1.
+Definition changed := Row 1 1 2.
+Definition here := Boundary 1 2 3 4 5 6 7 8.
+Definition there := Boundary 1 2 3 4 5 6 7 9.
+
+Theorem id_only_fails : ~ faithful [old] [] [] [old].
+Proof. intros [_ H]. exact (proj1 (H old (or_introl eq_refl))). Qed.
+
+Theorem stale_evidence :
+  settle there [old] (Attested here [old]) = Unknown /\
+  bodies true [old] [later; changed] = [later; changed] /\
+  usable here (settle here [later] (Attested here [old; later])) = [later].
+Proof. repeat split; reflexivity. Qed.
+End AfterCompaction.

@@ -151,6 +151,7 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `writer_budget`, `writer_progress` | [Growth.committed_source](writer_budget/Composition.v) | A committed source can trigger a mailbox wake across handover. The store, threshold and ticket assumptions matter. |
 | `memory_balance`, `writer_recovery` | [append_iff](memory_balance/Composition.v) | Applying the journal tail requires the next revision, a changed snapshot digest and the matching prior basis. |
 | `memory_balance`, `memory_support` | [Inventory.rooted_loss](memory_support/Composition.v) | The inventory can trace a withdrawn premise to an observation under the closure and root assumptions. A matching count alone cannot certify that lineage. |
+| `memory_balance`, `memory_support` | [AfterCompaction.authorized_after_update](memory_support/Composition.v) | [Proposed ordinary recall](../docs/design/ordinary-memory-after-compaction.md). Both references and bodies inherit the current inventory and derivability checks. A separate client attestation would have to prove which exact rows survived. |
 
 ## Routing and observation
 

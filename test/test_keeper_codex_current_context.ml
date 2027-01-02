@@ -233,7 +233,7 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
          ~max_context:(Option.value catalog_context_window ~default:400000) effort);
     Runtime.init_default ~config_path |> require);
   let reports = ref [] in
-  let run ?argument_source ?official_task_reference ?model_input_projection ?prompt_blocks
+  let run ?argument_source ?official_task_reference ?model_input_projection ?prompt_blocks ?memory_block
       ?system_observations
       ?(tools=[]) ?tool_choice ?hook_reasoning_effort
       ?(input_source = Keeper_request_source.Keeper_history {trace_id="context-fixture"})
@@ -255,6 +255,7 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
           | None, Some _ -> Some (Keeper_context_assembly.assemble
               ~dynamic_context_partition:None ~existing_extra_system_context:None ~blocks:[]) in
         composed_context := Option.map (fun assembly ->
+          let assembly = Keeper_context_assembly.with_memory_block memory_block assembly in
           match system_observations with
           | None -> assembly
           | Some observations -> Keeper_context_assembly.with_system_observations
@@ -987,19 +988,72 @@ let test_context_blocks_survive_fresh_retry () =
   check bool "settled replacement remembers the recall" false
     (String_util.contains_substring (turn_text (send "WORLD_3")) "RECALL_RETRY")
 
+let recall_fact claim : Keeper_memory_os_types.fact =
+  { claim; category = Constraint; first_seen = 1.; last_seen = 1.
+  ; origin = { kind = Authored; trace_id = "recall-cycle" }
+  ; basis = Observed Transcript }
+
 let check_compaction_receipt_survives_later_request_usage ~compact_item () =
   with_fixture ~compact_resume:true ~compact_item @@ fun ~run ~capture ~reports:_ ->
+  let module Memory = Keeper_memory_os_types in
+  let unchanged = recall_fact "RECALL_AFTER_COMPACTION" in
+  let old = recall_fact "BEFORE_CORRECTION" in
+  let revised = recall_fact "AFTER_CORRECTION" in
+  let named sent ~prior ~current fact =
+    let known = List.map Memory.memory_id (prior @ current) in
+    let _, labels = Memory.held_memory_id_prefixes ~known [Memory.memory_id fact] in
+    List.exists (String_util.contains_substring sent) labels
+  in
+  (* Keep the estimate-only run on the undivided path. For the explicit
+     compaction event, the next revision has one survivor and one correction.
+     Remembering individual rows across the event would lose the survivor,
+     even if the whole-block receipt was correctly cleared. *)
+  let recall index =
+    if not compact_item then unchanged.claim, None
+    else
+      let revision, facts =
+        match index with
+        | 0 | 1 -> 1, [unchanged; old]
+        | 2 -> 2, [unchanged; revised]
+        | _ -> 3, [unchanged]
+      in
+      let digest, parts, _ =
+        Keeper_memory_digest.load_or_compile_with_emitted_facts_if_current
+          ~should_cache:(fun () -> false) ~keepers_dir:(Filename.dirname capture)
+          ~keeper_id:"context-fixture" ~revision ~facts
+      in
+      digest.rendered,
+      Some { Keeper_context_assembly.memory_head = parts.inline_head
+           ; memory_rows = parts.inline_rows
+           ; memory_tail = parts.inline_foot }
+  in
   List.iteri (fun index recall_expected ->
+    let memory, memory_block = recall index in
     let prompt_blocks =
-      [ Prompt_block_id.Memory_os_recall, "RECALL_AFTER_COMPACTION"
+      [ Prompt_block_id.Memory_os_recall, memory
       ; Prompt_block_id.Temporal_summary, Printf.sprintf "COMPACTION_TICK_%d" index ] in
     let before = List.length (read_requests capture) in
-    successful (run ~instructions:"Keeper instructions" ~prompt_blocks
+    successful (run ~instructions:"Keeper instructions" ~prompt_blocks ?memory_block
       ~world:(String.concat "\n\n" (List.map snd prompt_blocks)) ());
     let rows = read_requests capture |> List.filteri (fun i _ -> i >= before) in
-    let sent = if index = 0 then Yojson.Safe.to_string (`List rows) else turn_text rows in
+    let sent = if index = 0 then
+        List.find (fun row -> member "method" row = `String "thread/start") rows
+        |> member "params" |> member "developerInstructions" |> text
+      else turn_text rows in
     check bool "compacted session receives recall again despite later request usage"
-      recall_expected (String_util.contains_substring sent "RECALL_AFTER_COMPACTION");
+      recall_expected (String_util.contains_substring sent unchanged.claim);
+    if compact_item then (
+      check bool "the old claim only reached the initial thread" (index = 0)
+        (String_util.contains_substring sent old.claim);
+      check bool "the corrected claim reaches the first resume after compaction" (index = 2)
+        (String_util.contains_substring sent revised.claim);
+      if index = 2 then
+        check bool "the correction does not name its predecessor as current" false
+          (named sent ~prior:[unchanged; old] ~current:[unchanged; revised] old);
+      if index = 3 then (
+        let listed = named sent ~prior:[unchanged; revised] ~current:[unchanged] in
+        check bool "the newly settled row is referenced after a revision" true (listed unchanged);
+        check bool "a withdrawn row is never named as current" false (listed revised)));
     (* The same compaction that forgets recall preserves the standing
        developer instructions. Exercise the actual adapter wire, not just
        the held-receipt filter: #48737 must not resend the whole System on
@@ -1032,10 +1086,7 @@ let test_recall_lifecycle_across_native_ticks () =
   Unix.mkdir keepers_dir 0o700;
   let keeper_id = "context-fixture" in
   let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let fact claim : Memory.fact =
-    { claim; category = Constraint; first_seen = 1.; last_seen = 1.
-    ; origin = { kind = Authored; trace_id = "recall-cycle" }
-    ; basis = Observed Transcript } in
+  let fact = recall_fact in
   let replace ?(now = 1.) expected_revision facts =
     let previous =
       match Current.read_for_keepers_dir ~keepers_dir ~keeper_id with
@@ -2195,6 +2246,7 @@ let test_the_completion_hook_keeps_an_unreported_cache_write_unreported () =
     ]
 
 let () =
+  Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   run "Keeper current Codex context" ["native requests",[
   test_case "P1-7 the private directory rejects symlinks before chmod and secures clean dir" `Quick
     test_p1_7_private_directory_rejects_symlinks_without_chmod;

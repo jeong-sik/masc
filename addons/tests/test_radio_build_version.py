@@ -202,7 +202,8 @@ class PublishedRecordTests(unittest.TestCase):
             "lib/radio_source/dune",
             "lib/json_encode/json_encode.ml",
             "bin/dune",
-            "scripts/embed-setup.py",
+            "lib/radio_data/embed.ml",
+            "lib/radio_data/dune",
         )
         step_ts = initial_ts
         for path in decider_paths:
@@ -435,7 +436,7 @@ class PublishedRecordTests(unittest.TestCase):
     def test_committed_build_input_change_refuses_old_decider_publish_and_upgrade(self):
         # Seed the decider Dune/codegen build inputs, publish cleanly, and fetch
         # origin so upgrade sees refs/remotes/origin/main.
-        for path in ("bin/dune", "scripts/embed-setup.py"):
+        for path in ("bin/dune", "lib/radio_data/embed.ml"):
             self.commit(path, f"Seed {path}")
         self.git("fetch", "-q", "origin")
 
@@ -447,7 +448,7 @@ class PublishedRecordTests(unittest.TestCase):
         self.assertEqual(readings(live_package, {MASC_SOURCE: self.stamp()})["radio_version"], "same")
 
         step_ts = record["changed_at"]
-        for index, build_input in enumerate(("scripts/embed-setup.py", "bin/dune"), start=2):
+        for index, build_input in enumerate(("lib/radio_data/embed.ml", "bin/dune"), start=2):
             with self.subTest(build_input=build_input):
                 prior_package, prior_record = live_package, record
                 installed = self.installed_state()
@@ -506,7 +507,7 @@ class PublishedRecordTests(unittest.TestCase):
             "bin/dune",
             "lib/radio_clock_wire/radio_clock_wire.ml",
             "lib/radio_recording/test/test_radio_recording.ml",
-            "scripts/embed-setup.py",
+            "lib/radio_data/embed.ml",
             "elsewhere.txt",
         ):
             self.commit(path, f"Add {path}")
@@ -540,7 +541,7 @@ class PublishedRecordTests(unittest.TestCase):
             ("untracked library ml", "lib/radio_clock_wire/uncommitted_extra.ml", False, False),
             ("unstaged radio worker", "addons/radio/worker.py", False, True),
             ("unstaged bin/dune", "bin/dune", False, True),
-            ("unstaged embed-setup.py", "scripts/embed-setup.py", False, True),
+            ("unstaged data generator", "lib/radio_data/embed.ml", False, True),
         )
         for label, rel, stage, tracked in dirty_cases:
             with self.subTest(case=label):

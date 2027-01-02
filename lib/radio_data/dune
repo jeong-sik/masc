@@ -1,0 +1,30 @@
+(include_subdirs no)
+
+(executable
+ (name embed)
+ (modules embed))
+
+; The station and the publisher track this generator in the same Dune
+; dependency graph as the clock. No runtime access to a checkout is needed.
+(library
+ (name radio_data)
+ (public_name masc.radio_data)
+ (modules clock_material site_routes weather_points))
+
+(rule
+ (target clock_material.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:embed.exe} %{dep:../../addons/radio/clock-material.toml}))))
+
+(rule
+ (target site_routes.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:embed.exe} %{dep:../../addons/radio/site-routes.toml}))))
+
+(rule
+ (target weather_points.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:embed.exe} %{dep:../../addons/radio/weather-points.toml}))))

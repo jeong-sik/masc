@@ -448,8 +448,14 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(asset.status, 200, path)
                 self.assertEqual(asset.header("content-type"), "application/javascript; charset=utf-8", path)
                 self.assertTrue(asset.body, path)
-            private = await both.get_and_head("/site_routes.py")
-            self.assertEqual(private.status, 404)
+            for path in ("/site-routes.toml", "/weather-points.toml", "/studio_art.js", "/studio_frame.mjs"):
+                private = await both.get_and_head(path)
+                self.assertEqual(private.status, 404, path)
+            for path in ("/art.js", "/frame.mjs", "/layers.mjs"):
+                asset = await both.get_and_head(path)
+                self.assertEqual(asset.status, 200, path)
+                self.assertEqual(asset.header("content-type"), "application/javascript; charset=utf-8", path)
+                self.assertTrue(asset.body, path)
 
     async def test_the_same_page_opens(self) -> None:
         targets = [*radio_web.STATIC_FILES, "/app%2Ejs", "/app.js?v=1", "/app.js/", "//app.js", "/nothing",

@@ -4,11 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
+from pathlib import Path
 import re
+import tomllib
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
-
-from weather_points import POINTS
 
 URL = "https://www.weather.go.kr/w/weather/land/city-obs.do"
 KST = ZoneInfo("Asia/Seoul")
@@ -17,6 +17,34 @@ KST = ZoneInfo("Asia/Seoul")
 VALID_FOR = 75 * 60
 _DIGITS = "영일이삼사오육칠팔구"
 _HOURS = ("열두", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한")
+
+
+def _points() -> dict[int, tuple[str, float | None, float | None]]:
+    # This catalogue ships beside the module, including in a shared checkout.
+    with Path(__file__).resolve().with_name("weather-points.toml").open("rb") as source:
+        stations = tomllib.load(source)
+    if not stations:
+        raise ValueError("No KMA observation points")
+    points = {}
+    for code, row in stations.items():
+        if not re.fullmatch("[1-9][0-9]{1,2}", code) or not isinstance(row, dict):
+            raise ValueError(f"Invalid KMA observation point {code}")
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Station {code} has no name")
+        if row.keys() == {"name"}:
+            points[int(code)] = (name, None, None)
+            continue
+        lat, lon = row.get("latitude"), row.get("longitude")
+        if (row.keys() != {"name", "latitude", "longitude"}
+                or type(lat) not in (int, float) or not -90 <= lat <= 90
+                or type(lon) not in (int, float) or not -180 <= lon <= 180):
+            raise ValueError(f"Invalid coordinates for station {code}")
+        points[int(code)] = (name, float(lat), float(lon))
+    return points
+
+
+POINTS = _points()
 
 
 def number(n: int) -> str:

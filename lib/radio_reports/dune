@@ -12,6 +12,8 @@
  (libraries
   masc.addon_records
   masc.markup_document
+  masc.otoml_strings
+  masc.radio_data
   masc.radio_reports_laws
   masc.radio_station
   masc.result_list

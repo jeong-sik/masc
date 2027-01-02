@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,6 @@ from weather_desk import (
     weather_loop,
 )
 from weather_kma import KST, VALID_FOR, parse_observations, temperature
-from weather_points import POINTS
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -40,14 +40,16 @@ except ModuleNotFoundError:
     TestClient = None
 
 
-def table(hour=14, *, date="2026.12.15", missing=(), time_in_rows=None):
+def table(hour=14, *, date="2026.12.15", missing=(), time_in_rows=None, extra=()):
     stamp = f"{date}.{hour:02d}:00"
     rows = []
-    for station, value in [(108, "-0.3"), (105, "1.9"), (133, "3.1"), (156, "3.0"),
-                           (159, "8"), (184, "10.5"), (251, "4.7"), (101, "0")]:
+    # Supply the names as the page does, independently of the station catalogue.
+    for station, name, value in [(108, "서울", "-0.3"), (105, "강릉", "1.9"), (133, "대전", "3.1"),
+                                 (156, "광주", "3.0"), (159, "부산", "8"), (184, "제주", "10.5"),
+                                 (251, "고창군", "4.7"), (101, "춘천", "0"), *extra]:
         if station not in missing:
             link = f"city-obs.do?tm={time_in_rows or stamp}&amp;stn={station}"
-            rows.append(f'<tr><td><a href="{link}">{POINTS[station][0]}</a></td>'
+            rows.append(f'<tr><td><a href="{link}">{name}</a></td>'
                         f'<td>51</td><td>흐림</td><td>{value}</td></tr>')
     return (f'<div class="cmp-table-topinfo"><strong>기상실황표</strong>{stamp}</div>'
             '<table id="weather_table"><tr id="table_header2"><th>이름</th><th>습도<br>%</th>'
@@ -67,6 +69,24 @@ class FedProgramTests(unittest.TestCase):
 
 
 class KmaTests(unittest.TestCase):
+    def test_the_weather_reader_also_starts_from_a_group_writable_checkout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            checkout = Path(folder) / "radio"
+            checkout.mkdir()
+            for name in ("weather_kma.py", "weather-points.toml"):
+                shutil.copyfile(ADDONS / "radio" / name, checkout / name)
+                (checkout / name).chmod(0o664)
+            checkout.chmod(0o775)
+            probe = subprocess.run(
+                [sys.executable, "-I", "-B", "-c",
+                 "import json, sys\nsys.path[:0] = sys.argv[1:]\n"
+                 "from weather_kma import POINTS\nprint(json.dumps(POINTS[251]))",
+                 str(checkout), str(ADDONS / "radio"), str(ADDONS)],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertEqual(json.loads(probe.stdout), ["고창군", None, None])
+
     def test_joins_station_and_header_by_identity_and_time(self):
         bulletin = parse_observations(table(), AT)
         self.assertEqual(bulletin.observed, AT)
@@ -76,7 +96,13 @@ class KmaTests(unittest.TestCase):
         self.assertEqual(temperature(-3), "영하 영 점 삼 도")
         self.assertEqual(temperature(100), "십 도")
         self.assertEqual(temperature(0), "영 도")
-        self.assertIsNone(bulletin.readings[251].public()["lat"])
+
+    def test_name_only_observation_never_borrows_the_neighbouring_station_position(self):
+        rows = parse_observations(table(extra=[(172, "고창", "5.2"), (999, "고창군", "9.1")]), AT).readings
+        manual, located = rows[251].public(), rows[172].public()
+        self.assertEqual((manual["name"], manual["lat"], manual["lon"]), ("고창군", None, None))
+        self.assertEqual((located["name"], located["lat"], located["lon"]), ("고창", 35.34824, 126.599))
+        self.assertNotIn(999, rows)
 
     def test_single_digit_link_hour_refers_to_the_same_observation(self):
         for hour in (0, 1, 9):

@@ -38,6 +38,10 @@ MODULE = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{MAX_MODULE_NAME - 1}}}")
 
 Match = Literal["same", "different", "unseen", "unreadable"]
 
+# The handover protocol exchanges module names. A table read when a module
+# loads must travel with that module's identity, even if its code is unchanged.
+TABLES = {"web": "site-routes.toml", "weather_kma": "weather-points.toml"}
+
 
 def _digest(parts: Mapping[str, bytes]) -> str:
     h = hashlib.sha256()
@@ -82,8 +86,22 @@ def import_path(root: Path) -> tuple[Path, ...]:
     return (root,) if (root / "protocol.py").is_file() else (root, root.parent)
 
 
+def _module_input(source: Path) -> bytes:
+    body = source.read_bytes()
+    table = TABLES.get(source.stem)
+    if table is None:
+        return body
+    try:
+        data = source.with_name(table).read_bytes()
+    except FileNotFoundError:
+        # Earlier releases had only the module. A missing table in a new
+        # package will differ and fail the successor's startup check.
+        return body
+    return _digest({source.name: body, table: data}).encode("ascii")
+
+
 def loaded_code(root: Path, modules: Iterable[ModuleType]) -> dict[str, bytes]:
-    """Bytes of the package modules this process imported, by module name.
+    """Inputs of the package modules this process imported, by module name.
 
     A script runs as __main__, so the file name, not the sys.modules key,
     names each module.
@@ -96,7 +114,7 @@ def loaded_code(root: Path, modules: Iterable[ModuleType]) -> dict[str, bytes]:
             continue
         source = Path(file).resolve()
         if source.suffix == ".py" and source.parent in path:
-            found[source.stem] = source.read_bytes()
+            found[source.stem] = _module_input(source)
     return found
 
 
@@ -111,7 +129,7 @@ def package_code(root: Path, names: Iterable[str]) -> dict[str, bytes]:
     for name in names:
         source = next((d / f"{name}.py" for d in path if (d / f"{name}.py").is_file()), None)
         if source is not None:
-            found[name] = source.read_bytes()
+            found[name] = _module_input(source)
     return found
 
 

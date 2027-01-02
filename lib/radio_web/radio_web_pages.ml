@@ -27,20 +27,33 @@ open Result.Syntax
 
 (* -- The page itself. -- *)
 
-(* A browser asks again each time, so nobody keeps the page of an older
-   station. *)
-let file (path, name, mime) =
-  match Radio_web_files.read name with
-  | None -> Error ("the program carries no site/" ^ name)
-  | Some text ->
-    let headers = [ "Content-Type", mime; "Cache-Control", "no-cache" ] in
-    Ok ([ path ], { Reply.status = 200; headers; body = Whole text })
+let leaf name =
+  String.length name > 0 && name.[0] <> '.' &&
+  String.for_all (function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '_' | '-' -> true
+    | _ -> false) name
+
+let file routes path =
+  let* fields = Otoml.find_result routes (Otoml.get_array (Otoml.get_string ~strict:true)) [ path ] in
+  match String.split_on_char '/' path, fields with
+  | [ ""; segment ], [ name; mime ]
+    when (segment = "" || leaf segment) && leaf name &&
+         mime <> "" && String.for_all (fun c -> ' ' <= c && c <= '~') mime ->
+    (match Radio_web_files.read name with
+     | None -> Error ("the program carries no site/" ^ name)
+     | Some text ->
+       let headers = [ "Content-Type", mime; "Cache-Control", "no-cache" ] in
+       Ok ([ segment ], { Reply.status = 200; headers; body = Whole text }))
+  | _ -> Error ("Invalid public radio route " ^ path)
 
 (* Seconds after which a quiet stream gets a sign of life. *)
 let quiet = 15.
 
 let create ~clock ~mono station policy live =
-  let+ files = Masc_result_list.map file Radio_web_routes.names in
+  let* routes = Otoml.Parser.from_string_result Radio_data.Site_routes.text in
+  let* paths = Otoml.list_table_keys_result routes in
+  let* () = if List.mem "/" paths then Ok () else Error "Missing radio front page" in
+  let+ files = Masc_result_list.map (file routes) paths in
   { station; policy; live; files; now = (fun () -> Visits.seconds mono);
     hear = (fun listener -> Live.hear clock listener ~quiet); streams = Visits.create (); tokens = Visits.create () }
 

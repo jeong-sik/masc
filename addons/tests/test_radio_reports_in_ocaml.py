@@ -30,7 +30,7 @@ import traffic  # noqa: E402
 import weather_audio  # noqa: E402
 import weather_desk  # noqa: E402
 import weather_kma  # noqa: E402
-from weather_points import POINTS  # noqa: E402
+from weather_kma import POINTS  # noqa: E402
 
 PAGES = 300
 ANSWERS = 300

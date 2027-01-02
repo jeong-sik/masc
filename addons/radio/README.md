@@ -5355,7 +5355,12 @@ previous release available for rollback.
 A worker publish changes a `--serve-site` receiver's page within one schedule
 poll, about five seconds. Its code changes only with `--packages`. The receiver reports its page
 and the radio modules it loaded with each schedule poll, and the worker
-compares them with its own package. The add-on's readings show
+compares them with its own package. The public path, file name and content
+type for each static asset come from `site-routes.toml`. Only listed paths
+are public. The receiver includes that table with its web module and
+`weather-points.toml` with the weather reader when loaded. A publish that
+only changes one of those inputs still runs the successor's startup checks
+before handing over the receiver. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,
 `different` or `unseen`, with the seconds since the last report. Code reads
 `unreadable` while the worker cannot read its own package to compare.

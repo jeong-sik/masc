@@ -121,7 +121,8 @@ class BuildInputs(unittest.TestCase):
 
     def test_a_named_input_or_a_dune_file_in_those_folders_compiles(self) -> None:
         for path in (
-            "addons/radio/site_routes.py",
+            "addons/radio/site-routes.toml",
+            "addons/radio/weather-points.toml",
             "addons/design-studio/lane.toml",
             "tools/alphatex/package.json",
             "tools/alphatex/native/dune",

@@ -66,7 +66,7 @@ TYPE_CHECK_STEPS = (
     ".github/workflows/pr-type-check.yml", ".github/actions/", "scripts/ci/", "scripts/opam-",
 )
 # The files in those folders that a rule names one by one. The build stops
-# without them, and it runs or parses some (site_routes.py, embed-setup.py,
+# without them, and it runs or parses some (site-routes.toml, embed-setup.py,
 # diagram-fence-tags.json). The merge worker has no Dune
 # checkout, so they are listed; `type-check` compares the list with the Dune
 # files before it compiles.
@@ -84,7 +84,8 @@ NAMED_BUILD_INPUTS = frozenset({
     "addons/operator-quiz/lane.toml",
     "addons/radio/clock-material.toml",
     "addons/radio/recording-approval.sql",
-    "addons/radio/site_routes.py",
+    "addons/radio/site-routes.toml",
+    "addons/radio/weather-points.toml",
     "addons/signal-triggers/lane.toml",
     "addons/theme-studio/bases.json",
     "addons/theme-studio/lane.toml",

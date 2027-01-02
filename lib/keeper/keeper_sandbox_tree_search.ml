@@ -704,14 +704,14 @@ let git_diff_snapshot_script =
     "\n"
     [ checkout_prelude
     ; {|printf '%s\0' "$d"|}
-    ; {|b=$3; fb=$4; f=$5; must=$6; base_ref=$7; py_body=$8; shift 8|}
+    ; {|root_arg=$1; b=$3; fb=$4; f=$5; must=$6; base_ref=$7; py_body=$8; shift 8|}
     ; {|if [ "$must" = 1 ] && [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ]; then |}
       ^ exit_with File_missing
       ^ {|; fi|}
     ; {|case "$d" in "$c") ps=$f;; *) case "$c" in /) ps=${d#/}/$f;; *) ps=${d#"$c"/}/$f;; esac;; esac|}
     ; {|if command -v python3 >/dev/null 2>&1; then|}
     ; Printf.sprintf
-        {|  python3 -I -S -c "$py_body" "$1" "$d/$f" "$b" "$fb" "$ps" "$base_ref" %d "$@"|}
+        {|  python3 -I -S -c "$py_body" "$root_arg" "$d/$f" "$b" "$fb" "$ps" "$base_ref" %d "$@"|}
         git_failed_code
     ; {|  py_rc=$?|}
     ; Printf.sprintf {|  case "$py_rc" in 0|%d) exit "$py_rc" ;; esac|} git_failed_code

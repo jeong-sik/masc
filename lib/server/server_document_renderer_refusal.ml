@@ -1,8 +1,14 @@
+(* What the reply leaves out is for the operator to read. *)
+let keep_from_the_reply message detail =
+  Log.Server.warn "%s: %s" message detail;
+  message
+;;
+
 let refused reason =
   let public, message =
     match reason with
-    | Document_renderer.Corrupt _ ->
-      let message = "document conversion failed" in
+    | Document_renderer.Corrupt { evidence } ->
+      let message = keep_from_the_reply "document conversion failed" evidence in
       Document_renderer.Corrupt { evidence = message }, message
     | Document_renderer.Empty_document ->
       reason, "document produced no exportable content"
@@ -19,18 +25,18 @@ let unavailable reason =
     match reason with
     | Image_missing ->
       reason, "document renderer image is not installed; run `masc document-renderer-setup`"
-    | Engine_unreachable (Lane_addon_lifecycle.Unreachable _) ->
-      let message = "container engine unreachable" in
+    | Engine_unreachable (Lane_addon_lifecycle.Unreachable detail) ->
+      let message = keep_from_the_reply "container engine unreachable" detail in
       Engine_unreachable (Lane_addon_lifecycle.Unreachable message), message
-    | Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable _) ->
-      let message = "container engine identity unreadable" in
+    | Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable detail) ->
+      let message = keep_from_the_reply "container engine identity unreadable" detail in
       Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable message), message
-    | Spawn_failed _ ->
-      let message = "document renderer could not start" in
+    | Spawn_failed detail ->
+      let message = keep_from_the_reply "document renderer could not start" detail in
       Spawn_failed message, message
     | Timed_out -> reason, "document renderer timed out while processing document"
-    | Output_invalid _ ->
-      let message = "document renderer produced invalid output" in
+    | Output_invalid detail ->
+      let message = keep_from_the_reply "document renderer produced invalid output" detail in
       Output_invalid message, message
     | Cancelled -> reason, "document renderer request was cancelled"
   in

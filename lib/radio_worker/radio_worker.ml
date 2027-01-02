@@ -282,15 +282,6 @@ let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 8 ]
    object. No path or clock can be selected by a tool invocation. *)
 type attachment = Bare | Equipment of Yojson.Safe.t | Outputs of Yojson.Safe.t
 
-let ports value =
-  let port name value =
-    let* text = Radio_store.Fields.as_text name value in
-    if Addon_records.Json.is_blank text then Error "A station port needs a name" else Ok text in
-  let* outputs = Radio_store.Fields.as_list port "station_outputs" value in
-  match Addon_records.Json.repeated outputs with
-  | Some _ -> Error "The station reports a port twice"
-  | None -> Ok outputs
-
 let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~question line =
   let changed = ref false and ready = ref false in
   let settings_changed () = changed := true in
@@ -319,7 +310,7 @@ let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~questio
       | (Keeper | Operator), Newsroom, Bare ->
         news ~connect ~roster ~settings:station ~by ~now send fields
       | (Keeper | Operator), Shifts, Outputs names ->
-        let* outputs = invalid (ports names) in
+        let* outputs = invalid (Radio_store.Fields.station_outputs names) in
         let* request = Rota.request fields in
         let* file, db = records ~connect ~station:roster in
         let load () = Config.load file in

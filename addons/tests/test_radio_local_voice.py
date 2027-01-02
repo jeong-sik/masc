@@ -195,30 +195,47 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
                               input=canonical({**query, **changes}), capture_output=True, timeout=6)
 
     def test_native_client_rejects_stale_or_unknown_routes_before_sending_words(self):
-        wrong = ({"route": {"model": "qwen", "voice": "other"}},
-                 {"route": {"model": "other", "voice": "sohee"}}, {"version": "v1"},
-                 {"route": {"model": "runtime"}}, {"text": "a" * 17000}, {"path": "/other"})
+        wrong = (({"route": {"model": "qwen", "voice": "other"}}, b"unregistered_route\n"),
+                 ({"route": {"model": "other", "voice": "sohee"}}, b"unregistered_route\n"),
+                 ({"version": "v1"}, b"unregistered_route\n"),
+                 ({"route": {"model": "runtime"}}, b"unregistered_route\n"),
+                 ({"text": "a" * 17000}, b"invalid_request\n"), ({"path": "/other"}, b"invalid_request\n"))
         with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine) as server:
             # A second station can register the same names and version.
             # Its client cannot use this station's endpoint.
             other = self.root / "other"
             other.mkdir(mode=0o700)
             (other / "station.toml").write_text(CONFIG)
-            self.assertNotEqual(self.local_request(directory=other).returncode, 0)
-            for fields in wrong:
+            refused = self.local_request(directory=other)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(refused.stderr, b"endpoint_unavailable\n")
+            for fields, reason in wrong:
                 with self.subTest(fields=list(fields)):
                     result = self.local_request(**fields)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual((result.stdout, result.stderr), (b"", b""))
+                    self.assertEqual((result.stdout, result.stderr), (b"", reason))
             path = local_voice.bound_socket(self.root, "qwen")
             path.chmod(0o666)
             try:
-                self.assertNotEqual(self.local_request().returncode, 0)
+                refused = self.local_request()
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertEqual(refused.stderr, b"unsafe_endpoint\n")
             finally:
                 path.chmod(0o600)
             server.setblocking(False)
             with self.assertRaises(BlockingIOError):
                 server.accept()
+
+    def test_only_complete_client_status_codes_reach_the_station_log(self):
+        route = self.config.station.speech["dj"].models[0]
+        client = VoiceSynthesizer(self.root, dialogue_model=route, config=self.config, ffmpeg="ffmpeg")
+        for raw, reason in ((b"timeout\n", "timeout"), (b"timeout\nprivate text", "exit 1"),
+                            (b"private text", "exit 1"), (b"\xff", "exit 1")):
+            receipt = subprocess.CompletedProcess([], 1, stdout=b"private text", stderr=raw)
+            with self.subTest(raw=raw), patch("voice.run_fed", return_value=receipt), self.assertLogs("radio.voice") as log:
+                self.assertFalse(client._synth_local_sync("private text", self.root / "out", "ko", SpeechTiming.NORMAL))
+                message, = log.records
+                self.assertEqual(message.getMessage(), f"Local speech model qwen unavailable ({reason})")
 
     async def test_native_client_rejects_malformed_pcm_and_expires_without_a_retry(self):
         self.path.write_text(CONFIG.replace('version = "v2"', 'version = "v2"\ntimeout_seconds = 1'))
@@ -234,15 +251,21 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
                     length, = struct.unpack("!I", local_voice.receive(conn, 4, until))
                     asked = json.loads(local_voice.receive(conn, length, until))
                     self.assertEqual((asked["model"], asked["voice"], asked["version"]), ("qwen", "sohee", "v2"))
-                    self.assertGreater(asked["deadline"], time.monotonic())
+                    received = time.monotonic()
+                    self.assertGreater(asked["deadline"], received)
+                    # A deadline made with a clock that includes macOS sleep can be too far ahead.
+                    self.assertLessEqual(asked["deadline"], received + 1)
                     if body is None:
                         conn.settimeout(4)
                         self.assertEqual(conn.recv(1), b"")
                     else:
                         conn.sendall(body)
 
-            for body in (b"", valid[:7], valid[:-1], valid + b"x", header(7999, 2), header(48001, 2),
-                         header(24000, 0), header(24000, 3), header(48000, 0xffffffff), None, valid):
+            invalid = (header(7999, 2), header(48001, 2), header(24000, 0), header(24000, 3), header(48000, 0xffffffff))
+            cases = [(body, b"incomplete_pcm\n") for body in (b"", valid[:7], valid[:-1])]
+            cases.extend((body, b"invalid_pcm\n") for body in invalid)
+            cases.extend([(valid + b"x", b"trailing_data\n"), (None, b"timeout\n"), (valid, b"")])
+            for body, reason in cases:
                 with self.subTest(body=body):
                     result, _ = await asyncio.gather(asyncio.to_thread(self.local_request), asyncio.to_thread(reply, body))
                     if body == valid:
@@ -251,7 +274,7 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual((output.getframerate(), output.readframes(2)), (24000, b"\x00\x00"))
                     else:
                         self.assertNotEqual(result.returncode, 0)
-                        self.assertEqual((result.stdout, result.stderr), (b"", b""))
+                        self.assertEqual((result.stdout, result.stderr), (b"", reason))
             server.setblocking(False)
             with self.assertRaises(BlockingIOError):
                 server.accept()

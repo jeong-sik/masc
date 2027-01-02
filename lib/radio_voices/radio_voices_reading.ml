@@ -32,9 +32,7 @@ type failure = { by : Laws.reader option; why : string; rest : int option }
 (* The speaker, the service and the voice's name in the station's settings. One
    speaker can have several voices of a service, and one of them can be in trouble
    by itself. *)
-type voice_key = Named of string option | Registered of string * string * string
-
-type resting = string * Laws.reader * voice_key
+type resting = string * Laws.reader * string option
 
 type t = {
   env : Eio_unix.Stdenv.base;
@@ -243,7 +241,8 @@ let ask t limits (line : line) candidate service =
     (match t.voices.local_directory, candidate.local with
      | Some directory, Some route ->
        with_ffmpeg t (fun () ->
-         let* sound = here (Local.render t.env ~directory ~route ~language ~words) in
+         let* sound = Local.render t.env ~directory ~route ~language ~words
+                      |> Result.map_error Local.code |> here in
          master Convert (Wav sound))
      | None, _ | _, None -> missing "there is no registered local voice endpoint")
   | R_system ->
@@ -285,11 +284,7 @@ let longest_rest = 600
 let usual_rest = 120
 let rest_of_a_program = 60
 
-let resting (line : line) { reader; local; voice; _ } : resting =
-  let key = match local with
-    | Some (Config.Local { model; version; voice; _ }) -> Registered (model, version, voice)
-    | None | Some (Config.Runtime | Eleven_flash _ | Eleven_turbo _ | Supertonic _) -> Named voice in
-  line.speaker, reader, key
+let resting (line : line) { reader; voice; _ } : resting = line.speaker, reader, voice
 
 let tag candidate service = match candidate.reader with
   | R_paid | R_flash | R_turbo -> Eleven.key_id (Lazy.force service)

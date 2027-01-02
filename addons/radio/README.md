@@ -4738,6 +4738,9 @@ hear the model. Upgrade the host and the station package together.
 Choose a distinct lowercase model name and a registered voice key. Change `version` and restart the
 companion when replacing weights or changing how presets sound. A stale
 companion, unavailable model or timeout advances only to a listed fallback.
+The next line can try that model again. The client and model process share
+the monotonic deadline used by the model server, which excludes sleep on
+macOS. Failures return a fixed diagnostic without the text or file paths.
 The default timeout is 30 seconds, adjustable from 1 to 900 seconds.
 
 Add `--prepare-panel` to the installer or worker to send the named guest

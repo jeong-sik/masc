@@ -731,9 +731,22 @@ class VoiceSynthesizer:
         try:
             request = canonical({"route": self.route.document(), "version": self.route.version,
                                  "text": words, "language": language})
-            wav = run_fed([self.config.program, "radio-local-voice", "--data-dir", str(self.config.data_dir)],
-                          request, timeout=self.route.timeout_seconds, check=True).stdout
-            mp3 = self._master_audio_bytes(wav, ".wav", timing=timing, encode_timeout_seconds=encode_timeout_seconds)
+            reply = run_fed([self.config.program, "radio-local-voice", "--data-dir", str(self.config.data_dir)],
+                            request, timeout=self.route.timeout_seconds)
+            if reply.returncode:
+                # Never replay arbitrary child output in the station log.
+                if reply.stderr in (
+                    b"clock_unavailable\n", b"invalid_request\n", b"invalid_station\n", b"unregistered_route\n",
+                    b"unsafe_endpoint\n", b"endpoint_changed\n", b"endpoint_unavailable\n",
+                    b"timeout\n", b"invalid_pcm\n", b"incomplete_pcm\n", b"trailing_data\n",
+                ):
+                    reason = reply.stderr[:-1].decode("ascii")
+                else:
+                    reason = f"exit {reply.returncode}"
+                LOG.warning("Local speech model %s unavailable (%s)", self.route.model, reason)
+                return False
+            mp3 = self._master_audio_bytes(reply.stdout, ".wav", timing=timing,
+                                           encode_timeout_seconds=encode_timeout_seconds)
             _mp3_frame_duration(mp3)
             _atomic_write_mp3(dest, mp3)
             return True

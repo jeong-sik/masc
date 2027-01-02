@@ -571,7 +571,9 @@ models = [{model = "offline", voice = "day"}, {model = "onsite", voice = "day"}]
             self.assertIs(available(page)["offline"], False)
             self.assertIs(available(page)["onsite"], True)
             self.assertEqual(said, [("day", line.words, line.language)])
-            self.assertEqual([error["by"] for error in first[1]], ["engine"])
+            failure = {"by": "engine", "why": "endpoint_unavailable", "rest": None}
+            self.assertEqual(first[1], [failure])
+            self.assertEqual(repeated[1], [failure])
             self.assertEqual(first[0], repeated[0])
             name, _seconds = first[0]
             # The test encoder copies its input unchanged, so we can inspect the WAV.

@@ -32,6 +32,39 @@ MORNING = datetime.fromisoformat("2026-12-14T10:00:00+09:00")
 
 
 @unittest.skipIf(receiver.TestClient is None, "aiohttp required")
+class WaitingForSettings(receiver.StationCase):
+    initial_station = None
+
+    async def test_first_boot_takes_listener_posts_without_opening_the_microphone(self) -> None:
+        await self.publish(receiver.RADIO)
+        client = await self.listen(serve_site=True)
+        path = self.config.station_path
+        self.assertFalse(path.exists())
+        self.assertTrue(self.config.settings_rejected)
+        self.assertFalse(self.config.station.is_host("host-a"))
+        post = {"channel": "main", "query": QUERY, "submission_id": SUBMISSION}
+        answer = await client.post("/request", headers=HEADERS, json=post)
+        self.assertEqual(answer.status, 201)
+        receipt = await answer.json()
+        self.assertEqual(receipt["channel"], "main")
+        click = await client.post("/react", headers=HEADERS, json={"channel": "main", "kind": "music"})
+        self.assertEqual(click.status, 200)
+        self.assertEqual((await click.json())["reactions"]["music"], 1)
+        self.assertFalse(self.config.station.allow_open_hosting)
+        self.assertTrue(self.config.settings_rejected)
+        self.assertFalse(path.exists())
+
+        path.write_text(receiver.SAMPLE_STATION_TOML, encoding="utf-8")
+        path.chmod(0o600)
+        repeat = await client.post("/request", headers=HEADERS, json=post)
+        self.assertEqual(repeat.status, 201)
+        self.assertEqual((await repeat.json())["request_id"], receipt["request_id"])
+        self.assertEqual(self.store.count_pending_requests(), 1)
+        self.assertFalse(self.config.settings_rejected)
+        self.assertTrue(self.config.station.is_host("host-a"))
+
+
+@unittest.skipIf(receiver.TestClient is None, "aiohttp required")
 class FollowRequest(receiver.StationCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()

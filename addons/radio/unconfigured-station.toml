@@ -1,0 +1,9 @@
+# A configured data directory has never supplied a station file.
+# The listener desk can take a request, but nobody can present.
+[station]
+allow_open_hosting = false
+
+[[channels]]
+id = "main"
+name = "Main"
+frequency = "CH 1"

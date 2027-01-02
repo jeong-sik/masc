@@ -86,8 +86,7 @@ class Audience(StdioLineProcess[str]):
         # Only the station supplies the last file accepted for playout. Even
         # the largest allowed document fits the pipe after base64 encoding.
         await self.config.refresh()
-        active = self.config.active_document
-        document = base64.b64encode(active).decode("ascii") if active is not None else None
+        document = base64.b64encode(self.config.active_document).decode("ascii")
         try:
             frame = await self._ask([action, body, *extra, document])
         except Refusal:

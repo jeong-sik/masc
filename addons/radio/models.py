@@ -62,6 +62,7 @@ def _reader_times() -> tuple[float, float]:
 
 READER_TIMEOUT, READER_RETRY = _reader_times()
 STANDALONE_ROSTER = Path(__file__).resolve().with_name("standalone-station.toml")
+UNCONFIGURED_ROSTER = Path(__file__).resolve().with_name("unconfigured-station.toml")
 MAX_LOCAL_VOICE_TIMEOUT = 900
 # Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
@@ -1688,7 +1689,7 @@ class StationFile:
     """Publish the file and its accepted interpretation as one value."""
 
     station: StationConfig
-    document: bytes | None = field(repr=False)
+    document: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -1724,10 +1725,12 @@ class LiveConfig:
         if self.data_dir is None or self._has_station_file:
             self._active = StationConfig.read(self.station_path, program=self._settings_reader)
         else:
-            # Fail-closed when an operator data-dir was explicitly configured without station.toml
-            base = StationConfig(allow_open_hosting=False)
-            revision = identity("station-config-v2", base._revision_fields())
-            self._active = StationFile(replace(base, revision=revision), None)
+            # Give the writer the same closed roster as playout, even before
+            # the first station file arrives. Never use the open standalone roster.
+            self._active = StationConfig.read(UNCONFIGURED_ROSTER, program=self._settings_reader)
+            closed = self._active.station
+            if closed.allow_open_hosting or any(closed.all_participants()) or closed.standby_hosts or closed.newsroom:
+                raise ValueError("An unconfigured station cannot grant presenter access")
             self._file_error = "station.toml missing in configured data directory"
         self._spots: list[Spot] = load_spots(self.spots_path)
         self._spots_mtime = self._stamp(self.spots_path)
@@ -1917,7 +1920,7 @@ class LiveConfig:
         return StationView(self._apply_dynamic(self._active.station), awaiting_validation=pending)
 
     @property
-    def active_document(self) -> bytes | None:
+    def active_document(self) -> bytes:
         """The accepted file alone. The receiver reads live overlays under its write lock."""
         return self._active.document
 

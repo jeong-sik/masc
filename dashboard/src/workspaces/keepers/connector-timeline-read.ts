@@ -2,7 +2,6 @@ import { currentSessionEpoch } from '../../core/auth'
 import { err } from '../../lib/result'
 import { fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keeper-tool-result-read'
 import { readKeeperToolCalls } from './keeper-tool-calls-read'
-import { NOT_KEPT } from './connector-call-window'
 import { connectorCalls, type TimelineCall, type TimelineCallSummary, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 
 export interface KeeperCalls {
@@ -81,7 +80,7 @@ export async function readConnectorCalls(
           // lost arrive as 'coverage_gap'. Age alone does not make a read partial.
           const rows = connectorCalls(source, entries)
           const warning = health === 'coverage_gap' ? '기록 공백'
-            : response.value.window?.partial ? NOT_KEPT
+            : response.value.window?.partial ? '기간 시작부터 보관된 기록이 없습니다.'
               : response.value.window?.scope === 'connector_failures' && rows.length !== entries.length ? '연결 정보 불일치' : undefined
           // A period read says itself whether the period held more rows.
           const full = response.value.window ? response.value.window.truncated : count >= limit

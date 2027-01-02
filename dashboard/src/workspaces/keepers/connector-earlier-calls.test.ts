@@ -47,7 +47,7 @@ describe('Connector calls behind the newest page', () => {
   it('starts at the end of a list of past days, not at the newest page', async () => {
     const { read, asked } = log([95, 90, 45, 40, 30], 3)
     const seen: EarlierCalls[] = []
-    earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), read, next => seen.push(next), 50).want(20, all)
+    earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), read, next => seen.push(next), { ending: 50 }).want(20, all)
     await vi.waitFor(() => expect(seen.at(-1)?.from).toBe(20))
     expect(seen.at(-1)!.rows.map(row => row.entry.ts)).toEqual([45, 40, 30])
     expect(Math.max(...asked.map(([, until]) => until))).toBeCloseTo(50, 1)
@@ -76,17 +76,40 @@ describe('Connector calls behind the newest page', () => {
     await Promise.resolve()
     expect(begun).toHaveBeenCalledTimes(1)
 
+    // A Keeper with nothing older to read asks where the log begins, once for everyone.
+    const voice = source('voice')
+    const short = new Map(['studio', 'voice'].map((name): [string, KeeperCalls] => [name, { name, rows: [], full: false }]))
+    const told: EarlierCalls[] = []
+    const asking = vi.fn(async (owner: TimelineSource): Promise<KeeperCalls> => ({ name: owner.name, rows: [], full: false, keptFrom: 50 }))
+    earlierCalls(new AbortController().signal, [studio, voice], short, asking, next => told.push(next), { now: 200 }).want(10, all)
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    expect(told[0]).toMatchObject({ keptFrom: 50 })
+    const silent = vi.fn(asking)
+    earlierCalls(new AbortController().signal, [studio, voice], short, silent, () => {}, { now: 200, tellsStart: false }).want(10, all)
+    await Promise.resolve()
+    expect(silent).not.toHaveBeenCalled()
+
     const holed: EarlierCalls[] = []
     const losing = vi.fn(async (_: TimelineSource, from: number): Promise<KeeperCalls> =>
       ({ name: 'studio', rows: calls(studio, from + 1), full: false, from: from + 1, lost: from === 50 }))
     const onward = earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), losing, next => holed.push(next))
     onward.want(50, all)
     await vi.waitFor(() => expect(holed).toHaveLength(1))
-    expect(holed[0]).toMatchObject({ from: 50, lostUntil: 100, failed: false })
+    expect(holed[0]).toMatchObject({ from: 50, lost: [{ from: 50, until: 100 }], failed: false })
     onward.want(10, all)
     await vi.waitFor(() => expect(holed).toHaveLength(2))
-    expect(holed[1]).toMatchObject({ from: 10, lostUntil: 100 })
+    // The period before it lost nothing.
+    expect(holed[1]).toMatchObject({ from: 10, lost: [{ from: 50, until: 100 }] })
     expect(holed[1]!.rows.map(row => row.entry.ts)).toEqual([51, 11])
+
+    // The newest page does not say when. Its own period is read from the present.
+    const old: EarlierCalls[] = []
+    const { read, asked } = log([100, 95], 3)
+    earlierCalls(new AbortController().signal, [studio], new Map([['studio', { ...page(100, 95), full: false, lost: true }]]), read,
+      next => old.push(next), { now: 200 }).want(90, all)
+    await vi.waitFor(() => expect(old).toHaveLength(1))
+    expect(asked[0]![1]).toBeCloseTo(200, 1)
+    expect(old[0]).toMatchObject({ from: 90, lost: [], rows: [] })
   })
 
   it('keeps what it has and stops when a read fails or gets no further', async () => {

@@ -3792,16 +3792,34 @@ describe('Keeper workspace connector timeline', () => {
       expect(troubled()).toEqual(['studio'])
     })
 
-    it('marks every line of a Keeper whose log lost calls', async () => {
+    it.each([['ok', '1건'], ['coverage_gap', '1건 이상']])('marks a line only when the log lost calls in what it shows (%s)', async (health, total) => {
       fold()
+      const call = { tool: 'github_get_pr_info', ts: at(21, 10), executionId: 'pr', turnRef: 'trace#studio#1' }
+      const periods = vi.fn()
       network({ roster: studio, extra: (url, init) => {
         const read = toolCallsRead(url, init)
-        return read ? toolCallsReply(read, { health: 'coverage_gap',
-          calls: [{ tool: 'github_get_pr_info', ts: at(21, 10), executionId: 'pr', turnRef: 'trace#studio#1' }] }) : undefined
+        if (!read) return
+        if (read.kind === 'calls') periods()
+        // The newest page speaks of any call the whole log lost.
+        return toolCallsReply(read, { health: read.kind === 'recent' ? 'coverage_gap' : health, calls: [call] })
       } })
       resetRouterForTests(records)
       const view = render(html`<${route} />`)
-      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건 이상' }))
+      await waitFor(() => expect(periods).toHaveBeenCalled())
+      await new Promise(resolve => setTimeout(resolve, 50))
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': total }))
+    })
+
+    it('does not take the time before the log begins for a time without calls', async () => {
+      const server = receiptServer([{ ...incoming, keeper: 'studio', ts: at(20, 50) }, { ...incoming, id: 'e'.repeat(64), keeper: 'studio', ts: at(20, 10) }])
+      fold()
+      network({ roster: studio, extra: (url, init) => {
+        const read = toolCallsRead(url, init)
+        return read ? toolCallsReply(read, { ledgerFrom: at(20, 30) }) : server.answer(url)
+      } })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(totals(view)).toEqual({ '20:45–21:00': '1건', '20:00–20:15': '1건 이상' }))
     })
 
     const hour = 3600

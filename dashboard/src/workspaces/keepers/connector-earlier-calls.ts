@@ -3,7 +3,7 @@ import { KEEPER_TOOL_CALL_LIMIT, readKeeperToolCalls } from './keeper-tool-calls
 import { readPersonalCalls } from './connector-personal'
 import type { TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, TAIL_READ_WIDTH, type KeeperCalls } from './connector-timeline-read'
-import { SAME_INSTANT } from './connector-timeline-unread'
+import { SAME_INSTANT, type Stretch } from './connector-timeline-unread'
 
 /** A Keeper's connector calls older than its newest page. */
 export interface EarlierCalls {
@@ -16,8 +16,17 @@ export interface EarlierCalls {
   readonly warning?: string
   /** The log keeps no call of any Keeper from before this. */
   readonly keptFrom?: number
-  /** The log lost calls from somewhere before this. */
-  readonly lostUntil?: number
+  /** The periods read in which the log lost calls. */
+  readonly lost: readonly Stretch[]
+}
+
+interface Extent {
+  /** The end of the list, when a chosen date ends it. */
+  readonly ending?: number
+  readonly now?: number
+  /** The answers say when the log begins. They keep it from everyone who sees
+   *  only Keepers of their own. */
+  readonly tellsStart?: boolean
 }
 
 type ReadRange = (source: TimelineSource, from: number, until: number, signal: AbortSignal) => Promise<KeeperCalls>
@@ -37,14 +46,18 @@ export const readCallRange = (personal: boolean): ReadRange => async (source, fr
  *  tools. Only the connected services' calls are read here. A list that ends
  *  earlier, at `ending`, is read from there: nothing after it is shown. */
 export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSource[], pages: ReadonlyMap<string, KeeperCalls>,
-  read: ReadRange, publish: (calls: EarlierCalls) => void, ending = Infinity) {
+  read: ReadRange, publish: (calls: EarlierCalls) => void,
+  { ending = Infinity, now = Date.now() / 1000, tellsStart = true }: Extent = {}) {
   const epoch = currentSessionEpoch()
   const calls = new Map<string, EarlierCalls>()
+  const start = (name: string, from: number) => calls.set(name, { name, rows: [], from: Math.min(from, ending), failed: false, lost: [] })
   for (const { name } of sources) {
     const page = pages.get(name)
-    if (page?.full && !page.failed && page.from !== undefined) {
-      calls.set(name, { name, rows: [], from: Math.min(page.from, ending), failed: false })
-    }
+    if (!page || page.failed) continue
+    // The newest page answers for the whole log when it says calls were lost.
+    // Only a period says whether they belong to what the list shows.
+    if (page.lost) start(name, now)
+    else if (page.full && page.from !== undefined) start(name, page.from)
   }
   const reading = new Set<string>()
   let wanted = Infinity
@@ -67,7 +80,8 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
     const next: EarlierCalls = {
       name: source.name, rows: [...held.rows, ...page.rows.filter(row => !known.has(row.id))],
       from: reached, failed: page.failed === true || stuck, warning: page.warning ?? held.warning,
-      keptFrom: page.keptFrom ?? held.keptFrom, lostUntil: held.lostUntil ?? (page.lost ? held.from : undefined),
+      keptFrom: page.keptFrom ?? held.keptFrom,
+      lost: page.lost && reached < held.from ? [...held.lost, { from: reached, until: held.from }] : held.lost,
     }
     calls.set(source.name, next)
     publish(next)
@@ -88,6 +102,10 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
     want(from: number, choose: (source: TimelineSource) => boolean) {
       wanted = from
       chosen = choose
+      // The log begins at one moment for everyone, and only a period says when.
+      // Where no Keeper has older calls to read, the first one asks.
+      const own = sources.filter(source => pages.has(source.name) && !pages.get(source.name)!.failed && choose(source))
+      if (tellsStart && own[0] && !own.some(({ name }) => calls.has(name))) start(own[0].name, now)
       pump()
     },
   }

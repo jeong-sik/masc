@@ -32,8 +32,8 @@ interface Counted {
 
 interface Refused {
   readonly tail: Receipt
-  readonly until?: number
-  readonly floor?: number
+  readonly from: number
+  readonly until: number
 }
 
 const none: ReadonlyMap<string, StretchRead> = new Map()
@@ -54,18 +54,18 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
   const ceiling = tail ? Math.min(tail.ts, ending ?? Infinity) : undefined
   const upper = own?.from ?? ceiling
   const floor = reach?.from
-  // A refused count is asked for again when the list changes what it needs.
-  const turnedDown = !!refused && refused.tail === tail && refused.until === ending && refused.floor === floor
   const needed = !!tail && !!reach?.counted && floor !== undefined && upper !== undefined && upper > floor
-  const due = needed && !turnedDown
-  const from = due ? Math.max(0, countStep(Math.max(floor, upper - reach.span))) : undefined
+  const from = needed ? Math.max(0, countStep(Math.max(floor, upper - reach.span))) : undefined
   // Receipts of the tail's own instant can stand behind it.
   const until = own?.from ?? (tail ? ending !== undefined && ending <= tail.ts ? ending : tail.ts + SAME_INSTANT : undefined)
+  // The same period is not asked for again by itself once its count was refused.
+  const turnedDown = !!refused && refused.tail === tail && refused.from === from && refused.until === until
+  const due = needed && !turnedDown
   useEffect(() => {
-    if (from === undefined || until === undefined || !tail) return
+    if (!due || from === undefined || until === undefined || !tail) return
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
-    const refuse = () => setRefused({ tail, until: ending, floor })
+    const refuse = () => setRefused({ tail, from, until })
     const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
     // A period that ends before the page does needs no cursor, and with one the
     // server would go through everything between the two again.
@@ -75,11 +75,12 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
       decode: raw => decodeReceiptCounts(raw, { from, until }) }).then(result => {
       if (!current()) return
       if (!result.ok) return refuse()
+      setRefused(null)
       setCounted(old => ({ tail, until: ending, from,
         counts: [...(old && old.tail === tail && old.until === ending ? old.counts : []), ...result.value] }))
     }, () => { if (current()) refuse() })
     return () => controller.abort()
-  }, [tail, ending, floor, path, visibility, from, until])
+  }, [due, tail, ending, path, visibility, from, until])
 
   // A refreshed page can follow a change of access. Drop what was read before it.
   const [read, setRead] = useState<{ readonly of: unknown; readonly stretches: ReadonlyMap<string, StretchRead> }>({ of: undefined, stretches: none })
@@ -144,7 +145,7 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
   return {
     entries, unread,
     /** The server did not count them. */
-    refused: needed && turnedDown, retry: () => setRefused(null),
+    refused: turnedDown, retry: () => setRefused(null),
     /** Nothing more about the receipts will change the lines the list shows. */
     settled: failed || tail === null || (!!tail && !due),
   }

@@ -4,7 +4,7 @@ import { useFollowedReads } from '../../core/followed-reads'
 import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { workScopes } from './connector-timeline-scope'
-import { callWindowParams, NOT_KEPT, readCallWindow, type CallRange } from './connector-call-window'
+import { callWindowParams, readCallWindow, type CallRange } from './connector-call-window'
 import { connectorTemplate } from './connector-results'
 import { matchedService, calendarDay, normalizeActivity, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
 import type { KeeperCalls } from './connector-timeline-read'
@@ -101,6 +101,5 @@ export async function readPersonalCalls(
   }
   const window = readCallWindow(body.window, period)
   if (period?.kind === 'failures' && rows.length !== body.scanned) return invalid()
-  const keptFrom = window?.partial ? window.ledgerFrom : undefined
-  return { name, rows, lost, warning: lost ? '기록 공백' : window?.partial ? NOT_KEPT : undefined, keptFrom, from: Number.isFinite(from) ? from : undefined, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
+  return { name, rows, lost, warning: lost ? '기록 공백' : undefined, from: Number.isFinite(from) ? from : undefined, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
 }

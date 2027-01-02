@@ -181,7 +181,7 @@ export function windowSummary(span: TimeWindow, { services }: WindowColumns, gap
     if (own) own.push(record)
     else keepers.set(record.keeper, [record])
   }
-  const missing = gaps.filter(gap => gap.until > span.from)
+  const missing = gaps.filter(gap => gap.until > span.from && (gap.from ?? -Infinity) < span.until)
   const all = total(records)
   const shown = new Set(services.map(({ providerId }) => providerId))
   const counts = services.map<Count>(({ providerId }) => ({

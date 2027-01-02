@@ -21,9 +21,11 @@ export interface ReceiptCount extends Tallied {
   readonly state: Receipt['state']
 }
 
-/** Records before `until`, in Unix seconds, may be missing from the list. */
+/** Records before `until`, in Unix seconds, may be missing from the list. With
+ *  a `from`, the ones before that are another gap's, or are all there. */
 export interface Gap {
   readonly kind: 'tool' | 'receipt' | 'decision'
+  readonly from?: number
   readonly until: number
   readonly keeper?: string
   /** The services the records can belong to. Without it, any service. */

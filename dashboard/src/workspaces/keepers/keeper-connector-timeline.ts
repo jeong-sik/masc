@@ -414,7 +414,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     extender.current = earlierCalls(ctrl.signal, sources, complete, readCallRange(summaries), calls => {
       setEarlierRead(old => ({ of: complete, ending,
         calls: new Map(old?.of === complete && old.ending === ending ? old.calls : undefined).set(calls.name, calls) }))
-    }, ending)
+    }, { ending, tellsStart: !summaries })
     return () => { ctrl.abort(); extender.current = null }
   }, [complete, sources, summaries, ending])
   const settledReach = receiptRead.settled ? reach : undefined
@@ -435,15 +435,16 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     // Whose calls are missing is not known until the connections are.
     if (props.resolving || props.unavailable) gaps.push({ kind: 'tool', until: Infinity })
     // The log begins at one moment for everyone.
-    const keptFrom = Math.max(...Array.from(earlier.values(), calls => calls.keptFrom ?? -Infinity))
+    const keptFrom = Math.max(...[...pages?.values() ?? [], ...earlier.values()].map(calls => calls.keptFrom ?? -Infinity))
     for (const { name, connections } of sources) {
       const page = pages?.get(name)
       const before = earlier.get(name)
       const services = new Set(connections.map(c => c.providerId))
-      const unreadUntil = !page || page.failed ? Infinity : page.full ? before?.from ?? page.from ?? Infinity : keptFrom
-      // Calls the log lost can be anywhere before this, also among the ones read since.
-      const lostUntil = page?.lost ? Infinity : before?.lostUntil ?? -Infinity
-      for (const until of new Set([unreadUntil, lostUntil])) if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services })
+      const until = !page || page.failed ? Infinity
+        : page.lost ? before?.from ?? Infinity
+          : page.full ? before?.from ?? page.from ?? Infinity : keptFrom
+      if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services })
+      for (const { from, until: end } of before?.lost ?? []) gaps.push({ kind: 'tool', from, until: end, keeper: name, services })
     }
     const ends = [...pages?.values() ?? []].flatMap(page => page.from ?? [])
     if (Number.isFinite(receiptRead.unread.readFrom)) ends.push(receiptRead.unread.readFrom)

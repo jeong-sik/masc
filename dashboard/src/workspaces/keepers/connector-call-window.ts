@@ -27,8 +27,6 @@ export interface ConnectorCallRange {
 
 export type CallRange = TimelinePeriod | ConnectorCallRange
 
-export const NOT_KEPT = '기간 시작부터 보관된 기록이 없습니다.'
-
 const selections = { failures: 'connector_failures', calls: 'connector_calls' } as const
 
 export function callWindowParams(keeper: string, period?: CallRange): Record<string, string> {
@@ -63,8 +61,8 @@ export function readCallWindow(raw: unknown, period?: CallRange) {
     if (raw.scope !== scope || raw.from !== period.from || raw.until !== period.until) {
       throw new Error('커넥터 호출 조회 범위가 다릅니다.')
     }
-    const ledgerFrom = typeof raw.ledger_from === 'number' ? raw.ledger_from : undefined
-    return { truncated: raw.truncated, scope, ledgerFrom, partial: ledgerFrom !== undefined && ledgerFrom > period.from }
+    return { truncated: raw.truncated, scope,
+      partial: typeof raw.ledger_from === 'number' && raw.ledger_from > period.from }
   }
   return { truncated: raw.truncated }
 }

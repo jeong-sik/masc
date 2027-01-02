@@ -241,7 +241,9 @@ async function readBetween(
     betweenQuery, { keeper, from, until, limit }, options)
   if (!answer.ok) return answer
   const page = readInlineData<KeeperToolCallsRead_window$key>(windowFragment, answer.value.keeperToolCallsBetween)
-  return windowOf(keeper, page, { truncated: page.truncated })
+  return windowOf(keeper, page, {
+    truncated: page.truncated, partial: page.ledgerFrom != null && page.ledgerFrom > from, ledgerFrom: page.ledgerFrom ?? undefined,
+  })
 }
 
 export async function readKeeperToolCalls(

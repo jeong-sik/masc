@@ -17,9 +17,17 @@ type t = private {
   cities : reading list;  (** One for each area of the country. *)
 }
 
-val coverage : string -> ((string * int * int list list), string) result
-(** Decode a bulletin TOML document into its HTTPS source, lifetime in
-    seconds and ordered areas. Each area must have a candidate and every
+type coverage = private {
+  source : string;
+  lasts : int;
+  areas : int list list;
+  most_kib : int;
+  limits : Markup_document.html_limits;
+}
+
+val coverage : string -> (coverage, string) result
+(** Decode the source, lifetime in seconds, page and parser budgets and
+    ordered areas. Each area must have a candidate and every
     point must be registered and appear at most once across all areas. *)
 
 val source : string

@@ -50,27 +50,44 @@ let page_name uri =
   | ("" | "." | "..") :: _ | [] -> None
   | page :: _ -> Some page
 
+type coverage = {
+  source : string;
+  lasts : int;
+  areas : int list list;
+  most_kib : int;
+  limits : Document.html_limits;
+}
+
 let coverage text =
   let* root = Otoml_strings.parse text in
   let* table = Table.table "weather-bulletin.toml" root in
-  let* () = Table.only [ "source"; "valid_seconds"; "areas" ] table in
+  let* () = Table.only [ "source"; "valid_seconds"; "areas"; "max_page_kib"; "max_html_errors";
+                          "max_parse_cpu_seconds"; "max_parse_allocated_mib" ] table in
+  let bound name least most =
+    match Option.bind (Table.find table name) Table.whole_of with
+    | Some n when n >= least && n <= most -> Ok n
+    | Some _ | None -> Table.error "%s must be an integer from %d to %d" name least most in
+  (* The offline reader also accepts a JSON string with all bytes escaped. *)
+  let* most_kib = bound "max_page_kib" 1 ((Sys.max_string_length - 1024) / 6144) in
+  let* recoveries = bound "max_html_errors" 0 max_int in
+  let* cpu_seconds = bound "max_parse_cpu_seconds" 1 max_int in
+  let* allocated_mib = bound "max_parse_allocated_mib" 1 max_int in
+  let limits = { Document.recoveries; cpu_seconds; allocated_mib } in
   let* source = Table.required Text.https_address table "source" in
   let* () = match page_name (Uri.of_string source) with
     | Some _ -> Ok ()
     | None -> Error "The observation source must name a page" in
   (* Adding the lifetime must fit even at the end of the observation calendar. *)
   let latest = int_of_float (Ptime.to_float_s Ptime.max) in
-  let* lasts = match Option.bind (Table.find table "valid_seconds") Table.whole_of with
-    | Some seconds when seconds > 0 && seconds <= max_int - latest -> Ok seconds
-    | Some _ | None -> Table.error "valid_seconds must be an integer from 1 to %d" (max_int - latest) in
+  let* lasts = bound "valid_seconds" 1 (max_int - latest) in
   let* groups = Table.items table "areas" in
   if List.is_empty groups then Error "The bulletin needs at least one area"
   else
     let* areas = Masc_result_list.mapi candidates groups in
     let+ () = unique Numbers.empty (List.concat areas) in
-    source, lasts, areas
+    { source; lasts; areas; most_kib; limits }
 
-let source, lasts, areas = match coverage Radio_data.Weather_bulletin.text with
+let { source; lasts; areas; most_kib; limits } = match coverage Radio_data.Weather_bulletin.text with
   | Ok bulletin -> bulletin
   | Error reason -> invalid_arg ("weather-bulletin.toml: " ^ reason)
 
@@ -212,7 +229,7 @@ let named readings number = List.find_opt (fun reading -> Int.equal (place readi
 
 let table_at page ~now =
   let id = "weather_table" in
-  let* document = Document.parse_html_text_with_closed_element ~name:"table" ~id page in
+  let* document = Document.parse_html_text_with_closed_element ~limits ~name:"table" ~id page in
   let tables = List.filter (is ~id) (Document.elements_named "table" document) in
   let headings = List.filter (has_class "cmp-table-topinfo") (Document.elements_named "div" document) in
   let* table = the_only "table of the cities" tables in
@@ -230,8 +247,6 @@ let table_at page ~now =
     match Laws.one_of_each (List.map place readings) areas with
     | Some cities -> Ok { observed; readings; cities = List.filter_map (named readings) cities }
     | None -> Error "an area of the country has no reading"
-
-let most_kib = 1024
 
 let parse page ~now =
   if String.length page > most_kib * 1024 then Error "The observation page is too large"

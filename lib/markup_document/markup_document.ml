@@ -117,8 +117,8 @@ let parse_html source = trees ~element:html_element (html_signals source)
 let parse_html_text text =
   trees ~element:html_element (html_signals ~encoding:Markup.Encoding.utf_8 text)
 
-(* Bound the open element stack while the parser is still producing
-   signals. A deeply nested input can take minutes to recover at EOF. *)
+(* This limits the depth of emitted elements. The HTML parser may buffer
+   a subtree internally before emitting even the first start signal. *)
 let deepest_element = 100
 exception Depth_limit
 
@@ -144,21 +144,52 @@ module Locations = Set.Make (struct
   let compare = Stdlib.compare
 end)
 
-let parse_html_text_with_closed_element ~name ~id text =
+type html_limits = {
+  recoveries : int;
+  cpu_seconds : int;
+  allocated_mib : int;
+}
+
+let parse_html_text_with_closed_element ~limits ~name ~id text =
+  let exception Budget of string in
+  let errors = ref 0 in
+  let start = Sys.time () and allocated = Gc.allocated_bytes () in
+  let bytes = float_of_int limits.allocated_mib *. 1024. *. 1024. in
+  let check () =
+    if Gc.allocated_bytes () -. allocated > bytes then raise (Budget "HTML allocation budget exhausted");
+    if Sys.time () -. start > float_of_int limits.cpu_seconds then raise (Budget "HTML CPU budget exhausted") in
   let selected = ref Locations.empty and unmatched = ref Locations.empty in
-  let report location = function
+  let report location error =
+    incr errors;
+    if !errors > limits.recoveries then raise (Budget "Too many HTML recovery errors");
+    check ();
+    match error with
     | `Unmatched_start_tag tag when String.equal name tag ->
       unmatched := Locations.add location !unmatched
     | _ -> () in
-  let parser = html_parser ~report ~encoding:Markup.Encoding.utf_8 text in
-  let remember (signal : Markup.signal) =
-    (match signal with
-     | `Start_element ((_, tag), attributes)
-       when String.equal tag name && List.assoc_opt ("", "id") attributes = Some id ->
-       selected := Locations.add (Markup.location parser) !selected
-     | _ -> ());
-    signal in
-  match Markup.signals parser |> bounded_depth |> Markup.map remember |> trees ~element:html_element with
+  (* Markup may retain formatting elements until EOF, without emitting
+     either errors or signals. Check while it consumes the input too. *)
+  let parse () =
+    let source = with_character_numbers text and cursor = ref 0 in
+    let input = Markup.stream (fun () ->
+      let i = !cursor in
+      if i mod 1024 = 0 || i = String.length source then check ();
+      if i = String.length source then None
+      else (incr cursor; Some source.[i])) in
+    let parser = Markup.parse_html ~report ~encoding:Markup.Encoding.utf_8 input in
+    let remember (signal : Markup.signal) =
+      check ();
+      (match signal with
+       | `Start_element ((_, tag), attributes)
+         when String.equal tag name && List.assoc_opt ("", "id") attributes = Some id ->
+         selected := Locations.add (Markup.location parser) !selected
+       | _ -> ());
+      signal in
+    let nodes = Markup.signals parser |> bounded_depth |> Markup.map remember |> trees ~element:html_element in
+    check ();
+    nodes in
+  match parse () with
+  | exception Budget why -> Error why
   | exception Depth_limit -> depth_problem ()
   | nodes when Locations.disjoint !selected !unmatched -> Ok nodes
   | _ -> Error "The selected HTML element has an unmatched start tag"

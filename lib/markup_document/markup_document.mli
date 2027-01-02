@@ -17,11 +17,20 @@ val parse_html_text : string -> t list
     names is the one its bytes came in, and [parse_html] would read the text as
     that encoding once more. *)
 
-val parse_html_text_with_closed_element : name:string -> id:string -> string -> (t list, string) result
+type html_limits = {
+  recoveries : int;  (** Number of errors the parser may recover from. *)
+  cpu_seconds : int;  (** Process CPU budget for this parse. *)
+  allocated_mib : int;  (** Cumulative allocations in this domain during this parse. *)
+}
+
+val parse_html_text_with_closed_element :
+  limits:html_limits -> name:string -> id:string -> string -> (t list, string) result
 (** Like {!parse_html_text}, refusing an unmatched start tag reported by the
     HTML parser for an element with this name and ID. The caller checks its
-    presence and uniqueness. Other elements retain HTML5 error recovery.
-    As for {!parse_xml}, the nesting limit is a hundred open elements. *)
+    presence and uniqueness. Intended for an isolated reader. Check the
+    per-page budgets at every input KiB, recovery and output signal, even
+    during buffering. These cooperative limits apply at each check.
+    The emitted tree can be at most a hundred elements deep. *)
 
 val root_html_attribute : string -> string -> string option
 (** [root_html_attribute key html] is the unqualified attribute [key] on the

@@ -621,8 +621,9 @@ class PublishTests(PublicationFixture):
                                             ("radio-archive", "radio_archive", 2),
                                             ("radio-research", "radio_research", 1)):
                 yield command, "exit 2"
-                for body in (f'{{"{field}": true}}', f'{{"{field}": {version}, "{field}": {version}}}',
-                             f'{{"{field}": {version + 1}}'):
+                pair = f'"{field}": {version}'
+                for body in (json.dumps({field: True}), "{" + pair + ", " + pair + "}",
+                             json.dumps({field: version + 1})):
                     yield command, f"echo {shlex.quote(body)}\nexit 0"
             yield "radio-archive", "echo '{\"radio_archive\":1}'\nexit 0"
 

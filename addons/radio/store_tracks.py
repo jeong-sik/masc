@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
+import subprocess
 import time
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import overload
 
+from fed_program import distinct_fields, run_fed
+from inputs import Refusal
 from models import (
     APPLE_SONG_RE,
     KEY_RE,
@@ -21,7 +24,6 @@ from models import (
     handle,
     identity,
     normalize_isrc,
-    normalize_text,
     plain,
     soundcloud_track_url,
     spotify_track_uri,
@@ -31,26 +33,20 @@ from models import (
 from store_session import StoreSession
 
 
-def _catalogue_rules(path: Path) -> tuple[frozenset[str], int, int]:
+def _ranking_timeout(path: Path) -> int:
     with path.open("rb") as stream:
-        values = tomllib.load(stream)
-    if values.keys() != {"ignore_with_other_terms", "minimum_ascii_length", "whole_ascii_through"}:
-        raise ValueError(f"{path.name} must specify the three catalogue matching rules")
-    ignored = values["ignore_with_other_terms"]
-    if not isinstance(ignored, list) or not all(
-            isinstance(word, str) and word and word == normalize_text(word) for word in ignored):
-        raise ValueError(f"{path.name} needs a list of normalized words in ignore_with_other_terms")
-    minimum, whole = values["minimum_ascii_length"], values["whole_ascii_through"]
-    if any(type(n) is not int or n < 0 for n in (minimum, whole)):
-        raise ValueError(f"{path.name} requires nonnegative integer word lengths")
-    return frozenset(ignored), minimum, whole
+        seconds = tomllib.load(stream).get("rank_timeout_seconds")
+    if type(seconds) is not int or seconds <= 0:
+        raise ValueError(f"{path.name} requires a positive integer rank_timeout_seconds")
+    return seconds
 
 
-IGNORE_WITH_OTHER_TERMS, MINIMUM_ASCII_LENGTH, WHOLE_ASCII_THROUGH = _catalogue_rules(
-    Path(__file__).with_name("catalogue-search.toml"))
+RANK_TIMEOUT = _ranking_timeout(Path(__file__).with_name("catalogue-search.toml"))
 
 
 class TracksStoreMixin(StoreSession):
+    catalogue_program: str
+
     # ---- Tracks (Shared Verified Catalog) ----
 
     @overload
@@ -466,7 +462,7 @@ class TracksStoreMixin(StoreSession):
     def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,
                     exclude: set[str] | None = None) -> list[dict]:
         lim = max(1, min(int(limit), 200))
-        if normalize_text(query):
+        if query:
             matches = self.matching_tracks(query, source=source)
             return [t for t in matches if not exclude or t["id"] not in exclude][:lim]
         filters, params = [], []
@@ -480,57 +476,34 @@ class TracksStoreMixin(StoreSession):
         rows = self.db.execute(f"SELECT * FROM tracks{where} ORDER BY added_at DESC LIMIT ?", (*params, lim))
         return [self._row_to_track(row) for row in rows]
 
+    def catalogue_rows(self, *, source: str | None = None) -> list[dict]:
+        """Materialize a single newest-first snapshot on the station thread."""
+        where, params = (" WHERE source = ?", (source,)) if source else ("", ())
+        rows = self.db.execute(f"SELECT * FROM tracks{where} ORDER BY added_at DESC", params)
+        return [self._row_to_track(row) for row in rows]
+
+    def rank_tracks(self, query: str, rows: list[dict]) -> list[dict]:
+        """The companion sees labels only. No store access on the ranking thread."""
+        if not rows or not query:
+            return rows
+        labels = (" ".join((row["artist"], row["title"], row["channel"], *row["tags"])) for row in rows)
+        question = "\n".join(json.dumps(text, ensure_ascii=False) for text in chain((query,), labels)) + "\n"
+        try:
+            receipt = run_fed([self.catalogue_program, "radio-discover", "--rank"],
+                              question.encode("utf-8"), timeout=RANK_TIMEOUT, check=True)
+            result = json.loads(receipt.stdout.decode("utf-8"), object_pairs_hook=distinct_fields)
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+            raise Refusal("unavailable", "Catalogue search is unavailable") from None
+        if (not isinstance(result, dict) or result.keys() != {"count", "positions"}
+                or type(result["count"]) is not int or result["count"] != len(rows)
+                or not isinstance(indices := result["positions"], list)
+                or not all(type(i) is int and 0 <= i < len(rows) for i in indices)
+                or len(indices) != len(set(indices))):
+            raise Refusal("unavailable", "Invalid catalogue search reply")
+        return [rows[i] for i in indices]
+
     def matching_tracks(self, query: str, *, source: str | None = None) -> list[dict]:
-        """Return ranked rows so mixed searches can filter unavailable files before truncating."""
-        needle = normalize_text(query)
-        # When searching by query, scan full catalog so older seeded/local tracks stay searchable
-        if source:
-            rows = self.db.execute(
-                "SELECT * FROM tracks WHERE source = ? ORDER BY added_at DESC",
-                (source,),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                "SELECT * FROM tracks ORDER BY added_at DESC",
-            ).fetchall()
-        tracks = [self._row_to_track(r) for r in rows]
-        if not needle:
-            return tracks
-        raw_tokens = [word for tok in query.split() if (word := normalize_text(tok))]
-        tokens = [
-            tok for tok in raw_tokens
-            if tok not in IGNORE_WITH_OTHER_TERMS and (len(tok) >= MINIMUM_ASCII_LENGTH or not tok.isascii())
-        ] or raw_tokens
-        exact, partial = [], []
-        for tok in tokens:
-            if tok.isascii() and len(tok) <= WHOLE_ASCII_THROUGH:
-                exact.append(tok)
-            else:
-                partial.append(tok)
-        min_hits = max(1, (len(tokens) + 1) // 2)
-        single_exact = len(raw_tokens) == 1 and bool(exact)
-        # The whole query first, then every word, then the more words the better.
-        scored: list[tuple[tuple[int, int], dict]] = []
-        for tr in tracks:
-            raw_hay = f"{tr['artist']} {tr['title']} {tr['channel']} {' '.join(tr['tags'])}"
-            hay = normalize_text(raw_hay)
-            if not single_exact and needle in hay:
-                scored.append(((2, 0), tr))
-                continue
-            hay_words = set()
-            if exact:
-                # Keep initials such as S.E.S. and the ASCII part of IU(아이유).
-                hay_words.update(normalize_text(w) for w in raw_hay.split())
-                hay_words.update(re.findall(r"[a-z0-9]+", raw_hay.casefold()))
-            hits = sum(tok in hay_words for tok in exact) + sum(tok in hay for tok in partial)
-            if single_exact and hits:
-                scored.append(((2, 0), tr))
-            elif tokens and hits == len(tokens):
-                scored.append(((1, 0), tr))
-            elif hits >= min_hits:
-                scored.append(((0, hits), tr))
-        scored.sort(key=lambda pair: (pair[0], pair[1]["added_at"]), reverse=True)
-        return [tr for _, tr in scored]
+        return self.rank_tracks(query, self.catalogue_rows(source=source))
 
     def count_tracks(self) -> int:
         row = self.db.execute("SELECT COUNT(*) AS c FROM tracks").fetchone()

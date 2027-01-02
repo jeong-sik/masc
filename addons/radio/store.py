@@ -99,8 +99,9 @@ class RadioStore(
     ShiftsStoreMixin,
     NewsroomSignalsStoreMixin,
 ):
-    def __init__(self, state_dir: Path):
+    def __init__(self, state_dir: Path, *, catalogue_program: str = "masc-addon-worker"):
         super().__init__(state_dir)
+        self.catalogue_program = catalogue_program
         # A station checks the same credits on every tick. Keep the cache local to this catalog.
         self.db.create_function("radio_rotation_title", 1, lru_cache(maxsize=1024)(rotation_title), deterministic=True)
         try:

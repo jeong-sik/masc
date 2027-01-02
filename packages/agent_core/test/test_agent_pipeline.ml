@@ -44,7 +44,10 @@ let openai_two_tool_use_response first_name second_name =
 ;;
 
 (** Multi-response mock: returns responses in order, cycling. *)
-let start_multi_mock ?(on_body = fun _ -> ()) ~sw ~net ~port (responses : string list) =
+let start_multi_mock ?(on_body = fun _ -> ()) ?content_type ~sw ~net ~port (responses : string list) =
+  let headers =
+    Option.map (fun value -> Cohttp.Header.of_list [ "content-type", value ]) content_type
+  in
   let idx = Atomic.make 0 in
   let handler _conn _req body =
     let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
@@ -52,7 +55,7 @@ let start_multi_mock ?(on_body = fun _ -> ()) ~sw ~net ~port (responses : string
     let n = List.length responses in
     let i = Atomic.fetch_and_add idx 1 in
     let resp = List.nth responses (i mod n) in
-    Cohttp_eio.Server.respond_string ~status:`OK ~body:resp ()
+    Cohttp_eio.Server.respond_string ?headers ~status:`OK ~body:resp ()
   in
   let socket =
     Eio.Net.listen
@@ -82,6 +85,7 @@ let make_agent
       ?stream_idle_timeout_s
       ?transport
       ?(model_id = "mock-model")
+      ?provider_config
       base_url
   =
   let agent_model = "test-model" in
@@ -98,12 +102,15 @@ let make_agent
     else model_id, None
   in
   let provider_config =
-    Provider_mock.local_provider_config
-      ?model_capabilities_override
-      ~base_url
-      ~model_id
-      ~request_path:"/v1/chat/completions"
-      ()
+    match provider_config with
+    | Some of_base_url -> of_base_url ~model_id:agent_model base_url
+    | None ->
+      Provider_mock.local_provider_config
+        ?model_capabilities_override
+        ~base_url
+        ~model_id
+        ~request_path:"/v1/chat/completions"
+        ()
   in
   let options =
     { Agent.default_options with
@@ -1310,6 +1317,214 @@ let test_non_finite_argument_is_refused_before_the_tool_runs ~journal ~port () =
   | Exit -> ()
 ;;
 
+(* The other wires hand the arguments over as a JSON value inside the answer,
+   not as text, so they reach the tool by another way than the case above. *)
+type object_arguments_wire =
+  { wire : string
+  ; streaming : bool
+  ; port : int
+  ; kind : Llm_provider.Provider_config.provider_kind
+  ; capabilities : Llm_provider.Capabilities.capabilities
+  ; base_path : string
+  ; content_type : string
+  ; call : string
+  ; answer : string
+  }
+
+let object_arguments_wires =
+  let open Llm_provider in
+  let sse frames = String.concat "" (List.map (Printf.sprintf "data: %s\n\n") frames) in
+  let gemini part =
+    Printf.sprintf
+      {|{"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}|}
+      part
+  in
+  let gemini_call =
+    gemini {|{"functionCall":{"id":"call_1","name":"measure","args":{"limit":NaN}}}|}
+  in
+  let gemini_answer = gemini {|{"text":"done"}|} in
+  let ollama ~reason message =
+    Printf.sprintf
+      {|{"model":"mock","message":{"role":"assistant",%s},"done":true,"done_reason":"%s","prompt_eval_count":10,"eval_count":5}|}
+      message
+      reason
+    ^ "\n"
+  in
+  let ollama_call arguments =
+    ollama
+      ~reason:"stop"
+      (Printf.sprintf
+         {|"content":"","tool_calls":[{"id":"call_1","function":{"name":"measure","arguments":%s}}]|}
+         arguments)
+  in
+  let ollama_answer = ollama ~reason:"stop" {|"content":"done"|} in
+  let anthropic ~reason block =
+    Printf.sprintf
+      {|{"id":"msg_1","type":"message","role":"assistant","model":"mock","content":[%s],"stop_reason":"%s","usage":{"input_tokens":10,"output_tokens":5}}|}
+      block
+      reason
+  in
+  let openai_chunk ~finish delta =
+    Printf.sprintf
+      {|{"id":"chatcmpl-s1","object":"chat.completion.chunk","model":"mock","choices":[{"index":0,"delta":%s,"finish_reason":%s}]}|}
+      delta
+      finish
+  in
+  let gemini_wire =
+    { wire = "Gemini"
+    ; streaming = false
+    ; port = 20055
+    ; kind = Provider_config.Gemini
+    ; capabilities = Capabilities.gemini_capabilities
+    ; base_path = "/v1/projects/fixture/locations/global/publishers/google"
+    ; content_type = "application/json"
+    ; call = gemini_call
+    ; answer = gemini_answer
+    }
+  in
+  let ollama_wire =
+    { wire = "Ollama"
+    ; streaming = false
+    ; port = 20057
+    ; kind = Provider_config.Ollama
+    ; capabilities = Capabilities.ollama_capabilities
+    ; base_path = ""
+    ; content_type = "application/json"
+    ; call = ollama_call {|{"limit":NaN}|}
+    ; answer = ollama_answer
+    }
+  in
+  [ { wire = "Anthropic"
+    ; streaming = false
+    ; port = 20059
+    ; kind = Provider_config.Anthropic
+    ; capabilities = Capabilities.anthropic_capabilities
+    ; base_path = ""
+    ; content_type = "application/json"
+    ; call =
+        anthropic
+          ~reason:"tool_use"
+          {|{"type":"tool_use","id":"call_1","name":"measure","input":{"limit":NaN}}|}
+    ; answer = anthropic ~reason:"end_turn" {|{"type":"text","text":"done"}|}
+    }
+  ; gemini_wire
+  ; { gemini_wire with
+      streaming = true
+    ; port = 20056
+    ; content_type = "text/event-stream"
+    ; call = sse [ gemini_call ]
+    ; answer = sse [ gemini_answer ]
+    }
+  ; ollama_wire
+  ; { ollama_wire with
+      streaming = true
+    ; port = 20058
+    ; content_type = "application/x-ndjson"
+    }
+  ; { wire = "OpenAI-compatible"
+    ; streaming = true
+    ; port = 20060
+    ; kind = Provider_config.OpenAI_compat
+    ; capabilities = Capabilities.openai_compat_chat_capabilities
+    ; base_path = ""
+    ; content_type = "text/event-stream"
+    ; call =
+        sse
+          [ openai_chunk
+              ~finish:"null"
+              {|{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"measure","arguments":{"limit":NaN}}}]}|}
+          ; openai_chunk ~finish:{|"tool_calls"|} "{}"
+          ; "[DONE]"
+          ]
+    ; answer =
+        sse
+          [ openai_chunk ~finish:"null" {|{"role":"assistant","content":"done"}|}
+          ; openai_chunk ~finish:{|"stop"|} "{}"
+          ; "[DONE]"
+          ]
+    }
+  ]
+;;
+
+let object_arguments_wire_label { wire; streaming; _ } =
+  Printf.sprintf "%s %s" wire (if streaming then "stream" else "body")
+;;
+
+(* [finite] swaps the number for one JSON can write. The same bodies then have
+   to run the tool, so a refusal below is about the number and not about a body
+   the codec could not read. *)
+let test_object_arguments ~finite (wire : object_arguments_wire) () =
+  Eio_main.run
+  @@ fun env ->
+  try
+    Eio.Switch.run
+    @@ fun sw ->
+    let bodies = ref [] in
+    let call =
+      if finite then Str.global_replace (Str.regexp_string "NaN") "0.5" wire.call else wire.call
+    in
+    let url =
+      start_multi_mock
+        ~on_body:(fun body -> bodies := body :: !bodies)
+        ~content_type:wire.content_type
+        ~sw
+        ~net:env#net
+        ~port:wire.port
+        [ call; wire.answer ]
+    in
+    let executions = ref 0 in
+    let tool =
+      Tool.create
+        ~name:"measure"
+        ~description:"Read a value"
+        ~parameters:
+          [ { name = "limit"; param_type = Types.Number; description = "limit"; required = true } ]
+        (fun _ ->
+           incr executions;
+           Ok { Types.content = "ran"; content_blocks = None; _meta = None })
+    in
+    let provider_config ~model_id base_url =
+      Llm_provider.Provider_config.make
+        ~kind:wire.kind
+        ~model_id
+        ~base_url:(base_url ^ wire.base_path)
+        ~auth_scheme:Llm_provider.Provider_config.Bearer_token
+        ~api_key:"fixture-key"
+        ~max_tokens:128
+        ~model_capabilities_override:{ wire.capabilities with supports_native_streaming = true }
+        ()
+    in
+    let agent = make_agent ~net:env#net ~tools:[ tool ] ~provider_config url in
+    let run () =
+      if wire.streaming
+      then Agent.run_stream ~sw ~on_event:ignore agent "measure it"
+      else Agent.run ~sw agent "measure it"
+    in
+    let ended detail =
+      failf
+        "the run ended after %d tool execution(s) and %d request(s): %s"
+        !executions
+        (List.length !bodies)
+        detail
+    in
+    (match run () with
+     | Ok response -> check string "the run reached the answer" "done" (extract_text response)
+     | Error error -> ended ("error: " ^ Error.to_string error)
+     | exception Yojson.Json_error message -> ended ("exception: " ^ message));
+    check int "tool executions" (if finite then 1 else 0) !executions;
+    List.iter
+      (fun needle ->
+         check
+           bool
+           (Printf.sprintf "the second request says %S" needle)
+           (not finite)
+           (string_contains ~needle (second_request_body !bodies)))
+      [ unreadable_note; "NaN is not a finite JSON number at $.limit" ];
+    Eio.Switch.fail sw Exit
+  with
+  | Exit -> ()
+;;
+
 (* The call-number recovery landed in #29999 fixed dispatch but not the
    transcript: the fused spelling stayed in history and kept being replayed.
    Recovery is only complete when the next request carries the stem. *)
@@ -1405,6 +1620,16 @@ let () =
                ~journal:true
                ~port:20054)
         ] )
+    ; ( "object arguments"
+      , List.concat_map
+          (fun wire ->
+             let label = object_arguments_wire_label wire in
+             [ test_case (label ^ ": a finite number runs the tool") `Quick
+                 (test_object_arguments ~finite:true wire)
+             ; test_case (label ^ ": a non-finite number is refused") `Quick
+                 (test_object_arguments ~finite:false wire)
+             ])
+          object_arguments_wires )
     ; ( "streaming"
       , [ test_case "run_stream" `Quick test_agent_run_stream
         ; test_case "model round retry reuses tool results" `Quick

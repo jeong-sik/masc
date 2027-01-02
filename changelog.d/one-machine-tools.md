@@ -5,5 +5,5 @@
 
 ### Upgrade notes
 
-- 서버와 기계 워커를 같은 커밋에서 함께 올려 주세요. 호스트에서 도는 워커는 `scripts/install-local-build.sh --machine-workers`로, 컨테이너는 DOS `0.2.10`과 MSX `0.2.22` 패키지와 이미지로 올립니다. `scripts/install.sh`만 돌리면 워커와 그 안의 스킬이 옛것으로 남습니다. 그러면 DOS `step`에 적은 `frames`가 거절되고, 스킬이 없어진 도구 이름을 안내합니다.
+- 서버와 기계 워커를 같은 커밋에서 함께 올려 주세요. 호스트에서 도는 워커는 `scripts/install-local-build.sh --machine-workers`로, 컨테이너는 DOS `0.2.11`과 MSX `0.2.23` 패키지와 이미지로 올립니다. `scripts/install.sh`만 돌리면 워커와 그 안의 스킬이 옛것으로 남습니다. 그러면 대시보드의 게임 화면이 새로 고쳐지지 않고, DOS `step`에 적은 `frames`가 거절되고, 스킬이 없어진 도구 이름을 안내합니다.
 - Keeper 지시문이나 스킬에 `masc_msx_*`, `masc_dos_*`를 적어 두었다면 `masc_machine_*`와 `machine` 인자로 바꿔 주세요. 모델은 옛 이름을 부를 수 없습니다. 바뀐 이름에는 `masc_msx_load`의 `cart`(이제 `program`)와 DOS의 `steps`·`until_ready`(이제 `frames`)도 있습니다.

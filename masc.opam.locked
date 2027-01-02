@@ -228,7 +228,7 @@ pin-depends: [
   ]
   [
     "ocaml-dos.~dev"
-    "git+https://github.com/jeong-sik/ocaml-dos.git#c4fde4d814984b5bbe84a7646a63e633f6ae27eb"
+    "git+https://github.com/jeong-sik/ocaml-dos.git#9f230d73f10bae88a5ba2721fb4eeff314318b08"
   ]
   [
     "ocaml-msx.~dev"

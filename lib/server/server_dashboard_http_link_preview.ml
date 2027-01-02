@@ -155,7 +155,7 @@ let extract_html_preview_fields ~url body =
      boundary instead; parsing tolerates the shortened tail. *)
   let document =
     String_util.utf8_prefix ~max_bytes:max_html_chars body
-    |> Markup_document.parse_html
+    |> Markup_document.parse_html ~context:Document
   in
   let head =
     match Markup_document.first_element_named "head" document with

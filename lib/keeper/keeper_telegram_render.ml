@@ -10,7 +10,7 @@ let escape text =
     | c -> Buffer.add_char buf c) text;
   Buffer.contents buf
 let text_of_html text =
-  Markup_document.parse_html text
+  Markup_document.parse_html ~context:Body_fragment text
   |> List.map Markup_document.text_content |> String.concat ""
 type part = Plain of string | Bold of string | Pre of string | Link of {url:string;title:string} | Unsupported_media
 let optional = Option.value ~default:""

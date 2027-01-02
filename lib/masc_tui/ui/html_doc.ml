@@ -529,7 +529,7 @@ let rec collect_images nodes =
     nodes
 
 let project source =
-  let nodes = Html.parse_html source in
+  let nodes = Html.parse_html ~context:Document source in
   { blocks = flow 0 nodes; images = collect_images nodes }
 
 let split_long_word ~max_width word =

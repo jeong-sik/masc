@@ -135,7 +135,7 @@ let credit fields key =
     match value with
     | None -> ""
     | Some html when String.length html <= 4096 ->
-      List.map Document.text_content (Document.parse_html_text html)
+      List.map Document.text_content (Document.parse_html_text ~context:Body_fragment html)
       |> String.concat " " |> Json.words |> String.concat " "
     | Some _ -> ""
 

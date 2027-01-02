@@ -66,7 +66,8 @@ let trees ~element signals =
    domains. Reading one reference here, while the program initializes on the
    main domain, builds the table before any of them runs. Root fix: Markup
    builds the table without [lazy]. *)
-let () = Markup.string "&amp;" |> Markup.parse_html |> Markup.signals |> Markup.drain
+let () =
+  Markup.string "&amp;" |> Markup.parse_html ~context:`Document |> Markup.signals |> Markup.drain
 
 let is_hex_digit = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false
 
@@ -103,19 +104,22 @@ let with_character_numbers source =
   copy 0 0;
   Buffer.contents fixed
 
-let html_parser ?report ?context ?encoding source =
+type html_context = Document | Body_fragment
+
+let html_parser ~context ?encoding source =
+  let context = match context with Document -> `Document | Body_fragment -> `Fragment "body" in
   source
   |> with_character_numbers
   |> Markup.string
-  |> Markup.parse_html ?report ?context ?encoding
+  |> Markup.parse_html ~context ?encoding
 
-let html_signals ?context ?encoding source =
-  Markup.signals (html_parser ?context ?encoding source)
+let html_signals ~context ?encoding source =
+  Markup.signals (html_parser ~context ?encoding source)
 
-let parse_html source = trees ~element:html_element (html_signals source)
+let parse_html ~context source = trees ~element:html_element (html_signals ~context source)
 
-let parse_html_text text =
-  trees ~element:html_element (html_signals ~encoding:Markup.Encoding.utf_8 text)
+let parse_html_text ~context text =
+  trees ~element:html_element (html_signals ~context ~encoding:Markup.Encoding.utf_8 text)
 
 (* This limits the depth of emitted elements. The HTML parser may buffer
    a subtree internally before emitting even the first start signal. *)
@@ -152,7 +156,7 @@ type html_limits = {
 
 type html_refusal = Allocation | Cpu | Recoveries | Depth | Unclosed
 
-let bounded_html_text ?context ~limits ~report text consume =
+let bounded_html_text ~context ~limits ~report text consume =
   let exception Budget of html_refusal in
   let errors = ref 0 in
   let start = Sys.time () and allocated = Gc.allocated_bytes () in
@@ -174,7 +178,7 @@ let bounded_html_text ?context ~limits ~report text consume =
       if i mod 1024 = 0 || i = String.length source then check ();
       if i = String.length source then None
       else (incr cursor; Some source.[i])) in
-    let parser = Markup.parse_html ?context ~report:recovery ~encoding:Markup.Encoding.utf_8 input in
+    let parser = Markup.parse_html ~context ~report:recovery ~encoding:Markup.Encoding.utf_8 input in
     let signals = Markup.signals parser |> bounded_depth |> Markup.map (fun signal -> check (); signal) in
     (* Only expose the checked stream. The source position still belongs
        to the original parser, including for buffered signals. *)
@@ -201,7 +205,7 @@ let parse_html_text_with_closed_element ~limits ~name ~id text =
        | _ -> ());
       signal in
     signals |> Markup.map remember |> trees ~element:html_element in
-  match bounded_html_text ~limits ~report text document with
+  match bounded_html_text ~context:`Document ~limits ~report text document with
   | Error _ as error -> error
   | Ok nodes when Locations.disjoint !selected !unmatched -> Ok nodes
   | Ok _ -> Error Unclosed
@@ -213,7 +217,7 @@ let parse_html_text_with_closed_element ~limits ~name ~id text =
    parser's own at once. As a fragment, it would open with its first element, and
    the parser holds an inline one back until it closes (24 s for 68 KB). *)
 let root_html_attribute key source =
-  let signals = html_signals ~context:`Document source in
+  let signals = html_signals ~context:Document source in
   let rec first () =
     match Markup.next signals with
     | None -> None
@@ -224,7 +228,7 @@ let root_html_attribute key source =
   first ()
 
 let html_head source =
-  let signals = html_signals source in
+  let signals = html_signals ~context:Document source in
   match Markup.next (Markup.elements (fun (_, name) _ -> String.equal name "head") signals) with
   | None -> []
   | Some head ->

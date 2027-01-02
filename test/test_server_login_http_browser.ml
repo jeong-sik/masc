@@ -12,7 +12,7 @@ let login_of page = Account_page_reading.login ~start:"/auth/github/start" page
 (* Where a login started from [page] comes back to: the value of each
    return_to field, read from the page as a browser parses it. *)
 let return_to_of page =
-  Markup_document.parse_html page
+  Markup_document.parse_html ~context:Document page
   |> Markup_document.elements_named "input"
   |> List.filter_map (fun input ->
     match Markup_document.attribute "name" input with

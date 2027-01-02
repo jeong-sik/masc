@@ -75,7 +75,7 @@ let described all button =
 ;;
 
 let login ~start page =
-  let all = elements (Doc.parse_html page) in
+  let all = elements (Doc.parse_html ~context:Document page) in
   let posts_to_start (node, _) =
     named "form" node && keyword "method" node = Some "post" && Doc.attribute "action" node = Some start
   in

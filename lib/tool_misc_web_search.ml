@@ -87,7 +87,7 @@ type simulated_provider_outcome =
   ]
 
 let clean_search_text text =
-  Markup_document.parse_html text
+  Markup_document.parse_html ~context:Body_fragment text
   |> List.map Markup_document.text_content
   |> String.concat ""
   |> String_util.collapse_whitespace

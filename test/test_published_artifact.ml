@@ -889,7 +889,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
           match String_util.find_substring rendered "\r\n\r\n" with
           | Some index -> String.sub rendered (index + 4) (String.length rendered - index - 4)
           | None -> Alcotest.fail "expected an HTTP response body" in
-        let elements name = Markup_document.(elements_named name (parse_html_text body)) in
+        let elements name = Markup_document.(elements_named name (parse_html_text ~context:Document body)) in
         (match elements "iframe" with
          | [ frame ] ->
            Alcotest.(check (option string)) "it opens still" (Some "") (Markup_document.attribute "sandbox" frame);
@@ -935,7 +935,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
               ( String.lowercase_ascii (String.sub rendered 0 index)
               , String.sub rendered (index + 4) (String.length rendered - index - 4) )
             | None -> Alcotest.fail "expected an HTTP response body" in
-          let elements name = Markup_document.(elements_named name (parse_html_text body)) in
+          let elements name = Markup_document.(elements_named name (parse_html_text ~context:Document body)) in
           let page =
             match elements "iframe" with
             | [ frame ] ->

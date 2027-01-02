@@ -69,7 +69,10 @@ let said db (ctx : Clock.context) =
 let line zone (said : History.script) =
   let piece = said.spoken.piece in
   let+ at = local zone said.at in
-  `Assoc [ "aired_at", at; "speaker", optional piece.pc_speaker; "text", optional piece.pc_words ]
+  let notice = match piece.pc_sort with
+    | Radio_panel_laws.Spot -> [ "station_notice", `Bool true ]
+    | Radio_panel_laws.Voice | Radio_panel_laws.Track -> [] in
+  `Assoc ([ "aired_at", at; "speaker", optional piece.pc_speaker; "text", optional piece.pc_words ] @ notice)
 
 (* -- What belongs to the script. -- *)
 

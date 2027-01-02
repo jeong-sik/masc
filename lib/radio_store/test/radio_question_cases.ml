@@ -92,7 +92,10 @@ let whole db =
     Json.(json |> member "listener_request" |> member "query" |> to_string);
   texts "this programme and the one before it, with what the station announced"
     [ "Rain until noon"; "Good morning"; "The first trains are running" ]
-    (strings "text" (list "recently_aired" json))
+    (strings "text" (list "recently_aired" json));
+  let notice row = Json.member "station_notice" row = `Bool true in
+  texts "and which of them nobody said in a conversation" [ "Rain until noon" ]
+    (strings "text" (List.filter notice (list "recently_aired" json)))
 
 let room db =
   lines db;

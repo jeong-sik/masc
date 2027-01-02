@@ -179,6 +179,7 @@ describe('Timeline lines folded by the clock', () => {
     const view = render(html`<${Live} rows=${[signal, message(clock(21, 2), 'first'), { ...signal, id: 'alone', ts: clock(20, 5), instant: new Date(clock(20, 5) * 1000) }]} />`)
     expect(cell(windows(view)[0]!, 'Patchbay')).toBeUndefined()
     expect(totals(view)).toEqual(['1건', '신호 1'])
+    expect(view.container.querySelector('.ct-count')!.textContent).toMatch(/^1건/)
   })
 
   it('keeps one service in one column down the list, and sums the services past the last column', () => {

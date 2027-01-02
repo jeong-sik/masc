@@ -60,6 +60,9 @@ export interface UnreadReceipts {
 export interface Unread {
   readonly receipts?: UnreadReceipts
   readonly gaps: readonly Gap[]
+  /** When the last of the newest pages ends, in Unix seconds. A list that none
+   *  of their records is for is read on from here. */
+  readonly newestEnd?: number
 }
 
 export const stretchKey = ({ from, until }: Stretch, channelsOnly: boolean) => `${channelsOnly ? 'channels' : 'all'}:${from}-${until}`

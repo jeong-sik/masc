@@ -27,6 +27,10 @@ export interface TimelineLine {
   readonly open: boolean
 }
 
+/** When the stretch that holds a moment ends, in Unix seconds. */
+export const stretchEnd = (seconds: number, minutes: WindowMinutes) =>
+  coordinate(new Date(seconds * 1000), minutes * 60).start! / 1000 + minutes * 60
+
 const itemRows = (item: StreamItem): readonly TimelineRow[] => item.kind === 'row' ? [item.row] : item.rows
 
 /** The lines of each stretch by itself. A group gathers its records from a
@@ -112,7 +116,7 @@ const one = (row: TimelineRow): Tallied => ({
 // A cable keeps only its last signal and a service's notice is seen only while
 // this screen is open. Counted beside records that are kept, they would say
 // that less happened earlier.
-const isKept = (row: TimelineRow) => row.flow !== 'patch' && row.flow !== 'change'
+export const isKept = (row: TimelineRow) => row.flow !== 'patch' && row.flow !== 'change'
 
 const tallied = ({ rows, unread }: TimeWindow): readonly Tallied[] => [...rows.filter(isKept).map(one), ...unread]
 

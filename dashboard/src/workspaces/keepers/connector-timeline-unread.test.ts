@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { decisionGaps, type DecisionPage } from './connector-decision-model'
-import { decodeReceiptCounts, withoutRead } from './connector-timeline-unread'
+import { decisionGaps, type DecisionPages } from './connector-decision-model'
+import { decodeReceiptCounts, gapsFor, withoutRead } from './connector-timeline-unread'
 import type { Receipt } from './external-activity'
 
 const message = (ts: number, id: string, keeper = 'studio'): Receipt => ({
@@ -29,23 +29,31 @@ describe('Receipts the server only counted', () => {
 })
 
 describe('What the lists of decisions leave out', () => {
-  const pages: Record<'inputs' | 'asks' | 'approvals' | 'gate' | 'history', DecisionPage> = {
+  const pages: DecisionPages = {
     inputs: { rows: [] }, asks: { rows: [] }, approvals: { rows: [] }, gate: { rows: [] }, history: { rows: [] },
   }
 
+  const connected = new Set(['github'])
+  const gapsIn = (changes: Partial<DecisionPages>) => decisionGaps({ ...pages, ...changes }, connected)
+
   it('names no gap when every list is whole', () => {
-    expect(decisionGaps(pages)).toEqual([])
-    expect(decisionGaps({ ...pages, asks: { rows: [], reached: 500, earlierByKeeper: new Map() } })).toEqual([])
+    expect(gapsIn({})).toEqual([])
+    expect(gapsIn({ asks: { rows: [], reached: 500, earlierByKeeper: new Map() } })).toEqual([])
   })
 
   it('names the Keepers whose older questions were counted, and the moment an unfinished history reached', () => {
-    const gaps = decisionGaps({ ...pages, asks: { rows: [], reached: 500, earlierByKeeper: new Map([['studio', 2], ['art', 0]]) },
+    const gaps = gapsIn({ asks: { rows: [], reached: 500, earlierByKeeper: new Map([['studio', 2], ['art', 0]]) },
       history: { rows: [], reached: 700, next: 'f'.repeat(64) } })
     expect(gaps).toMatchObject([{ until: 500, keeper: 'studio' }, { until: 700 }])
     expect(gaps[1]!.services).toBeUndefined()
   })
 
   it('takes an unread list for one that can have left anything out', () => {
-    expect(decisionGaps({ ...pages, gate: null, approvals: { rows: [], issue: 'x' } }).map(gap => gap.until)).toEqual([Infinity, Infinity])
+    const gaps = gapsIn({ gate: null, approvals: { rows: [], issue: 'x' } })
+    expect(gaps.map(gap => gap.until)).toEqual([Infinity, Infinity])
+    // A decision about a connected service stands in that service's column.
+    for (const gap of gaps) expect(gap.services?.has('github')).toBe(true)
+    expect(gapsFor(gaps, { services: ['github'] })).toHaveLength(2)
+    expect(gapsFor(gaps, { services: ['slack'] })).toHaveLength(0)
   })
 })

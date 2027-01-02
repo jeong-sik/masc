@@ -16,7 +16,7 @@ import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-s
 import { readGatePayload } from '../work/approval-input-preview'
 import { answerInput, inputTopic, loadInputRequests, type InputResponse } from './connector-input'
 import { useInputDrafts } from './connector-input-draft'
-import { approvalRow, askRow, inputRow, decisionGaps, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type GateScope, type TimelineDecision } from './connector-decision-model'
+import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionPages, type DecisionSource, type GateScope, type TimelineDecision } from './connector-decision-model'
 import { questionHistoryHours, readTimelineAsks } from './connector-questions'
 
 type ReadSource = DecisionSource | 'history'
@@ -384,10 +384,10 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     void refreshPendingHitl(undefined, { sources: [row.source] })
   }
   const reads = Object.values(sources)
-  const gaps = useMemo(() => decisionGaps({ inputs: inputs.page, asks: asks.page, approvals: approvals.page,
+  const pages = useMemo<DecisionPages>(() => ({ inputs: inputs.page, asks: asks.page, approvals: approvals.page,
     gate: gate.page, history: history.page }), [inputs.page, asks.page, approvals.page, gate.page, history.page])
   return {
-    personal, history, gate, asks, rows, reads, gaps, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
+    personal, history, gate, asks, rows, reads, pages, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
     includeEarlier, setIncludeEarlier, taskLinked, changingHistory: choice !== undefined && asks.pending,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),

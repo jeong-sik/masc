@@ -10,6 +10,7 @@ import { callNames, loadCallNames } from '../runtime/model-names'
 import type { TimelineAccounts } from './connector-timeline-columns'
 import { readPersonalCalls, usePersonalRoster } from './connector-personal'
 import { useTimelineDecisions } from './connector-decision-read'
+import { decisionGaps } from './connector-decision-model'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { useConnectorChanges, type ConnectorChanges } from './connector-change-feed'
@@ -20,7 +21,7 @@ import { readConnectorCalls, timelinePageReader, type KeeperCalls, type Timeline
 import { useReceiptHistory, useTimelineActivity, type ChannelSelection } from './connector-activity-read'
 import { earlierCalls, readCallRange, type EarlierCalls } from './connector-earlier-calls'
 import { useUnreadReceipts, type ListReach } from './connector-stretch-read'
-import { canShow, type Gap, type Unread } from './connector-timeline-unread'
+import { canShow, type Unread } from './connector-timeline-unread'
 import { isActivityId } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
@@ -180,6 +181,7 @@ interface HistoryRead {
 
 interface EarlierRead {
   readonly of: HistoryRead['pages']
+  readonly ending?: number
   readonly calls: ReadonlyMap<string, EarlierCalls>
 }
 
@@ -403,16 +405,18 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   // the folded list alone, once the receipts have settled how far back it goes.
   const complete = !busy && !read.period ? pages : undefined
   const [earlierRead, setEarlierRead] = useState<EarlierRead | null>(null)
-  const earlier = reach && earlierRead && earlierRead.of === complete ? earlierRead.calls : noCalls
+  const ending = reach?.until
+  const earlier = reach && earlierRead && earlierRead.of === complete && earlierRead.ending === ending ? earlierRead.calls : noCalls
   const extender = useRef<ReturnType<typeof earlierCalls> | null>(null)
   useEffect(() => {
     if (!complete) return
     const ctrl = new AbortController()
     extender.current = earlierCalls(ctrl.signal, sources, complete, readCallRange(summaries), calls => {
-      setEarlierRead(old => ({ of: complete, calls: new Map(old?.of === complete ? old.calls : undefined).set(calls.name, calls) }))
-    })
+      setEarlierRead(old => ({ of: complete, ending,
+        calls: new Map(old?.of === complete && old.ending === ending ? old.calls : undefined).set(calls.name, calls) }))
+    }, ending)
     return () => { ctrl.abort(); extender.current = null }
-  }, [complete, sources, summaries])
+  }, [complete, sources, summaries, ending])
   const settledReach = receiptRead.settled ? reach : undefined
   useEffect(() => {
     const filters = settledReach?.filters
@@ -427,7 +431,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     && (settled.reached ?? Infinity) > (settledReach.from ?? Infinity)
   useEffect(() => { if (moreDecisions) olderDecisions.current() }, [moreDecisions, settled, olderDecisions])
   const unread = useMemo<Unread>(() => {
-    const gaps: Gap[] = [...decisions.gaps]
+    const gaps = decisionGaps(decisions.pages, new Set(sources.flatMap(source => source.connections.map(c => c.providerId))))
     // Whose calls are missing is not known until the connections are.
     if (props.resolving || props.unavailable) gaps.push({ kind: 'tool', until: Infinity })
     for (const { name, connections } of sources) {
@@ -435,14 +439,21 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       const until = !page || page.failed ? Infinity : page.full ? earlier.get(name)?.from ?? page.from ?? Infinity : -Infinity
       if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services: new Set(connections.map(c => c.providerId)) })
     }
-    return { receipts: { ...receiptRead.unread, counts: receiptRead.unread.counts.filter(readable) }, gaps }
-  }, [decisions.gaps, props.resolving, props.unavailable, sources, pages, earlier, receiptRead.unread, readable])
+    const ends = [...pages?.values() ?? []].flatMap(page => page.from ?? [])
+    if (Number.isFinite(receiptRead.unread.readFrom)) ends.push(receiptRead.unread.readFrom)
+    return { receipts: { ...receiptRead.unread, counts: receiptRead.unread.counts.filter(readable) }, gaps,
+      newestEnd: ends.length ? Math.max(...ends) : undefined }
+  }, [decisions.pages, props.resolving, props.unavailable, sources, pages, earlier, receiptRead.unread, readable])
   const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
     ...all.flatMap(page => page.rows), ...[...earlier.values()].flatMap(calls => calls.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : patchRead.kind === 'loading' ? patchRead.previous?.rows ?? [] : []),
   ], [all, earlier, receipts, patchRead, decisionRows, changes?.rows])
-  const issues = all.filter(page => page.failed || page.warning)
+  const issues = all.flatMap(({ name, failed, warning }) => {
+    const before = earlier.get(name)
+    const issue = failed || before?.failed ? '조회 실패' : warning ?? before?.warning
+    return issue ? [{ name, issue }] : []
+  })
   const failureLookup = read.period?.kind === 'failures' || read.period?.kind === 'failure-turn'
   const partialCalls = issues.length > 0 || sources.length === 0 || all.some(page => page.full)
   const clockReversed = all.some(page => page.clockReversed)
@@ -532,7 +543,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     `}
     ${issues.length > 0 && html`<details>
       <summary>조회 실패 또는 일부 기록 · Keeper ${issues.length}명</summary>
-      ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
+      ${issues.map(({ name, issue }) => html`<div key=${name}><bdi>${name}</bdi> · ${issue}</div>`)}
     </details>`}
   `
   return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}

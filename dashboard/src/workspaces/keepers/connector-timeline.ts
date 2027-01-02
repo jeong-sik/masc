@@ -21,7 +21,7 @@ import {
 } from './connector-timeline-turns'
 import type { ListReach } from './connector-stretch-read'
 import { canCount, canShow, channelsOnly, countMatches, gapsFor, receiptOutcomes, stretchRead, type Gap, type ReceiptCount, type Unread } from './connector-timeline-unread'
-import { lineAnchor, lineFor, stretchItems, timelineLines, windowColumns, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
+import { isKept, lineAnchor, lineFor, stretchEnd, stretchItems, timelineLines, windowColumns, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
 import { ConversationCard } from './connector-conversation-card'
 import { ActivityGroupRow, TurnRow, WindowHead, WindowRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
@@ -37,7 +37,7 @@ import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type SlackMentionCheck, type WebhookVisibility } from './external-activity'
 import { SlackMentionChecks } from './connector-slack-mention-checks'
 import { recentRange, rememberedScope, windowMinutes, type AskVisibility, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineCall, type TimelineOutcome, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
@@ -65,6 +65,7 @@ const choicesByFlow = (Object.keys(flows) as (keyof typeof flows)[])
   .map(id => ({ id, label: flows[id], Icon: flowIcons[id] }))
 
 const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
+const momentLabel = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 type RenderResult = (row: TimelineCall) => ReactNode
 interface TimelineProps {
   readonly personal?: boolean
@@ -570,16 +571,21 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
   const shown = useMemo(() => items.flatMap<TimelineRow>(({ item, open }) =>
     item.kind === 'row' ? [item.row] : open ? [] : item.rows), [items])
   // The folded list is read and counted as many stretches back as it may show
-  // lines. An older line, of a Keeper idle since, says what it leaves out.
+  // lines. It starts at the newest record of any kind or at the end of the
+  // chosen dates, and not at the newest match: that can be a month old, and
+  // everything since would be read to reach it. Such a line says what it
+  // leaves out instead.
+  const newest = useMemo(() => stretch === undefined ? undefined
+    : received.reduce<number | undefined>((last, { instant }) => instant
+      ? Math.max(last ?? -Infinity, instant.getTime() / 1000) : last, undefined) ?? unread?.newestEnd,
+  [stretch, received, unread?.newestEnd])
   const reach = useMemo(() => {
     if (stretch === undefined) return null
     const until = later.to ? dayStart(later.to, 1) : undefined
-    const newest = lines.reduce((last, { item }) => item.kind === 'window' ? Math.max(last, item.until) : last, -Infinity)
-    const readFrom = Math.min(unreadReceipts?.readFrom ?? Infinity, until ?? Infinity)
-    const start = Number.isFinite(newest) ? newest : Number.isFinite(readFrom) ? readFrom : undefined
+    const start = newest === undefined ? undefined : Math.min(stretchEnd(newest, stretch), until ?? Infinity)
     return { until, span: batch * stretch * 60,
       from: start && Math.max(later.from ? dayStart(later.from) : 0, start - limit * stretch * 60) }
-  }, [stretch, lines, later, limit, unreadReceipts?.readFrom])
+  }, [stretch, newest, later, limit])
   const wantsReceipts = countable && visibility !== undefined && gapsFor([{ kind: 'receipt', until: Infinity, services: receiptServices }], later).length > 0
   const reachFrom = reach?.from
   const reachUntil = reach?.until
@@ -660,8 +666,8 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
   const grouped = stretch !== undefined || lineCount < results.length
   const unreadCount = useMemo(() => unreadCounts.reduce((sum, { count }) => sum + count, 0), [unreadCounts])
   // Every line is on the page and the list still does not reach its beginning.
-  const earlierStretches = remaining === 0 && reach?.from !== undefined && !later.oldest
-    && (!later.from || reach.from > dayStart(later.from)) && gaps.some(gap => gap.until <= reach.from! && gap.until > -Infinity)
+  const readBackTo = remaining === 0 && reach?.from !== undefined && !later.oldest
+    && reach.from > (later.from ? dayStart(later.from) : 0) && gaps.some(gap => gap.until <= reach.from! && gap.until > -Infinity) ? reach.from : undefined
   const columns = useMemo(() => windowColumns(lines), [lines])
   // Each day names the columns above its first window.
   const heads = useMemo(() => {
@@ -885,7 +891,7 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
     returnToStart()
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
-  const count = results.length + unreadCount
+  const count = (stretch === undefined ? results.length : results.filter(isKept).length) + unreadCount
   const countLabel = count === 0 && (busy || incomplete || gaps.length > 0)
     ? busy ? '조회 중' : '조회 불완전'
     : count.toLocaleString() + '건'
@@ -923,13 +929,17 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
   </button>`
   const messagesOnlyRead = channelsOnly(later)
   const renderWindow = (span: TimeWindow, open: boolean) => {
-    const held = unreadReceipts && !byOccurrence ? stretchRead(unreadReceipts.stretches, span, messagesOnlyRead) : undefined
-    const left = span.unread.length > 0 || gaps.some(gap => gap.kind === 'receipt' && gap.until > span.from)
+    const uncounted = gaps.some(gap => gap.kind === 'receipt' && gap.until > span.from)
+    const left = span.unread.length > 0 || uncounted
+    // The webhooks of everyone stand between the few messages of one Keeper.
+    // The count says whether any of them is among the records to read.
+    const withoutWebhooks = messagesOnlyRead || (!uncounted && left && span.unread.every(({ service }) => isChannel(service)))
+    const held = unreadReceipts && !byOccurrence ? stretchRead(unreadReceipts.stretches, span, withoutWebhooks) : undefined
     const read = unreadReceipts?.read
     const toRead = read && !byOccurrence && left && held?.next !== null
     return html`<${WindowRow} span=${span} columns=${columns} names=${accounts?.personal} open=${open} toggle=${() => toggleGroup(span)}
       gaps=${held?.next === null ? readGaps : gaps}
-      held=${held} readMore=${toRead ? () => read(span, messagesOnlyRead) : undefined} />`
+      held=${held} readMore=${toRead ? () => read(span, withoutWebhooks) : undefined} />`
   }
   const feed = mode !== 'stream' && shown.length > 0 ? html`
         <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
@@ -963,7 +973,9 @@ function TimelineView({ target, sources, rows: initialRows, unread, onReach, ren
           })}
         </div>
         ${more}
-        ${earlierStretches && html`<button type="button" className="ct-next" onClick=${loadMore}>이전 시간대 더 보기</button>`}
+        ${readBackTo !== undefined && html`<button type="button" className="ct-next" onClick=${loadMore}>
+          ${momentLabel.format(readBackTo * 1000)} 이전 더 보기
+        </button>`}
         </div>
       `
   return html`

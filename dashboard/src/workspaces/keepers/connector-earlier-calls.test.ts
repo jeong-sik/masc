@@ -44,6 +44,15 @@ describe('Connector calls behind the newest page', () => {
     expect(seen.at(-1)!.rows.map(row => row.entry.ts)).toEqual([90, 85, 80, 75, 70, 60])
   })
 
+  it('starts at the end of a list of past days, not at the newest page', async () => {
+    const { read, asked } = log([95, 90, 45, 40, 30], 3)
+    const seen: EarlierCalls[] = []
+    earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), read, next => seen.push(next), 50).want(20, all)
+    await vi.waitFor(() => expect(seen.at(-1)?.from).toBe(20))
+    expect(seen.at(-1)!.rows.map(row => row.entry.ts)).toEqual([45, 40, 30])
+    expect(Math.max(...asked.map(([, until]) => until))).toBeCloseTo(50, 1)
+  })
+
   it('reads only the chosen Keepers whose newest page left calls out', async () => {
     const voice = source('voice')
     const art = source('art')

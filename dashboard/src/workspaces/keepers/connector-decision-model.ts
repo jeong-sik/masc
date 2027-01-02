@@ -154,21 +154,26 @@ export interface DecisionPage {
   }
 }
 
+export type DecisionPages = Readonly<Record<DecisionSource | 'history', DecisionPage | null>>
+
 /** What each list of decisions leaves out. A list that could not be read may
- *  have left out anything. */
-export function decisionGaps(pages: Readonly<Record<DecisionSource | 'history', DecisionPage | null>>): Gap[] {
+ *  have left out anything. A decision about a connected service stands under
+ *  that service (see groupDecisions), and the lists do not say which. */
+export function decisionGaps(pages: DecisionPages, connected: ReadonlySet<string>): Gap[] {
   const gaps: Gap[] = []
   for (const source of ['inputs', 'asks', 'approvals', 'gate'] as const) {
     const page = pages[source]
-    const services = new Set<string>([decisionConnections[source].providerId])
+    const own = decisionConnections[source].providerId
+    // An input names its service itself, connected here or not.
+    const services = source === 'inputs' ? undefined : new Set<string>(source === 'asks' ? [own] : [own, ...connected])
     if (!page || (page.issue && !page.rows.length)) gaps.push({ kind: 'decision', until: Infinity, services })
     else if (page.reached === undefined) continue
     else if (source === 'asks') {
       for (const [keeper, count] of page.earlierByKeeper ?? []) {
         if (count > 0) gaps.push({ kind: 'decision', until: page.reached, services, keeper })
       }
-    // A Gate that decided nothing lately has no column to mark. How far back its
-    // list goes stands with the other ranges above the list.
+    // A Gate that decided nothing in its whole window gives no reason to expect
+    // more before it. How far back its list goes stands above the list.
     } else if (page.rows.some(row => row.decision.kind === 'resolved')) gaps.push({ kind: 'decision', until: page.reached, services })
   }
   const { history } = pages

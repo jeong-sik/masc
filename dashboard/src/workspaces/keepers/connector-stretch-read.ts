@@ -56,8 +56,10 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
-    const query = new URLSearchParams({ webhooks: visibility, before: tail.id, from: String(from),
-      ...(until !== undefined && { until: String(until) }) })
+    // A period that ends before the page does needs no cursor, and with one the
+    // server would go through everything between the two again.
+    const query = new URLSearchParams({ webhooks: visibility, from: String(from),
+      ...(until !== undefined && { until: String(until) }), ...((until === undefined || until > tail.ts) && { before: tail.id }) })
     void apiGet(`${path}/counts?${query}`, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: raw => decodeReceiptCounts(raw, { from, until: until ?? Infinity }) }).then(result => {
       if (!current()) return

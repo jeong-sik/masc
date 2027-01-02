@@ -168,7 +168,8 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
 }
 
 // Receipts behind the newest page are only counted, and the calls behind the
-// newest fifty cannot be read. Neither may look like nothing happened.
+// newest fifty cannot be read. Neither may look like nothing happened. Every
+// decision is read here, so that only those calls are missing.
 async function checkUnreadStretches({ page, origin, activity, list, size, capture, press }) {
   const { entries } = activity
   const last = entries.at(-1)
@@ -185,12 +186,20 @@ async function checkUnreadStretches({ page, origin, activity, list, size, captur
       const rows = new URL(route.request().url()).searchParams.has('from') ? earlier : entries
       return route.fulfill({ json: { ...activity, entries: rows, next: rows.at(-1).id } })
     }],
+    [url => url.origin === origin && url.pathname === '/api/v1/external-activity/gate', route => route.fulfill({ json: {
+      identity_operations: [], approval_queue: [], recent_resolved: [],
+      recent_resolved_page: { returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false },
+    } })],
     [url => url.origin === origin && url.pathname === '/api/v1/external-activity/counts', route => {
       const from = Number(new URL(route.request().url()).searchParams.get('from'))
       return route.fulfill({ json: { schema: 'masc.external_activity.counts.v1', step: 300, from, counts: counts.filter(row => row.at >= from) } })
     }],
     [url => url.origin === origin && url.pathname === '/graphql', route => {
-      const read = toolCallsRead(route.request().url(), { body: route.request().postData() })
+      const body = { body: route.request().postData() }
+      if (parseGraphqlRequest(route.request().url(), body)?.op === 'ConnectorQuestionsQuery') {
+        return route.fulfill({ json: { data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, olderByKeeper: [], asks: [] } } } })
+      }
+      const read = toolCallsRead(route.request().url(), body)
       if (read?.keeper !== 'dawn') return route.fallback()
       if (read.kind === 'calls') return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
       return read.kind === 'recent' ? route.fulfill({ json: { data: toolCallsData(read, { calls }) } }) : route.fallback()
@@ -210,7 +219,9 @@ async function checkUnreadStretches({ page, origin, activity, list, size, captur
   const busiest = windows.nth(2)
   await busiest.getByText(/14,002건/).waitFor()
   assert.equal(await windows.count(), 4)
-  const github = index => windows.nth(index).locator('.ct-window-count[title^="GitHub"]')
+  const cell = (index, service) => windows.nth(index).locator(`.ct-window-count[title^="${service}"]`)
+  const github = index => cell(index, 'GitHub')
+  assert.equal(await cell(2, 'Webhook').getAttribute('data-partial'), null, 'Counted webhooks look unread')
   assert.equal(await github(0).getAttribute('data-partial'), null, 'A stretch after the oldest read call is complete')
   assert.equal(await github(1).getAttribute('data-partial'), 'true', 'A stretch read in part looks complete')
   assert.match(await github(2).getAttribute('title'), /아직 읽지 않음/, 'Unread calls look like no calls')

@@ -9,9 +9,11 @@ import { SAME_INSTANT } from './connector-timeline-unread'
 export interface EarlierCalls {
   readonly name: string
   readonly rows: KeeperCalls['rows']
-  /** Every connector call from here to the newest page is read, in Unix seconds. */
+  /** Every connector call from here to the newest page, or to the end of the
+   *  list, is read. In Unix seconds. */
   readonly from: number
   readonly failed: boolean
+  readonly warning?: string
 }
 
 type ReadRange = (source: TimelineSource, from: number, until: number, signal: AbortSignal) => Promise<KeeperCalls>
@@ -28,14 +30,17 @@ export const readCallRange = (personal: boolean): ReadRange => async (source, fr
 
 /** Extends the newest pages back to the moment the list shows. The newest page
  *  of a busy Keeper can end within the hour, and most of it is calls of other
- *  tools. Only the connected services' calls are read here. */
+ *  tools. Only the connected services' calls are read here. A list that ends
+ *  earlier, at `ending`, is read from there: nothing after it is shown. */
 export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSource[], pages: ReadonlyMap<string, KeeperCalls>,
-  read: ReadRange, publish: (calls: EarlierCalls) => void) {
+  read: ReadRange, publish: (calls: EarlierCalls) => void, ending = Infinity) {
   const epoch = currentSessionEpoch()
   const calls = new Map<string, EarlierCalls>()
   for (const { name } of sources) {
     const page = pages.get(name)
-    if (page?.full && !page.failed && page.from !== undefined) calls.set(name, { name, rows: [], from: page.from, failed: false })
+    if (page?.full && !page.failed && page.from !== undefined) {
+      calls.set(name, { name, rows: [], from: Math.min(page.from, ending), failed: false })
+    }
   }
   const reading = new Set<string>()
   let wanted = Infinity
@@ -55,6 +60,7 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
       name: source.name, rows: [...held.rows, ...page.rows.filter(row => !known.has(row.id))],
       // A full page that gets no further would be read for ever.
       from: page.failed ? held.from : reached, failed: page.failed === true || reached >= held.from,
+      warning: page.warning ?? held.warning,
     }
     calls.set(source.name, next)
     publish(next)

@@ -672,17 +672,26 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_picture_reads_refuse_wrong_media_and_oversize_data(self):
         await self.keep()
-        key = PHOTO_KEY
-        address = PHOTO_PATH
         with closing(sqlite3.connect(self.shelf.path)) as db, db:
-            db.execute("UPDATE pictures SET kind='image/png' WHERE key=?", (key,))
-        with self.assertLogs("radio.web", "ERROR"):
-            wrong = await self.client.get(address)
+            db.execute("UPDATE pictures SET kind='image/png' WHERE key=?", (PHOTO_KEY,))
+        with self.assertLogs("radio.web", "ERROR") as messages:
+            wrong = await self.client.get(PHOTO_PATH)
         self.assertEqual(wrong.status, 500)
-        self.assertNotIn(JPEG.body, await wrong.read())
+        body = await wrong.read()
+        self.assertNotIn(JPEG.body, body)
+        self.assertNotIn(base64.b64encode(JPEG.body), body)
+        self.assertNotIn(base64.b64encode(JPEG.body).decode(), "\n".join(messages.output))
+
+        # The transport must carry the entire upper bound after a failed read.
+        exact = JPEG.body.ljust(MAX_PICTURE_BYTES, b"x")
         with closing(sqlite3.connect(self.shelf.path)) as db, db:
-            db.execute("UPDATE pictures SET body=zeroblob(?) WHERE key=?", (MAX_PICTURE_BYTES + 1, key))
-        self.assertEqual((await self.client.get(address)).status, 404)
+            db.execute("UPDATE pictures SET kind=?,body=? WHERE key=?", (JPEG.kind, exact, PHOTO_KEY))
+        recovered = await self.client.get(PHOTO_PATH)
+        self.assertEqual((recovered.status, recovered.content_type), (200, JPEG.kind))
+        self.assertEqual(await recovered.read(), exact)
+        with closing(sqlite3.connect(self.shelf.path)) as db, db:
+            db.execute("UPDATE pictures SET body=? WHERE key=?", (exact + b"x", PHOTO_KEY))
+        self.assertEqual((await self.client.get(PHOTO_PATH)).status, 404)
 
     @contextmanager
     def during_picture(self, advance):
@@ -936,6 +945,9 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((page["cover"], page["artist"]), (None, None))
         self.assertEqual((await self.client.get(f"/notes/pictures/{'0' * 64}")).status, 404)
         self.assertFalse(self.shelf.path.exists())
+        # The already running reader must see the collector's first publication.
+        await self.keep()
+        self.assertEqual((await self.page(song))["cover"], f"/notes/pictures/{COVER_KEY}")
 
     async def test_one_address_cannot_ask_for_pictures_without_end(self):
         address = f"/notes/pictures/{'0' * 64}"

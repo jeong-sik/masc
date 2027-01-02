@@ -144,14 +144,18 @@ let send ~max_reply_bytes ?id port target what run =
   let+ answer = run change ~fits in
   confirmed answer
 
-let editor ~connect ~station =
+let records ~connect ~station =
   match station with
   | None -> Command.refused "refused" "Configure a radio data directory and station.toml first"
   | Some path ->
     let* db = match connect () with
       | Ok db -> Ok db
       | Error _ -> Command.refused "unavailable" "Check that the station has opened its records." in
-    Ok (path, Configure.check_edit db)
+    Ok (path, db)
+
+let editor ~connect ~station =
+  let+ path, db = records ~connect ~station in
+  path, Configure.check_edit db
 
 let settings ~connect ~station ~settings_changed send fields =
   let* request = invalid (Settings.request fields) in
@@ -243,17 +247,56 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let operator_settings ~connect ~station ~settings_changed ~max_reply_bytes ~previous_pending
-    ?equipment ?id name arguments =
-  let respond (port : Reply.port) (target : Laws.desk) ~by:_ fields =
-    let send = send ~max_reply_bytes ?id port target in
-    match port, target, equipment with
-    | Operator, Settings, None ->
-      settings ~connect ~station ~settings_changed send fields
-    | Operator, Voices, Some equipment ->
-      profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields
-    | Operator, Settings, Some _ | Operator, Voices, None ->
-      Command.refused "invalid_input" "Expected voice equipment only for the voice editor"
-    | Keeper, _, _
-    | Operator, (Configure | Listeners | Shifts | Request_reply | Newsroom), _ -> unknown_tool () in
-  answer ~max_reply_bytes ?id arguments (at_a_desk respond ~previous_pending name)
+let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 4 ]
+
+(* The caller supplies only [arguments]. The station adds the controller's
+   previous-operation flag and the equipment or output ports after that
+   object. No path or clock can be selected by a tool invocation. *)
+type attachment = Bare | Equipment of Yojson.Safe.t | Outputs of Yojson.Safe.t
+
+let ports value =
+  let port name value =
+    let* text = Radio_store.Fields.as_text name value in
+    if Addon_records.Json.is_blank text then Error "A station port needs a name" else Ok text in
+  let* outputs = Radio_store.Fields.as_list port "station_outputs" value in
+  match Addon_records.Json.repeated outputs with
+  | Some _ -> Error "The station reports a port twice"
+  | None -> Ok outputs
+
+let exchange ~connect ~station ~now ~max_reply_bytes ~question line =
+  let changed = ref false and ready = ref false in
+  let settings_changed () = changed := true in
+  let signal_ready () = ready := true in
+  let serve attachment name previous_pending arguments =
+    let respond (port : Reply.port) (target : Laws.desk) ~by fields =
+      let send = send ~max_reply_bytes port target in
+      match port, target, attachment with
+      | Operator, Settings, Bare ->
+        settings ~connect ~station ~settings_changed send fields
+      | Operator, Voices, Equipment equipment ->
+        profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields
+      | (Keeper | Operator), Shifts, Outputs names ->
+        let* outputs = invalid (ports names) in
+        let* request = Rota.request fields in
+        let* file, db = records ~connect ~station in
+        let load () = Config.load file in
+        send No_edit (fun _ ~fits ->
+          changing (fun ~mark_effect ->
+            Rota.invoke_wired db ~load ~by ~outputs ~now ~fits ~mark_effect ~signal_ready request))
+      | Operator, (Settings | Voices), _ | (Keeper | Operator), Shifts, _ ->
+        Command.refused "invalid_input" "Unexpected or missing station attachment"
+      | Keeper, (Settings | Voices), _
+      | (Keeper | Operator), (Configure | Listeners | Request_reply | Newsroom), _ -> unknown_tool () in
+    answer ~max_reply_bytes (Some arguments) (at_a_desk respond ~previous_pending name) in
+  let malformed () = Lane_worker_reply.text ~is_error:true "Expected a radio host tool and its arguments" in
+  let reply = match Addon_records.Json.of_string line with
+    | Ok (`List [ `String name; `Bool previous; arguments ]) -> serve Bare name previous arguments
+    | Ok (`List [ `String name; `Bool previous; arguments; `Assoc [ "voice_equipment", equipment ] ]) ->
+      serve (Equipment equipment) name previous arguments
+    | Ok (`List [ `String name; `Bool previous; arguments; `Assoc [ "station_outputs", outputs ] ]) ->
+      serve (Outputs outputs) name previous arguments
+    | Ok (`List [ `String name; arguments ]) ->
+      (match Questions.tool name with None -> malformed () | Some tool -> question tool arguments)
+    | Ok _ | Error _ -> malformed () in
+  `Assoc [ "reply", Mcp_protocol.Mcp_types.tool_result_to_yojson reply;
+           "settings_changed", `Bool !changed; "signals_ready", `Bool !ready ]

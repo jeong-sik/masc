@@ -137,7 +137,10 @@ let settings text =
   let* document = Otoml_strings.parse text in
   let* root = Table.table "news-sources.toml" document in
   let* () = Table.only [ "refresh_seconds"; "request_timeout_seconds"; "edition_timeout_seconds";
-                         "reader_timeout_seconds"; "publishers"; "feeds" ] root in
+                         "reader_timeout_seconds"; "preview_concurrency"; "publishers"; "feeds" ] root in
+  let* () = match Option.bind (Table.find root "preview_concurrency") Table.whole_of with
+    | Some slots when slots > 0 -> Ok ()
+    | Some _ | None -> Table.error "%s.preview_concurrency must be a positive integer" root.place in
   let* refresh_seconds = seconds root "refresh_seconds" in
   let* request_timeout_seconds = seconds root "request_timeout_seconds" in
   let* edition_timeout_seconds = seconds root "edition_timeout_seconds" in

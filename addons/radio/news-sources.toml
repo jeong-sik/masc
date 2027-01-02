@@ -8,6 +8,10 @@ request_timeout_seconds = 10
 edition_timeout_seconds = 15
 reader_timeout_seconds = 30
 
+# The desk only fetches a page when a presenter requests its source.
+# A cached preview or a request for the same article occupies no new slot.
+preview_concurrency = 4
+
 # A publisher's literal HTTPS prefix includes the host and the start of
 # the path. The tail must match the entire remaining path. Query strings
 # are removed only when the feed declares that exact RSS suffix.

@@ -1,0 +1,8 @@
+(** Private read-only connection from the receiver to the station archive.
+    The receiver supplies its current clock and channel permissions. Neither
+    database paths nor voice filenames are fields of a listener response. *)
+
+val protocol : Yojson.Safe.t
+val answer : state:string -> string -> Yojson.Safe.t
+(** Parse before opening a file. Each query owns a fresh read-only handle,
+    including after a failed open or a station file replacement. *)

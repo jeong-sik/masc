@@ -8,9 +8,7 @@ val requested :
 val response : channel:string -> Radio_store.Requests.receipt option list -> Yojson.Safe.t
 (** The public projection. Proofs, names, messages and file paths stay private. *)
 
-val protocol : Yojson.Safe.t
-
-val read : state:string -> now:float -> (string * Yojson.Safe.t) list -> Yojson.Safe.t
-(** This endpoint is paired with the station's replay route. Each read
-    opens its own archive in [state]. Only the failing operation is
-    reported to the host. Paths and storage errors stay private. *)
+val read :
+  Radio_store.Database.t -> state:string -> now:float -> channel:string ->
+  Radio_store.Requests.submission list -> (Yojson.Safe.t, string) result
+(** Include replay links only for published voice files in [state]. *)

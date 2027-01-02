@@ -54,21 +54,7 @@ let available ~folder name =
     | Ok (Some _) -> true
     | Ok None | Error _ -> false
 
-let protocol = `Assoc [ "radio_receipts", `Int 1 ]
-
-let read ~state ~now sent =
-  let invalid = `Assoc [ "invalid", `Bool true ] in
-  match requested ~resolve:Radio_station.Text.slug sent with
-  | Error _ -> invalid
-  | Ok (channel, submissions) ->
-    let folder = Filename.concat state "audio" in
-    (* A station may reopen or replace its file. Only this query owns the
-       handle, and a transient opening failure never poisons the protocol. *)
-    let module Database = Radio_store.Database in
-    match Database.archive ~state with
-    | Error _ -> `Assoc [ "unavailable", text "archive_open" ]
-    | Ok db ->
-      Fun.protect ~finally:(fun () -> Database.close db) (fun () ->
-        match Requests.follow_with_replay db ~now ~available:(available ~folder) ~channel submissions with
-        | Error _ -> `Assoc [ "unavailable", text "receipt_read" ]
-        | Ok rows -> `Assoc [ "ok", response ~channel rows ])
+let read db ~state ~now ~channel submissions =
+  let folder = Filename.concat state "audio" in
+  let+ rows = Requests.follow_with_replay db ~now ~available:(available ~folder) ~channel submissions in
+  response ~channel rows

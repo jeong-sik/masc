@@ -119,21 +119,43 @@ type host_folders_removal =
   ; raised : (exn * Printexc.raw_backtrace) option
   }
 
-(* Removes each folder made for one host, by [lstat]. A folder that stays
+type temporary_home =
+  { parent : Fs_compat.cleanup_directory
+  ; directory : Fs_compat.cleanup_directory
+  ; retired : bool Atomic.t
+  }
+
+let home_path home = home.directory.path
+
+type host_folder = Ordinary of string | Temporary_home of temporary_home
+
+let remove_folder = function
+  | Ordinary path -> Fs_compat.remove_tree path; Ok ()
+  | Temporary_home home ->
+    match Fs_compat.remove_temporary_tree ~parent:home.parent ~target:home.directory with
+    | Ok () -> Atomic.set home.retired true; Ok ()
+    | Error _ as error -> error
+;;
+
+(* Removes each folder made for one host. A folder that stays
    is logged here, where it happened, and returned. A removal that raises
    anything else also leaves its folder, with the exception as its detail,
    and the folders after it are still removed; the caller raises that
    exception again once it has reported the folders. *)
-let remove_host_folders paths =
+let remove_host_folders ?home paths =
+  let folders = List.map (fun path -> Ordinary path) paths in
+  let folders = match home with None -> folders | Some h -> Temporary_home h :: folders in
   let left, raised =
     List.fold_left
-      (fun (left, raised) path ->
+      (fun (left, raised) folder ->
+         let path = match folder with Ordinary path -> path | Temporary_home h -> home_path h in
          let stayed detail =
            Log.Runtime_agent.warn "ACP host folder %s left: %s" path detail;
            { path; detail } :: left
          in
-         match Fs_compat.remove_tree path with
-         | () -> left, raised
+         match remove_folder folder with
+         | Ok () -> left, raised
+         | Error detail -> stayed detail, raised
          | exception Unix.Unix_error (error, operation, failed) ->
            stayed (Printf.sprintf "%s %s: %s" operation failed (Unix.error_message error)), raised
          | exception (Sys_error detail | Invalid_argument detail) -> stayed detail, raised
@@ -144,7 +166,7 @@ let remove_host_folders paths =
              | Some _ -> raised
              | None -> Some (exn, backtrace) ))
       ([], None)
-      paths
+      folders
   in
   { folders =
       (match List.rev left with
@@ -165,6 +187,35 @@ let raise_removal_exception = function
 let remove_host_folders_at_release paths =
   let { folders = _; raised } = remove_host_folders paths in
   raise_removal_exception raised
+;;
+
+let create_temporary_home ~sw ~prefix =
+  let capture path : Fs_compat.cleanup_directory =
+    let stat = Unix.lstat path in
+    if stat.st_kind <> Unix.S_DIR || stat.st_uid <> Unix.geteuid () || stat.st_perm <> 0o700
+    then raise (Sys_error ("expected a private ACP directory at " ^ path));
+    { path; device = stat.st_dev; inode = stat.st_ino
+    ; owner_uid = stat.st_uid; permissions = stat.st_perm }
+  in
+  let* home =
+    try
+      let path = Runtime_process_folder.create ~purpose:(sanitize_temp_prefix prefix) in
+      let parent = capture (Filename.dirname path) in
+      let directory = capture path in
+      Ok { parent; directory; retired = Atomic.make false }
+    with
+    | Sys_error detail -> Error (Runtime_acp_error.Invalid_config detail)
+    | Unix.Unix_error (err, fn, arg) ->
+      Error (Runtime_acp_error.Invalid_config
+        (Printf.sprintf "cannot prepare ACP home (%s: %s %s)" (Unix.error_message err) fn arg))
+  in
+  (* A start that failed before the host fiber took over has no reaper.
+     A failed reap may only retry against the original identities. *)
+  Eio.Switch.on_release sw (fun () ->
+    if not (Atomic.get home.retired) then
+      let { folders = _; raised } = remove_host_folders ~home [] in
+      raise_removal_exception raised);
+  Ok home
 ;;
 
 let create_isolated_workspace ~sw ?(prefix = "acp") () =

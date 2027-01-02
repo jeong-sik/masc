@@ -152,6 +152,21 @@ for line in sys.stdin:
             with open(os.path.join(locked, "kept"), "w") as kept:
                 kept.write("kept")
             os.chmod(locked, 0o500)
+        if scenario == "sealed-session":
+            # The client stores a read-only package inside its session log.
+            home = os.environ["VIBE_HOME"]
+            logs = os.environ["VIBE_SESSION_LOGGING__SAVE_DIR"]
+            assert os.path.commonpath([logs, home]) == home
+            package = os.path.join(logs, "packages", "one")
+            os.makedirs(package)
+            entry = os.path.join(package, "plugin.json")
+            with open(entry, "w") as output:
+                output.write("{}")
+            os.chmod(entry, 0o400)
+            os.chmod(package, 0o500)
+            os.chmod(os.path.dirname(package), 0o500)
+            with open(cwd_marker + ".package", "w") as marker:
+                marker.write(entry)
         if scenario in ("quota", "muse-compaction", "muse-unexplained"):
             muse_journal(session).close()
         send({"jsonrpc": "2.0", "id": req_id, "result": {
@@ -540,19 +555,26 @@ let test_a_sessionless_run_saves_in_a_home_of_its_own host_switch () =
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     let operator = Filename.concat base_path "operator-vibe" in
     Unix.mkdir operator 0o700;
+    let prompts = Filename.concat operator "prompts" in
+    let retained = Filename.concat prompts "personal" in
+    Unix.mkdir prompts 0o700;
+    Out_channel.with_open_bin retained (fun oc -> output_string oc keeper_name);
+    Unix.chmod prompts 0o500;
     let previous = Sys.getenv_opt "VIBE_HOME" in
     Unix.putenv "VIBE_HOME" operator;
     Fun.protect
       ~finally:(fun () ->
+        Unix.chmod prompts 0o700;
         match previous with
         | Some home -> Unix.putenv "VIBE_HOME" home
         | None -> Unix.unsetenv "VIBE_HOME")
     @@ fun () ->
-    let home_of input_source =
+    let home_of ?(scenario = "answer") ?(check_attempt = ignore) input_source =
       Eio_main.run (fun env ->
-        ignore
-          (run_turn
+        let closed =
+          run_turn
              ~driver:Runtime_acp_driver.Mistral_vibe
+             ~scenario
              ~input_source
              ~env
              ~base_path
@@ -561,8 +583,13 @@ let test_a_sessionless_run_saves_in_a_home_of_its_own host_switch () =
              ~cwd_marker
              ~lock:false
              ~posture:Runtime_native_tools.Native_none
-             ~check_attempt:(fun (_ : Keeper_official_client_attempt.outcome) -> ())
-             host_switch));
+             ~check_attempt
+             host_switch
+        in
+        match closed with
+        | Runtime_acp_host_folders.Closed -> ()
+        | Runtime_acp_host_folders.Child_not_reaped | Runtime_acp_host_folders.Host_folders_left _ ->
+          fail (outcome_label closed));
       let given = cwd_marker ^ ".vibe-home" in
       let home = read_file given in
       Sys.remove given;
@@ -571,10 +598,15 @@ let test_a_sessionless_run_saves_in_a_home_of_its_own host_switch () =
     let open Keeper_request_source in
     List.iter
       (fun (name, input_source) ->
-         let home = home_of input_source in
+         let home = home_of ~scenario:"sealed-session" ~check_attempt:expect_answer input_source in
+         let marker = cwd_marker ^ ".package" in
+         check bool "the package went with the host" false (exists (read_file marker));
+         Sys.remove marker;
          check bool (name ^ " has a home of its own") false
            (String.equal home "" || String.equal home operator);
-         check bool (name ^ " leaves no home") false (exists home))
+         check bool (name ^ " leaves no home") false (exists home);
+         check int "operator directory behind the link keeps its mode" 0o500 (Unix.stat prompts).st_perm;
+         check string "operator file survives" keeper_name (read_file retained))
       [ "a fork", Sessionless Fork_snapshot
       ; "a patch walk", Sessionless Patch_walk
       ; "a completion review", Sessionless Completion_review

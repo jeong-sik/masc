@@ -23,3 +23,10 @@ val remove : directory list -> (unit, string) result
     Blocking: run the whole scope on a system thread in Eio contexts.
     Partial removal or failed fsync stays an explicit error. Re-entry accepts
     only the original target identity or absence under unchanged parents. *)
+
+val remove_temporary : parent:directory -> target:directory -> (unit, string) result
+(** Remove a stopped writer's private temporary directory. Both directories
+    must have been captured at creation and still be [0700]. An owned,
+    read-only subdirectory inside the target can be made
+    owner-writable through its held descriptor. No file mode is changed.
+    Unlike {!remove}, temporary data needs no crash-durable delete. *)

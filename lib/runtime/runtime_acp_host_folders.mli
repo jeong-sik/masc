@@ -11,6 +11,17 @@ val create_isolated_workspace
     official CLIs that auto-allow reads inside [cwd] can never access
     workspace state or [.masc/]. *)
 
+type temporary_home
+(** A home made for one host only, bound to the folder identities observed
+    before starting its client. A retained home cannot be passed as one. *)
+
+val create_temporary_home
+  :  sw:Eio.Switch.t
+  -> prefix:string
+  -> (temporary_home, Runtime_acp_error.error) result
+
+val home_path : temporary_home -> string
+
 (** A folder made for one host that its removal left, and why. *)
 type folder_left =
   { path : string
@@ -49,7 +60,9 @@ type host_folders_removal =
   ; raised : (exn * Printexc.raw_backtrace) option
   }
 
-val remove_host_folders : string list -> host_folders_removal
+val remove_host_folders : ?home:temporary_home -> string list -> host_folders_removal
+(** After reaping the child, also retire its temporary home, including any
+    read-only package directories. Ordinary paths keep their permissions. *)
 
 val raise_removal_exception : (exn * Printexc.raw_backtrace) option -> unit
 

@@ -73,7 +73,10 @@ static int validate_chain(struct cleanup_directory *chain, size_t count, int abs
   return 0;
 }
 
-static int clear_directory(int fd, struct cleanup_directory *chain, size_t count)
+enum cleanup_policy { DURABLE_TREE, TEMPORARY_TREE };
+
+static int clear_directory(int fd, struct cleanup_directory *chain, size_t count,
+                           enum cleanup_policy policy)
 {
   int duplicate = fcntl(fd, F_DUPFD_CLOEXEC, 0);
   if (duplicate == -1) return -1;
@@ -97,10 +100,20 @@ static int clear_directory(int fd, struct cleanup_directory *chain, size_t count
       int child = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
       if (child == -1) { saved = errno; break; }
       int outcome = fstat(child, &held);
-      if (outcome == 0 && (held.st_dev != before.st_dev || held.st_ino != before.st_ino)) {
+      if (outcome == 0 && (held.st_dev != before.st_dev || held.st_ino != before.st_ino
+          || held.st_uid != before.st_uid)) {
         errno = ESTALE; outcome = -1;
       }
-      if (outcome == 0) outcome = clear_directory(child, chain, count);
+      /* A client may unpack packages read-only. Unlink needs write access
+         to their directories, never to their files (which may be linked).
+         Only the stopped client's disposable descendants qualify. */
+      int unlocked = 0;
+      if (outcome == 0 && policy == TEMPORARY_TREE && !(held.st_mode & S_IWUSR)
+          && (held.st_mode & S_IXUSR)) {
+        outcome = fchmod(child, (held.st_mode & 07777) | S_IWUSR);
+        unlocked = outcome == 0;
+      }
+      if (outcome == 0) outcome = clear_directory(child, chain, count, policy);
       if (outcome == 0) outcome = fstatat(fd, name, &after, AT_SYMLINK_NOFOLLOW);
       if (outcome == 0 && (!S_ISDIR(after.st_mode)
           || after.st_dev != held.st_dev || after.st_ino != held.st_ino)) {
@@ -108,20 +121,24 @@ static int clear_directory(int fd, struct cleanup_directory *chain, size_t count
       }
       if (outcome == 0) outcome = unlinkat(fd, name, AT_REMOVEDIR);
       int child_error = outcome == -1 ? errno : 0;
+      if (child_error && unlocked) {
+        /* Preserve the removal failure even if restoration also fails. */
+        (void)fchmod(child, held.st_mode & 07777);
+      }
       if (close(child) == -1 && child_error == 0) child_error = errno;
       if (child_error) { saved = child_error; break; }
     } else {
       /* A symlink/FIFO/socket/device is only an entry to unlink. Never open it. */
       if (unlinkat(fd, name, 0) == -1) { saved = errno; break; }
     }
-    if (fsync(fd) == -1) { saved = errno; break; }
+    if (policy == DURABLE_TREE && fsync(fd) == -1) { saved = errno; break; }
   }
   if (closedir(directory) == -1 && saved == 0) saved = errno;
   if (saved) { errno = saved; return -1; }
-  return fsync(fd);
+  return policy == DURABLE_TREE ? fsync(fd) : 0;
 }
 
-CAMLprim value caml_masc_owned_tree_remove_observed(value v_chain)
+static value remove_bound_tree(value v_chain, enum cleanup_policy policy)
 {
   CAMLparam1(v_chain);
   size_t count = Wosize_val(v_chain);
@@ -163,14 +180,14 @@ CAMLprim value caml_masc_owned_tree_remove_observed(value v_chain)
       if (!matches(&chain[i], &held)) { saved = ESTALE; break; }
     }
     if (!saved && validate_chain(chain, count, absent) == -1) saved = errno;
-    if (!saved && !absent && clear_directory(chain[count-1].fd, chain, count) == -1) saved = errno;
+    if (!saved && !absent && clear_directory(chain[count-1].fd, chain, count, policy) == -1) saved = errno;
     if (!saved && !absent && validate_chain(chain, count, 0) == -1) saved = errno;
     if (!saved && !absent) {
       const char *leaf = leaf_name(chain[count-1].path);
       if (leaf == NULL) saved = EINVAL;
       else if (unlinkat(chain[count-2].fd, leaf, AT_REMOVEDIR) == -1) saved = errno;
     }
-    if (!saved && fsync(chain[count-2].fd) == -1) saved = errno;
+    if (!saved && policy == DURABLE_TREE && fsync(chain[count-2].fd) == -1) saved = errno;
     if (!saved && validate_chain(chain, count, 1) == -1) saved = errno;
   }
   if (chain != NULL) {
@@ -183,4 +200,14 @@ CAMLprim value caml_masc_owned_tree_remove_observed(value v_chain)
   caml_leave_blocking_section();
   if (saved) { errno = saved; uerror("owned_tree_cleanup", Nothing); }
   CAMLreturn(Val_bool(!absent));
+}
+
+CAMLprim value caml_masc_owned_tree_remove_observed(value v_chain)
+{
+  return remove_bound_tree(v_chain, DURABLE_TREE);
+}
+
+CAMLprim value caml_masc_owned_tree_remove_temporary(value v_chain)
+{
+  return remove_bound_tree(v_chain, TEMPORARY_TREE);
 }

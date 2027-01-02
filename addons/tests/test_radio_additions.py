@@ -48,7 +48,9 @@ class Additions(unittest.TestCase):
         self.synth.synthesize_spot.return_value = "new.mp3", 3
         self.enterContext(patch("station_breaks.probe_audio_duration", return_value=3))
         self.enterContext(patch.object(self.build, "duration", return_value=3))
-        self.enterContext(patch("shutil.which", return_value="ffmpeg"))
+        # Keep the native station reader on the real executable search path.
+        tools = self.enterContext(patch.object(self.build, "shutil", autospec=True))
+        tools.which.return_value = "ffmpeg"
 
     def stage(self):
         with patch.object(sys, "argv", ["prepare", "--data-dir", str(self.root), "--plan", str(self.plan),

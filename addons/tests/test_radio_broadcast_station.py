@@ -4393,6 +4393,12 @@ class StationDeskCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["code"], refusal)
         return result
 
+    def check_unavailable_before_effect(self, reply, *, operator):
+        self.checked_reply(reply, operator=operator, refusal="unavailable")
+        if not operator:
+            failure = reply["_meta"]["io.github.jeong-sik/masc.lane.failure"]
+            self.assertEqual(failure["class"], "runtime_failure")
+
     def check_unknown(self, reply, *, operator):
         self.assertIs(reply["isError"], not operator)
         result = reply["structuredContent"]
@@ -4589,10 +4595,9 @@ host = "host-a"
         try:
             # A permissive template would admit the visitor. A cached roster
             # would still let the old presenter invite a substitute.
-            for who, arguments in (("visiting.dj", grid), ("host-a", self.book)):
+            for who, arguments in (("visiting.dj", grid), ("host-a", self.book), (None, self.book)):
                 reply = await self.request(who, arguments)
-                self.assertTrue(reply["isError"])
-                self.assertEqual(reply["structuredContent"]["code"], "unavailable")
+                self.check_unavailable_before_effect(reply, operator=who is None)
         finally:
             saved.rename(path)
         self.assertIsNone(self.store.get_shift("main", self.slot.timestamp()))
@@ -4754,6 +4759,24 @@ default_host = "{host}"
         self.assertEqual(self.store.get_listener_request(original["id"]), original)
         self.assertEqual(await self.ask("cover.fm", answer), answer | {"channel": "main"})
         self.assertEqual(self.store.get_listener_request(original["id"])["handled_by"], "cover.fm")
+
+    async def test_a_missing_roster_stops_both_ports_before_a_listener_reply(self):
+        original = self.mail()
+        answer = {"request_id": original["id"], "status": "dismissed"}
+        # Start a real session with a valid roster before withdrawing it.
+        await self.ask("host-a", answer | {"status": "played"}, refusal="not_played")
+        path = self.worker.config.station_path
+        saved = path.rename(path.with_suffix(".offline"))
+        try:
+            for who in ("host-a", None):
+                reply = await self.request(who, answer)
+                self.check_unavailable_before_effect(reply, operator=who is None)
+                self.assertNotIn(str(path), json.dumps(reply))
+                self.assertEqual(self.store.get_listener_request(original["id"]), original)
+        finally:
+            saved.rename(path)
+        await self.ask("host-a", answer)
+        self.assertEqual(self.store.get_listener_request(original["id"])["handled_by"], "host-a")
 
     async def test_a_database_abort_preserves_the_listener_request_without_leaking_the_cause(self):
         original = self.mail()

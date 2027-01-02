@@ -400,12 +400,33 @@ let chart_local_day () =
   Alcotest.(check (list string)) "published entry" ["17"]
     (Json.member "songs" page |> Json.to_list |> List.map (field "apple_id"))
 
+let test_writer_unavailable ~folder db =
+  let path = Filename.concat folder "station.toml" in
+  Out_channel.with_open_bin path (fun channel -> output_string channel original);
+  Unix.chmod path 0o600;
+  let fields = `Assoc [ "request_id", `String (String.make 64 'a'); "status", `String "dismissed" ] in
+  let call = `Assoc [ "tool", `String "radio_request_reply"; "arguments", fields ] in
+  let line = Yojson.Safe.to_string (`List [ `String "lane_operator"; `Bool false; call ]) in
+  let ask () =
+    let response = Radio_worker.exchange ~connect:(fun () -> Ok db) ~station:(Some path) ~now
+        ~max_reply_bytes:524288 ~question:(fun _ _ -> Alcotest.fail "unexpected question") line in
+    let page = Json.member "reply" response |> Json.member "structuredContent" in
+    field "status" page, field "code" (Json.member "result" page) in
+  (* An open snapshot on this very connection prevents BEGIN IMMEDIATE
+     deterministically and does not require a five-second lock timeout. *)
+  let busy = ok (Database.snapshot db (fun _ -> Ok (ask ()))) in
+  Alcotest.(check (pair string string)) "the writer did not start"
+    ("failed_before_effect", "unavailable") busy;
+  Alcotest.(check (pair string string)) "the reopened writer reached the request lookup"
+    ("failed_before_effect", "not_found") (ask ())
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_station test) in
   Alcotest.run "radio configuration"
     [ "status", [ case "a new file conflicts with a live pop-up" test_lineup_conflict;
                   case "a proposed programme conflicts with a live pop-up" test_programme_conflict;
-                  case "unreadable records stay an error" test_unreadable_records ];
+                  case "unreadable records stay an error" test_unreadable_records;
+                  case "a failed writer acquisition has no effect" test_writer_unavailable ];
       "reload", [ case "a linked folder adds tracks, an unusable root refuses before writing" test_reload_folder ];
       "chart", [
         Alcotest.test_case "local Friday is still Thursday in UTC" `Quick chart_local_day;

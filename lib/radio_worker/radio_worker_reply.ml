@@ -42,6 +42,11 @@ let unavailable port =
   let meta = Lane_addon_tool_result.of_failure Tool_result.Runtime_failure Effect_outcome_unknown in
   failure port ~status:Package_outcome_unknown ~meta ~code:"unavailable" ~message:"Radio service temporarily unavailable"
 
+let unavailable_before_effect port =
+  let meta = Lane_addon_tool_result.of_failure Tool_result.Runtime_failure Proven_pre_effect in
+  failure port ~status:Package_failed_before_effect ~meta ~code:"unavailable"
+    ~message:"Radio service unavailable before any change to the station"
+
 let refused port ~code ~reason =
   let meta = Lane_addon_tool_result.of_failure Tool_result.Workflow_rejection Proven_pre_effect in
   failure port ~status:Package_failed_before_effect ~meta ~code ~message:(Radio_station.Text.beginning ~most:240 reason)

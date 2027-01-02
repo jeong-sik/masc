@@ -52,6 +52,10 @@ val exchange :
     started without settings uses [standalone_roster]. That roster cannot
     be edited through this connection.
 
+    A failed shift or listener reply before the desk marks its effect
+    reports a runtime failure before any change. A write failure after
+    the marker leaves the outcome unknown.
+
     The reply reports two independent facts. [settings_changed] means
     the editor reached replacement. [signals_ready] means this request
     committed a signal that wakes the sender. A lost reply authorizes no

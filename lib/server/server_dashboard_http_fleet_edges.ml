@@ -69,7 +69,7 @@ type 'a recent_scan =
    excluded rows still charge [max_scanned] so day files filled with visible
    non-causal or excluded rows stop cleanly instead of scanning to byte 0. *)
 let recent ~range:(since, until) ~limit ~max_scanned store ~decode ~report_damage
-    ?(on_admitted = fun _ -> ()) ~classify =
+    ~on_admitted ~classify =
   let rows = ref [] and count = ref 0 and scanned = ref 0 and degraded = ref false in
   let meter = Eio_guard.create_yield_meter () in
   let damaged entry =

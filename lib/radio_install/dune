@@ -7,5 +7,5 @@
  (libraries
   deployment_lock fs_compat_internal radio_controller masc.fs_compat masc.masc_core masc.masc_process
   masc.addon_records masc.otoml_strings masc.radio_station masc.radio_calls masc.radio_search masc.radio_store
-  masc.radio_clock_wire masc.radio_recording_wire masc.radio_daily masc.radio_worker masc.result_list
+  masc.radio_clock_wire masc.radio_data masc.radio_recording_wire masc.radio_daily masc.radio_worker masc.result_list
   cmdliner digestif eio eio.unix otoml unix uri yojson))

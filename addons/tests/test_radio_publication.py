@@ -621,6 +621,54 @@ class PublishTests(PublicationFixture):
                         self.assertEqual(set(package.parent.iterdir()), releases)
         self.assertIn("already", self.upgrade())
 
+    def test_weather_reader_identifies_the_bundled_documents_and_requires_both_copies(self):
+        package = Path(self.install()["manifest_path"]).parent
+        shipped = package / "masc-addon-worker"
+        names = ("weather-bulletin.toml", "weather-points.toml")
+        expected = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in names}
+        # Neither the working directory nor a new checkout supplies the reader's data.
+        for name in names:
+            (self.base / name).write_bytes(b"# another edition\n")
+        reply = json.loads(subprocess.check_output(
+            [shipped, "radio-weather", "--protocol"], cwd=self.base, env=self.env, timeout=10))
+        self.assertIs(type(reply["radio_weather"]), int)
+        self.assertEqual(reply, {"radio_weather": 1, "sha256": expected})
+
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        for name in names:
+            relative = f"addons/radio/{name}"
+            path = self.repo / relative
+            original = path.read_bytes()
+            with self.subTest(changed=name):
+                try:
+                    # A comment changes the bytes while keeping the parsed TOML identical.
+                    path.write_bytes(original + b"\n# another edition\n")
+                    self.assertIn("weather", self.refusal("--dry-run"))
+                finally:
+                    path.write_bytes(original)
+            with self.subTest(missing=name):
+                # The checkout still has the file. Only the staged package lacks it.
+                self.git("rm", "-q", "--cached", relative)
+                try:
+                    self.assertIn(name, self.refusal("--dry-run"))
+                finally:
+                    self.git("add", relative)
+            self.assertEqual(hashlib.sha256((package / name).read_bytes()).hexdigest(), expected[name])
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+
+    def test_weather_probe_refuses_an_old_reader_and_documents_changed_by_the_companion(self):
+        actions = (
+            "exit 2",
+            """echo '{"radio_weather":1}'\nexit 0""",
+            "printf '\\n# different edition\\n' >> weather-points.toml",
+        )
+        for action in actions:
+            probe = f'if [ "$1" = radio-weather ] && [ "$2" = --protocol ]; then\n{action}\nfi'
+            with self.subTest(action=action), self.companion_probe(probe):
+                self.assertIn("weather", self.refusal())
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
+
     def test_a_valid_greeting_cannot_authorize_a_different_worker_command(self):
         source = (self.repo / "addons/radio/lane.toml").read_text()
         plan = station_plan("", program=self.installer, action="publish", source=source,

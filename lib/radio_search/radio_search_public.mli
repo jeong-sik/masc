@@ -5,7 +5,7 @@ type access = Catalog | Online of Radio_search_services.t
 (** A [Catalog] lookup cannot contact a service or consult a cached service reply. *)
 
 type offer =
-  | Known of Radio_store.Tracks.kept
+  | Known of Radio_store.Song.t
   | Sold of Radio_search_answers.t  (** On iTunes, or what a link leads to. *)
   | Described of Radio_search_answers.page  (** The page of a link, without a length that a song has. *)
 

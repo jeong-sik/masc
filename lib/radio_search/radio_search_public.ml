@@ -5,14 +5,14 @@ module Links = Radio_search_links
 module Search = Radio_store.Search
 module Services = Radio_search_services
 module Track = Radio_station.Track
-module Tracks = Radio_store.Tracks
+module Song = Radio_store.Song
 
 open Result.Syntax
 
 type access = Catalog | Online of Services.t
 
 type offer =
-  | Known of Tracks.kept
+  | Known of Song.t
   | Sold of Answers.t
   | Described of Answers.page
 
@@ -22,7 +22,7 @@ type offers = {
 }
 
 let name = function
-  | Known { about; _ } -> about.de_artist, about.de_title
+  | Known song -> song.artist, song.title
   | Sold { song; _ } -> song.about.de_artist, song.about.de_title
   | Described { artist; title; _ } -> artist, title
 
@@ -30,8 +30,8 @@ let one_name offer = let artist, title = name offer in Search.normal (artist ^ "
 let same_name a b = String.equal (one_name a) (one_name b)
 
 let by_words db services ~country ~most ~unanswered text =
-  let+ known = Search.songs db text in
-  let known = List.map (fun song -> Known song) (List.take most known) in
+  let+ known = Search.public_matches db ~most text in
+  let known = List.map (fun song -> Known song) known in
   let is_full = List.compare_length_with (Laws.distinct same_name known) most >= 0 in
   let sold, unanswered = match services with
     | Catalog -> [], unanswered
@@ -43,7 +43,7 @@ let by_words db services ~country ~most ~unanswered text =
   { offers = Laws.listed same_name most known sold; unanswered }
 
 let by_link db services ~country ~most text (place : Track.place) =
-  let* known = Tracks.find db place.id in
+  let* known = Search.public_link db place.id in
   match known, services with
   | Some song, _ -> Ok { offers = [ Known song ]; unanswered = [] }
   | None, Catalog when Track.is_a_bare_video place.id text ->

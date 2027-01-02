@@ -26,6 +26,17 @@ from voice import VoiceSynthesizer
 
 
 class ModelAndConfigTests(unittest.TestCase):
+    def test_the_shared_standalone_roster_keeps_the_original_identity_and_access(self):
+        from dataclasses import replace
+        from models import identity
+
+        original = StationConfig(allow_open_hosting=True)
+        revision = identity("station-config-v2", original._revision_fields())
+        self.assertEqual(LiveConfig(None).station, replace(original, revision=revision))
+        with tempfile.TemporaryDirectory() as folder:
+            configured = LiveConfig(Path(folder))
+            self.assertFalse(configured.station.allow_open_hosting)
+
     def test_multi_channel_config_and_busy_host_panel_exclusion(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp) / "data"
@@ -538,7 +549,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             store.register_signal_listener(failing_listener)
             store.register_signal_listener(healthy_listener)
             with self.assertLogs("radio.store", level="WARNING") as listener_logs:
-                store._notify_signal_listeners()
+                store.notify_signal_listeners()
             self.assertEqual(events, ["listener"])
             self.assertTrue(
                 any(

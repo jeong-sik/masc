@@ -40,7 +40,7 @@ from listener_tally import SECONDS_PER_HOUR, ListenerSampler, hour_start
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
     AIR_TICK_SECONDS, HOST_PIPE_TIMEOUT_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX,
-    STATION_HANDSHAKE_TIMEOUT, ControlCommand, Delivery, LiveConfig,
+    STANDALONE_ROSTER, STATION_HANDSHAKE_TIMEOUT, ControlCommand, Delivery, LiveConfig,
     PlaybackMode, PresenterReview, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
     plain, read_private_file, slug, token, workspace_root,
 )
@@ -59,7 +59,6 @@ import reserve_desk
 from reserve_music import reserve_loop
 from script_desk import Verdict
 from search import AutomaticFiles, TrackSearcher
-from shift_booking import handle_shifts
 from signal_delivery import signal_loop
 from song_choices import song_choices
 from song_cards import SongCards, notes_loop, reading_languages
@@ -122,7 +121,8 @@ class StationHost(StdioLineProcess[str]):
             same_names=compatible,
             not_runnable="unavailable", other_names="incompatible",
             arguments=("radio-patchbay", "--state", str(state), "--max-reply-bytes", str(limit),
-                       *(("--settings", str(settings)) if settings else ())),
+                       *(("--settings", str(settings)) if settings is not None else
+                         ("--standalone-roster", str(STANDALONE_ROSTER)))),
             stream_limit=limit + len(b'{"reply":,"settings_changed":false,"signals_ready":false}\n'),
         )
 
@@ -865,13 +865,6 @@ class RadioWorker:
                 self.air.notify_change(ch_id, "stage_cue")
                 return {"cue": cue}
 
-            case "radio_shifts":
-                if args["action"] == "reflect":
-                    # Resolve the shift, roster and clock after acquiring the writer.
-                    with self.store.transaction():
-                        return handle_shifts(self.air, actor, args, mark_effect, self_review)
-                return handle_shifts(self.air, actor, args, mark_effect, self_review)
-
             case "radio_voices":
                 return await self._rendering().invoke(args, mark_effect)
 
@@ -929,6 +922,14 @@ class RadioWorker:
 
             if previous_pending and args["tool"] != "radio_status":
                 raise Refusal("controller_busy", "Check radio_status again after the previous operation settles.")
+            if args["tool"] == "radio_shifts":
+                if self.station_host is None:
+                    raise Refusal("unavailable", "The radio host is unavailable")
+                reply, signals_ready = await self.station_host.shifts(
+                    name, args, previous_pending=previous_pending, outputs=self.air.wired_outputs)
+                if signals_ready:
+                    self.store.notify_signal_listeners()
+                return reply
             controller = self.store.controller_generation
             result = await self.dispatch(actor, args["tool"], args["arguments"], mark_effect,
                                          grant=args.get("webhook_event_id"))

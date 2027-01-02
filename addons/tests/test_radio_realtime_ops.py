@@ -183,6 +183,8 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
             clock=self.clock,
         )
         self.worker = RadioWorker(self.store, self.config, self.search, self.air, hub=self.hub)
+        from radio_fixture import attach_station_host
+        attach_station_host(self, self.worker)
         self.track = self.store.upsert_track(
             track_id="dQw4w9WgXcQ",
             source=TrackSource.YOUTUBE,
@@ -4877,7 +4879,7 @@ panelists = ["guest-d"]
                 def fail_once(*args, **kwargs):
                     if len(attempts) == 1:
                         # A concurrent wake must not bypass the failed write's retry delay.
-                        self.store._notify_signal_listeners()
+                        self.store.notify_signal_listeners()
                         raise sqlite3.OperationalError("mock write failure")
                     return record(*args, **kwargs)
 

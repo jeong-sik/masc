@@ -5387,7 +5387,8 @@ compares them with its own package. The public path, file name and content
 type for each static asset come from `site-routes.toml`. Only listed paths
 are public. `receiver-inputs.toml` lists the files each module reads on
 import. These include the route and weather tables, the recording approval
-query and both queries used for queue order. Each loaded module reports
+query and the queries for queue order and the last recorded start.
+Each loaded module reports
 its files with its own code. A change to any one of those inputs runs the successor's startup checks
 before handing over the receiver. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,

@@ -2138,7 +2138,21 @@ let test_sandbox_git_diff_snapshot_rejects_aba_mutation () =
          ~base_blob:(`Blob "one\n")
          ~snapshot_content:"two\n"
          ~path:"notes.txt"
-         deleted_lines))
+         deleted_lines);
+    let binary_lines =
+      [ ":100644 100644 5626abf 0000000 M\tnotes.bin"
+      ; "diff --git a/notes.bin b/notes.bin"
+      ; "Binary files a/notes.bin and b/notes.bin differ"
+      ]
+    in
+    Alcotest.(check (result bool string))
+      "binary diff omits file_revision"
+      (Ok false)
+      (W.For_testing_diff.diff_consistent_with_snapshot
+         ~base_blob:(`Blob "one\n")
+         ~snapshot_content:"\000binary\n"
+         ~path:"notes.bin"
+         binary_lines))
 ;;
 
 let run_script_with_exact_path ~path argv =

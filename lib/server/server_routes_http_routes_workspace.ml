@@ -823,11 +823,7 @@ let diff_consistent_with_snapshot
         | Keeper_sandbox_tree_search.Base_blob blob -> String.equal blob snapshot_content
         | Keeper_sandbox_tree_search.Base_absent -> true
         | Keeper_sandbox_tree_search.Base_unreadable -> false)
-     | Some Git_unified_diff.Binary_changed ->
-       (match base_blob with
-        | Keeper_sandbox_tree_search.Base_blob blob -> not (String.equal blob snapshot_content)
-        | Keeper_sandbox_tree_search.Base_absent
-        | Keeper_sandbox_tree_search.Base_unreadable -> true)
+     | Some Git_unified_diff.Binary_changed -> false
      | None -> false)
   | Some _patch, (_ :: _ as rows) ->
     let snap_lines = split_content_lines snapshot_content in

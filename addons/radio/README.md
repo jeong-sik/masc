@@ -896,6 +896,13 @@ a private temporary file so a full pipe cannot stall the deadline while
 the worker sends a large book. The worker checks the byte counts and rechecks
 withdrawals and programme assignments before replacing files.
 
+Publication checks `radio-daily --protocol` on the copied companion before
+switching packages. Tabs and cards use named fields. Each member of a day's ZIP
+has the edition time in UTC, rounded down to a two-second ZIP timestamp.
+The station logs `DailyEditionRefused` for rejected input, `DailyCommandFailed`
+for a command failure and `DailyRenderTimeout` when the deadline expires.
+Private input and error output stay out of the station log.
+
 Open `daily-studio/index.html` on the station machine. Reload for the latest
 successful edition. Current and upcoming programmes come first. The page
 separates assignments, newsroom leads, review time, completed conversations,

@@ -96,7 +96,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     // Without that nobody hears the name of a picture. On a view that holds others it hides them.
     return [(role === 'img' || isWhole || done !== undefined) && 'accessible', role && `role="${role}"`, disabled && 'disabled', label !== undefined && says.given('aria-label', label, made), ...(done === undefined ? [] : ['aria-valuemin={0}', `aria-valuemax={${by?.of ?? 100}}`, `aria-valuenow={${by ? says.named(by.takes) : Math.round(done * 100)}}`]), silent && 'aria-hidden', testOf(mark)]
   }
-  const pressedBy = ({ means: { does } }: Node): string | false => does !== undefined && `onPress={${says.named(does)}}`
+  const pressedBy = ({ does }: Pick<Means, 'does'>): string | false => does !== undefined && `onPress={${says.named(does)}}`
 
   // -- Words --
   const setBy = (type: Type, lead?: number): { readonly set?: string; readonly style: Style } => {
@@ -123,7 +123,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
       const style: Style = { ...by.style, ...apartFrom(theirs, around), ...(around['letterSpacing'] !== undefined && theirs['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}), ...(ground === undefined ? {} : { backgroundColor: ink(ground) }) }
       if (raised) missAt(node)('words above or below the line of the others', 'They stand on the same line.', 'approximated')
       const its = wears(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set), isOne = to !== undefined && !isLink
-      return its === undefined && !isOne ? [says.shown(text, made)] : element(use('Text'), [its, isOne && 'role="link"'], [says.shown(text, made)])
+      return its === undefined && !isOne ? [says.shown(text, made)] : element(use('Text'), [its, isOne && 'role="link"', isOne && pressedBy(run)], [says.shown(text, made)])
     }
     // A line that stays alone can be as high as its letters. React Native leaves the room above words out when it looks for the line that they stand on.
     const lead = leadOf(runs), high = Math.max(...runs.map(run => tall(run.type))), over = high - lead, isLow = over > FAINT, isAlone = straight || (isLevel && node.rows === 1), by = isAlone ? over / 2 : Math.ceil(over)
@@ -132,7 +132,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     // More of them than one end where their author ends them.
     const rows = mostRows ?? (straight && !runs.some(run => run.text.includes('\n')) ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => run.made !== undefined || HANGUL.test(run.text))
     return element(use(isKorean ? 'Words' : 'Text'), [
-      wearsAt(place, called, all, ...sets), isLink ? 'role="link"' : isHeading && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
+      wearsAt(place, called, all, ...sets), isLink ? 'role="link"' : isHeading && 'role="heading"', isLink && pressedBy(main), ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
     ], runs.flatMap(inside))
   }
   const faceOf = (type: Type): string => face(type) ?? `${type.weight}`
@@ -255,7 +255,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     const isMenu = isOpening(node), folds = isStack(node) && !isMenu ? node.folds : undefined, isOpen = folds === 'open' && 'open', isFolding = folds !== undefined && !beside && !isTapped, isInside = folds !== undefined && !isFolding
     return apartly(whole, () => {
       // Its own style comes before those of what it holds, as in the code.
-      const head = isStack(node) && node.scrolls ? scrolled(node, place, room) : [wearsAt(place, calledOf(node, USUAL[node.is]), { ...(isStack(node) && !isInside ? stackBy(node) : {}), ...(node.is === 'words' && node.down && (node.height.is !== 'hug' || node.least.height !== undefined) ? { justifyContent: said(node.down) } : {}), ...room, ...padded(node), ...wornBy(look, ink) }), ...(isFolding && isStack(node) ? [isOpen, calledBy(node, 'called')] : []), ...toldBy(node), pressedBy(node)]
+      const head = isStack(node) && node.scrolls ? scrolled(node, place, room) : [wearsAt(place, calledOf(node, USUAL[node.is]), { ...(isStack(node) && !isInside ? stackBy(node) : {}), ...(node.is === 'words' && node.down && (node.height.is !== 'hug' || node.least.height !== undefined) ? { justifyContent: said(node.down) } : {}), ...room, ...padded(node), ...wornBy(look, ink) }), ...(isFolding && isStack(node) ? [isOpen, calledBy(node, 'called')] : []), ...toldBy(node), pressedBy(node.means)]
       const opened = isMenu && isStack(node) ? keptAs(openedAs(nameFor(node.called ?? '')), String(node.folds === 'open')) : undefined, behind = beside?.behind() ?? []
       const inside = opened && isStack(node) ? openingOf(node, opened) : isInside && isStack(node) ? element(use('Folds'), [wears('folds', stackBy(node)), isOpen, calledBy(node, 'called')], holds(node, isLevel)) : holds(node, isLevel)
       return element(use(isTapped ? 'Pressable' : isStack(node) && node.scrolls ? 'ScrollView' : isFolding ? 'Folds' : 'View'), head, [...behind, ...inside, ...(beside?.above(opened) ?? [])])

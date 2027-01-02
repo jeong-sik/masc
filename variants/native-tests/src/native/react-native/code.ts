@@ -44,5 +44,18 @@ export function element(name: string, given: readonly (string | Code | false | u
   if (!opened && only !== undefined && second === undefined && !only.startsWith('<') && head.length + only.length < SHORT) return [`<${head}>${only}</${name}>`]
   return [...(opened ? [...opened, '>'] : [`<${head}>`]), ...indented(held), `</${name}>`]
 }
+/** One of two elements, by what `when` says. */
+export function either(when: string, [is, isNot]: readonly [Code, Code]): Code {
+  const line = `${when} ? ${is[0]} : ${isNot[0]}`
+  return is.length === 1 && isNot.length === 1 && line.length <= SHORT ? [line] : [`${when} ? (`, ...indented(is), ') : (', ...indented(isNot), ')']
+}
+/** A value among the things that stand in an element. */
+export const held = (value: Code): Code => value.map((line, i) => `${i ? '' : '{'}${line}${i < value.length - 1 ? '' : '}'}`)
+/** What is given to an element as a function that makes one of what it is told. */
+export function making(name: string, told: string, value: Code): string | Code {
+  const [only = '', second] = value, head = `${name}={${told} =>`
+  if (second === undefined) return `${head} ${only}}`
+  return only.startsWith('<') ? [`${head} (`, ...indented(value), ')}'] : [head, ...indented(value), '}']
+}
 /** What a view gives back. */
 export const returned = (code: Code): Code => (code.length === 1 ? [`return ${code[0]}`] : ['return (', ...indented(code), ')'])

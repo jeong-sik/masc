@@ -382,10 +382,10 @@ fun Modifier.opens(isOpen: Boolean, change: (Boolean) -> Unit): Modifier =
   semantics { if (isOpen) collapse { change(false); true } else expand { change(true); true } }
     .clickable(role = Role.Button) { change(!isOpen) }
 
-/** A part of the screen that its title opens and closes. */
+/** A part of the screen that its title opens and closes. That is told whether it is open. */
 @Composable
 fun Folds(
-  title: @Composable () -> Unit,
+  title: @Composable (isOpen: Boolean) -> Unit,
   modifier: Modifier = Modifier,
   isOpen: Boolean = false,
   gap: Dp = 0.dp,
@@ -393,7 +393,7 @@ fun Folds(
 ) {
   var open by rememberSaveable { mutableStateOf(isOpen) }
   Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-    Box(Modifier.opens(open) { open = it }, propagateMinConstraints = true) { title() }
+    Box(Modifier.opens(open) { open = it }, propagateMinConstraints = true) { title(open) }
     if (open) content()
   }
 }

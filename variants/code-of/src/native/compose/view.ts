@@ -2,13 +2,14 @@
 // components that it is made of.
 import type { Area } from '../../eyes/layout.ts'
 import { type Choices, choicesOf } from '../choices.ts'
-import { block, call, type Code, fine, naming, number, openedAs } from '../code.ts'
+import { block, call, type Code, either, fine, naming, number, openedAs } from '../code.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
-import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
+import { BARE, type Component, type Drawing, type Edges, eitherWay, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
 import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { isThrough, tellPressed } from '../touches.ts'
+import { eitherOf, isTurning } from '../turning.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
 import { ACROSS_COLUMN, ACROSS_FLEX, ACROSS_ROW, ALONG, cornerOf, placedBy, spaced } from './ends.ts'
@@ -64,7 +65,9 @@ interface Writing { /** What keeps which one of these groups is on. Somebody ask
 
 function writing({ names: { ink, face, drawing, picture, tells }, choices, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
   const parts: Part[] = [], once = naming(), oncePart = naming(), slots = new Map<string, Place>(), chosen = new Map<string, string>(), takes = own?.takes ?? [], { remember, closable } = remembering(), { says, words, field, keptBy } = wording({ ink, face, once, chosen, takes, remember }, missAt), narrow = NARROWEST / frame
-  once('modifier')
+  /** What the code calls whether the part is open whose title it writes, and the name of that which is only there for titles. */
+  let isOpen = '', told = ''
+  for (const name of ['modifier', ...takes.map(one => one.name)]) once(name)
   for (const name of taken) oncePart(name)
 
   const keeping: Writing['keeping'] = groups => groups.filter(among => !chosen.has(among)).map(among => {
@@ -72,8 +75,8 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     chosen.set(among, name)
     return `var ${name} by rememberSaveable { mutableStateOf(${quoted(choices.first(among))}) }`
   })
-  /** A piece of a component would not know what that is given, one of a group not which of them is on, and one of what closes not what is remembered before that. */
-  const isHere = (one: Node | undefined): boolean => own !== undefined || (one !== undefined && (choices.isTorn(one) || choices.isClosable(one)))
+  /** A piece of a component would not know what that is given, one of a group not which of them is on, one of what closes not what is remembered before that, and one of a title not whether its part is open. */
+  const isHere = (one: Node | undefined): boolean => own !== undefined || (one !== undefined && (choices.isTorn(one) || choices.isClosable(one) || isTurning(one)))
   /** Things that stand beside each other in something, in several functions where they are many. What is said before the first of these `nodes` is no thing. */
   const together = (on: string, node: Node, nodes: readonly Node[], kids: readonly Code[]): Code => piecesOf(kids, i => isHere(nodes[i - kids.length + nodes.length])).flatMap(({ code, stays }) => {
     if (stays) return code
@@ -115,19 +118,27 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const boxOf = (stack: Stack, kid: Node, around = (held: Code): Code => held): Draw => {
     const { is, along, across, height, least } = stack, { self = across, pushes } = kid, isRow = is === 'row', isHug = height.is === 'hug'
     const x = pushedBy(pushes.left, pushes.right, isRow ? alongEnd(along) : endOf(self)), y = pushedBy(pushes.top, pushes.bottom, isRow ? endOf(self) : alongEnd(along)), corner = cornerOf(x, y)
-    const held = viewOf({ ...kid, pushes: {} }, { in: 'box', hugs: isHug, ...(isRow ? { across: 'start' } : { across, alone: true }), ...roomIn(stack, narrow) }), isReached = isHug && least.height !== undefined && isFill(kid.height) && isFill(kid.width) && isHighSeen(kid)
+    const held = viewOf(eitherWay(kid, one => ({ ...one, pushes: {} })), { in: 'box', hugs: isHug, ...(isRow ? { across: 'start' } : { across, alone: true }), ...roomIn(stack, narrow) }), isReached = isHug && least.height !== undefined && isFill(kid.height) && isFill(kid.width) && isHighSeen(kid)
     return (links, on) => made('Box', [worn(links, on, ''), corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`, isReached && 'propagateMinConstraints = true'], around(held))
+  }
+  /** What `write` makes of the title of something that opens. One that changes with that is told of it, `by` a name that nothing else has. */
+  const titled = <T>(title: Node, write: () => T, opened?: string): { readonly head: T; readonly by: string } => {
+    const before = isOpen, by = opened === undefined && isTurning(title) ? (told ||= once('isOpen')) : ''
+    isOpen = opened ?? by
+    const head = write()
+    isOpen = before
+    return { head, by }
   }
   /** `opened` keeps whether somebody has opened it, where something opens over what is around it. */
   const foldsOf = (stack: Stack, opened?: string): Draw => {
-    const { kids: [title, ...rest], folds, gap, across } = stack, place: Place = { in: 'column', across, hugs: true }, head = title ? viewOf(title, { ...place, in: 'box', ...(opened === undefined ? {} : { alone: true }) }) : [], write = () => together('ColumnScope', stack, rest, rest.map((kid, i) => viewOf(kid, place, false, lifting(rest, i))))
+    const { kids: [title, ...rest], folds, gap, across } = stack, place: Place = { in: 'column', across, hugs: true }, { head, by } = title ? titled(title, () => viewOf(title, { ...place, in: 'box', ...(opened === undefined ? {} : { alone: true }) }), opened) : { head: [], by: '' }, write = () => together('ColumnScope', stack, rest, rest.map((kid, i) => viewOf(kid, place, false, lifting(rest, i))))
     if (opened !== undefined) {
       const held = write(), button = (around: Code): Draw => (links, on) => made('Box', [worn([...links, `.opens(${opened}) { ${opened} = it }`], on, ''), 'propagateMinConstraints = true'], around)
-      if (title && !held.length && across !== 'stretch') return boxOf(stack, title, around => button(around)([], 'Modifier'))
+      if (title && !held.length && across !== 'stretch') return titled(title, () => boxOf(stack, title, around => button(around)([], 'Modifier')), opened).head
       return held.length ? (links, on) => made('Column', [worn(links, on, ''), gap !== 0 && `verticalArrangement = Arrangement.spacedBy(${dp(gap)})`], [...button(head)([], 'Modifier'), ...shownWhile(opened, held)]) : button(head)
     }
     const [before, held] = closable(write)
-    return (links, on) => [...before, ...made('Folds', [{ head: 'title =', held: head }, worn(links, on), folds === 'open' && 'isOpen = true', gap !== 0 && `gap = ${dp(gap)}`], held)]
+    return (links, on) => [...before, ...made('Folds', [{ head: 'title =', takes: by, held: head }, worn(links, on), folds === 'open' && 'isOpen = true', gap !== 0 && `gap = ${dp(gap)}`], held)]
   }
   const stackOf = (stack: Stack, opened?: string): Draw => {
     const [only, second] = stack.kids
@@ -144,8 +155,10 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
 
   // -- What stands freely --
-  const freeOf: Writing['freeOf'] = ({ from, node, opens }, edges = {}, isBar = false) => {
-    const { width, height, least, most, pushes } = node, given: string[] = [], parts: string[] = [], edge = (side: keyof Edges) => edges[side]?.width ?? 0
+  const freeOf: Writing['freeOf'] = (one, edges = {}, isBar = false) => {
+    const ways = eitherOf(one.node, node => freeOf({ ...one, node }, edges, isBar))
+    if (ways) return either(`(${isOpen})`, ways)
+    const { from, node, opens } = one, { width, height, least, most, pushes } = node, given: string[] = [], parts: string[] = [], edge = (side: keyof Edges) => edges[side]?.width ?? 0
     const isPart = width.is === 'part' || height.is === 'part' || SIDES.some(([side]) => { const at = from[side]; return at && 'part' in at })
     for (const [side, name] of SIDES) {
       const at = from[side]
@@ -240,7 +253,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const aloneIn = (node: Node, { in: way, across }: Place): Node | undefined => {
     if (!isStack(node) || node.kids.length !== 1 || hasSlot(node) || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(way)) return undefined
     const kid = node.kids[0]!, { pushes } = kid, isRow = node.is === 'row', x = isRow ? alongEnd(node.along) : endOf(kid.self ?? node.across), y = isRow ? endOf(kid.self ?? node.across) : alongEnd(node.along)
-    if (x !== 'start' || y !== 'start' || Object.values(pushes).some(Boolean)) return undefined
+    if (kid.instead || x !== 'start' || y !== 'start' || Object.values(pushes).some(Boolean)) return undefined
     return { ...kid, self: across, ...(isFill(kid.width) && node.width.is === 'hug' ? { width: HUGS } : {}), ...(isFill(kid.height) && node.height.is === 'hug' ? { height: HUGS } : {}) }
   }
   /** A component has its look from its own view. Only its room there, and what it is given, is said of it. */
@@ -264,6 +277,8 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
   /** `outside` is what the grid around it says of it. */
   function viewOf(whole: Node, place: Place, isSoft = false, outside: Links = []): Code {
+    const ways = eitherOf(whole, one => viewOf(one, place, isSoft, outside))
+    if (ways) return either(`(${isOpen})`, ways)
     // What it is given has a room of its own at each of its places.
     if (whole.is === 'slot') { const { room, ...its } = place; slots.set(whole.takes, its) }
     const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole, missAt) : whole, isStop = node.through === 'nothing' && (!isPressed(node) || node.means.disabled)

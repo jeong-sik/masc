@@ -10,6 +10,8 @@ export interface Numbers {
   readonly meet: (s: CSSStyleDeclaration) => void
   /** What begins to count in there ends with it. */
   readonly inside: <T>(work: () => T) => T
+  /** What is counted in there counts for nothing else. */
+  readonly aside: <T>(work: () => T) => T
   readonly written: (e: Element, content: string) => Written
   /** What stands before a thing of a list whose styles do not write that themselves, where that is words. */
   readonly point: (e: Element, style: string) => Written & { readonly literal: boolean }
@@ -63,6 +65,14 @@ export function openNumbers(): Numbers {
       before = lengths()
       const came = work()
       for (const [name, all] of counts) all.length = Math.min(all.length, before.get(name) ?? 0)
+      before = outer
+      return came
+    },
+    aside(work) {
+      const outer = before, was = [...counts].map(([name, all]) => [name, [...all]] as const)
+      const came = work()
+      counts.clear()
+      for (const [name, all] of was) counts.set(name, all)
       before = outer
       return came
     },

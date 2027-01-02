@@ -16,16 +16,17 @@ export const dp = before('dp'), sp = before('sp')
 
 /** What is done to something, from the outside in: `.padding(8.dp)`. */
 export type Links = readonly string[]
-/** A modifier with its links, or what else an argument can be over several lines. */
-export type Given = string | false | undefined | { readonly name: string; readonly on: string; readonly links: Links } | { readonly head: string; readonly held: Code }
+/** A modifier with its links, or what else an argument can be over several lines. `takes` is what that is given by whoever calls it. */
+export type Given = string | false | undefined | { readonly name: string; readonly on: string; readonly links: Links } | { readonly head: string; readonly takes?: string; readonly held: Code }
 export const worn = (links: Links, on = 'Modifier', name = 'modifier'): Given => (links.length || on !== 'Modifier' ? { name, on, links } : undefined)
 /** The longest line that is written where it can as well be several. */
 const WIDE = 116
-const short = (one: Exclude<Given, false | undefined>): string => (typeof one === 'string' ? one : 'links' in one ? `${one.name ? `${one.name} = ` : ''}${one.on}${one.links.join('')}` : `${one.head} { ${one.held.join('; ')} }`)
+const begun = ({ head, takes }: { readonly head: string; readonly takes?: string }): string => `${head} {${takes ? ` ${takes} ->` : ''}`
+const short = (one: Exclude<Given, false | undefined>): string => (typeof one === 'string' ? one : 'links' in one ? `${one.name ? `${one.name} = ` : ''}${one.on}${one.links.join('')}` : `${begun(one)} ${one.held.join('; ')} }`)
 const long = (one: Exclude<Given, false | undefined>): string[] => {
   const line = short(one)
   if (typeof one === 'string' || (line.length <= WIDE && !('head' in one && one.held.length > 1))) return [`${line},`]
-  return 'links' in one ? [`${one.name ? `${one.name} = ` : ''}${one.on}`, ...indented(one.links.map((link, i) => (i < one.links.length - 1 ? link : `${link},`)))] : [`${one.head} {`, ...indented(one.held), '},']
+  return 'links' in one ? [`${one.name ? `${one.name} = ` : ''}${one.on}`, ...indented(one.links.map((link, i) => (i < one.links.length - 1 ? link : `${link},`)))] : [begun(one), ...indented(one.held), '},']
 }
 /** `Row(Modifier.padding(8.dp), …) { … }`, with a line for each of what it is given where one is not enough. */
 export function made(name: string, given: readonly Given[], held?: Code): string[] {

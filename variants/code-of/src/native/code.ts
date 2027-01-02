@@ -6,6 +6,9 @@ export const indented = (code: Code): string[] => code.map(line => (line ? STEP 
 /** `HStack {`, what stands in it, and its end. */
 export const block = (head: string, held: Code, end = '}'): string[] => [`${head} {`, ...indented(held), end]
 
+/** One of two, by what `when` says. */
+export const either = (when: string, [is, isNot]: readonly [Code, Code]): string[] => [`if ${when} {`, ...indented(is), '} else {', ...indented(isNot), '}']
+
 /** Letters that look like a usual space, or like nothing, and those that a string cannot hold as they are. Code has them by their numbers. */
 export const UNSEEN = /[^\P{C}\n]|[^\P{Z} ]/gu
 export const number = (n: number): string => String(Math.round(n * 100) / 100 || 0)

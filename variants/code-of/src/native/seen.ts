@@ -1,6 +1,6 @@
 // What anybody sees of the room that something takes. The code for a toolkit
 // says no more of that room than this.
-import { type Across, type Bounds, type Field, isBare, type Node, nodesIn, type Screen, type Size, type Words } from './screen.ts'
+import { type Across, type Bounds, type Field, isBare, type Node, nodesIn, type Screen, type Size, waysOf, type Words } from './screen.ts'
 
 export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
@@ -38,7 +38,7 @@ export const isOutlined = (node: Node): boolean => !isBare(node.look) || node.ov
  * Whether something that it holds can stand over its own edges, however deep in there that is. A page draws those under all that a box holds.
  * What goes into a slot can be anything, and what is cut off at the edges ends there.
  */
-export const isCovered = (node: Node): boolean => !node.look.cuts && (node.is === 'slot' || node.over.length > 0 || kidsOf(node).some(kid => Object.values(kid.apart).some(by => by < 0) || isCovered(kid)))
+export const isCovered = (node: Node): boolean => !node.look.cuts && (node.is === 'slot' || node.over.length > 0 || kidsOf(node).flatMap(waysOf).some(kid => Object.values(kid.apart).some(by => by < 0) || isCovered(kid)))
 /** Whether something opens on it, over what is around it. */
 export const isOpening = ({ over }: Node): boolean => over.some(one => one.opens)
 const holdsOpening = (node: Node): boolean => nodesIn(node).some(isOpening)

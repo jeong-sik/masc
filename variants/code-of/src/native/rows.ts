@@ -1,7 +1,7 @@
 // Things beside each other, and above each other, that give way to each other in
 // a browser. A toolkit whose rows ask one after the other has to know of them.
 import type { Area } from '../eyes/layout.ts'
-import { FILLS, type Free, HUGS, type Inset, type Node, type Part, type Stack, type Words } from './screen.ts'
+import { eitherWay, FILLS, type Free, HUGS, type Inset, type Node, type Part, type Stack, type Words } from './screen.ts'
 import { isFill, kidsOf } from './seen.ts'
 
 /** It has words that took more than one line, so its width was not its own to choose. */
@@ -36,7 +36,7 @@ const NEARLY = 0.5
 /** Things above each other share what is left of the least height that holds them. Where they are higher than that together nothing is, and each is as high as what it holds. */
 export const unshared = (column: Stack): Stack => {
   const { is, height, least, at, kids } = column
-  return is === 'column' && height.is === 'hug' && least.height !== undefined && at !== undefined && at.h > least.height + NEARLY ? { ...column, kids: kids.map((kid): Node => (isFill(kid.height) ? { ...kid, height: HUGS } : kid)) } : column
+  return is === 'column' && height.is === 'hug' && least.height !== undefined && at !== undefined && at.h > least.height + NEARLY ? { ...column, kids: kids.map(kid => eitherWay(kid, one => (isFill(one.height) ? { ...one, height: HUGS } : one))) } : column
 }
 
 /** What it has before the room is shared. */

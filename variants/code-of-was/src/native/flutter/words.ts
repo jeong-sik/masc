@@ -4,7 +4,7 @@ import { type Field, type FieldKind, leadOf, type Node, type Run, type Type, typ
 import { type Choice, chosenIn } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { type Dart, listed, live, type Made, made, nameFor, px, quoted } from './code.ts'
-import { isShown, type Kept, type Now, type Says, type Takes } from './component.ts'
+import { isShown, type Kept, nameIn, type Now, type Says, type Takes } from './component.ts'
 import { isTick } from './room.ts'
 import type { Ink, Theme } from './theme.ts'
 
@@ -54,10 +54,10 @@ export function wording({ ink, face, says, own, choices, once, keep }: Names, mi
   const PLAIN: Readonly<Record<string, string>> = { tracking: px(0), lined: '', linedInk: '', even: 'false', italic: 'false' }
   const apart = (type: Type, around: Readonly<Record<string, string>>): Record<string, Dart> => Object.fromEntries(letters(type).flatMap(({ name, same, value }) => (same === around[name] ? [] : [[name, value()]])))
 
-  /** Some of the words among others: what they have that those have not. */
-  const runOf = ({ text, made: its, type, also, ground, raised, to }: Run, main: Run): Dart => {
+  /** Some of the words among others: what they have that those have not. A link stays one where nobody gives a component what it does. */
+  const runOf = ({ text, made: its, type, also, ground, raised, to, does }: Run, main: Run): Dart => {
     const around = Object.fromEntries(letters(main.type).map(({ name, same }) => [name, same])), font = face(type, also)
-    return made('Run', { face: font !== face(main.type, main.also) && font, size: type.size !== main.type.size && px(type.size), ...apart(type, around), ground: ground !== undefined && ink(ground), raised: raised !== undefined && raised !== 0 && px(raised), onTap: to !== undefined && live('() {}') }, [says(text, its)])
+    return made('Run', { face: font !== face(main.type, main.also) && font, size: type.size !== main.type.size && px(type.size), ...apart(type, around), ground: ground !== undefined && ink(ground), raised: raised !== undefined && raised !== 0 && px(raised), onTap: to !== undefined && live(`${does === undefined ? '' : `${nameIn(own, does)} ?? `}() {}`) }, [says(text, its)])
   }
   const words: Writer['words'] = (node, isHeading) => {
     const { runs, align, straight, balanced, mostRows, byWord, rows, width } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), [first] = runs, all = runs.map(run => run.text).join('')

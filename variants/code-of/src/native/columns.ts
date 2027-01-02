@@ -1,7 +1,7 @@
 // A grid of one column is a column, as most of those on a page are. One that is
 // higher than what stands in it stays a grid: its rows share what is left on
 // top of what they hold, and nothing in a column does that by itself.
-import { type Across, type Cell, FILLS, type Grid, HUGS, leadOf, type Node, type Screen, type Stack, turned, withEach } from './screen.ts'
+import { type Across, type Cell, eitherWay, FILLS, type Grid, HUGS, leadOf, type Node, type Screen, type Stack, turned, withEach } from './screen.ts'
 
 const isHigh = ({ height, least }: Node): boolean => height.is !== 'hug' || least.height !== undefined
 /** Each of its cells is a row that is as high as what stands in it, and as wide as all of it. */
@@ -15,10 +15,10 @@ function columnOf({ columns, came, rows, gapX, gapY, cells, ...placed }: Grid, r
   const across = mostOf(cells.map(acrossOf)), [first] = cells
   return {
     ...placed, is: 'column', gap: cells.length > 1 ? gapY : 0, along: room && (first?.y === 'center' || first?.y === 'end') ? first.y : 'start', across, scrolls: false,
-    kids: cells.toSorted((a, b) => a.row - b.row).map((cell): Node => {
-      const { width, height, pushes, self, ...rest } = cell.node, { top, bottom, ...aside } = pushes, own = acrossOf(cell)
+    kids: cells.toSorted((a, b) => a.row - b.row).map((cell): Node => eitherWay(cell.node, one => {
+      const { width, height, pushes, self, ...rest } = one, { top, bottom, ...aside } = pushes, own = acrossOf(cell)
       return { ...rest, width: own === 'stretch' && width.is === 'hug' ? FILLS : width, height: !room && height.is === 'fill' ? HUGS : height, pushes: room ? pushes : aside, ...(own === across ? {} : { self: own }) } as Node
-    }),
+    })),
   }
 }
 

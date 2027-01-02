@@ -74,15 +74,17 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   // -- Words --
   /** Words as they are. In a string alone SwiftUI reads marks, so that 4*6*8 loses its stars. */
   const textOf = (words: string, made?: Made): string => `Text(verbatim: ${say(words, made)})`
-  /** A link has the colour of the system, but where its words say their own. One that leads nowhere would be none. */
-  const saidBy = ({ text, made, ground, to, type }: Run): string => (to !== undefined ? call('Text', [say(text, made), `to: ${quoted(to || '#')}`, `ink: ${ink(type.ink)}`, ground && `on: ${ink(ground)}`]) : ground ? `Text(${say(text, made)}, on: ${ink(ground)})` : textOf(text, made))
+  /** A link has the colour of the system, but where its words say their own. One that leads nowhere would be none. In a component it goes by what it does. */
+  const saidBy = ({ text, made, ground, to, does, type }: Run): string => (to !== undefined ? call('Text', [say(text, made), `to: ${quoted(does ?? (to || '#'))}`, `ink: ${ink(type.ink)}`, ground && `on: ${ink(ground)}`]) : ground ? `Text(${say(text, made)}, on: ${ink(ground)})` : textOf(text, made))
   const faceOf = ({ type, also = [] }: Run): string => [face(type), ...also.map(other => `or(${face(other)})`)].join('.')
   const styled = (run: Run): string[] => { const { type } = run; return [`${faceOf(run)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined.is}(${type.lined.ink ? ink(type.lined.ink) : ''})`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])] }
   const runOf = (run: Run): string => `${saidBy(run)}.run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
+  /** What a press on a link among some words does. */
+  const hearing = (runs: readonly Run[]): string => { const all = [...new Set(runs.flatMap(({ does }) => does ?? []))]; return all.length ? `.onLink([${all.map(does => `${quoted(does)}: ${does}`).join(', ')}])` : '.onLink { to in }' }
   const wordsOf = (node: Words): Code => {
     const { runs, align, straight, balanced, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}${balanced ? ', balanced: true' : ''}`
     const set = runs.length === 1 && !first.raised ? changed([saidBy(first)], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${faceOf(first)}, ${number(first.type.size)}, ${line})`]
-    return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : []), ...(isLinked(node) ? ['.onLink { to in }'] : [])])
+    return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : []), ...(isLinked(node) ? [hearing(runs)] : [])])
   }
 
   // -- Rows, columns and grids --

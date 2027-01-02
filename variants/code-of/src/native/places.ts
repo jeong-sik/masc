@@ -5,6 +5,7 @@ import type { Gift } from '../expand.ts'
 import { naming } from './code.ts'
 import { type Pieces, SHARE, type Signed, wordsOf } from './gifts.ts'
 import { type Field, type FieldKind, FILLS, heldBy, HUGS, isStack, type Made, type Means, type Node, NOWHERE, PLAINLY, type Run, type Screen, type Share, type Slot, type Stack, withEach, type Words } from './screen.ts'
+import { isTurning } from './turning.ts'
 
 /** What the markup of a part says of it. */
 export interface Described {
@@ -47,6 +48,7 @@ export const WHY = {
   counted: 'Something in it is counted, or comes from its styles, so nobody can tell what it was given there.',
   styled: 'What stands in it brings its own look among other words.',
   elsewhere: 'What stands in it lies in a grid or on something else, or opens and closes it.',
+  turns: 'It looks another way there once something around it opens or closes, or what stands in it does.',
   twice: 'It shows something that it is given at two places, and not in the same way.',
   shaped: 'It is given a length or a picture there.',
   other: 'It looks another way there, and nothing that it is given says so.',
@@ -137,6 +139,7 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
     if (!second && first.is === 'words' && first.mark === undefined && !withNodes.has(key)) return own(first)
     // The title of what opens is one thing, and only a row can put room between things that it does not know.
     if ((folds !== undefined && first === kids[0]) || (second && is === 'column' && height.is !== 'hug' && !/^(start|center|end)$/.test(along))) whys.add(WHY.elsewhere)
+    if (nodes.some(isTurning)) whys.add(WHY.turns)
     const shows: Slot = { ...PLAINLY, is: 'slot', takes: hold(key, slot || 'content', { is: 'nodes', nodes }), width: HUGS, height: HUGS }
     became.set(first, shows)
     return shows
@@ -163,7 +166,7 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   const meant = ({ mark = '', called, means }: Node): Means => {
     const made = means.label === undefined ? undefined : madeOf(pieces.get(means)), by = means.done === undefined ? undefined : shareOf(mark)
     // One that nobody can press waits for nothing.
-    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? 'action', { is: 'action', mark }) : undefined
+    const does = !means.disabled && (means.button || means.link !== undefined) ? names.get(mark) ?? hold(`does ${mark}`, called ?? (means.link === undefined ? 'button' : 'link'), { is: 'action', mark }) : undefined
     if (does !== undefined) names.set(mark, does)
     return { ...means, ...(means.link === undefined ? {} : { link: '' }), ...(made ? { made } : {}), ...(by ? { by } : {}), ...(does === undefined ? {} : { does }) }
   }
@@ -203,5 +206,6 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   // What part of its room it has belongs to the place. There it takes all of what it is given.
   const body = own(root), sized = (side: 'width' | 'height') => (/^(fill|part)$/.test(body[side].is) ? { [side]: FILLS } : {})
   if ([...shapes].some(name => given[name] !== undefined)) whys.add(WHY.shaped)
+  if (isTurning(root)) whys.add(WHY.turns)
   return { at, part, body: { ...body, ...sized('width'), ...sized('height') }, holds, names, became, why: [...whys][0] }
 }

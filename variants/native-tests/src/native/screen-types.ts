@@ -151,6 +151,8 @@ export interface Placed {
   readonly through?: 'all' | 'itself' | 'nothing'
   /** The part of the design that stands here. */
   readonly use?: Use
+  /** In the title of something that folds: what stands there in its place while that is open, or while it is closed. */
+  readonly instead?: { readonly while: 'open' | 'closed'; readonly node: Node }
 }
 /** A part of the design at one of its places. `at` is the mark of the element that names it. Where it `is` a component, that draws the same with what it `gives`. */
 export interface Use { readonly part: string; readonly at: string; readonly is?: string; readonly gives?: Readonly<Record<string, Gift>> }

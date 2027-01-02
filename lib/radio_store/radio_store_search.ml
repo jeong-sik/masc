@@ -36,19 +36,24 @@ type matching = {
   ignore_with_other_terms : Terms.t;
   minimum_ascii_length : int;
   whole_ascii_through : int;
+  rank_line_bytes : int;
 }
 
 let read_matching document =
   let module Table = Radio_station.Table in
   let* document = Otoml.Parser.from_string_result document in
   let* fields = Table.table "catalogue-search.toml" document in
-  let* () = Table.only [ "minimum_ascii_length"; "whole_ascii_through"; "ignore_with_other_terms" ] fields in
+  let* () = Table.only [ "minimum_ascii_length"; "whole_ascii_through"; "ignore_with_other_terms";
+                         "rank_timeout_seconds"; "rank_line_bytes" ] fields in
   let count name =
     match Option.bind (Table.find fields name) Table.whole_of with
     | Some n when n >= 0 -> Ok n
     | None | Some _ -> Table.error "%s must be a nonnegative integer" name in
   let* minimum_ascii_length = count "minimum_ascii_length" in
   let* whole_ascii_through = count "whole_ascii_through" in
+  let* seconds = count "rank_timeout_seconds" in
+  let* rank_line_bytes = count "rank_line_bytes" in
+  let* () = if seconds > 0 && rank_line_bytes > 0 then Ok () else Error "Expected positive ranking limits" in
   let term word =
     if word <> "" && String.equal (normal word) word then Ok word
     else Error "expected a nonempty, folded word of letters and digits" in
@@ -56,28 +61,38 @@ let read_matching document =
     | Some _ -> Ok ()
     | None -> Error "missing ignore_with_other_terms" in
   let+ ignored = Table.texts term fields "ignore_with_other_terms" in
-  { ignore_with_other_terms = Terms.of_list ignored; minimum_ascii_length; whole_ascii_through }
+  { ignore_with_other_terms = Terms.of_list ignored; minimum_ascii_length; whole_ascii_through; rank_line_bytes }
 
 let matching =
   match read_matching Radio_data.Catalogue_search.text with
   | Ok rules -> rules
   | Error why -> invalid_arg ("catalogue-search.toml: " ^ why)
 
+let rank_line_bytes = matching.rank_line_bytes
+
 let says word =
   not (Terms.mem word matching.ignore_with_other_terms) &&
   (not (is_ascii word) || String.length word >= matching.minimum_ascii_length)
 
-(* Keep normalized initials like S.E.S. as well as complete ASCII runs
-   alongside punctuation or other scripts, as in IU(아이유) and SG워너비. *)
+(* The input can hold both dotted initials and names next to another
+   script. Keep the initials and collect runs of Latin letters, marks and
+   digits. An accent never exposes the middle of a Latin name as a word. *)
 let short_words text =
-  let runs =
-    Text.folded text
-    |> String.map (function ('a' .. 'z' | '0' .. '9') as c -> c | _ -> ' ')
-    |> String.split_on_char ' '
-  in
-  List.fold_left (fun found -> function
-      | "" -> found
-      | word -> Terms.add word found) (Terms.of_list (words text)) runs
+  let word = Buffer.create 16 in
+  let finish found =
+    if Buffer.length word = 0 then found
+    else (
+      let term = Buffer.contents word in
+      Buffer.clear word;
+      Terms.add term found) in
+  let same_word scalar =
+    match Uucp.Gc.general_category scalar with
+    | `Mn | `Mc | `Me | `Nd -> true
+    | _ -> Uucp.Script.script scalar = `Latn && Text.letter_or_number scalar in
+  let add found scalar =
+    if same_word scalar then (Buffer.add_utf_8_uchar word scalar; found)
+    else finish found in
+  finish (List.fold_left add (Terms.of_list (words text)) (Text.scalars (Text.folded text)))
 
 let rank ~needle ~single ~asked text =
   let all = normal text in
@@ -111,6 +126,14 @@ let ranked needle query rows =
       Option.map (fun rank -> rank, item) (rank ~needle ~single ~asked text)) rows in
   let order (a, _) (b, _) = if Laws.before a b then -1 else if Laws.before b a then 1 else 0 in
   List.map snd (List.stable_sort order ranked)
+
+let validate_matching document = Result.map ignore (read_matching document)
+
+let positions ~query labels =
+  let rows = List.mapi (fun index label -> index, label) labels in
+  match normal query with
+  | "" -> List.map fst rows
+  | needle -> ranked needle query rows
 
 let songs db ?source query =
   match normal query with

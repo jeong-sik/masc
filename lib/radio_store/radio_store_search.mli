@@ -4,6 +4,16 @@ val normal : string -> string
 (** The letters and digits of a name, in one case. Two names of a song that differ
     in nothing else are one. *)
 
+val rank_line_bytes : int
+(** Maximum bytes for one search term or one catalogue entry on the private pipe. *)
+
+val validate_matching : string -> (unit, string) result
+(** Check an edition of catalogue-search.toml without replacing the active rules. *)
+
+val positions : query:string -> string list -> int list
+(** Positions in the supplied list, in search order. Equal ranks keep
+    their order in this snapshot. Empty text keeps every entry. *)
+
 val songs :
   Radio_store_database.t -> ?source:Radio_station.Track.source -> string ->
   (Radio_store_tracks.kept list, string) result

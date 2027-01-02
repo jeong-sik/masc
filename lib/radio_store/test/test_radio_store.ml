@@ -1110,7 +1110,8 @@ let () =
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
                   case "one new call after a song covers a fill" test_reopened_song_gap;
                   case "a reminder follows a break across clips and restart" test_break_reminder ];
-      "catalogue", [ station "a failed video rolls back both search pages" Radio_catalog_cases.rollback;
+      "catalogue", [ Alcotest.test_case "exact short names and strict word rules" `Quick Radio_catalog_cases.words;
+                     station "a failed video rolls back both search pages" Radio_catalog_cases.rollback;
                      station "a stale comparison stops both pages before the history lookup" test_comparison_snapshot;
                      station "a country change during search prevents registration" Radio_catalog_cases.market;
                      station "the writer rechecks the caller after a handover" Radio_catalog_cases.handover ];

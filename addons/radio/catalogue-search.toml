@@ -1,10 +1,14 @@
 # Rules for matching individual words against catalogue names and tags.
 # A complete phrase still ranks first. If every word would be dropped,
 # search for all words in the original query.
+# Private ranking uses one line per label. The whole snapshot shares this deadline.
+rank_timeout_seconds = 30
+rank_line_bytes = 65536
 ignore_with_other_terms = [
   "the", "and", "for", "with", "from", "of", "in", "on", "to", "at", "by",
   "ost", "mv", "official", "audio", "video", "lyrics", "live", "version",
 ]
 minimum_ascii_length = 2
-# Match a folded word or a whole run of ASCII letters and digits.
+# A short term matches a whole folded word or a complete run of Latin
+# letters, combining marks and decimal digits.
 whole_ascii_through = 3

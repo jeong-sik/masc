@@ -421,6 +421,19 @@ sys.exit(2 if code == b"provider_http_402" else 1)
             await self.invoke("save", revision=result["revision"], speaker="radio.dj", profile=PROFILE)
             notify.assert_called_once_with(None, "channel_config", category="config")
 
+    async def test_reordering_aliases_preserves_the_revision_and_a_collision_refuses_the_save(self):
+        path = self.config.voices_path
+        voices = {"warm": "privateVoiceId1", "studio": "privateVoiceId2"}
+        path.write_text(json.dumps(voices))
+        revision = (await self.invoke("status"))["revision"]
+        path.write_text(json.dumps(dict(reversed(list(voices.items())))))
+        self.assertEqual((await self.invoke("status"))["revision"], revision)
+        path.write_text(json.dumps({**voices, " studio ": "privateVoiceId3"}))
+        result = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE,
+                                   expected="failed_before_effect")
+        self.assertNotIn("privateVoiceId", json.dumps(result))
+        self.assertEqual(self.path.read_text(), SOURCE)
+
     async def test_oversize_alias_catalog_refuses_before_editing_or_exceeding_lane_frame(self):
         self.config.voices_path.write_text(json.dumps({f"studio{i}": "privateVoiceId1" for i in range(8000)}))
         await self.invoke("status", expected="failed_before_effect")

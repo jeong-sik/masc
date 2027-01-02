@@ -4346,11 +4346,21 @@ the values, and `save` takes the revision with a list such as
 `[{ "key": "prefer_auto_sources", "boolean": false }]`.
 
 The station uses its published `masc-addon-worker radio-patchbay` for
-these settings and the timetable. Publish the worker and companion
-together. Protocol 2 carries the operator request and reports whether
-the editor reached a write. Reads, refusals and unchanged saves leave
-the on-air cache alone. A lost reply can follow a successful write.
-Read the page again before deciding whether to save.
+these settings, the timetable and speech profiles. Publish the worker
+and companion together. Protocol 3 reports when the editor reaches
+the rename. Reads, refusals before rename and unchanged saves leave
+the on-air cache alone. A lost reply or a failed directory sync can
+follow a successful replacement. Read the page before retrying.
+
+For `radio_voices`, the native host serves `status` and `save`. It reads
+`station.toml` and `voices.json` in the station directory. Replacing an
+alias changes the revision even when the speaker's name stays the same.
+Save checks that mapping after syncing the private file and again after
+publication. Keep a separate `[participants.speech."name"]` section
+for each profile you want to change on the page. The renderer reports
+installed presets, local engines and service availability. Voice numbers
+and keys stay out of that exchange. Private previews and engine health
+remain in the process that renders audio.
 
 Choose **편성** to edit the timetable: when each programme starts and ends,
 what it is about (its title, `concept`, `aim`, `topic`, `audience`, `sound`,

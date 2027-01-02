@@ -161,7 +161,10 @@ let with_text source numbers text =
 let aliases source =
   match source.load_numbers () with
   | Error _ -> Error (Station.Private "could not read the station's voice aliases")
-  | Ok entries -> Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
+  | Ok entries ->
+    match Json.repeated (List.map fst entries) with
+    | Some _ -> Error (Station.Private "two voice mappings have the same alias")
+    | None -> Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
 
 let now source =
   let* text = Station.internal (Station.read source.path) in

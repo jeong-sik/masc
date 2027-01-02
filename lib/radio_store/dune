@@ -9,9 +9,11 @@
   radio_store_ddl.ml
   (progn
    (echo "let text = {sql|")
-   (cat schema.sql)
+   (cat ../../addons/radio/station-schema.sql)
+   (cat ../../addons/radio/station-constraints.sql)
    (echo "|sql}\nlet broadcast = {sql|")
-   (cat broadcast.sql)
+   (cat ../../addons/radio/media-assets.sql)
+   (cat ../../addons/radio/stage-cues.sql)
    (echo "|sql}\nlet notes = {sql|")
    (cat notes.sql)
    (echo "|sql}\nlet recording_approval = {sql|")

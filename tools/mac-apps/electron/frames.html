@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Frames</title>
+<style>
+  body { margin: 20px; font: 16px/1.5 sans-serif; }
+  input { display: block; box-sizing: border-box; width: 320px; padding: 6px; border: 1px solid #888; }
+  div div { min-height: 24px; }
+  h2, p { margin: 0; font-size: 16px; }
+  iframe { width: 400px; height: 200px; margin-block-start: 12px; border: 1px solid #888; }
+  output { position: fixed; bottom: 8px; left: 20px; color: transparent; }
+</style>
+<input aria-label="Outside">
+<div contenteditable role="textbox" aria-label="Diary"><h2>2026</h2><p>Rye bread</p>
+  <div contenteditable role="textbox" aria-label="Day">Oat</div>
+  <div contenteditable role="textbox" aria-label="Night"></div></div>
+<iframe id="near"></iframe>
+<iframe id="far" sandbox="allow-scripts"></iframe>
+<output>Ready</output>
+<script>
+  // The far frame is of another origin than the page, and can only send it word of what reaches its fields.
+  const watch = `document.addEventListener('input', ({ target }) =>
+    parent.postMessage('text ' + target.ariaLabel + ' ' + (target.value ?? target.innerText), '*'))`
+  const inside = place => `<!doctype html><meta charset="utf-8">
+    <style>
+      input, div, textarea { display: block; box-sizing: border-box; width: 320px; height: 32px; }
+      input, div, textarea { margin: 0 0 12px; border: 1px solid #888; }
+    </style>
+    <input aria-label="${place} text"><input type="password" aria-label="${place} secret">
+    <div contenteditable role="textbox" aria-label="${place} rich"></div>
+    <textarea aria-label="${place} area"></textarea><script>${watch}<\/script>`
+  const tell = what => { document.querySelector('output').textContent = `last: ${what}` }
+  new Function(watch)()
+  addEventListener('message', ({ data }) => tell(data))
+  document.querySelector('#near').srcdoc = inside('Near')
+  document.querySelector('#far').srcdoc = inside('Far')
+  addEventListener('load', () => tell('started'))
+</script>
+</html>

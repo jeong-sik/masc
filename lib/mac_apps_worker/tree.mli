@@ -33,6 +33,9 @@ type 'element seen = {
   cut : cut_short option;  (** Why these are not all of them. *)
 }
 
+val is_field : _ item -> bool
+(** What is typed goes into it. *)
+
 val is_the_same : told -> _ item -> bool
 (** This is what was told of it, and a press does to it what it would have done.
     An app can use one element for something else, and turn one off. *)
@@ -62,15 +65,19 @@ val from_the_back : 'element item list -> 'element item list
 val menu : string
 (** The role of a menu. *)
 
-val on_top : string list
-(** The roles of a menu, a sheet and the like, which lie on top of a window and
-    are a part of it. *)
-
 val web_area : string
 (** The role of a web page. *)
 
 val text_area : string
 (** The role of a field that has room for several lines. *)
+
+val combo_box : string
+(** The role of a field that opens a list. *)
+
+val slider : string
+
+val knob : string
+(** The role of what moves along a slider. *)
 
 val number : float -> string
 
@@ -115,7 +122,17 @@ module Make (Mac : S) : sig
   (** The first is a list, a table or the like, and the second is in it. The name
       of a file looks like a field, and what is typed goes to the list. *)
 
+  val page_around : Mac.element -> Mac.element option
+  (** The page that this is in. A frame of one is a page of its own. *)
+
   val is_in_a_page : Mac.element -> bool
+
+  val text_around : Mac.element -> Mac.element option
+  (** What somebody writes there, when this is a part of it: a heading, or the cell of a table
+      that is a field of its own. *)
+
+  val is_a_part_of : Mac.element -> Mac.element -> bool
+  (** The second is the text around the first, or one around that. *)
 
   val in_the_way_of : Mac.element -> Mac.element -> Mac.element item option
   (** [in_the_way_of element there] is what gets a press that is meant for [element]
@@ -136,6 +153,10 @@ module Make (Mac : S) : sig
 
   val window_itself : Mac.element -> Mac.element option
   (** The window that this is in, or is itself. A sheet is in one, and the desktop is not. *)
+
+  val is_below_a_sheet : pid:int -> Mac.element -> bool
+  (** A sheet of this app has the keyboard, and hangs on the window that the element
+      is in. Nothing that is typed gets to the element then. *)
 
   val deepest : int
   (** So many elements are around another one at most. *)

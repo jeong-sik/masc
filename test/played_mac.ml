@@ -87,6 +87,7 @@ module Make () = struct
   let links : (string * string) list ref = ref []  (* paths, and where they lead *)
   let nothing_at : string list ref = ref []
   let put_away : int list ref = ref []  (* windows that are in no space *)
+  let listed_too : element list ref = ref []  (* in place of a window that its app does not tell of *)
   let without_colour : int list ref = ref []  (* on the screen for macOS, and for nobody else *)
   let spaces = ref (1, 2)  (* the one that shows, or comes, and the other one *)
   let in_the_other_space : int list ref = ref []
@@ -207,10 +208,11 @@ module Make () = struct
     | None, _ -> None
 
   (* A sheet comes up with the window that it hangs from, and has the keyboard as long as it is there. The one on top
-     comes first. *)
+     comes first, and can hang from another one. *)
   let with_its_sheets number =
-    let hangs_from ((window : window), it) = match get it "AXRole", get it "AXParent" with
-      | Text "AXSheet", Element parent -> Option.value (window_of parent) ~default:window.number
+    let rec hangs_from ((window : window), it) = match get it "AXRole", get it "AXParent" with
+      | Text "AXSheet", Element parent ->
+        Option.fold (window_of parent) ~none:window.number ~some:(fun under -> hangs_from (with_number under))
       | _, _ -> window.number in
     let from = hangs_from (with_number number) in
     List.partition (fun shown -> hangs_from shown = from) !shown
@@ -392,7 +394,7 @@ module Make () = struct
     | Some _ | None ->
       let one name = match app_with it, name with
         | _, "AXEnabled" when !omits_enabled_in_bulk && List.length names > 1 -> Nothing
-        | Some _, "AXWindows" -> elements (List.filter is_a_window (inside it))
+        | Some _, "AXWindows" -> elements (!listed_too @ List.filter is_a_window (inside it))
         | Some app, "AXFrontmost" -> Flag app.active
         | Some app, "AXMainWindow" ->
           Option.fold (main_window app) ~none:Nothing ~some:(fun number -> listed_window (snd (with_number number)))
@@ -551,13 +553,14 @@ module Make () = struct
         end) (app_of pid)
 
   (* An app takes a press with the left button for one on a thing only in the window with its keyboard. In another one
-     the press does nothing but take the keyboard there, and only the app in front does that much. *)
+     the press does nothing but take the keyboard there, and only the app in front does that much. A sheet that hangs
+     there has the keyboard. *)
   let begins_in ~pid number =
     Option.fold (app_of pid) ~none:false ~some:(fun app ->
         let has_it = app.active && app.key && main_window app = Some number in
         if app.active then begin
           if !is_macos_26 && not has_it then raise_window ~over_all:true number;
-          app.main <- Some number;
+          app.main <- Some (first_of (fst (with_its_sheets number)));
           app.key <- true
         end;
         has_it)

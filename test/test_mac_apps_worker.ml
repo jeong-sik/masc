@@ -2869,6 +2869,11 @@ let entry ?(enabled = true) ?opens ?does title =
   Option.iter (add it) opens;
   it
 
+(* What has the keyboard in Safari. A page that has loaded again while a frame in it had it is without it itself. The
+   sheet asks whether to keep a password, and comes down when the page that it was typed in goes. *)
+type has_it = The_address | Another_field | Only_the_page | Nothing_since_it_loaded | A_sheet
+type kind = Plain | Hides_its_text | Rich
+
 (* A page in Chromium, in which somebody writes a message and sends it. What is in the page is one thing, and what its
    app tells of it another: that follows a moment later. While the page is at rest, the app tells only as it is asked for
    something in the page, it gets no shortcut from there, and the page scrolls when it shows again. *)
@@ -2904,18 +2909,23 @@ module Page () = struct
   let is_blank = ref false  (* there is nothing to see where the page has scrolled to *)
 
   let is_rich = ref false
+  let has_a_part = ref false  (* as a plain one can in Safari *)
   let text = ref "" and chosen = ref (0, 0) and has_the_caret = ref false
   let heard = ref ""  (* what the script of the page takes for the text *)
   let is_ready = ref false and has_arrived = ref false
   let sent : string list ref = ref []
   let others : element list ref = ref []  (* what else is in the page *)
+  let parts_of_the_draft : (unit -> element list) ref = ref (Fun.const [])  (* and in the draft *)
   let bar : element list ref = ref []  (* comes first in the page, and lies over the rest *)
   let values = ref 0  (* so many were put into the draft as a whole *)
   let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
   let reported_range = ref (fun from length -> Some (from, length))
   let empty_paragraph_only = ref false
+  let is_of_webkit = ref false
   let hint : string option ref = ref None  (* of a field for a password in Safari *)
+  let frame_around : element option ref = ref None  (* the draft can be in one *)
   let choosing_takes = ref 0.  (* seconds until what was chosen in the menu is done *)
+  let marked : element option ref = ref None  (* the app names it while the draft gets what is typed *)
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2935,7 +2945,8 @@ module Page () = struct
     let range = match !reported_range from length with
       | Some (at, amount) -> Span (at, amount)
       | None -> Nothing in
-    let parts = if !is_rich && !text <> "" then [ label !text place ] else [] in
+    let words = if (!is_rich || !has_a_part) && !text <> "" then [ label !text place ] else [] in
+    let parts = words @ !parts_of_the_draft () in
     let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
     let has_the_caret = !has_the_caret and is_ready = !is_ready and scrolled = !scrolled in
     fun () ->
@@ -2945,8 +2956,11 @@ module Page () = struct
           "AXSelectedTextRange", range; "AXSelectedText", unless_hidden (Text chosen_text) ];
       set send "AXEnabled" (Flag is_ready);
       has_now draft parts;
-      has_now page (!bar @ draft :: send :: note @ !others);
-      if has_the_caret then Mac.put_caret draft
+      let draft_as_it_is = match !frame_around with
+        | Some frame -> has_now frame [ draft ]; frame
+        | None -> draft in
+      has_now page (!bar @ draft_as_it_is :: send :: note @ !others);
+      if has_the_caret then Mac.put_caret (Option.value !marked ~default:draft)
 
   let is_asked () = Mac.after 0.05 (telling ())
   let changes what =
@@ -2969,12 +2983,12 @@ module Page () = struct
     choose (from + String.length it) 0;
     hears !text
 
-  (* Its script does not hear of one that is put into a rich text, nor of a password in Safari. *)
+  (* Its script does not hear of one that Chromium puts into a rich text, nor of a password in Safari. *)
   let put_in now =
     incr values;
     text := now;
     choose (String.length now) 0;
-    if not (!is_rich || Option.is_some !hint) then hears now
+    if not ((!is_rich && not !is_of_webkit) || Option.is_some !hint) then hears now
 
   let goes_out () =
     sent := !sent @ [ !heard ];
@@ -3059,14 +3073,62 @@ module Page () = struct
   let view = element "AXGroup" [] ~takes:[ "AXFocused" ]
   let address = element "AXTextField" (("AXTitle", Text "Address") :: at 1_000. 170. 400. 24.)
 
+  (* WebKit puts a value where the caret is, whatever the value is for. *)
+  let writes_over_the_draft it =
+    set it "_AXPrimaryScreenHeight" (Number 1_080.);
+    it.keeps <- Some (fun name value -> match name, value with
+        | "AXValue", Text now -> changes (fun () -> put_in now)
+        | _, _ -> ())
+
+  (* The cell of a table in the draft, from this letter on. It is a field of its own. The caret stays where it was when
+     the cell takes the keyboard, if it does that, and when the app says that it has pressed the cell. The mouse brings
+     the caret there, behind the last letter. Once it is there, the draft has the keyboard for the cell. *)
+  let has_a_cell ?(takes_the_keyboard = false) ~from () =
+    let cell = element "AXTextArea" (("AXTitle", Text "Cell") :: at 1_100. 710. 200. 20.)
+        ~takes:((if takes_the_keyboard then [ "AXFocused" ] else []) @ [ "AXValue"; "AXSelectedTextRange" ])
+        ~does:[ "AXPress", Fun.const (Ok ()) ] in
+    set cell "_AXPrimaryScreenHeight" (Number 1_080.);
+    let gives name value = Option.iter (fun keeps -> keeps name value) draft.keeps in
+    let has_the_keyboard it =
+      set cell "AXFocused" (Flag it);
+      marked := if it then Some cell else None in
+    cell.keeps <- Some (fun name value -> match value with
+        | Span (at, length) -> has_the_keyboard false; gives name (Span (from + at, length))
+        | Flag true -> has_the_keyboard true; gives name value
+        | _ -> gives name value);
+    Mac.on_press := (fun at ->
+        if Option.fold (frame_of cell) ~none:false ~some:(fun frame -> holds frame at) then begin
+          has_the_keyboard false;
+          gives "AXFocused" (Flag true);
+          changes (fun () -> choose (String.length !text) 0)
+        end);
+    parts_of_the_draft := (fun () ->
+        let from = min from (String.length !text) and at, length = !chosen in
+        let held = String.sub !text from (String.length !text - from) in
+        (* It says how far away both ends of that are, before it and behind it. *)
+        let away = abs (at - from) in
+        List.iter (fun (name, value) -> set cell name value)
+          [ "AXValue", Text held; "AXNumberOfCharacters", Number (Float.of_int (String.length held));
+            "AXSelectedTextRange", Span (away, abs (at + length - from) - away) ];
+        [ cell ])
+
+  let presses_on it =
+    List.length (List.filter (function
+        | Mouse { motion = Down Left; on_screen; _ } ->
+          Option.fold (frame_of it) ~none:false ~some:(fun frame -> holds frame on_screen)
+        | Mouse _ | Wheel _ | Key _ -> false) !Mac.sent)
+
   (* Its fields say, too, that they take a text as a whole. Its input method answers for one key after the other, and
      for a line break later than for the letters behind it. When the app hears that it is in front, it draws its window
      anew and answers nothing until then, and its page hears of it after that. *)
-  let is_of_safari ?(seconds_for_a_key = 0.) ?(draws_for = 0.) ?(in_the_address = false) () =
+  let is_of_safari ?(seconds_for_a_key = 0.) ?(draws_for = 0.) ?(keyboard = Another_field) ?(in_a_frame = false) () =
+    is_of_webkit := true;
     chat.itself.takes <- [];
+    let frame = element "AXWebArea" (at 1_050. 680. 600. 80.) in
+    if in_a_frame then frame_around := Some frame;
     List.iter (fun it ->
         it.has <- List.remove_assoc "ChromeAXNodeId" it.has;
-        set it "_AXPrimaryScreenHeight" (Number 1_080.)) [ page; draft; send ];
+        set it "_AXPrimaryScreenHeight" (Number 1_080.)) [ page; frame; draft; send ];
     has_now window [ address; view ];
     has_now view [ page ];
     let takes = !Mac.on_key and answered = ref 0. in
@@ -3074,9 +3136,26 @@ module Page () = struct
         answered := Float.max !answered !Mac.time +. seconds_for_a_key;
         let later = if code = Keys.line_break.code then 0.2 else 0. in
         Mac.after (!answered +. later -. !Mac.time) (fun () -> takes ~code ~text held));
-    let page_has_it = ref (not in_the_address) and page_hears_at = ref neg_infinity in
-    let hears_after seconds = page_hears_at := Float.max !page_hears_at (!Mac.time +. seconds) in
-    if in_the_address then Mac.put_caret address;
+    (* Only one of the page and a frame in it has the keyboard, and says so when something in it has it. *)
+    let its_page = if in_a_frame then frame else page in
+    let is_in_the_view = ref (keyboard <> The_address) and hears_at = ref neg_infinity in
+    let has_it = ref (match keyboard with
+        | Another_field | Only_the_page | A_sheet -> Some page
+        | The_address | Nothing_since_it_loaded -> None) in
+    let in_use = ref (if keyboard = Another_field then Some page else None) in
+    let is one it = Option.fold !one ~none:false ~some:(Mac.same it) in
+    let sheet = 4 in
+    let is_below_it () = Mac.is_shown sheet in
+    let knows_that_it_has_it it =
+      !is_in_the_view && not (is_below_it ()) && !Mac.time >= !hears_at && is has_it it in
+    let tell () =
+      List.iter (fun it -> set it "AXFocused" (Flag (knows_that_it_has_it it && is in_use it))) [ page; frame ] in
+    let hears_after seconds =
+      hears_at := Float.max !hears_at (!Mac.time +. seconds);
+      tell ();
+      Mac.after seconds tell in
+    tell ();
+    if keyboard = The_address then Mac.put_caret address;
     if draws_for > 0. then begin
       Mac.answers_all_the_same := is_in_the_page;
       Mac.on_news := (fun pid ->
@@ -3085,28 +3164,50 @@ module Page () = struct
           Mac.after 0.001 (fun () -> Mac.busy := Some (pid, until)))
     end;
     view.keeps <- Some (fun _ _ ->
-        if not !page_has_it then begin
-          page_has_it := true;
+        if not !is_in_the_view then begin
+          is_in_the_view := true;
+          has_it := Some page;
           Mac.put_caret page;
           hears_after 0.01
         end);
     Mac.on_write := (fun it name ->
-        if it.id = draft.id && name = "AXFocused" && (not !page_has_it || !Mac.time < !page_hears_at) then
-          Mac.bring_up chat.pid;
+        let around = if it.id = draft.id then its_page else page in
+        if name = "AXFocused" && is_in_the_page it && not (knows_that_it_has_it around) then Mac.bring_up chat.pid;
         Ok ());
     (* In the back the app says a moment after the field that it has the keyboard. *)
     let keeps = Option.get draft.keeps in
+    let gets_it () =
+      has_it := Some its_page;
+      in_use := Some its_page;
+      tell ();
+      set draft "AXFocused" (Flag true);
+      Mac.caret_stays := true;
+      Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()));
+      keeps "AXFocused" (Flag true) in
+    (* What is selected in a plain field takes it there from anywhere, and in a rich text only from the same page. Below
+       the sheet nothing gets it before that is answered. The field says that it has it all the same, and a value goes
+       to what is selected. *)
+    let is_chosen = ref false in
     draft.keeps <- Some (fun name value ->
-        if name = "AXFocused" then begin
-          page_has_it := true;
-          set draft name value;
-          Mac.caret_stays := true;
-          Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()))
-        end;
-        keeps name value)
+        let takes_it = name = "AXFocused" || (name = "AXSelectedTextRange" && (not !is_rich || is has_it its_page)) in
+        if name <> "AXValue" && is_below_it () then begin
+          is_chosen := true;
+          if takes_it then set draft "AXFocused" (Flag true)
+        end
+        else if takes_it then gets_it ();
+        if name <> "AXFocused" && (!is_chosen || not (is_below_it ())) then keeps name value);
+    if keyboard = A_sheet then begin
+      let user = element "AXTextField" (("AXTitle", Text "User Name") :: at 1_100. 300. 200. 24.)
+          ~takes:[ "AXFocused"; "AXValue" ] in
+      let not_now = element "AXButton" (("AXTitle", Text "Not Now") :: at 1_100. 350. 80. 24.)
+          ~does:[ "AXPress", (fun () -> Mac.close sheet; if !is_chosen then gets_it (); Ok ()) ] in
+      let place = { left = 1_050.; top = 250.; wide = 400.; high = 200. } in
+      add window (Mac.window chat ~number:sheet ~role:"AXSheet" place [ user; not_now ]);
+      Mac.put_caret user
+    end
 
-  let has_a_password_of_safari ?draws_for ?in_the_address ~hint:told now =
-    is_of_safari ?draws_for ?in_the_address ();
+  let has_a_password_of_safari ?draws_for ?keyboard ?in_a_frame ~hint:told now =
+    is_of_safari ?draws_for ?keyboard ?in_a_frame ();
     hint := Some told;
     set draft "AXSubrole" (Text "AXSecureTextField");
     set draft "AXPlaceholderValue" (Text told);
@@ -3167,6 +3268,17 @@ let a_plain_field_of_a_page_ends_with_the_text () =
       no_doubt ran;
       check string "it holds the text" "Rye" !P.heard) [ "Slow bread"; "" ]
 
+let a_plain_field_of_safari_is_not_taken_for_a_rich_one () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has ~rich:false "Slow bread";
+  let is_told = !P.Mac.on_write in
+  P.Mac.on_write := (fun it name -> if name = "AXValue" then P.has_a_part := true; is_told it name);
+  let ran = P.fill "Rye" in
+  went_well ran;
+  no_doubt ran;
+  check string "the page has heard of the text" "Rye" !P.heard
+
 let safari_gets_every_line_in_its_turn () =
   List.iter (fun (before, text) ->
       let module P = Page () in
@@ -3180,22 +3292,290 @@ let safari_gets_every_line_in_its_turn () =
       check bool "and nobody waits for what does not come" true (!P.Mac.time -. began < 4.))
     [ "Rye", "Rye\n귀리\n\nSpelt"; "Slow bread", "\n귀리\nSpelt" ]
 
-(* A page has it come to the front for a field that gets the keyboard before the page has it, and knows that. *)
+(* A page has it come to the front for a field that gets the keyboard before the page has it, and knows that. So has a
+   frame in the page. Somebody who reads the page sees no press in it, unless nothing else brings the keyboard there. *)
 let safari_stays_in_the_back_when_a_field_gets_the_keyboard () =
-  let try_it ~hides ~in_the_address hundredths =
+  let try_it (kind, role) (keyboard, has_it) in_a_frame hundredths =
     let module P = Page () in
     let draws_for = Float.of_int hundredths /. 100. and came_up = ref false in
-    if hides then P.has_a_password_of_safari ~draws_for ~in_the_address ~hint:"Hidden" ""
-    else (P.is_of_safari ~draws_for ~in_the_address (); P.has ~rich:false "");
+    (match kind with
+     | Hides_its_text -> P.has_a_password_of_safari ~draws_for ~keyboard ~in_a_frame ~hint:"Hidden" ""
+     | Plain | Rich -> P.is_of_safari ~draws_for ~keyboard ~in_a_frame (); P.has ~rich:(kind = Rich) "");
     P.Mac.on_front := (fun pid -> if pid = P.chat.pid then came_up := true);
-    let field = number_of (P.look ()) (if hides then "secure text field \"Draft\"" else "text area \"Draft\"") in
-    went_well (P.run [ step "fill" [ on field; "text", `String "s3cret" ] ]);
-    check string "the field has the text" "s3cret" !P.text;
-    check bool (Printf.sprintf "it has come up, after %d hundredths of a second, hides: %b, in the address: %b"
-                  hundredths hides in_the_address) false !came_up in
-  List.iter (fun hides ->
-      List.iter (fun in_the_address -> List.iter (try_it ~hides ~in_the_address) [ 1; 3; 6; 10; 20; 40 ])
-        [ false; true ]) [ false; true ]
+    went_well (P.run [ step "fill" [ on (number_of (P.look ()) role); "text", `String "s3cret" ] ]);
+    let about what =
+      Printf.sprintf "%s: %s, rich: %b, in a frame: %b, %s has the keyboard, after %d hundredths of a second" what role
+        (kind = Rich) in_a_frame has_it hundredths in
+    check string (about "the field has the text") "s3cret" !P.text;
+    check bool (about "the app has come up") false !came_up;
+    let needs_a_press = match kind with
+      | Rich -> in_a_frame || keyboard = Nothing_since_it_loaded
+      | Plain | Hides_its_text -> false in
+    check int (about "presses on it") (Bool.to_int needs_a_press) (P.presses_on P.draft) in
+  let each them what = List.iter what them in
+  each [ Plain, "text area \"Draft\""; Hides_its_text, "secure text field \"Draft\""; Rich, "text area \"Draft\"" ]
+    (fun field ->
+       each [ The_address, "the address"; Another_field, "another field"; Only_the_page, "only the page";
+              Nothing_since_it_loaded, "nothing since the page has loaded again" ]
+         (fun keyboard ->
+            each [ false; true ] (fun in_a_frame -> each [ 1; 3; 6; 10; 20; 40 ] (try_it field keyboard in_a_frame))))
+
+(* Only a press brings the keyboard to it, and that would go to the button. So the app comes up for a moment. *)
+let a_button_over_a_rich_text_is_not_pressed_to_fill_that () =
+  List.iter (fun is_a_part ->
+      let module P = Page () in
+      P.is_of_safari ~in_a_frame:true ();
+      P.has ~rich:true "";
+      let accept = P.button "Accept" (at 1_050. 680. 600. 80.) in
+      if is_a_part then P.parts_of_the_draft := Fun.const [ accept ] else P.others := [ accept ];
+      P.telling () ();
+      went_well (P.fill "Rye");
+      check string "the field has the text" "Rye" !P.text;
+      check int "presses on the button" 0 (P.presses_on accept);
+      check int "the person has their app" 7 !P.Mac.front) [ false; true ]
+
+(* The Keeper can take one of them for a field. A press on it does something, and the keyboard is of no use there. A
+   combo box without a field of its own tells of a selection, and nothing comes of writing it. *)
+let what_holds_no_text_is_not_pressed_to_fill_it () =
+  List.iter (fun (role, called, tells) ->
+      let module P = Page () in
+      let came_up = ref false in
+      P.is_of_safari ~keyboard:The_address ();
+      P.has ~rich:false "";
+      P.Mac.on_front := (fun pid -> if pid = P.chat.pid then came_up := true);
+      let other =
+        element role (("AXTitle", Text "Size") :: ("AXValue", Text "Small") :: tells @ at 1_100. 300. 200. 30.)
+          ~takes:("AXFocused" :: List.map fst tells) ~does:[ "AXPress", P.note "Size" ] in
+      set other "_AXPrimaryScreenHeight" (Number 1_080.);
+      P.others := [ other ];
+      P.telling () ();
+      stops_at 0 (P.run [ step "fill" [ on (number_of (P.look ()) called); "text", `String "Large" ] ]);
+      check int ("presses on the " ^ called) 0 (P.presses_on other);
+      check (list string) "nor does its app press it" [] !P.pressed;
+      check bool "the app has come up" false !came_up)
+    [ "AXPopUpButton", "pop up button \"Size\"", []; "AXButton", "button \"Size\"", [];
+      "AXComboBox", "combo box \"Size\"", [ "AXSelectedTextRange", Span (0, 0) ] ]
+
+let a_text_goes_only_to_a_field_of_safari () =
+  List.iter (fun (role, value, called) ->
+      let module P = Page () in
+      P.is_of_safari ();
+      P.has ~rich:true "Rye";
+      let other = element role (("AXTitle", Text "Year") :: ("AXValue", value) :: at 1_100. 300. 200. 30.)
+          ~takes:[ "AXFocused"; "AXValue" ] in
+      P.writes_over_the_draft other;
+      P.others := [ other ];
+      P.telling () ();
+      stops_at 0 (P.run [ step "fill" [ on (number_of (P.look ()) called); "text", `String "2027" ] ]);
+      check string ("the draft after a fill of the " ^ called) "Rye" !P.text)
+    [ "AXHeading", Number 1., "heading \"Year\""; "AXSlider", Number 5., "slider \"Year\"";
+      "AXGroup", Text "", "group \"Year\"" ]
+
+(* A value would go in place of all of the draft, and below a sheet no key comes there. What is typed next goes on in
+   the cell. *)
+let a_cell_in_a_text_of_safari_is_filled_by_itself () =
+  let try_it held takes_the_keyboard (keyboard, is_in_the_text) =
+    let module P = Page () in
+    P.is_of_safari ~keyboard ();
+    P.has_a_cell ~takes_the_keyboard ~from:4 ();
+    P.has ~rich:true ("Rye " ^ held);
+    let told = P.look () in
+    if is_in_the_text then went_well (P.run [ click [ P.draft_in told ] ]);
+    let cell = on (number_of told "text area \"Cell\"") in
+    let ran = P.run [ step "fill" [ cell; "text", `String "Oat" ]; write " rolls" ] in
+    let is_filled = keyboard <> A_sheet in
+    if is_filled then went_well ran else stops_at 0 ran;
+    check string "the text with the cell" ("Rye " ^ if is_filled then "Oat rolls" else held) !P.text in
+  List.iter (fun held ->
+      List.iter (fun takes_the_keyboard ->
+          List.iter (try_it held takes_the_keyboard)
+            [ Another_field, false; Another_field, true; Only_the_page, false; The_address, false;
+              Nothing_since_it_loaded, false; A_sheet, false ]) [ false; true ])
+    [ "Spelt"; "" ]
+
+(* The draft has the keyboard before the press and after it, and the caret is still somewhere else in there. *)
+let a_text_goes_to_no_other_cell_than_the_one_that_was_pressed () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has_a_cell ~from:4 ();
+  P.has ~rich:true "Rye Spelt";
+  let told = P.look () in
+  went_well (P.run [ click [ P.draft_in told ]; write "Oat " ]);
+  P.Mac.sleep 1.;
+  let held = !P.text in
+  stops_at 1 (P.run [ click [ on (number_of told "text area \"Cell\"") ]; write "Oat " ]);
+  P.Mac.sleep 1.;
+  check string "the text with the cell" held !P.text
+
+(* The draft has the keyboard all the time. *)
+let a_text_goes_to_where_the_mouse_has_pressed_in_a_cell () =
+  List.iter (fun takes_the_keyboard ->
+      let module P = Page () in
+      P.is_of_safari ();
+      P.has_a_cell ~takes_the_keyboard ~from:4 ();
+      P.has ~rich:true "Rye Spelt";
+      let told = P.look () in
+      went_well (P.run ~front:true [ click [ P.draft_in told ] ]);
+      went_well (P.run ~front:true [ click [ on (number_of told "text area \"Cell\"") ]; write " rolls" ]);
+      check string "the text with the cell" "Rye Spelt rolls" !P.text) [ false; true ]
+
+(* Safari says then that the item has the keyboard, and the keys go to the field. *)
+let a_field_with_an_item_marked_is_filled_and_sent () =
+  let module P = Page () in
+  P.is_of_safari ();
+  let item = P.label "Rye bread" (at 1_100. 300. 200. 20.) in
+  P.others := [ item ];
+  P.marked := Some item;
+  P.has_a_part := true;
+  P.has ~rich:false "";
+  let draft = P.draft_in (P.look ()) and began = !P.Mac.time in
+  let looks_for name = went_well (P.run [ step "fill" [ draft; "text", `String name ]; press "Enter" ]) in
+  looks_for "Rye";
+  check bool "nobody waits for the keyboard" true (!P.Mac.time -. began < 3.);
+  looks_for "Oat";
+  check (list string) "what was looked for" [ "Rye"; "Oat" ] !P.sent
+
+(* Its text is no part of it. *)
+let a_page_that_is_a_text_gets_a_value_below_a_sheet () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ();
+  P.has ~rich:true "";
+  P.page.takes <- "AXValue" :: P.page.takes;
+  went_well (P.fill "Rye");
+  check string "the page has the text" "Rye" !P.heard
+
+(* As one that only opens the real one. *)
+let a_field_of_safari_that_passes_the_keyboard_on_is_not_filled () =
+  List.iter (fun (keyboard, held) ->
+      let module P = Page () in
+      P.is_of_safari ~keyboard ();
+      P.has ~rich:false "Rye";
+      let has = ("AXTitle", Text "Search") :: ("AXValue", Text held) :: at 1_100. 300. 200. 30. in
+      let search = element "AXTextField" has ~takes:[ "AXFocused"; "AXValue"; "AXSelectedTextRange" ] in
+      P.writes_over_the_draft search;
+      P.others := [ search ];
+      P.telling () ();
+      stops_at 0 (P.run [ step "fill" [ on (number_of (P.look ()) "text field \"Search\""); "text", `String "Oat" ] ]);
+      check string "the field that has the keyboard" "Rye" !P.text)
+    [ Another_field, "Spelt"; Another_field, ""; A_sheet, "Spelt"; A_sheet, "" ]
+
+(* It does not say then whether the caret is in it, and no press gets there. *)
+let a_rich_text_in_another_frame_waits_for_the_sheet () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ~in_a_frame:true ();
+  P.has ~rich:true "";
+  stops_at 0 (P.fill "Rye");
+  check string "nothing is in it" "" !P.text;
+  went_well (P.run [ click [ on (number_of (P.look ()) "button \"Not Now\"") ] ]);
+  went_well (P.fill "Rye");
+  check string "the page has the text" "Rye" !P.heard
+
+(* A key would go to the sheet, and a line break can press a button there. *)
+let a_field_below_a_sheet_is_filled_without_the_keyboard () =
+  List.iter (fun ((kind, role), front) ->
+      let module P = Page () in
+      let came_up = ref false in
+      (match kind with
+       | Hides_its_text -> P.has_a_password_of_safari ~keyboard:A_sheet ~hint:"Hidden" ""
+       | Plain | Rich -> P.is_of_safari ~keyboard:A_sheet (); P.has ~rich:(kind = Rich) "");
+      P.Mac.on_front := (fun pid -> if pid = P.chat.pid then came_up := true);
+      let told = P.look () and began = !P.Mac.time in
+      let draft = on (number_of told role) in
+      let fill = step "fill" [ draft; "text", `String "s3cret" ] in
+      let ran = P.run ~front [ fill; press "Enter" ] in
+      let about what = Printf.sprintf "%s: %s, rich: %b, in front: %b" what role (kind = Rich) front in
+      (match kind with
+       | Plain | Rich ->
+         stops_at 1 ran;
+         check string (about "the page has the text") "s3cret" !P.heard
+       (* Only keys tell the page of one. *)
+       | Hides_its_text ->
+         stops_at 0 ran;
+         check string (about "nothing is in the field") "" !P.text);
+      check bool (about "the answer names what has the keyboard") true (has ran.words "\"User Name\"");
+      check bool (about "nobody waits for the keyboard") true (!P.Mac.time -. began < 3.);
+      stops_at 1 (P.run ~front [ click [ draft ]; write "Rye" ]);
+      check bool (about "a key is sent") false
+        (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent);
+      check bool (about "the app has come up") front !came_up;
+      went_well (P.run [ click [ on (number_of told "button \"Not Now\"") ]; fill ]);
+      check string (about "the field has the text once the sheet is answered") "s3cret" !P.text)
+    (List.concat_map (fun field -> [ field, false; field, true ])
+       [ Plain, "text area \"Draft\""; Hides_its_text, "secure text field \"Draft\""; Rich, "text area \"Draft\"" ])
+
+(* One can hang on another, and have nothing but buttons. *)
+let keys_after_a_fill_do_not_go_to_a_sheet_on_a_sheet () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ();
+  P.has ~rich:false "";
+  let place = { left = 1_100.; top = 300.; wide = 200.; high = 100. } in
+  let replace = P.button "Replace" (at 1_110. 350. 80. 24.) in
+  add (snd (P.Mac.with_number 4)) (P.Mac.window P.chat ~number:5 ~role:"AXSheet" place [ replace ]);
+  P.chat.main <- Some 5;
+  let draft = P.draft_in (P.look ()) in
+  stops_at 1 (P.run [ step "fill" [ draft; "text", `String "Rye" ]; press "Enter" ]);
+  check string "the page has the text" "Rye" !P.heard;
+  check bool "no key is sent" false
+    (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
+
+let keys_after_a_fill_in_a_sheet_go_there () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:A_sheet ();
+  P.has ~rich:false "";
+  let told = P.look () in
+  let fill called text = step "fill" [ on (number_of told called); "text", `String text ] in
+  went_well (P.run [ fill "text area \"Draft\"" "Rye"; fill "text field \"User Name\"" "Oat"; press "Enter" ]);
+  check bool "the key is sent" true
+    (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
+
+(* The caret did not come with the press, and what has the keyboard since then is another thing. *)
+let a_name_goes_to_the_sheet_that_a_menu_opens () =
+  let module S = Scene () in
+  let title = S.field "" (at 720. 250. 100. 20.) and name = S.field "" (at 750. 320. 100. 20.) in
+  add S.window title;
+  let asks_for_a_name () =
+    let place = { left = 740.; top = 300.; wide = 200.; high = 100. } in
+    add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place [ name ]);
+    S.Mac.caret_stays := false;
+    S.Mac.put_caret name;
+    Ok () in
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "File" ~opens:(menu [ entry "Save" ~does:asks_for_a_name ]));
+  set S.notes.itself "AXMenuBar" (Element bar);
+  S.Mac.put_caret S.body;
+  S.Mac.caret_stays := true;
+  went_well (S.run [ click (there (670., 60.)); choose [ "File"; "Save" ]; write "Rye" ]);
+  check (list string) "the texts" [ ""; "Rye" ] [ held title; held name ]
+
+let slider_of_safari () =
+  let size = element "AXSlider" (("AXTitle", Text "Size") :: ("AXValue", Number 10.) :: at 1_100. 300. 200. 30.)
+      ~takes:[ "AXValue" ] in
+  add size (element "AXValueIndicator" (at 1_110. 305. 20. 20.));
+  set size "_AXPrimaryScreenHeight" (Number 1_080.);
+  size.keeps <- Some (fun name value -> match value with
+      | Text text -> set size name (Number (float_of_string text))
+      | _ -> ());
+  size
+
+let a_slider_of_safari_is_set () =
+  let module P = Page () in
+  let size = slider_of_safari () in
+  P.is_of_safari ();
+  P.others := [ size ];
+  P.telling () ();
+  went_well (P.run [ step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "1234.567" ] ]);
+  check bool "it has the number" true (get size "AXValue" = Number 1_234.567)
+
+(* It is set without the keyboard, which the address has. *)
+let keys_after_a_slider_of_safari_go_to_no_other_field () =
+  let module P = Page () in
+  P.is_of_safari ~keyboard:The_address ();
+  P.others := [ slider_of_safari () ];
+  P.telling () ();
+  let fill = step "fill" [ on (number_of (P.look ()) "slider \"Size\""); "text", `String "70" ] in
+  stops_at 1 (P.run [ fill; press "Enter" ]);
+  check bool "a key is sent" false
+    (List.exists (function Key _ -> true | Mouse _ | Wheel _ -> false) !P.Mac.sent)
 
 (* The first line takes longer than the page is waited for when nothing moves. *)
 let lines_are_typed_beside_what_is_there () =
@@ -4170,6 +4550,28 @@ let an_app_with_a_sheet_is_seen_as_a_whole () =
   let _, window, _, _ = drawn (List.hd seen.pictures) in
   check int "in the window that the sheet hangs from" 1 window;
   check (list bool) "with what is in both" [ true; true ] (List.map (tells seen) [ "button \"New\""; "button \"Save\"" ])
+
+(* Safari has such a window below its address, with pictures beside it. *)
+let what_is_listed_in_place_of_a_window_is_in_another_one () =
+  let module S = Scene () in
+  let rye = S.button "Rye" (at 320. 260. 60. 20.) in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      let place = { left = 300.; top = 220.; wide = 400.; high = 300. } in
+      let offers = [ element "AXImage" (at 310. 230. 20. 20.);
+                     S.Mac.window S.notes ~number:3 ~role:"AXScrollArea" place [ rye ] ] in
+      List.iter (add S.window) offers;
+      S.Mac.listed_too := offers;
+      Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; step "waitForWindow" [] ] in
+  went_well ran;
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the run stays in the window" 1 window;
+  let seen = S.look 1 in
+  check (list bool) "a look has what is in both" [ true; true ]
+    (List.map (tells seen) [ "button \"New\""; "button \"Rye\"" ]);
+  went_well (S.run [ click [ on (number_of seen "button \"Rye\"") ] ]);
+  check (list string) "and what is offered can be used" [ "Rye" ] !S.pressed
 
 let what_opens_in_another_app_is_named () =
   let module S = Scene () in
@@ -5600,6 +6002,27 @@ let () =
       case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
       case "Safari stays in the back when a field gets the keyboard"
         safari_stays_in_the_back_when_a_field_gets_the_keyboard;
+      case "a button over a rich text is not pressed to fill that"
+        a_button_over_a_rich_text_is_not_pressed_to_fill_that;
+      case "what holds no text is not pressed to fill it" what_holds_no_text_is_not_pressed_to_fill_it;
+      case "a text goes only to a field of Safari" a_text_goes_only_to_a_field_of_safari;
+      case "a cell in a text of Safari is filled by itself" a_cell_in_a_text_of_safari_is_filled_by_itself;
+      case "a text goes to no other cell than the one that was pressed"
+        a_text_goes_to_no_other_cell_than_the_one_that_was_pressed;
+      case "a text goes to where the mouse has pressed in a cell" a_text_goes_to_where_the_mouse_has_pressed_in_a_cell;
+      case "a field with an item marked is filled and sent" a_field_with_an_item_marked_is_filled_and_sent;
+      case "a page that is a text gets a value below a sheet" a_page_that_is_a_text_gets_a_value_below_a_sheet;
+      case "a rich text in another frame waits for the sheet" a_rich_text_in_another_frame_waits_for_the_sheet;
+      case "a field of Safari that passes the keyboard on is not filled"
+        a_field_of_safari_that_passes_the_keyboard_on_is_not_filled;
+      case "a plain field of Safari is not taken for a rich one" a_plain_field_of_safari_is_not_taken_for_a_rich_one;
+      case "a field below a sheet is filled without the keyboard"
+        a_field_below_a_sheet_is_filled_without_the_keyboard;
+      case "keys after a fill do not go to a sheet on a sheet" keys_after_a_fill_do_not_go_to_a_sheet_on_a_sheet;
+      case "keys after a fill in a sheet go there" keys_after_a_fill_in_a_sheet_go_there;
+      case "a name goes to the sheet that a menu opens" a_name_goes_to_the_sheet_that_a_menu_opens;
+      case "a slider of Safari is set" a_slider_of_safari_is_set;
+      case "keys after a slider of Safari go to no other field" keys_after_a_slider_of_safari_go_to_no_other_field;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "lines go to the field that was pressed when nobody says where the caret is"
@@ -5663,6 +6086,8 @@ let () =
       case "the window that a step has opened need not open again" the_window_that_a_step_has_opened_need_not_open_again;
       case "a sheet belongs to its window" a_sheet_belongs_to_its_window;
       case "an app with a sheet is seen as a whole" an_app_with_a_sheet_is_seen_as_a_whole;
+      case "what is listed in place of a window is in another one"
+        what_is_listed_in_place_of_a_window_is_in_another_one;
       case "what opens in another app is named" what_opens_in_another_app_is_named;
       case "a window that an app keeps is not open" a_window_that_an_app_keeps_is_not_open;
       case "a window that closes ends the steps in it" a_window_that_closes_ends_the_steps_in_it ];

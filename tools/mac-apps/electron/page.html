@@ -16,6 +16,7 @@
   #screen, [aria-label=Deaf] { position: absolute; left: 380px; width: 160px; margin: 0; }
   #screen { top: 414px; height: 20px; font: 14px/20px monospace; }
   [aria-label=Deaf] { top: 440px; }
+  [type=range] { position: absolute; top: 490px; left: 380px; width: 160px; }
   /* It is there wherever the page has scrolled to, and no picture shows that it says something else. */
   output { position: fixed; bottom: 8px; left: 20px; color: transparent; }
 </style>
@@ -30,6 +31,7 @@
 <textarea aria-label="Shell"></textarea>
 <pre id="screen" aria-hidden="true"></pre>
 <input aria-label="Deaf">
+<input type="range" aria-label="Volume" value="10">
 <output>Ready</output>
 <p id="state"></p>
 <canvas width="240" height="240"></canvas>

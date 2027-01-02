@@ -241,9 +241,25 @@ a password that is put there as a whole, so the worker types it there.
 Safari comes to the front when a field of its page gets the keyboard while something else in
 the window has it, such as the address, or before the page has heard that its app is in front.
 With a field for a password it would stay there. So in the back the worker gives the keyboard
-to the page first, and to the field once the app says that this window has it. That does not
-help with a field in a frame of the page while the keyboard is outside that frame: a fill
-still brings Safari up then. A press on the field does not, nor does what is typed after it.
+to the page first, and then sets in the field what is selected there already, which takes the
+keyboard to it and leaves Safari where it is. A frame in the page is a page of its own here,
+and only one of them has the keyboard. A rich text in another one gets it only from a press,
+and the worker does that with the mouse. It does not where the press would do something else,
+as on a button over the text or in it, or on a combo box. Then Safari comes up for a moment.
+
+Safari puts a text that comes as a whole where the caret is, whatever field the text was for.
+So only a field that says itself that it has the keyboard gets one. A field can also be a part
+of another text, as a block or the cell of a table is in an editor, and the editor would get
+the text then. So the worker selects what such a field holds, or brings the caret into an
+empty one, and types there once the field says that this is done. A line break in the text can
+begin a new block behind that one, and the step says then that the field holds less.
+
+A sheet gets all that is typed for the window that it hangs on. Safari can ask in one whether
+to save a password, when the page that it was typed in goes. The worker puts the text into a
+field of the page below as a whole then, and the page hears of it. A password and a field in
+another text need keys, and in the back a rich text in another frame than the last field does
+not say that the caret is in it. Those steps fail, and say to answer the sheet first. So does a
+step with keys after a fill there, since they would go to the sheet.
 
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the field still holds what it did before, holds nothing, or no longer says

@@ -38,8 +38,10 @@ let on_and_off = [ "AXCheckBox"; "AXRadioButton"; "AXDisclosureTriangle" ]
 let turned = [ "AXCheckBox"; "AXDisclosureTriangle" ]
 
 (* What is typed goes into one of these. *)
+let text_field = "AXTextField"
 let text_area = "AXTextArea"
-let fields = [ "AXTextField"; text_area; "AXComboBox" ]
+let combo_box = "AXComboBox"
+let fields = [ text_field; text_area; combo_box ]
 
 (* These have the keyboard as a whole, and a press on something in them chooses it. *)
 let choosers = [ "AXList"; "AXOutline"; "AXTable"; "AXBrowser"; "AXGrid" ]
@@ -50,7 +52,8 @@ let cell = "AXCell"
 (* These lie on top of the window, and can be larger than the part that they belong to. *)
 let window = "AXWindow"
 let menu = "AXMenu"
-let on_top = [ "AXSheet"; "AXPopover"; "AXDrawer"; menu ]
+let sheet = "AXSheet"
+let on_top = [ sheet; "AXPopover"; "AXDrawer"; menu ]
 
 (* A subrole. The app tells how many letters are in it, and not which. *)
 let secret = "AXSecureTextField"
@@ -59,6 +62,8 @@ let web_area = "AXWebArea"
 let scroll_area = "AXScrollArea"
 let scroll_bar = "AXScrollBar"
 let static_text = "AXStaticText"
+let slider = "AXSlider"
+let knob = "AXValueIndicator"
 let only_drawn = [ static_text; "AXImage" ]
 
 (* A column repeats the cells of the rows, and the parts of a scroll bar say nothing that it does not. *)
@@ -101,6 +106,7 @@ let holds ({ left; top; wide; high } : frame) (spot : point) =
 let number it = if Float.is_integer it && Float.abs it < 1e15 then Printf.sprintf "%.0f" it else Printf.sprintf "%g" it
 
 let is_text (item : _ item) = item.role = static_text
+let is_field (item : _ item) = List.mem item.role fields
 
 (* macOS has a sign of its own for a letter that it hides, and other apps have a dot. *)
 let dots text =
@@ -435,12 +441,33 @@ module Make (Mac : S) = struct
     | Ok [ role ] -> List.mem (text role) choosers && is_in field element
     | Ok _ | Error _ -> false
 
-  let is_in_a_page element =
-    let rec up left element = match Mac.read element [ "AXRole"; "AXParent" ] with
-      | Ok [ role; _ ] when text role = web_area -> true
-      | Ok [ _; parent ] when left > 0 -> Option.fold (Value.element parent) ~none:false ~some:(up (left - 1))
-      | Ok _ | Error _ -> false in
+  (* Itself, or the first of these that it is in. *)
+  let first_of roles element =
+    let rec up left element =
+      if left = 0 then None
+      else match Mac.read element [ "AXRole"; "AXParent" ] with
+        | Ok [ role; _ ] when List.mem (text role) roles -> Some element
+        | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
+        | Ok _ | Error _ -> None in
     up deepest element
+
+  let page_around element = first_of [ web_area ] element
+  let is_in_a_page element = Option.is_some (page_around element)
+
+  (* A frame in a text is a page of its own, and a combo box is only what its field is in. *)
+  let text_around element =
+    let is_a_text around = match Mac.read around [ "AXRole" ] with
+      | Ok [ role ] -> text role <> web_area
+      | Ok _ | Error _ -> false in
+    match Option.bind (parent element) (first_of [ text_field; text_area; web_area ]) with
+    | Some around when is_a_text around -> Some around
+    | Some _ | None -> None
+
+  let is_a_part_of element text =
+    let rec up left part = match text_around part with
+      | Some around -> Mac.same around text || (left > 0 && up (left - 1) around)
+      | None -> false in
+    up most_up element
 
   (* A page knows exactly what is at a place. Other apps tell of what they draw over something else, too, and a press
      goes through that: Chrome has a group without a name over its tabs, and Safari shows an address as a text over the
@@ -488,14 +515,16 @@ module Make (Mac : S) = struct
       far > 0. && far <= a_point in
     Option.map (fun before () -> Option.fold (place ()) ~none:false ~some:(has_gone before)) (place ())
 
-  let window_itself element =
-    let rec up left element =
-      if left = 0 then None
-      else match Mac.read element [ "AXRole"; "AXParent" ] with
-        | Ok [ role; _ ] when text role = window -> Some element
-        | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
-        | Ok _ | Error _ -> None in
-    up deepest element
+  let window_itself element = first_of [ window ] element
+
+  (* macOS gives it all that is typed for the window that it hangs on, or for another sheet there. *)
+  let is_below_a_sheet ~pid element =
+    let says it name kind = Value.only kind (Mac.read it [ name ]) in
+    match says (Mac.app pid) "AXFocusedWindow" Value.element with
+    | Some used when says used "AXRole" Value.text = Some sheet ->
+      let hangs_on part = is_in used part && not (Mac.same used part) in
+      Option.fold (first_of [ window; sheet ] element) ~none:false ~some:hangs_on
+    | Some _ | None -> false
 
   let window_around element = Option.bind (window_itself element) Mac.window_of
   let belongs element ~window = window_around element = Some window

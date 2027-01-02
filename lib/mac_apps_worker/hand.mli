@@ -12,6 +12,9 @@ module Make (Mac : S) : sig
   val is_pressed_by_its_app : front:bool -> Mac.element -> Steps.press -> bool
   (** It offers to do that, and then it does not matter where the element is. *)
 
+  val press : run -> Aim.Make(Mac).spot -> Steps.press -> (Doubt.t option, string) result
+  (** With the mouse, and says what is to doubt about it. *)
+
   val click : run -> Steps.place -> Steps.press -> (Aim.done_, string) result
 
   val drag : run -> Steps.place -> Steps.place -> modifier list -> (Aim.done_, string) result

@@ -79,6 +79,7 @@ the person that you work for.
   person stays where they are. When a look has no elements of it, a run in it brings them, such as one `waitForQuiet`.
   A button that is disabled there can come on with the step that presses it.
 - **A window or a dialog has opened.** The answer names it. `waitForWindow` goes on in it within the same run. A
-  sheet or a popover belongs to its window, which shows it and lists its elements.
+  sheet or a popover belongs to its window, which shows it and lists its elements. All keys for that window go to the
+  sheet until it is answered.
 - **No picture or no elements.** `mac_windows` says which permission of macOS is missing, and in which app somebody at
   this Mac can allow it.

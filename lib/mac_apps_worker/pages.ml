@@ -44,6 +44,8 @@ module Make (Mac : S) = struct
   let is_of_chromium element = Option.is_some (Value.only Value.text (Mac.read element [ its_number ]))
   let is_of_webkit element = Option.is_some (Value.only Value.number (Mac.read element [ height_of_its_screen ]))
 
+  let is_in_a_text_of_webkit element = is_of_webkit element && Option.is_some (Tree_of.text_around element)
+
   let view_around element =
     let rec out left element =
       if left = 0 then None

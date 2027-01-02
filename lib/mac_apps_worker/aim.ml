@@ -149,34 +149,60 @@ module Make (Mac : S) = struct
     | None, Some field when Tree_of.belongs field ~window:run.window && says_that_it_has_it field -> Some field
     | None, (Some _ | None) -> None
 
-  (* In the back Safari says what has it a moment after the field does. *)
+  (* In the back Safari says what has it a moment after the field does, and while a list has one of its items marked, it
+     names that one. The field says all the time that it has it, and its page only as long as keys go there. *)
   let has_the_keyboard run element = match focused run with
-    | Some now -> Tree_of.is_in now element
+    | Some now ->
+      Tree_of.is_in now element
+      || (says_that_it_has_it element
+          && Option.fold (Tree_of.page_around element) ~none:false ~some:says_that_it_has_it)
     | None -> says_that_it_has_it element
 
-  (* WebKit has the app come to the front when a field of a page gets the keyboard while the page is without it, or has
-     not heard yet that it has it:
-     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.cpp
-     The view around the page is the app's own, and takes the keyboard where the app is. *)
-  let give_the_keyboard run element =
-    let to_its_page view =
-      try_to_write view "AXFocused" (Flag true);
-      let has_it () = Active_of.focused_window run.pid = Mac.window_of view in
-      (* The app draws its window anew before it answers, and tells the page after that. *)
-      if until run ~most:longest_to_hear has_it then run.clock.sleep moment in
-    if not run.front then Option.iter to_its_page (Pages_of.view_around element);
-    try_to_write element "AXFocused" (Flag true)
+  let is_in_the_text_with_the_keyboard run element =
+    Option.fold (focused run) ~none:false ~some:(Tree_of.is_a_part_of element)
 
-  let is_missing run { goal; before } =
-    let now = focused run in
-    let has_moved = match before, now with
-      | _, None -> false
-      | None, Some _ -> true
-      | Some before, Some now -> not (Mac.same before now) in
+  (* WebKit has the app come to the front when AXFocused goes to something in a page that is without the keyboard, or in
+     a frame of it that is:
+     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.cpp
+     The view around the page is the app's own, and takes the keyboard where the app is. In there it goes to a field
+     with what the field has selected:
+     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityRenderObject.cpp
+     A rich text in another frame gets it only from a press. Only a field tells of what is selected, and nothing else
+     there gets a text. Below a sheet no page gets the keyboard, nor a press. A field that has the caret says so all the
+     same, and takes a value. *)
+  let give_the_keyboard ?(press = Fun.const false) run element =
+    let take_it () = try_to_write element "AXFocused" (Flag true) in
+    let in_its_page view page =
+      let page_has_it () = says_that_it_has_it page in
+      let comes () = until run ~most:longest_to_hear page_has_it in
+      let with_what_is_selected (from, length) =
+        try_to_write view "AXFocused" (Flag true);
+        try_to_write element "AXSelectedTextRange" (Span (from, length));
+        if not (Tree_of.is_below_a_sheet ~pid:run.pid element) then begin
+          if not (comes ()) && press () then ignore (comes () : bool);
+          if not (page_has_it () && says_that_it_has_it element) then take_it ()
+        end in
+      if page_has_it () then take_it ()
+      else match Mac.read element [ "AXSelectedTextRange" ] with
+        | Ok _ as told ->
+          (* The cell of a table in a text says how far away the caret is when that is somewhere else in there. *)
+          let to_select range = if Pages_of.is_in_a_text_of_webkit element then 0, 0 else range in
+          Option.iter (fun range -> with_what_is_selected (to_select range)) (Value.only Value.span told)
+        | Error _ -> take_it () in
+    match if run.front then None else Pages_of.view_around element with
+    | Some view -> Option.iter (in_its_page view) (Tree_of.page_around element)
+    | None -> take_it ()
+
+  let has_moved run { goal = _; before } = match before, focused run with
+    | _, None -> false
+    | None, Some _ -> true
+    | Some before, Some now -> not (Mac.same before now)
+
+  let is_missing run ({ goal; before = _ } as caret) =
     let is_there () = match goal with
       | In_field field -> has_the_keyboard run field || Result.is_error (Mac.read field [ "AXRole" ])
-      | At_place at -> Option.fold now ~none:false ~some:(fun now -> Tree_of.is_at now at) in
-    not (has_moved || is_there ())
+      | At_place at -> Option.fold (focused run) ~none:false ~some:(fun now -> Tree_of.is_at now at) in
+    not (has_moved run caret || is_there ())
 
   let own_window element ~otherwise =
     Option.value (Option.bind (Mac.window_of element) Windows_of.find) ~default:otherwise

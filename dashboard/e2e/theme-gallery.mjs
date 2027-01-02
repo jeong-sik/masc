@@ -251,7 +251,10 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       try {
         await page.goto(origin + '/dashboard/#' + ROUTE.keepers)
         const pin = page.getByTestId('keeper-pin-btn-dawn')
-        await pin.click({ timeout: 5000 })
+        await Promise.all([
+          page.waitForRequest(wallAsset, { timeout: 5000 }),
+          pin.click({ timeout: 5000 }),
+        ])
         await page.getByTestId('keeper-pin-btn-dawn').and(page.locator('[aria-pressed="true"]')).waitFor({ timeout: 5000 })
         console.info('Keeper roster pin clicked before Split Wall loaded', size)
       } finally {

@@ -14,7 +14,7 @@ import unittest
 
 import test_radio_publication as publication
 from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, station_plan
-import clock_model
+import clock_decider
 import recording_decider
 
 
@@ -26,7 +26,7 @@ class PublicationUpgradeTests(publication.PublicationFixture):
         data.mkdir(mode=0o700)
         (data / "station.toml").write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
         (data / "station.toml").chmod(0o600)
-        programs = ["--decide", self.program("masc-radio-decide", clock_model.names_line()),
+        programs = ["--decide", self.program("masc-radio-decide", clock_decider.names_line()),
                     "--recording", self.program("masc-radio-recording", recording_decider.names_line())]
         self.install("--data-dir", str(data), "--web-port", "19424", "--no-youtube", "--steer", *programs)
         # The operator took a cable out and wrote why.
@@ -49,7 +49,7 @@ class PublicationUpgradeTests(publication.PublicationFixture):
         self.release("What main holds by the time the build is done")
         # MASC is built and installed from a detached commit.
         self.git("switch", "-q", "--detach", "HEAD~1")
-        programs = ["--decide", self.program("masc-radio-decide", clock_model.names_line()),
+        programs = ["--decide", self.program("masc-radio-decide", clock_decider.names_line()),
                     "--recording", self.program("masc-radio-recording", recording_decider.names_line())]
         self.assertIn("Published the radio of " + self.git("rev-parse", "HEAD")[:11], self.upgrade(*programs))
 
@@ -72,7 +72,7 @@ class PublicationUpgradeTests(publication.PublicationFixture):
         pending = self.base / "new-station.toml"
         shutil.copy(self.declaration, pending)
         winner = pending.read_bytes()
-        decide = self.program("masc-radio-decide", clock_model.names_line())
+        decide = self.program("masc-radio-decide", clock_decider.names_line())
         current = ["--web-port", "19424", "--decide", decide]
         plan = self.install(*current, "--dry-run")
         self.install(*current, "--publish", plan["publish_id"])
@@ -80,7 +80,7 @@ class PublicationUpgradeTests(publication.PublicationFixture):
 
         # The new program gives its greeting after the old options were read,
         # before the upgrade has a preview ID. Publish once at that exact point.
-        decide = self.program("masc-radio-decide", clock_model.names_line())
+        decide = self.program("masc-radio-decide", clock_decider.names_line())
         with Path(decide).open("a", encoding="utf-8") as stream:
             move = shlex.join(["mv", str(pending), str(self.declaration)])
             stream.write(f"if test -f {shlex.quote(str(pending))}; then {move}; fi\n")
@@ -663,7 +663,7 @@ exec {real} "$@"
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
         first = self.git("rev-parse", "HEAD")
         self.release("What the station runs")
-        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        decide = ["--decide", self.program("masc-radio-decide", clock_decider.names_line())]
         self.install(*decide)
         live = self.declaration.read_bytes()
 
@@ -674,11 +674,11 @@ exec {real} "$@"
         worker = self.repo / "addons/radio/worker.py"
         worker.write_bytes(worker.read_bytes() + b"\n# unmerged\n")
         self.git("commit", "-qam", "Unmerged")
-        unmerged_decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        unmerged_decide = ["--decide", self.program("masc-radio-decide", clock_decider.names_line())]
         self.assertIn("not merged", self.upgrade(*unmerged_decide, refused=True))
         self.git("switch", "-q", "main")
         self.release("A newer worker")
-        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        decide = ["--decide", self.program("masc-radio-decide", clock_decider.names_line())]
 
         # A station that is turned off is no trouble to report on every install.
         self.declaration.write_text("enabled = false\n" + live.decode(), encoding="utf-8")
@@ -709,7 +709,7 @@ exec {real} "$@"
         self.install(*apart, "--publish", self.install(*apart, "--dry-run")["publish_id"])
         linked = self.declaration.read_bytes()
         self.release("One more worker")
-        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        decide = ["--decide", self.program("masc-radio-decide", clock_decider.names_line())]
         self.assertIn("separate service", self.upgrade(*decide, refused=True))
         self.assertEqual(self.declaration.read_bytes(), linked)
 

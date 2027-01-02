@@ -118,23 +118,20 @@ let occurrence_keys = [ "slot"; "paid" ]
 let song_keys = [ "now"; "served"; "intro"; "length"; "least"; "day"; "closing"; "booked" ]
 let plan_keys = [ "ends_at"; "clip" ]
 
+let greeting entries =
+  let field (key, values) = key, `List (List.map (fun name -> `String name) values) in
+  Yojson.Safe.to_string (`Assoc [ "names", `Assoc (List.map field entries) ])
+
+let song_fields = [ "song", song_keys; "plan", plan_keys ]
+let song_names_line = greeting song_fields
+
 let names_line =
-  let strings xs = `List (List.map (fun x -> `String x) xs) in
-  Yojson.Safe.to_string
-    (`Assoc
-      [ ( "names",
-          `Assoc
-            [ ("request", strings request_keys);
-              ("world", strings world_keys);
-              ("occurrence", strings occurrence_keys);
-              ("regime", strings (List.map regime_name all_of_regime));
-              ("slot", strings (List.map slot_name all_of_slot));
-              ("head", strings (List.map head_name all_of_head));
-              ("panel", strings (List.map panel_name all_of_panel));
-              ("air", strings (List.map playing_name all_of_playing));
-              ("action", strings (List.map action_name all_of_action));
-              ("song", strings song_keys);
-              ("plan", strings plan_keys) ] ) ])
+  greeting
+    ([ "request", request_keys; "world", world_keys; "occurrence", occurrence_keys;
+       "regime", List.map regime_name all_of_regime; "slot", List.map slot_name all_of_slot;
+       "head", List.map head_name all_of_head; "panel", List.map panel_name all_of_panel;
+       "air", List.map playing_name all_of_playing; "action", List.map action_name all_of_action ]
+     @ song_fields)
 
 (* A reason quotes what the line said with %S, which escapes every byte
    outside printable ASCII, so an answer is valid UTF-8 whatever came in. *)
@@ -309,18 +306,23 @@ let plan_json { ends_at; clip } =
   let clip = match clip with Some minute -> `Int minute | None -> `Null in
   `Assoc [ ("ends_at", `Int ends_at); ("clip", clip) ]
 
-let reply line =
+let reply ~other line =
   let* json = json_of_line line in
   match json with
   | `Assoc [ ("song", asked) ] ->
       let* asked = song "song" asked in
       Ok ("plan", plan_json (plan asked))
-  | json ->
-      let* request = Input.request "request" json in
-      Ok ("action", `String (action_name (choice request)))
+  | json -> other json
 
-let answer line =
+let respond ~other line =
   Yojson.Safe.to_string
-    (match reply line with
+    (match reply ~other line with
      | Ok field -> `Assoc [ field ]
      | Error reason -> `Assoc [ ("error", `String reason) ])
+
+let answer_song = respond ~other:(fun _ -> Error "Expected a song timing request")
+
+let answer =
+  respond ~other:(fun json ->
+      let* request = Input.request "request" json in
+      Ok ("action", `String (action_name (choice request))))

@@ -11,8 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
-from clock_model import Action, Air, Head, Panel, Regime, Slot
-from clock_state import observe_queue, station_air, taken, whole, world
+from clock_state import Action, Air, Head, Panel, Regime, Slot, observe_queue, station_air, taken, whole, world
 from models import (
     AskState, ControlCommand, FillSource, LiveConfig, PlayPurpose, ReplyDecision,
     SegmentKind, SegmentStatus, TrackSource,

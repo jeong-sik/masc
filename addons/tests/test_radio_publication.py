@@ -20,7 +20,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
-import clock_model  # noqa: E402
+import clock_decider  # noqa: E402
 from models import binding_id  # noqa: E402
 from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, RECORDINGS, publication_companion, station_plan  # noqa: E402
 import patchbay_signal  # noqa: E402
@@ -181,7 +181,8 @@ class PublicationFixture(unittest.TestCase):
         changed_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
         return f"{record['source']}@{changed_at}"
 
-    def program(self, name: str, greeting: str, *, source_id: str | None = None) -> str:
+    def program(self, name: str, greeting: str, *, source_id: str | None = None,
+                greeting_flag: str | None = None) -> str:
         path = self.base / "bin" / name
         path.parent.mkdir(exist_ok=True)
         stamp = self.current_source_stamp() if source_id is None else source_id
@@ -199,12 +200,15 @@ class PublicationFixture(unittest.TestCase):
                 "  exit 2\n"
                 "fi\n"
             )
-        path.write_text(f"#!/bin/sh\n{source_branch}cat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
+        mode = "" if greeting_flag is None else (
+            f'[ "$#" -eq 1 ] && [ "$1" = {shlex.quote(greeting_flag)} ] || exit 2\n'
+        )
+        path.write_text(f"#!/bin/sh\n{source_branch}{mode}cat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
         path.chmod(0o755)
         return str(path)
 
     def _advance_during_staging(self, *, upgrade: bool) -> None:
-        decide = self.program("masc-radio-decide", clock_model.names_line())
+        decide = self.program("masc-radio-decide", clock_decider.names_line())
         recording = self.program("masc-radio-recording", recording_decider.names_line())
         flags = ("--decide", decide, "--recording", recording)
         self.install(*flags)
@@ -242,7 +246,7 @@ class PublicationFixture(unittest.TestCase):
         self.assertIn("HEAD changed during staging", error)
         self.assertEqual(installed(), previous)
 
-        fresh = ("--decide", self.program("new-clock", clock_model.names_line()),
+        fresh = ("--decide", self.program("new-clock", clock_decider.names_line()),
                  "--recording", self.program("new-recording", recording_decider.names_line()))
         self.assertIn("Published", self.upgrade(*fresh))
         live = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
@@ -855,7 +859,7 @@ fi"""):
     def test_a_package_runs_the_programs_it_was_published_with(self):
         command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
         self.assertFalse({"--decide", "--recording"} & set(command))
-        flags = ("--decide", self.program("masc-radio-decide", clock_model.names_line()),
+        flags = ("--decide", self.program("masc-radio-decide", clock_decider.names_line(), greeting_flag="--songs"),
                  "--recording", self.program("masc-radio-recording", recording_decider.names_line()))
         plan = self.install(*flags, "--dry-run")
         package = Path(self.install(*flags, "--publish", plan["publish_id"])["manifest_path"]).parent
@@ -864,9 +868,10 @@ fi"""):
                          ["--decide", "./masc-radio-decide", "--recording", "./masc-radio-recording"])
         for name in ("masc-radio-decide", "masc-radio-recording"):
             self.program(name, "another build")
-        for flag, knows in (("--decide", clock_model.same_names), ("--recording", recording_decider.same_names)):
+        for flag, options, knows in (("--decide", ["--songs"], clock_decider.same_names),
+                                     ("--recording", [], recording_decider.same_names)):
             # MASC starts a worker inside its package.
-            said = subprocess.check_output([command[command.index(flag) + 1]], cwd=package, text=True)
+            said = subprocess.check_output([command[command.index(flag) + 1], *options], cwd=package, text=True)
             self.assertTrue(knows(said))
 
     def test_publish_and_upgrade_record_the_worker_interpreter_without_starting_it(self):
@@ -933,7 +938,7 @@ fi"""):
 
     def test_a_program_that_the_worker_would_refuse_is_not_published(self):
         for flag, name, valid_greeting in (
-            ("--decide", "masc-radio-decide", clock_model.names_line()),
+            ("--decide", "masc-radio-decide", clock_decider.names_line()),
             ("--recording", "masc-radio-recording", recording_decider.names_line()),
         ):
             with self.subTest(name):
@@ -950,7 +955,7 @@ fi"""):
                 self.assertIn("Pass the one built from the commit you publish", self.refusal(flag, other))
         # The worker runs the copy. A program that reads a file beside it answers only where it was built.
         leans = Path(self.program("masc-radio-decide", ""))
-        leans.with_name("names").write_text(clock_model.names_line())
+        leans.with_name("names").write_text(clock_decider.names_line())
         leans.write_text('#!/bin/sh\ncat "$(dirname "$0")/names"\n')
         self.assertIn("masc-radio-decide names other keys", self.refusal("--decide", str(leans)))
         self.assertFalse(self.declaration.exists())

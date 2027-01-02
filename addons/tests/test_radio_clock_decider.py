@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import select
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,10 +18,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
-from clock_decider import Decider
-from clock_model import (Action, Air, Head, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
-                         Unanswered, World, decode, names_line, same_names, song_ending)
-from clock_state import Deadline
+from clock_decider import (Decider, Refusal, SongEnding, SongQuestion, Unanswered, decode,
+                           names, names_line, same_names, song_ending)
+from clock_state import Action, Air, Deadline, Head, Panel, Regime, Request, Slot, World, channel_names
 
 
 TIMEOUT = 5
@@ -64,6 +64,28 @@ class ClockModelTests(unittest.TestCase):
         incomplete["names"]["song"].remove("booked")
         self.assertFalse(same_names(json.dumps(incomplete)))
         self.assertFalse(same_names("not json"))
+
+    @unittest.skipUnless(shutil.which("masc-radio-decide"), "masc-radio-decide is not built")
+    def test_only_the_original_interface_accepts_channel_decisions(self):
+        request = Request(4, world(left=300, song=200, ambience=True))
+        song = SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,))
+        questions = json.dumps(asdict(request)) + "\n" + song.line() + "\n"
+
+        def ask(*arguments):
+            result = subprocess.run(["masc-radio-decide", *arguments], input=questions, text=True,
+                                    capture_output=True, timeout=TIMEOUT, check=True)
+            return result.stdout.splitlines()
+
+        full, decision, plan = ask()
+        self.assertEqual(decode(full), {"names": {**channel_names(), **names()}})
+        self.assertFalse(same_names(full))
+        self.assertEqual(decode(decision), {"action": Action.SONG})
+        self.assertEqual(song_ending(plan), SongEnding(1100, None))
+
+        live, refused, accepted = ask("--songs")
+        self.assertTrue(same_names(live))
+        self.assertEqual(set(decode(refused)), {"error"})
+        self.assertEqual(song_ending(accepted), SongEnding(1100, None))
 
 
 @unittest.skipUnless(shutil.which("radio-store-driver"), "radio-store-driver is not built")
@@ -455,7 +477,7 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_program_that_cannot_serve_is_never_started_again(self):
         # The station checks even the fields that a song question does not send.
-        other = ("greeting = json.loads(NAMES)\ngreeting['names']['world'].remove('listener')\n"
+        other = ("greeting = json.loads(NAMES)\ngreeting['names']['plan'].remove('clip')\n"
                  "print(json.dumps(greeting), flush=True)\nsys.stdin.read()")
         for name, program, reason in (
             ("missing", str(self.dir / "missing"), Unanswered.NOT_RUNNABLE),

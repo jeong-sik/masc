@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import StrEnum
 from functools import cache
 import math
@@ -18,7 +18,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
 import panel_fill
-from clock_model import Action, Air, Head, Occurrence, Panel, Regime, Slot, World
 from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import original_history
 from station_breaks import StationService
@@ -29,6 +28,125 @@ if TYPE_CHECKING:
     from models import ChannelConfig, StationConfig, ShowSlot
     from station_breaks import Booking, StationBreaks, StationRoom
     from store import RadioStore
+
+
+class Regime(StrEnum):
+    LIVE = "live"
+    HELD = "held"
+    OFF = "off"
+
+
+class Slot(StrEnum):
+    HOSTED = "hosted"
+    READING = "reading"
+    HOSTLESS = "hostless"
+
+
+class Head(StrEnum):
+    NONE = "none"
+    READY = "ready"
+    CONTINUES = "continues"
+
+
+class Panel(StrEnum):
+    NONE = "none"
+    WAITING = "waiting"
+    ANSWER_READY = "answer_ready"
+    PICKUP = "pickup"
+
+
+class Air(StrEnum):
+    NOTHING = "nothing"
+    AMBIENCE = "ambience"
+    OPENING = "opening"
+    QUEUE = "queue"
+    PANEL = "panel"
+    SONG = "song"
+    TIMED = "timed"
+    NEWS = "news"
+    READING = "reading"
+    REPORT = "report"
+
+
+class Action(StrEnum):
+    CONTINUE = "continue"
+    STOP = "stop"
+    SILENCE = "silence"
+    AMBIENCE = "ambience"
+    OPENING = "opening"
+    TIMED = "timed"
+    QUEUE = "queue"
+    PANEL = "panel"
+    REPORT = "report"
+    SONG = "song"
+    NEWS = "news"
+    READ = "read"
+
+
+def _seconds(value: int | None, name: str) -> None:
+    if value is not None and value < 0:
+        raise ValueError(f"{name} is negative")
+
+
+@dataclass(frozen=True, slots=True)
+class Occurrence:
+    """A timed window that is open now and has a clip due."""
+
+    slot: int
+    paid: bool
+
+    def __post_init__(self) -> None:
+        _seconds(self.slot, "occurrence.slot")
+
+
+@dataclass(frozen=True, slots=True)
+class World:
+    """One channel at the moment the clock chooses. Lengths and `left` are whole seconds."""
+
+    regime: Regime
+    occurrence: Occurrence | None
+    slot: Slot
+    head: Head
+    turn: bool
+    panel: Panel
+    air: Air
+    left: int
+    opening: int | None
+    song: int | None
+    news: int | None
+    report: int | None
+    part: int | None
+    ambience: bool
+    listener: bool
+
+    def __post_init__(self) -> None:
+        for name, value in (("left", self.left), ("opening", self.opening), ("song", self.song),
+                            ("news", self.news), ("report", self.report), ("part", self.part)):
+            _seconds(value, f"world.{name}")
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    served: int
+    world: World
+
+    def __post_init__(self) -> None:
+        _seconds(self.served, "served")
+
+
+def channel_names() -> dict[str, list[str]]:
+    """Archived decision fields and values for the original interface."""
+    return {
+        "request": [f.name for f in fields(Request)],
+        "world": [f.name for f in fields(World)],
+        "occurrence": [f.name for f in fields(Occurrence)],
+        "regime": [m.value for m in Regime],
+        "slot": [m.value for m in Slot],
+        "head": [m.value for m in Head],
+        "panel": [m.value for m in Panel],
+        "air": [m.value for m in Air],
+        "action": [m.value for m in Action],
+    }
 
 
 @contextmanager

@@ -17,10 +17,14 @@
 type request = { served : int; world : Radio_clock_laws.world }
 
 val names_line : string
-(** The first line the program writes: every field and every name it
-    reads or writes. The worker compares it with its own list and does not
-    ask a program whose list differs. A model that decides differently
-    under the same names passes this check. *)
+(** The original interface for both channel decisions and song timing. *)
+
+val song_names_line : string
+(** The complete greeting for the station's song timing process. *)
+
+val answer_song : string -> string
+(** Calculate a song plan or return an error. A whole-channel request
+    cannot produce a playout action through this interface. *)
 
 val request_of_line : string -> (request, string) result
 val request_json : request -> Yojson.Safe.t

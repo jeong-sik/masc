@@ -13,7 +13,7 @@ from dataclasses import replace
 from typing import assert_never
 
 import panel_fill
-from clock_model import SongEnding, SongQuestion
+from clock_decider import SongEnding, SongQuestion
 from chapter_break import (
     BreakPart,
     BreakStep,

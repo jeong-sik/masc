@@ -9,8 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from radio_broadcast_case import BroadcastCase  # noqa: E402
-from clock_model import Panel  # noqa: E402
-from clock_state import world  # noqa: E402
+from clock_state import Panel, world  # noqa: E402
 from models import AskState, SegmentKind  # noqa: E402
 
 

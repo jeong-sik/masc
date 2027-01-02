@@ -6,7 +6,8 @@ the presenter's current private wait and the items _next_air would discard.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 import math
@@ -26,6 +27,16 @@ if TYPE_CHECKING:
     from air import AirEngine
     from models import ChannelConfig, StationConfig, ShowSlot
     from station_breaks import Booking, StationBreaks, StationRoom
+    from store import RadioStore
+
+
+@contextmanager
+def observe_queue(store: RadioStore, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
+    """Read the reference queue and membership from one cut, before the real tick."""
+    with store.transaction(snapshot=True):
+        ids = frozenset(row["id"] for row in store.queued_ownership(channel))
+        with store.playout_queue(channel) as segments:
+            yield ids, segments
 
 
 def whole(length: float, until: float) -> int:
@@ -53,8 +64,7 @@ class Classification:
 
 @cache
 def _station_material() -> Classification:
-    # Shipped with the worker. Load only if the shadow actually observes a
-    # station segment. A malformed category is a recorded observation fault.
+    # Compare the same material table that the native reader embeds.
     with (Path(__file__).resolve().parents[1] / "radio" / "clock-material.toml").open("rb") as source:
         entries = tomllib.load(source)
     if entries.keys() != {"station", "unlabelled"}:
@@ -336,7 +346,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     # would discard before its first playable item reserve no airtime.
     skipped = []
     withdrawn = set()
-    with air.store.observe_queue(ch.id) as (queued, segments):
+    with observe_queue(air.store, ch.id) as (queued, segments):
         service = StationService(air.store, ch.id, st, now)
         slot = service.slot
         bookings = (tuple(service.bookings(air.breaks))

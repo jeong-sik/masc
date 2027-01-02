@@ -220,9 +220,10 @@ class RadioStoreLookupTests(unittest.TestCase):
         store = self.store
         errors = self.fail_savepoint("RELEASE")
         with self.assertRaises(sqlite3.DatabaseError):
-            with store.observe_queue("main") as (ids, rows):
-                self.assertFalse(ids)
-                self.assertEqual(list(rows), [])
+            with store.transaction(snapshot=True):
+                self.assertEqual(store.queued_ownership("main"), [])
+                with store.playout_queue("main") as rows:
+                    self.assertEqual(list(rows), [])
         self.assertEqual(len(errors), 1)
         self.assertFalse(store.db.in_transaction)
         store.set_meta("probe", "available")

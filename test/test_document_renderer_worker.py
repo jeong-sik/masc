@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -795,6 +796,29 @@ def with_head(made: dict[str, object], columns: int) -> dict[str, object]:
     shape, said, _, _, [[body_shape, labels, over, rows]], foot = made["c"]
     sized = [[{"t": "AlignDefault"}, {"t": "ColWidthDefault"}]] * columns
     return {"t": "Table", "c": [shape, said, sized, [["", [], []], rows[:1]], [[body_shape, labels, over, rows[1:]]], foot]}
+
+
+class BreakdownTests(unittest.TestCase):
+    """What a worker that breaks says goes to the log of the server, which must not hold the document."""
+
+    WORDS = "표 이름: 비밀 계획"
+
+    def broken(self, arrange: str) -> tuple[int, str]:
+        program = f"import sys\nsys.path.insert(0, {str(PROGRAM.parent)!r})\nimport worker\n{arrange}\nsys.argv = ['worker.py', 'page', '1']\nworker.main()"
+        ended = subprocess.run([sys.executable, "-I", "-B", "-c", program], input=self.WORDS.encode(), capture_output=True, check=False)
+        return ended.returncode, ended.stderr.decode()
+
+    def test_an_error_says_its_kind_and_its_place_but_not_the_document(self) -> None:
+        code, said = self.broken("worker.handle_page = lambda _, payload: {}[payload.decode()]")
+        self.assertNotIn(self.WORDS, said)
+        self.assertEqual((code, said.splitlines()[0]), (1, "KeyError"))
+        self.assertRegex(said, r"worker\.py.*in main")
+
+    def test_a_tool_that_is_stopped_says_its_name_but_not_the_document(self) -> None:
+        for stop, ended in (("kill -9 $$", (1, "sh exited -9\n")), ("exit 137", (137, "sh exited 137\n"))):
+            with self.subTest(stop):
+                arrange = f"worker.handle_page = lambda _, payload: worker.run_cmd(['sh', '-c', 'echo \"$0\" >&2; {stop}', payload.decode()])"
+                self.assertEqual(self.broken(arrange), ended)
 
 
 class SlideTests(unittest.TestCase):

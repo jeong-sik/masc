@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import traceback
+from types import TracebackType
 from typing import TYPE_CHECKING, NoReturn
 import xml.etree.ElementTree as ET
 import zipfile
@@ -72,6 +74,11 @@ def fail_refusal(kind: str, detail: str) -> NoReturn:
     sys.exit(2)
 
 
+def tell_where_it_broke(kind: type[BaseException], _error: BaseException, trace: TracebackType | None) -> None:
+    """The server logs this, and what an error says can quote the document: only its kind and its place are told."""
+    sys.stderr.write("".join((kind.__name__, "\n", *traceback.format_tb(trace))))
+
+
 def run_cmd(argv: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["HOME"] = "/tmp"
@@ -86,13 +93,11 @@ def run_cmd(argv: list[str], cwd: str | None = None) -> subprocess.CompletedProc
         check=False,
     )
     if proc.returncode != 0:
-        stderr_text = proc.stderr.decode("utf-8", errors="replace") if proc.stderr else ""
-        if proc.returncode < 0 or proc.returncode >= SIGNAL_OR_EXEC_EXIT_MIN:
-            if stderr_text:
-                sys.stderr.write(stderr_text[-1024:])
-                sys.stderr.flush()
-            sys.exit(proc.returncode if proc.returncode > 0 else 1)
         tool = os.path.basename(argv[0]) if argv else "worker"
+        if proc.returncode < 0 or proc.returncode >= SIGNAL_OR_EXEC_EXIT_MIN:
+            sys.stderr.write(f"{tool} exited {proc.returncode}\n")
+            sys.exit(proc.returncode if proc.returncode > 0 else 1)
+        stderr_text = proc.stderr.decode("utf-8", errors="replace") if proc.stderr else ""
         tail = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ""
         detail = f"{tool} exited {proc.returncode}" + (f": {tail}" if tail else "")
         fail_refusal("corrupt", detail)
@@ -908,6 +913,7 @@ def handle_losses(fmt: str, payload: bytes) -> None:
 
 
 def main() -> None:
+    sys.excepthook = tell_where_it_broke
     if len(sys.argv) < 3:
         sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt> | export-page <fmt> | look <screen> <first> | losses <fmt>>\n")
         sys.exit(1)

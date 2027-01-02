@@ -6,6 +6,7 @@ from email.utils import formatdate
 from html.parser import HTMLParser
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 import daily_studio
-from daily_page import _render, source
+from daily_page import DailyCommandFailed, DailyEditionRefused, DailyRenderTimeout, _render, source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
 from news_wire import refresh_news
 from script_desk import Verdict
@@ -66,7 +67,7 @@ class EditionTests(unittest.TestCase):
         page = {"day": "2028-02-29", "station": '봄 <FM>', "timezone": "Asia/Seoul", "motto": "&",
                 "timestamp": "02.29 21:00:00", "stats": [["<기록>", 1]],
                 "tabs": {"lines": {"cards": [line], "help": "한글", "title": "일지"}}}
-        return {"kind": "edition", "page": page, "previous": ["2028-02-28"],
+        return {"kind": "edition", "page": page, "edition_at": 1835438401, "previous": ["2028-02-28"],
                 "sheets": {"lines.csv": [["이름", "값"], [["\u3000＝계산", -2], ['말, "인용"\r\n', None],
                                                      [True, 3.5], ["@계정", "-23"]]]}}
 
@@ -80,6 +81,8 @@ class EditionTests(unittest.TestCase):
         with ZipFile(BytesIO(result.archive)) as book:
             self.assertIsNone(book.testzip())
             self.assertCountEqual(book.namelist(), ["index.html", "lines.csv"])
+            # The snapshot is 12:00:01 UTC. ZIP stores even seconds.
+            self.assertEqual({entry.date_time for entry in book.infolist()}, {(2028, 2, 29, 12, 0, 0)})
             data = book.read("lines.csv")
             self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
             rows = list(csv.reader(StringIO(data.decode("utf-8-sig"), newline="")))
@@ -102,7 +105,7 @@ class EditionTests(unittest.TestCase):
         # The streaming encoder visits items() even when a fixture repeats a name.
         data = "".join(json.JSONEncoder(ensure_ascii=False).iterencode(request)).encode()
         result = subprocess.run(["masc-addon-worker", "radio-daily"], input=data, capture_output=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, os.EX_DATAERR)
         self.assertEqual(result.stdout, b"")
         self.assertNotIn("출연".encode(), result.stderr)
 
@@ -110,6 +113,7 @@ class EditionTests(unittest.TestCase):
         request = self.edition()
         for invalid in ({"kind": "preview"}, {"kind": "unknown"}, {"previous": ["../2028-02-01"]},
                         {"page": {**request["page"], "day": "2027-02-29"}},
+                        {"edition_at": 0}, {"edition_at": True}, {"edition_at": 4354819200},
                         {"sheets": {"../lines.csv": [["title"], []]}},
                         {"sheets": {"rows.csv": [["title"], [["one", "excess"]]]}},
                         {"sheets": {"rows.csv": [["title"], [[{}]]]}}):
@@ -163,9 +167,19 @@ class EditionTests(unittest.TestCase):
                   self.assertRaises(ValueError)):
                 _render("masc-addon-worker", self.edition())
 
+    def test_command_failure_and_refused_data_have_separate_private_diagnostics(self):
+        private = "private-unrecognized-field"
+        with self.assertRaises(DailyEditionRefused) as rejected:
+            _render("masc-addon-worker", {**self.edition(), private: "withdrawn"})
+        self.assertNotIn(private, str(rejected.exception))
+        with (patch("daily_page.run_fed", return_value=subprocess.CompletedProcess([], 2, b"", private.encode())),
+              self.assertRaises(DailyCommandFailed) as missing):
+            _render("old-program", self.edition())
+        self.assertNotIn(private, str(missing.exception))
+
     def test_renderer_deadline_is_independent_of_the_refresh_interval(self):
         with (patch("daily_page.run_fed", side_effect=subprocess.TimeoutExpired(["radio-daily"], 1)) as run,
-              self.assertRaises(ValueError)):
+              self.assertRaises(DailyRenderTimeout)):
             _render("the-installed-program", self.edition())
         self.assertEqual(run.call_args.args[0], ["the-installed-program", "radio-daily"])
         self.assertEqual(run.call_args.kwargs["timeout"], daily_studio.timing().render_timeout_seconds)
@@ -192,6 +206,17 @@ class DailyTests(NewsDeskCase):
 
     def aired_news(self, day=None):
         return [r for r in self.csv("news", day)[1:] if r[1].startswith("뉴스 송출")]
+
+    async def test_renderer_timeout_preserves_the_previous_complete_edition(self):
+        self.enable()
+        await self.refresh()
+        paths = [self.output / name for name in ("index.html", self.day + ".html", self.day + ".zip")]
+        original = [(path.stat().st_ino, path.read_bytes()) for path in paths]
+        self.clock.advance(4)
+        with (patch("daily_page.run_fed", side_effect=subprocess.TimeoutExpired(["radio-daily"], 1)),
+              self.assertRaises(DailyRenderTimeout)):
+            await self.refresh()
+        self.assertEqual([(path.stat().st_ino, path.read_bytes()) for path in paths], original)
 
     async def test_news_credits_a_complete_read_of_the_approved_edition_after_expiry(self):
         self.enable()

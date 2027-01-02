@@ -12,7 +12,7 @@ let protocol : Yojson.Safe.t = `Assoc [ "radio_daily", `Int 1 ]
    escaped text and its markup. No path or database is accepted here. *)
 type publication =
   | Preview of Page.t
-  | Edition of { page : Page.t; days : string list; sheets : Yojson.Safe.t }
+  | Edition of { page : Page.t; at : int; days : string list; sheets : Yojson.Safe.t }
 
 let date key data =
   let* name = Fields.as_text key data in
@@ -94,10 +94,11 @@ let publication fields =
     let+ () = Fields.only [ "kind"; "page" ] fields in
     Preview page
   | "edition" ->
-    let* () = Fields.only [ "kind"; "page"; "previous"; "sheets" ] fields in
+    let* () = Fields.only [ "kind"; "page"; "edition_at"; "previous"; "sheets" ] fields in
+    let* at = Fields.need Fields.as_whole "edition_at" fields in
     let* days = Fields.need (Fields.as_list date) "previous" fields in
     let+ sheets = Fields.need (fun _ data -> Ok data) "sheets" fields in
-    Edition { page; days; sheets }
+    Edition { page; at; days; sheets }
   | _ -> Error "Unknown daily edition"
 
 let render input =
@@ -105,15 +106,15 @@ let render input =
   let* kind = Fields.as_object publication "daily edition" data in
   match kind with
   | Preview page -> Ok ("preview", Page.render Preview page, "")
-  | Edition { page; days; sheets } ->
-    let* zip = Archive.make ~html:(Page.render Archive page) sheets in
+  | Edition { page; at; days; sheets } ->
+    let* zip = Archive.make ~mtime:at ~html:(Page.render Archive page) sheets in
     Ok ("edition", Page.render (Local days) page, zip)
 
 let main () =
   match render (In_channel.input_all stdin) with
   | Error _ ->
     prerr_endline "Cannot prepare the requested daily edition";
-    2
+    65 (* EX_DATAERR. Never forward parser diagnostics containing private data. *)
   | Ok (kind, html, archive) ->
     let header = `List [ `String kind; `Int (String.length html); `Int (String.length archive) ] in
     print_endline (Yojson.Safe.to_string header);

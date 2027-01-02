@@ -60,28 +60,35 @@ let csv : Yojson.Safe.t -> (string, string) result = function
   | `List _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "A daily CSV sheet requires headers and rows"
 
-let add archive path contents =
+let add ~mtime archive path contents =
   let* file = Zipc.File.deflate_of_binary_string contents
               |> Result.map_error (fun _ -> "Could not compress a daily file") in
-  let+ member = Zipc.Member.make ~path (Zipc.Member.File file)
+  let+ member = Zipc.Member.make ~mtime ~path (Zipc.Member.File file)
                 |> Result.map_error (fun _ -> "Could not create a daily ZIP entry") in
   Zipc.add member archive
 
 let index = "index.html"
 
-let rec sheets archive = function
+let rec sheets ~mtime archive = function
   | [] -> Zipc.to_binary_string ~first:index archive
           |> Result.map_error (fun _ -> "Could not encode the daily ZIP")
   | (path, data) :: rest ->
     match String.split_on_char '.' path with
     | [ stem; "csv" ] when Result.is_ok (Text.slug stem) ->
       let* contents = csv data in
-      let* archive = add archive path contents in
-      sheets archive rest
+      let* archive = add ~mtime archive path contents in
+      sheets ~mtime archive rest
     | _ -> Error "A daily CSV name requires a station slug and the .csv suffix"
 
-let make ~html input =
-  if not (String.is_valid_utf_8 html) then Error "Invalid UTF-8 in the daily page"
+let make ~mtime ~html input =
+  (* A DOS date has seven bits for the year offset from 1980. Do not
+     silently replace the edition time by either endpoint of the format. *)
+  if mtime < Zipc.Ptime.dos_epoch ||
+     (match Ptime.of_float_s (float_of_int mtime) with
+      | Some stamp -> let year, _, _ = Ptime.to_date stamp in year > 2107
+      | None -> true)
+  then Error "The edition time cannot be represented in a ZIP entry"
+  else if not (String.is_valid_utf_8 html) then Error "Invalid UTF-8 in the daily page"
   else
     let invalid = function
       | Json.Repeated_key _ -> "A daily CSV name occurs twice"
@@ -89,5 +96,5 @@ let make ~html input =
       | Json.Not_finite _ -> "A daily CSV number must be finite" in
     let* () = Result.map_error invalid (Json.writable input) in
     Fields.as_object (fun files ->
-      let* archive = add Zipc.empty index html in
-      sheets archive files) "daily sheets" input
+      let* archive = add ~mtime Zipc.empty index html in
+      sheets ~mtime archive files) "daily sheets" input

@@ -9,6 +9,7 @@ from functools import cache
 from html import escape
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -731,15 +732,29 @@ def _page(book, stats):
             "tabs": book.tabs, "stats": stats}
 
 
+class DailyRenderTimeout(ValueError):
+    """The station logs only the exception type, never a private document."""
+
+
+class DailyEditionRefused(ValueError):
+    """The companion understood the command but rejected this edition."""
+
+
+class DailyCommandFailed(ValueError):
+    """The companion could not run the command."""
+
+
 def _render(program: str, request: dict) -> Publication:
     """One private snapshot in, one complete response out. The renderer has no station directory to open."""
     data = json.dumps(request, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     try:
         run = run_fed([program, "radio-daily"], data, timeout=timing().render_timeout_seconds)
     except subprocess.TimeoutExpired as exc:
-        raise ValueError("Daily edition timed out") from exc
+        raise DailyRenderTimeout("Daily edition timed out") from exc
+    if run.returncode == os.EX_DATAERR:
+        raise DailyEditionRefused("The publisher refused the edition")
     if run.returncode:
-        raise ValueError("The publisher could not prepare the daily edition")
+        raise DailyCommandFailed("The publisher could not run radio-daily")
     header, newline, body = run.stdout.partition(b"\n")
     frame = json.loads(header)
     if (not newline or not isinstance(frame, list) or len(frame) != 3 or frame[0] != request["kind"]
@@ -774,5 +789,5 @@ def render(edition, air, reviews, days, *, program: str) -> Publication:
     book.log(air)
     stats = (("시간대", len(edition.programmes)), ("취재 후보·추천", len(edition.headlines)),
              ("완료한 대화", pairs), ("시작한 곡", songs))
-    return _render(program, {"kind": "edition", "page": _page(book, stats),
+    return _render(program, {"kind": "edition", "page": _page(book, stats), "edition_at": math.floor(edition.at),
                              "previous": days, "sheets": book.sheets})

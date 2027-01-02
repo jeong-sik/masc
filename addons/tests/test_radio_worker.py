@@ -25,7 +25,7 @@ import radio_mcp
 from search import Videos
 from stdio_fixture import run_stdio
 from store import RadioStore
-from radio_tools import OPERATOR_ONLY_TOOLS, READ_TOOLS
+from radio_tools import OPERATOR_ONLY_TOOLS, READ_TOOLS, TOOL_DESCRIPTIONS, TOOL_SCHEMAS
 
 
 class Worker(BroadcastCase):
@@ -921,7 +921,12 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
             tool_names = set(listed)
             self.assertIn("radio_status", tool_names)
             self.assertIn("radio_search", tool_names)
-            self.assertNotIn("radio_configure", tool_names)
+            visible = {entry["name"]: entry for entry in responses[1]["result"]["tools"]}
+            self.assertFalse(OPERATOR_ONLY_TOOLS.intersection(visible))
+            for name in TOOL_SCHEMAS.keys() - OPERATOR_ONLY_TOOLS:
+                entry = visible[name]
+                self.assertEqual(entry["description"], TOOL_DESCRIPTIONS[name])
+                self.assertIs(entry["annotations"]["readOnlyHint"], name in READ_TOOLS)
             obs_fields = responses[2]["result"]["structuredContent"]["rows"][0]["fields"]
             self.assertEqual(obs_fields["mode"], "live")
             self.assertEqual(obs_fields["channels_active"], 0)

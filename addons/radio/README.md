@@ -4006,6 +4006,18 @@ items. Verification is the presenting Keeper's attestation.
 
 ## Installation & Patchbay Wiring
 
+The packaged `tool-guidance.toml` supplies the descriptions of the radio tools.
+Edit the list for a tool under `[tools]`. Entries join with one space.
+A table such as `{ include = "music_break" }` inserts a passage from
+`[shared]` in `script-guidance.toml`. The desk uses these passages when explaining a music
+break or listing an author's scripts. Text such as `{song}` stays literal.
+Publish the package to apply edits. Missing or unknown tools, empty entries
+and invalid references prevent startup. Tool names, argument schemas,
+webhook recipients and operator access remain defined by the worker.
+The public receiver loads the script desk. Changes to its shared passages
+count as a receiver change. A tool description alone affects only processes
+that load the tool catalogue.
+
 The station reads its publication card once at startup with
 `masc-addon-worker radio-install --publication DIR`. Here `DIR` is the
 published package. The reader uses `source.json` and `MASC_RADIO_SOURCE`.

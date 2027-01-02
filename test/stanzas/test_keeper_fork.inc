@@ -76,14 +76,9 @@
 (rule
  (alias runtest-test_keeper_fork_station)
  (deps (glob_files ../addons/radio/*.sql)
-       ../addons/radio/receiver-inputs.toml ../addons/radio/station-reader.toml
-       ../addons/radio/spot-mix.toml
+       (glob_files ../addons/radio/*.toml)
        ../addons/tests/radio_fixture.py ../addons/tests/radio_script_desk_case.py
-       ../addons/protocol.py (glob_files ../addons/radio/*.py)
-       ../addons/radio/clock-material.toml ../addons/radio/patchbay.toml
-       ../addons/radio/site-routes.toml ../addons/radio/weather-points.toml
-       ../addons/radio/traffic-bulletin.toml ../addons/radio/weather-bulletin.toml
-       ../addons/radio/news-sources.toml)
+       ../addons/protocol.py (glob_files ../addons/radio/*.py))
  (action
   (run python3 -E -S -B %{dep:../addons/tests/keeper_fork_station.py}
    %{exe:test_keeper_fork_timeline.exe} %{exe:../bin/masc_addon_worker.exe})))

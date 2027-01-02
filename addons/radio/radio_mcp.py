@@ -5,8 +5,10 @@ from collections.abc import Callable
 from contextvars import ContextVar
 import json
 import os
+from pathlib import Path
 import stat
 import sys
+import tomllib
 
 from protocol import InvalidInput, decode_json, encode_output, object_value, reply_id
 
@@ -30,6 +32,30 @@ def closed(properties, required=()):
         "required": list(required),
         "additionalProperties": False,
     }
+
+
+def read_guidance(path: Path, section: str, references: dict[str, str]) -> dict[str, str]:
+    """Read packaged text. Only a separate include table can refer to a passage."""
+    with path.open("rb") as source:
+        document = tomllib.load(source)
+    if document.keys() != {section} or not isinstance(document[section], dict):
+        raise ValueError(f"{path.name} needs [{section}]")
+
+    def passage(name: str, parts: object) -> str:
+        if not isinstance(parts, list) or not parts:
+            raise ValueError(f"{path.name} {name} needs a nonempty list")
+        words = []
+        for part in parts:
+            if isinstance(part, str) and part.strip():
+                words.append(part)
+            elif (isinstance(part, dict) and part.keys() == {"include"}
+                  and isinstance(part["include"], str) and part["include"] in references):
+                words.append(references[part["include"]])
+            else:
+                raise ValueError(f"{path.name} invalid entry in {name}")
+        return " ".join(words)
+
+    return {name: passage(f"{section}.{name}", parts) for name, parts in document[section].items()}
 
 
 def tool_description(name, description, schema, readonly=False, **additional):

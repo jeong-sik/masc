@@ -253,18 +253,92 @@ class SongNotesLookupTests(unittest.TestCase):
     def kept(self, key):
         return kept(self.shelf, key)
 
+    def archive(self, station, frames):
+        """One greeting and one answer per line from a single published reader."""
+        command = ["masc-addon-worker", "radio-archive", "--state", str(station.state_dir),
+                   "--notes", str(self.shelf.path.parent)]
+        done = subprocess.run(command, input="".join(json.dumps(frame) + "\n" for frame in frames),
+                              text=True, encoding="utf-8", capture_output=True, timeout=ANSWER_SECONDS, check=True)
+        greeting, *replies = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual(greeting, {"radio_archive": 3})
+        self.assertIs(type(greeting["radio_archive"]), int)
+        self.assertEqual(len(replies), len(frames))
+        return replies
+
     def check_picture_until(self, key, picture, expiry):
         frames = [["picture", now, key] for now in (expiry - 0.5, expiry)]
         with closing(RadioStore(self.root / "station")) as station:
-            command = ["masc-addon-worker", "radio-archive", "--state", str(station.state_dir),
-                       "--notes", str(self.shelf.path.parent)]
-            done = subprocess.run(command, input="".join(json.dumps(frame) + "\n" for frame in frames),
-                                  text=True, capture_output=True, timeout=ANSWER_SECONDS, check=True)
-        self.assertEqual([json.loads(line) for line in done.stdout.splitlines()], [
-            {"radio_archive": 2},
+            replies = self.archive(station, frames)
+        self.assertEqual(replies, [
             {"ok": {"mime": picture.kind, "body": base64.b64encode(picture.body).decode(), "expires_at": expiry}},
             {"ok": None},
         ])
+
+    def test_history_reader_keeps_serving_public_pages_after_rejecting_requests(self):
+        def playlist(**query):
+            return ["playlist", 40.0, "main", query]
+
+        def scripts(**query):
+            return ["scripts", "main", query, "라디오", {"host": "방송 이름", "unused": "Private credit"}]
+
+        invalid = [
+            ["playlist", "40", "main", {}], playlist(limit=1), playlist(before_id="a"), [*playlist(), "extra"],
+            scripts(kind=True), scripts(channel="other"), scripts()[:-1], [*scripts(), "extra"],
+            [*scripts()[:-1], {"host": 42}],
+        ]
+        bad_queries = [
+            playlist(limit="1.5"), playlist(before="nan"), scripts(kind="track"),
+            scripts(before_id="a"), scripts(before="20", before_id=""), scripts(limit="many"),
+        ]
+        valid = [
+            playlist(limit="1", before="30"), scripts(limit="1"),
+            scripts(kind="all", before="20", before_id="b", limit="1"), playlist(),
+        ]
+        track_id = "local:" + "d" * 64
+        with closing(RadioStore(self.root / "station")) as station:
+            station.upsert_track(track_id=track_id, source=TrackSource.LOCAL, artist="Band", title="Opening",
+                                 seconds=5, local_path=str(self.root / "private.flac"),
+                                 tags=["private tag"], added_by="operator")
+            # Two lines share a timestamp. The second page must use the ID as well.
+            for segment, at, kind, fields in (
+                ("first", 10, SegmentKind.TRACK, {"track_id": track_id}),
+                ("a", 20, SegmentKind.VOICE, {"speaker": "host", "text": "Welcome"}),
+                ("b", 20, SegmentKind.SPOT, {"text": "On air"}),
+                ("last", 30, SegmentKind.TRACK, {"track_id": track_id}),
+            ):
+                station.enqueue_segment(seg_id=segment, kind=kind, duration=5, now=at,
+                                        audio_file="private.mp3", programme_key="private-show", **fields)
+                station.start_segment(segment, at)
+                station.finish_segment(segment, now=at + 5)
+            station.enqueue_segment(kind=SegmentKind.VOICE, duration=5, now=40, text="Unpublished draft")
+            replies = iter(self.archive(station, invalid + bad_queries + valid))
+
+        for frame in invalid:
+            self.assertEqual(next(replies), {"invalid": True}, frame)
+        for frame in bad_queries:
+            reply = next(replies)
+            self.assertEqual(set(reply), {"bad_query"}, frame)
+            self.assertIsInstance(reply["bad_query"], str)
+            self.assertTrue(reply["bad_query"].strip())
+            self.assertNotIn("Private credit", reply["bad_query"])
+
+        # Only the public playback address may leave the archive. The file, tags,
+        # operator, programme key and unused credits stay at the station.
+        track = {"id": track_id, "video": None, "source": "local", "artist": "Band", "title": "Opening",
+                 "seconds": 5, "channel": "", "url": "", "audio_url": f"/track/{track_id}"}
+        first = {"id": "first", "channel": "main", "title": "Opening", "performer": "Band", "speaker": None,
+                 "listen_for": None, "station_original": False, "started_at": 10, "duration": 5, "track": track}
+        self.assertEqual(next(replies), {"ok": {"channel": "main", "items": [first], "next_before": 10}})
+        script = {"channel": "main", "is_panel": False, "is_newsroom": False, "is_standby": False,
+                  "started_at": 20, "duration": 5, "title": None, "thread_id": None, "source": None}
+        spot = {**script, "id": "b", "kind": "spot", "speaker": "라디오", "text": "On air"}
+        voice = {**script, "id": "a", "kind": "voice", "speaker": "방송 이름", "text": "Welcome"}
+        self.assertEqual(next(replies), {"ok": {"channel": "main", "kind": "all", "items": [spot],
+                                               "next_before": 20, "next_before_id": "b"}})
+        self.assertEqual(next(replies), {"ok": {"channel": "main", "kind": "all", "items": [voice],
+                                               "next_before": None, "next_before_id": None}})
+        last = {**first, "id": "last", "started_at": 30}
+        self.assertEqual(next(replies), {"ok": {"channel": "main", "items": [last, first], "next_before": 10}})
 
     def test_bad_identifiers_cannot_start_a_partial_collection(self):
         for invalid in ({"video": "../thumbnail"}, {"isrc": "wrong"}):

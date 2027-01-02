@@ -624,14 +624,16 @@ class PublishTests(PublicationFixture):
 
         def probes():
             for command, field, version in (("radio-daily", "radio_daily", 1),
-                                            ("radio-archive", "radio_archive", 2),
+                                            ("radio-archive", "radio_archive", 3),
                                             ("radio-research", "radio_research", 1)):
                 yield command, "exit 2"
                 pair = f'"{field}": {version}'
                 for body in (json.dumps({field: True}), "{" + pair + ", " + pair + "}",
                              json.dumps({field: version + 1})):
                     yield command, f"echo {shlex.quote(body)}\nexit 0"
-            yield "radio-archive", "echo '{\"radio_archive\":1}'\nexit 0"
+            for obsolete in (1, 2):
+                reply = json.dumps({"radio_archive": obsolete})
+                yield "radio-archive", f"echo {shlex.quote(reply)}\nexit 0"
             yield "radio-patchbay", "echo '{\"radio_patchbay\":6}'\nexit 0"
 
         for command, response in (*probes(), *audience_probes()):
@@ -930,7 +932,7 @@ fi"""):
         # input to the new publisher, with all other package bytes intact.
         omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",
-                   "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "receiver-inputs.toml")
+                   "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml")
         moved = self.earlier_package(self.declaration, first, omitted)
         original = tomllib.loads(self.declaration.read_text())
         self.assertEqual(original["manifest_path"], str(moved))

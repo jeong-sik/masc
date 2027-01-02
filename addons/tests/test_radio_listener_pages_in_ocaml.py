@@ -383,7 +383,7 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(term=term):
                     expected = [artists[number]]
                     for query in (term, f"{term} missing"):
-                        rows = both.store.list_tracks(query=query)
+                        rows = await asyncio.to_thread(both.store.rank_tracks, query, both.store.catalogue_rows())
                         self.assertEqual([row["artist"] for row in rows], expected)
                         result = await self.look(both, 80 + number, "/songs", q=query)
                         self.assertEqual(result.status, 200)

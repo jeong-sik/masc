@@ -231,7 +231,8 @@ def meaning(store: RadioStore, request: Request) -> object:
             return names(store.list_tracks(source=source if isinstance(source, str) else None, limit=most,
                                            exclude=set(without)))
         case ["search", source, str() as query]:
-            return names(store.matching_tracks(query, source=source if isinstance(source, str) else None))
+            rows = store.catalogue_rows(source=source if isinstance(source, str) else None)
+            return names(store.rank_tracks(query, rows))
         case ["count"]:
             return store.count_tracks()
         case _:

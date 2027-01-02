@@ -1428,7 +1428,7 @@ class PanelTurns(ScriptDeskCase):
             paths[tid] = path
             self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
                                     artist="너울가", title=f"첫날 {i}", seconds=181)
-        ranked = self.store.matching_tracks("너울가")
+        ranked = await asyncio.to_thread(self.store.rank_tracks, "너울가", self.store.catalogue_rows())
         search = self.worker.search.search
         ready = asyncio.Event()
 

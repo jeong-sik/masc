@@ -286,7 +286,7 @@ async def afternoon(folder: Path, services: Services, songs: list[records.Reques
     try:
         with (mock.patch.object(search, "time", clock),
               # Songs that the catalog has already would keep a search from asking a service.
-              mock.patch.object(store, "list_tracks", return_value=[]),
+              mock.patch.object(store, "catalogue_rows", autospec=True, return_value=[]),
               mock.patch.object(search, "_NO_REDIRECT_OPENER", SimpleNamespace(open=services.open)),
               # At ten minutes sharp only the Python station remembers an answer.
               mock.patch.object(search, "YOUTUBE_CACHE_TTL", 599.999)):

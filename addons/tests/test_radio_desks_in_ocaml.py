@@ -30,7 +30,8 @@ import test_radio_edits_in_ocaml as edits  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import Refusal  # noqa: E402
-from models import SHOW_TEXT_LIMITS, LiveConfig, SpeechProfile, StationConfig  # noqa: E402
+from models import SHOW_TEXT_LIMITS, LiveConfig, SpeechProfile  # noqa: E402
+from radio_station_reference import reference as station_reference  # noqa: E402
 from store import RadioStore  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 import tomllib  # noqa: E402
@@ -106,7 +107,7 @@ def station_file(rng: random.Random) -> tuple[edits.Document, str]:
     for key in [key for key in settings if key.endswith("_timeout_seconds")]:
         # Nobody waits here for a voice that is slow because the computer is busy.
         del settings[key]
-    speech = StationConfig._parse_station_doc(document).speech
+    speech = station_reference(document).speech
     parts = [f"{key} = {stations.toml(value)}\n" for key, value in document.items()
              if key not in ("station", "participants", "channels", "shows")]
     parts.append("# the station\n[station]\n")
@@ -164,7 +165,7 @@ def some_words(rng: random.Random) -> str:
 
 def one_deed(rng: random.Random, document: edits.Document, text: str, sounds: dict[str, bytes]) -> list[Step]:
     """Something on one of the pages, usually after they have read it again."""
-    station = StationConfig._parse_station_doc(document)
+    station = station_reference(document)
     hosts, panel = station.all_participants()
     speakers = hosts + panel + station.all_standby_hosts() + station.all_newsroom() + list(station.speech)
     speaker = rng.choice(speakers) if speakers and rng.random() < 0.85 else rng.choice((*stations.KEEPERS, "nobody"))
@@ -955,7 +956,7 @@ def re_read(text: str) -> tuple[Json, list[str]]:
         document = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         return text, []
-    engines = StationConfig._parse_station_doc(document).local_voices
+    engines = station_reference(document).local_voices
     speech = document.get("participants", {}).get("speech", {})
     for who, profile in speech.items():
         speech[who] = SpeechProfile.parse(profile, engines).document()

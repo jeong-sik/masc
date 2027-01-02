@@ -1,8 +1,8 @@
 """The station settings and publication checks of masc-addon-worker.
 
-Each case is a station.toml made from a seed. The program and models.py must
-both take it or both refuse it. For one they take, the identity of the settings
-and what each channel has on at instants around clock changes must be the same.
+Each case is a station.toml made from a seed. Compare acceptance, settings
+identity and each channel's schedule around clock changes with the independent
+Python reader.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_publication as publication  # noqa: E402
 from models import ChannelConfig, SlotFormat, StationConfig  # noqa: E402
+from radio_station_reference import read as read_station  # noqa: E402
 from store import RadioStore  # noqa: E402
 
 PROGRAM = "masc-addon-worker"
@@ -337,7 +338,7 @@ class StationInOcaml(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         path.chmod(0o600)
         try:
-            return Case(path, StationConfig.load(path), "")
+            return Case(path, read_station(path), "")
         except ValueError as error:
             return Case(path, None, str(error))
 

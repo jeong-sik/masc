@@ -33,6 +33,15 @@ let rules =
       match parse_object {|[1,2]|} with
       | Error Not_object -> true
       | Ok _ | Error (Invalid_json _) -> false)
+  ; holds "a number JSON cannot write is refused, wherever it sits" (fun () ->
+      List.for_all
+        (fun (raw, problem) -> parse_object raw = Error (Invalid_json problem))
+        [ {|{"a":NaN}|}, {|$.a is NaN, not a finite JSON number|}
+        ; {|{"a":{"b":[1,-Infinity]}}|}, {|$.a.b[1] is -Infinity, not a finite JSON number|}
+        ; {|{"a":1e999}|}, {|$.a is Infinity, not a finite JSON number|}
+        ])
+  ; holds "the word inside a string, or under a dropped repeat, is not such a number" (fun () ->
+      parse_object {|{"a":"NaN","a":NaN}|} = Ok (`Assoc [ "a", `String "NaN" ], [ "a" ]))
   ]
 ;;
 

@@ -25,4 +25,6 @@ val validate_object
     provider bound every key once. *)
 
 val parse_object : string -> (Yojson.Safe.t * string list, parse_error) result
-(** [parse_object raw] parses [raw] and applies [validate_object]. *)
+(** [parse_object raw] parses [raw] and applies [validate_object]. Text with a
+    number that is not finite ([NaN], [Infinity], [1e999]) is [Invalid_json]:
+    the parser reads it, but no JSON writer can write it back. *)

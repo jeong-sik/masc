@@ -52,7 +52,7 @@ from store_readings import ReadingsStoreMixin
 from store_segments import SegmentsStoreMixin
 from store_session import UnreadReview
 from store_shifts import ShiftsStoreMixin
-from store_tracks import MAX_SEED_BYTES, TracksStoreMixin
+from store_tracks import TracksStoreMixin
 
 LOG = logging.getLogger("radio.store")
 
@@ -83,7 +83,6 @@ __all__ = [
     "LIVE_CALLS",
     "LIVE_ONLY_SIGNALS",
     "LOG",
-    "MAX_SEED_BYTES",
     "MAX_SIGNAL_ATTEMPTS",
     "RadioStore",
     "SCHEMA",

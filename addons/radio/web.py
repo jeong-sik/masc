@@ -20,6 +20,8 @@ import math
 from pathlib import Path
 import re
 import time
+import tomllib
+from types import MappingProxyType
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -62,7 +64,6 @@ import studio
 from studio_output import Output, Permit
 from studio_sound import master as output_master
 from search import Gaps, TrackSearcher
-from site_routes import STATIC_FILES
 from snapshot_reads import PublicReads
 from song_rotation import expand
 from spotify_bridge import SpotifySync
@@ -74,6 +75,27 @@ from voice_reads import VoiceReads
 LOG = logging.getLogger("radio.web")
 
 SITE_DIR = Path(__file__).resolve().parent / "site"
+
+
+def public_files(table: bytes):
+    routes = tomllib.loads(table.decode("utf-8"))
+    if "/" not in routes:
+        raise ValueError("Missing radio front page")
+    leaf = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
+    files = {}
+    for path, entry in routes.items():
+        match entry:
+            case [str(name), str(mime)] if (
+                (path == "/" or (path.startswith("/") and leaf.fullmatch(path[1:])))
+                and leaf.fullmatch(name) and re.fullmatch(r"[ -~]+", mime)
+            ):
+                files[path] = (name, mime)
+            case _:
+                raise ValueError(f"Invalid public radio route {path}")
+    return MappingProxyType(files)
+
+
+STATIC_FILES = public_files(SITE_DIR.with_name("site-routes.toml").read_bytes())
 RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 MEDIA_CHUNK_BYTES = 256 * 1024

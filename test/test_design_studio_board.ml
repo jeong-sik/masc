@@ -37,7 +37,8 @@ let the_example_fits () =
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
   fits Board.front "board"; fits Board.project "project"; fits Board.story "design"; fits Board.pictures "pictures"; fits Board.pin "pin";
-  fits Argument_shape.(closed Board.readers) "reader"; fits Board.release_files "release_files";
+  fits Argument_shape.(closed Board.readers) "reader"; fits Argument_shape.(closed Board.keepers) "let_in";
+  fits Board.release_files "release_files";
   fits Board.code "code";
   fits Protocol.measurements "elements"; fits Protocol.trial "hand_preview"; fits Board.kept "hand_apply"
 
@@ -882,6 +883,7 @@ let a_refusal_is_an_answer ~sw folder =
     "an element without a mark", run, pin "picked" (string "header.hero");
     "words that are not there", run, action "unpin" (show [ "id", `Int 7 ]);
     "a name with a blank", run, reader "sign-painter ";
+    "a project that is not there", run, action "let_in" [ "project", string "동네 빵집"; "keeper", string "sign-painter" ];
     "whoever made it", run, reader "bakery" ];
   let { Board.pins; let_in; _ } = story run in
   is "nothing was kept" true (pins = [] && let_in = [])

@@ -80,6 +80,10 @@ of that one. `project` in `design_draw` or `design_import` names another project
 and `design_project` moves designs that are there already. Nothing is guessed from
 the name of a design or from who made it.
 
+To go on from what is there a Keeper has to come into those designs. Whoever the
+operator asks on the board for a new design of a project is let in to every design
+that is in it by then. Any other Keeper reads whom to ask.
+
 What the designs of a project have in common is written down nowhere. It is read
 off the draft that stands for each design: the last one that a person chose, or
 the newest that was drawn from it since they were asked. Where nobody chose it is

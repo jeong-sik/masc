@@ -181,8 +181,8 @@ export function DesignProject({ board, project: name }: { board: Board; project:
             </button>
           </div>`}
       </header>
-      ${starting && front.kind === 'known' && html`
-        <${DesignStart} board=${board} project=${name} designs=${front.value.designs.filter(({ project }) => project === name)} />`}
+      ${starting && front.kind === 'known' && page !== undefined && html`
+        <${DesignStart} board=${board} into=${page} designs=${front.value.designs.filter(({ project }) => project === name)} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}

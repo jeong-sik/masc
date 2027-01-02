@@ -99,7 +99,9 @@ let drawing =
   let+ state = need "state" (word "state") and+ _ = may "why" text and+ frames = need "shots" (many shot) in
   String.concat " " (state :: frames)
 
-type project = { designs : string list; foundations : string list; parts : string list }
+let keepers = need "keepers" (many any_text)
+
+type project = { keepers : string list; designs : string list; foundations : string list; parts : string list }
 
 let project = closed (
     let in_which = need "designs" (many ~least:1 text) in
@@ -113,9 +115,9 @@ let project = closed (
     let part = closed (
         let+ name = need "name" text and+ designs = in_which and+ alike = need "alike" flag in
         Printf.sprintf "%s in %s%s" name (String.concat ", " designs) (if alike then "" else ", not alike")) in
-    let+ _ = need "project" text and+ designs = need "designs" (many design)
+    let+ _ = need "project" text and+ keepers = keepers and+ designs = need "designs" (many design)
     and+ foundations = need "foundations" (many foundation) and+ parts = need "parts" (many part) in
-    { designs; foundations; parts })
+    { keepers; designs; foundations; parts })
 
 let pin = closed (
     let+ id = need "id" from_one and+ draft = need "draft" from_one and+ frame = need "frame" text

@@ -10,9 +10,10 @@ import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
 import { designDraftLink, entityPath, ROUTE } from '../../routes/paths'
-import type { Card } from './design-answers'
+import type { Card, ProjectPage } from './design-answers'
 import type { Board } from './design-board'
 import { beginning } from './design-note'
+import { admitToProject, cameIn, comesIn, guestsFor } from './design-readers'
 import { ReferenceEditor, ReferencePicture, referenceOf, type Reference } from './design-reference'
 import { nobodyToChoose, receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import { RevisionRequest } from './design-revision'
@@ -101,12 +102,14 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
+/** What the new design belongs to, and who can read what is there. */
+type Into = Pick<ProjectPage, 'project' | 'keepers'>
+
 interface StartProps {
   readonly board: Board
   /** Those that somebody can go on from, and whose Keepers stand first. */
   readonly designs: readonly Card[]
-  /** What the new design belongs to. */
-  readonly project?: string
+  readonly into?: Into
 }
 
 // An option is one line.
@@ -151,8 +154,8 @@ function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<O
   `
 }
 
-export function DesignStart({ board, designs, project }: StartProps) {
-  const opened = briefOn(board, project)
+export function DesignStart({ board, designs, into }: StartProps) {
+  const opened = briefOn(board, into?.project)
   const kind = opened.kind.value
   return html`
     <section className="db-start" aria-label="새 디자인 요청">
@@ -163,19 +166,23 @@ export function DesignStart({ board, designs, project }: StartProps) {
       </div>
       ${kind === 'change'
         ? html`<${ChangeDraft} board=${board} designs=${designs} choice=${opened.change} />`
-        : html`<${NewDesign} key=${kind} kind=${kind} request=${opened[kind]} owners=${designs.map(row => row.owner)} project=${project} />`}
+        : html`<${NewDesign} key=${kind} board=${board} kind=${kind} request=${opened[kind]} owners=${designs.map(row => row.owner)} into=${into} />`}
     </section>`
 }
 
-function NewDesign({ kind, request, owners, project }: {
-  kind: NewKind; request: Signal<State>; owners: readonly string[]; project: string | undefined
+function NewDesign({ board, kind, request, owners, into }: {
+  board: Board; kind: NewKind; request: Signal<State>; owners: readonly string[]; into: Into | undefined
 }) {
   const state = request.value
   const recipients = useRecipients()
-  const { people } = recipients
   const { choices, loading, unavailable } = useGoalChoices()
   const [editingReference, setEditingReference] = useState(false)
-  if (state.kind !== 'writing') return receipt(request, state, blank, people)
+  const came = into && cameIn(state, into.keepers, 'project')
+  if (state.kind !== 'writing') return html`${receipt(request, state, blank, recipients.people)}${came}`
+
+  // A new design goes on from what the project has, so whoever draws it has to be able to read that.
+  const guests = into ? guestsFor(recipients.people, into.keepers) : []
+  const people = into ? [...recipients.people.filter(({ name }) => into.keepers.includes(name)), ...guests] : recipients.people
 
   const goal = choices.find(row => row.goalId === state.goalId)
   const missing = state.goalId !== '' && !goal
@@ -190,18 +197,10 @@ function NewDesign({ kind, request, owners, project }: {
     <optgroup label=${title}>${members.map(({ name, group }) => html`
       <option key=${name} value=${name}>${group ? `${name} · ${group}` : name}</option>`)}</optgroup>`
   const keeper = people.find(p => p.name === state.keeper)
+  const guest = guests.find(({ name }) => name === keeper?.name)?.name
   const ready = keeper !== undefined && state.text.trim() !== '' && !missing
   const write = (change: Partial<Pick<Brief, 'keeper' | 'goalId' | 'text' | 'reference'>>) => {
-    if (request.peek() === state) {
-      request.value = {
-        ...blank,
-        text: state.text,
-        keeper: state.keeper,
-        goalId: state.goalId,
-        reference: state.reference,
-        ...change,
-      }
-    }
+    if (request.peek() === state) request.value = { ...state, error: undefined, ...change }
   }
 
   return html`
@@ -226,7 +225,7 @@ function NewDesign({ kind, request, owners, project }: {
             onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => write({ keeper: currentTarget.value })}>
             <option value="">Keeper 선택</option>
             ${options('Goal에 연결된 작업 담당', everyone.filter(k => linked.has(k.name)))}
-            ${options(`이 ${project === undefined ? '보드' : '프로젝트'}에서 시안을 만든 Keeper`, everyone.filter(k => !linked.has(k.name) && drawn.has(k.name)))}
+            ${options(`이 ${into ? '프로젝트' : '보드'}에서 시안을 만든 Keeper`, everyone.filter(k => !linked.has(k.name) && drawn.has(k.name)))}
             ${options(unknown ? '선택 가능한 Keeper' : '다른 Keeper', everyone.filter(k => !linked.has(k.name) && !drawn.has(k.name)))}
           </select>
         </label>
@@ -264,14 +263,19 @@ function NewDesign({ kind, request, owners, project }: {
           <button type="button" onClick=${() => { void goalsRead.refresh('manual') }}>Goal 다시 읽기</button>
         </p>`}
       ${goal && html`<a href=${`#${entityPath(ROUTE.workGoals, goal.goalId)}`}>Goal 보기 · ${goal.title}</a>`}
-      ${nobodyToChoose(recipients) ?? (state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`)}
+      ${nobodyToChoose({ ...recipients, people }) ?? (state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`)}
+      ${guest !== undefined && comesIn(guest, 'project')}
+      ${came}
       ${state.error && html`<p role="alert">${state.error}</p>`}
       <div className="db-start-send">
         <p>${kind === 'parts' ? '색·글꼴·간격과 사용 예를 한 화면에 요청해요.' : '따로 정하지 않으면 시안 두 개를 요청해요.'}</p>
         <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
           if (ready) {
             setEditingReference(false)
-            void send(request, state, keeper.name, messageOf(state.text, goal, state.reference, kind, project), state.reference?.image?.file)
+            const message = messageOf(state.text, goal, state.reference, kind, into?.project)
+            void send(request, state, keeper.name, message, state.reference?.image?.file, {
+              guest: into && guest !== undefined ? { name: guest, admit: () => admitToProject(board, into.project, guest) } : null,
+            })
           }
         }}>요청 보내기</button>
       </div>

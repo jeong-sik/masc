@@ -146,8 +146,10 @@ export interface DesignStore {
   refresh(): void
   /** Reads a design now, whether somebody watches it or not. */
   readDesign(name: string): Promise<void>
+  readProject(name: string): Promise<void>
   /** Shows what a person just did there, before the next reading says it too. */
   amend(name: string, change: (design: Design) => Design): void
+  amendProject(name: string, change: (page: ProjectPage) => ProjectPage): void
   /** The same after a person put designs into a project, or took some out. */
   arranged(change: Acts['arrange']): void
 }
@@ -212,6 +214,12 @@ export function openStore(line: Line): DesignStore {
     return () => { one.watchers -= 1 }
   }
 
+  function amend<T>({ known, read }: Watched<T>, change: (value: T) => T): void {
+    const had = known.peek()
+    if (had.kind === 'known') known.value = { ...had, value: change(had.value) }
+    read.outdate()
+  }
+
   return {
     front,
     design: name => designOf(name).known,
@@ -223,12 +231,9 @@ export function openStore(line: Line): DesignStore {
       for (const one of [frontRead, ...designs.values(), ...projects.values()]) if (one.watchers > 0) void one.read.now()
     },
     readDesign: name => designOf(name).read.now(),
-    amend(name, change) {
-      const { known, read } = designOf(name)
-      const had = known.peek()
-      if (had.kind === 'known') known.value = { ...had, value: change(had.value) }
-      read.outdate()
-    },
+    readProject: name => projectOf(name).read.now(),
+    amend: (name, change) => amend(designOf(name), change),
+    amendProject: (name, change) => amend(projectOf(name), change),
     arranged({ project, was = project, into, out }) {
       const moved = <T extends { readonly design: string; readonly project?: string }>(one: T): T => ({
         ...one,
@@ -245,11 +250,7 @@ export function openStore(line: Line): DesignStore {
         } }
       }
       frontRead.read.outdate()
-      for (const { known, read } of designs.values()) {
-        const had = known.peek()
-        if (had.kind === 'known') known.value = { ...had, value: moved(had.value) }
-        read.outdate()
-      }
+      for (const one of designs.values()) amend<Design>(one, moved)
       // What the designs of a project share is for the studio to say, also of one that a design has left.
       for (const { known, read, watchers } of projects.values()) {
         known.value = { kind: 'unread' }

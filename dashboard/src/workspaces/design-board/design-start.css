@@ -116,6 +116,11 @@
   color: var(--db-quiet);
 }
 
+/* On the card, not on the mat. */
+.db-table .db-start > .db-quiet {
+  color: var(--db-quiet);
+}
+
 .db-start-reference {
   display: grid;
   gap: var(--sp-2);

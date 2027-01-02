@@ -26,7 +26,7 @@ import { ImplementationEditor } from './design-implementation'
 import { revisionScrollTop, scaleFor, zoomIn, zoomOut } from './design-lie'
 import { openLine, type Line } from './design-line'
 import { frameLabel, frameName, zoomLabel } from './design-look'
-import { admit, DesignReaders } from './design-readers'
+import { admit, admitToProject, DesignReaders } from './design-readers'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
 import { SourceButton } from './design-sources'
 import { stageHotkeyOf } from './design-stand'
@@ -840,6 +840,22 @@ describe('design-board UX interactions', () => {
     fault = 'none'
     expect(await change()).toBeNull()
     expect(sent).toBe(4)
+  })
+
+  it('reads who is in a project where no answer came to letting a Keeper in', async () => {
+    const page = { project: '동네 빵집', keepers: ['bakery'], designs: [], foundations: [], parts: [] }
+    let comesIn = false
+    const line = openLine(async ({ kind, keeper }) => {
+      if (kind === 'project') return ok({ status: 'confirmed', result: page })
+      if (comesIn) page.keepers = ['bakery', String(keeper)]
+      return ok({ status: 'unconfirmed' })
+    })
+    const store = openStore(line)
+    const letIn = () => admitToProject({ line, store }, page.project, 'flour')
+    expect(await letIn()).not.toBeNull()
+    comesIn = true
+    expect(await letIn()).toBeNull()
+    expect(store.project(page.project).peek()).toMatchObject({ kind: 'known', value: { keepers: ['bakery', 'flour'] } })
   })
 
   it('does not certify a refused change from a cached list or a removal which kept the reader', async () => {

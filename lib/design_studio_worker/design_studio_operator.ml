@@ -63,6 +63,7 @@ type act =
   | Set_sources of { design : string; draft : int; frame : string; picture : string; mark : string;
                      revision : int; next : Links.sources }
   | Reader of { design : string; keeper : string; enabled : bool }
+  | Let_in of { project : string; keeper : string }
   | Arrange of { project : string; was : string option; into : string list; out : string list }
   | Mix_apply of Mix.mix_request
   | Hand_apply of { asked : Hand.asked; note : string }
@@ -161,6 +162,8 @@ let kinds = Argument_shape.(
           Set_sources { design; draft; frame; picture; mark; revision; next });
       "reader", does (let+ design = design and+ keeper = need "keeper" Exports.a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
+      "let_in", does (let+ project = need "project" Projects.name and+ keeper = need "keeper" Exports.a_keeper in
+                      Let_in { project; keeper });
       "arrange", does (
           let designs = many Exports.of_a_design in
           let+ project = need "project" Projects.name and+ was = may "was" Projects.name
@@ -443,6 +446,8 @@ let set_sources (kit : Kit.t) ~design ~draft ~frame ~picture ~mark ~revision nex
 
 (* -- Who comes in. -- *)
 
+let keepers names = `List (List.map (fun keeper -> `String keeper) names)
+
 let reader (kit : Kit.t) name keeper enabled : (Yojson.Safe.t, refusal) result =
   let* design = design_called kit name in
   if String.equal keeper design.owner then refused Invalid "이 디자인을 만든 Keeper는 늘 들어올 수 있습니다."
@@ -450,9 +455,23 @@ let reader (kit : Kit.t) name keeper enabled : (Yojson.Safe.t, refusal) result =
     let+ readers = was_written (Store.write kit.store (fun db ->
         let* () = Designs.let_in db ~design:name ~keeper ~now:(kit.now ()) enabled in
         Designs.readers db name)) in
-    `Assoc [ "readers", `List (List.map (fun keeper -> `String keeper) readers) ]
+    `Assoc [ "readers", keepers readers ]
 
 (* -- Projects. -- *)
+
+let no_project_any_more = refused Missing "그 프로젝트는 이제 없습니다. 디자인이 모두 다른 곳으로 옮겨졌습니다."
+
+(* A screen that goes on from a project needs what is in all of its designs, so
+   a Keeper that is to draw it comes into every one that is there by now. *)
+let let_in (kit : Kit.t) ~project keeper : (Yojson.Safe.t, refusal) result =
+  Result.join (was_written (Store.write kit.store (fun db ->
+      let* designs = Projects.designs db project in
+      match designs with
+      | [] -> Ok no_project_any_more
+      | _ :: _ ->
+        let* () = Designs.let_in_to_all db designs keeper ~now:(kit.now ()) in
+        let+ inside = Designs.enter_all db designs in
+        Ok (`Assoc [ "keepers", keepers inside ]))))
 
 (* All that a person changes of a project in one go: its name, which designs
    come into it and which leave it. Under another name it is another project, so
@@ -470,7 +489,7 @@ let arrange (kit : Kit.t) ~project ~was ~into ~out : (Yojson.Safe.t, refusal) re
       let in_it = List.filter_map (fun (design, there) ->
           if String.equal there before then Some design else None) placed in
       if Option.is_some was && List.is_empty in_it then
-        Ok (refused Missing "그 프로젝트는 이제 없습니다. 디자인이 모두 다른 곳으로 옮겨졌습니다.")
+        Ok no_project_any_more
       else
         let leave, stay = List.partition (fun design -> List.mem design out) in_it in
         let belong project = Masc_result_list.iter (fun design ->
@@ -559,6 +578,7 @@ let act kit ~max_reply_bytes = function
   | Set_sources { design; draft; frame; picture; mark; revision; next } ->
     set_sources kit ~design ~draft ~frame ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
+  | Let_in { project; keeper } -> let_in kit ~project keeper
   | Arrange { project; was; into; out } -> arrange kit ~project ~was ~into ~out
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
   | Hand_apply { asked; note } -> Result.map kept_json (by_hand (Hand.apply kit asked ~note))

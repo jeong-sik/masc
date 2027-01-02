@@ -155,6 +155,12 @@ export function designStudio({
     }
   }
 
+  const inProject = (name: unknown) => designs.filter(({ project }) => project === name)
+  const inside = ({ owner, readers = [] }: KeptDesign) => [owner, ...readers]
+  /** The Keepers that come into every one of these. */
+  const inAll = (some: readonly KeptDesign[]) =>
+    [...new Set(some.flatMap(inside))].filter(keeper => some.every(one => inside(one).includes(keeper))).sort()
+
   function designOf(name: unknown): KeptDesign {
     const one = designs.find(({ design }) => design === name)
     if (one === undefined) throw new Refused('그런 디자인이 없습니다.', 'missing')
@@ -216,16 +222,25 @@ export function designStudio({
       case 'design':
         return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
       case 'project': {
-        const inside = designs.filter(({ project }) => project === action.project)
-        return { project: action.project, designs: inside.map(standsFor), ...shared(inside.map(({ design }) => design)) }
+        const its = inProject(action.project)
+        return {
+          project: action.project, keepers: inAll(its), designs: its.map(standsFor), ...shared(its.map(({ design }) => design)),
+        }
+      }
+      case 'let_in': {
+        const { project, keeper } = action as unknown as Acts['let_in']
+        const its = inProject(project)
+        if (its.length === 0) throw new Refused('그 프로젝트는 이제 없습니다.', 'missing')
+        for (const one of its) if (!inside(one).includes(keeper)) one.readers = [...one.readers ?? [], keeper]
+        return { keepers: inAll(its) }
       }
       case 'arrange': {
         const { project, was = project, into, out } = action as unknown as Acts['arrange']
         const named = into.map(designOf)
         out.forEach(designOf)
-        const inside = designs.filter(one => one.project === was)
-        if (action.was !== undefined && inside.length === 0) throw new Refused('그 프로젝트는 이제 없습니다.', 'missing')
-        for (const one of inside) one.project = out.includes(one.design) ? undefined : project
+        const had = inProject(was)
+        if (action.was !== undefined && had.length === 0) throw new Refused('그 프로젝트는 이제 없습니다.', 'missing')
+        for (const one of had) one.project = out.includes(one.design) ? undefined : project
         for (const one of named) one.project = project
         return {}
       }

@@ -40,6 +40,12 @@ val readers : Store.db -> string -> (string list, string) result
 val let_in : Store.db -> design:string -> keeper:string -> now:float -> bool -> (unit, string) result
 (** The operator says so, or that this Keeper is no longer in. *)
 
+val enter_all : Store.db -> t list -> (string list, string) result
+(** The Keepers that come into every one of these, by name. *)
+
+val let_in_to_all : Store.db -> t list -> string -> now:float -> (unit, string) result
+(** The operator lets this Keeper in to those of them that it does not come into yet. *)
+
 type invited =
   | Comes_in_now
   | Came_in_before

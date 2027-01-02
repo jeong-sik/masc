@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designProjectLink, keeperPath } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, designStudio } from '../../test-support/design-worker'
+import { aDraft, designStudio, type KeptDesign } from '../../test-support/design-worker'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
@@ -258,6 +258,44 @@ it('tells the Keeper to go on from a project when it is asked there, and keeps t
   await screen.findByText(/서버가 접수했습니다/)
   expect(messages).toHaveLength(1)
   for (const part of [brief, 'design_read ' + JSON.stringify({ project })]) expect(messages[0]?.message).toContain(part)
+})
+
+it('lets a Keeper in to all that a project has before it is asked to draw there, and asks nothing where that fails', async () => {
+  const project = '동네 빵집'
+  const design = (name: string, readers?: readonly string[]): KeptDesign =>
+    ({ design: name, project, owner: 'artist', readers, frames: ['390'], brief: '', drafts: [aDraft(1, [])], rounds: [] })
+  const designs = [design('poster'), design('leaflet', ['court'])]
+  const cannot = { status: 'failed_before_effect', result: { code: 'unavailable', message: '저장하지 못했습니다.' } }
+  let fails = true
+  studio = designStudio({ installation, designs, between: (_, body) =>
+    fails && JSON.stringify(body).includes('"kind":"let_in"') ? Promise.resolve(Response.json(cannot)) : undefined })
+  const inside = () => designs.map(({ readers = [] }) => readers.includes('court'))
+  const then: boolean[][] = []
+  const accept = answer
+  answer = body => { then.push(inside()); return messages.length === 1 ? chatResponse([]) : accept(body) }
+  const isToldOf = (name: string) => screen.queryAllByRole('status').some(said => said.textContent?.includes(name))
+
+  open(designProjectLink(installation, project))
+  await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'artist' })
+  write(brief)
+  choose(keeper(), 'artist')
+  expect(isToldOf('artist')).toBe(false)
+  choose(keeper(), 'court')
+  expect(isToldOf('court')).toBe(true)
+  fireEvent.click(send())
+  expect((await screen.findByRole('alert')).textContent).toContain(cannot.result.message)
+  expect([messages.length, inside()]).toEqual([0, [false, true]])
+  expect(text().value).toBe(brief)
+
+  fails = false
+  fireEvent.click(send())
+  const again = await screen.findByRole('button', { name: '같은 요청 다시 보내기' })
+  expect(then).toEqual([[true, true]])
+  expect(isToldOf('court')).toBe(true)
+  fireEvent.click(again)
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toMatchObject([{ name: 'court' }, { name: 'court' }])
 })
 
 it('offers accessible Goal assignees first, keeps other designers available and asks for a new choice', async () => {

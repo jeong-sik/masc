@@ -23,6 +23,7 @@ sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
 import clock_model  # noqa: E402
 from models import binding_id  # noqa: E402
 from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, RECORDINGS, publication_companion, station_plan  # noqa: E402
+import patchbay_signal  # noqa: E402
 from test_radio_web import SAMPLE_STATION_TOML, radio_web  # noqa: E402
 import recording_decider  # noqa: E402
 
@@ -587,11 +588,17 @@ class PublishTests(PublicationFixture):
         shipped = package / command[command.index("--patchbay-worker") + 1]
         self.assertEqual(shipped.parent, package)
         self.assertFalse(shipped.samefile(self.companion))
-        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 5, "radio_patchbay": 5}',
+        greeting = subprocess.check_output([shipped, "radio-patchbay", "--protocol"],
+                                           cwd=self.base, env=self.env, text=True, timeout=10)
+        self.assertTrue(patchbay_signal.compatible(greeting))
+        for reply in ('{"radio_patchbay": true}', '{"radio_patchbay": 6, "radio_patchbay": 6}',
                       '{"radio_patchbay": 1}', '{"radio_patchbay": 2}', '{"radio_patchbay": 3}',
-                      '{"radio_patchbay": 4}'):
-            with self.subTest(reply=reply), self.companion_probe(f"echo '{reply}'\nexit 0") as original:
-                self.assertIn("protocol", self.refusal("--dry-run"))
+                      '{"radio_patchbay": 4}', '{"radio_patchbay": 5}'):
+            # An incompatible Patchbay greeting must fail even when all other readers agree.
+            probe = ('if [ "$1" = radio-patchbay ] && [ "$2" = --protocol ]; then\n'
+                     f'echo {shlex.quote(reply)}\nexit 0\nfi')
+            with self.subTest(reply=reply), self.companion_probe(probe) as original:
+                self.assertIn("radio-patchbay", self.refusal("--dry-run"))
                 self.assertTrue(filecmp.cmp(shipped, original, shallow=False))
         self.assertTrue(os.access(shipped, os.X_OK))
 

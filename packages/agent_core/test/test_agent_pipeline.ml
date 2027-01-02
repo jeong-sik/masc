@@ -1234,6 +1234,82 @@ let test_unreadable_call_leaves_its_readable_sibling_running () =
   | Exit -> ()
 ;;
 
+(* [NaN] is not a JSON number, but the parser reads it, and neither the next
+   request nor the execution journal can write it back. The call has to be
+   refused before the tool runs, with a journal open and without one. *)
+let test_non_finite_argument_is_refused_before_the_tool_runs ~journal ~port () =
+  Eio_main.run
+  @@ fun env ->
+  try
+    Eio.Switch.run
+    @@ fun sw ->
+    let bodies = ref [] in
+    let url =
+      start_multi_mock
+        ~on_body:(fun body -> bodies := body :: !bodies)
+        ~sw
+        ~net:env#net
+        ~port
+        [ openai_tool_use_response "measure" {|{"limit":NaN}|}; openai_text_response "done" ]
+    in
+    let executions = ref 0 in
+    let tool =
+      Tool.create
+        ~name:"measure"
+        ~description:"Read a value"
+        ~parameters:
+          [ { name = "limit"; param_type = Types.Number; description = "limit"; required = true } ]
+        (fun _ ->
+           incr executions;
+           Ok { Types.content = "ran"; content_blocks = None; _meta = None })
+    in
+    let execution_store =
+      if not journal
+      then None
+      else (
+        let runtime =
+          match
+            Agent.create_execution_runtime ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
+          with
+          | Ok runtime -> runtime
+          | Error error -> fail (Error.to_string error)
+        in
+        let dir_name = Filename.temp_file "agent-non-finite-" "" in
+        Sys.remove dir_name;
+        Unix.mkdir dir_name 0o700;
+        let dir = Eio.Path.(env#fs / dir_name) in
+        Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree dir);
+        Some (Agent.execution_store ~runtime ~dir ()))
+    in
+    let agent = make_agent ~net:env#net ~tools:[ tool ] url in
+    let ended detail =
+      failf
+        "the run ended after %d tool execution(s) and %d request(s): %s"
+        !executions
+        (List.length !bodies)
+        detail
+    in
+    (match Agent.run ~sw ?execution_store agent "measure it" with
+     | Ok _ -> ()
+     | Error error -> ended ("error: " ^ Error.to_string error)
+     | exception Yojson.Json_error message -> ended ("exception: " ^ message));
+    check int "the tool did not run" 0 !executions;
+    check
+      bool
+      "the model is told which call was not run and why"
+      true
+      (List.exists
+         (fun (role, text) ->
+            String.equal role "user"
+            && List.for_all
+                 (fun needle -> string_contains ~needle text)
+                 [ unreadable_note; "measure"; "limit"; "NaN" ])
+         (request_messages (second_request_body !bodies)));
+    Eio.Switch.fail sw Exit
+  with
+  | Exit -> ()
+;;
+
 (* The call-number recovery landed in #29999 fixed dispatch but not the
    transcript: the fused spelling stayed in history and kept being replayed.
    Recovery is only complete when the next request carries the stem. *)
@@ -1316,6 +1392,18 @@ let () =
             "an unreadable call leaves its readable sibling running"
             `Quick
             test_unreadable_call_leaves_its_readable_sibling_running
+        ; test_case
+            "a non-finite argument is refused before the tool runs"
+            `Quick
+            (test_non_finite_argument_is_refused_before_the_tool_runs
+               ~journal:false
+               ~port:20053)
+        ; test_case
+            "a non-finite argument is refused with a journal open"
+            `Quick
+            (test_non_finite_argument_is_refused_before_the_tool_runs
+               ~journal:true
+               ~port:20054)
         ] )
     ; ( "streaming"
       , [ test_case "run_stream" `Quick test_agent_run_stream

@@ -156,14 +156,18 @@ let classify db (kept : Piece.kept) =
 
 let active db ctx ~now =
   match ctx.playing with
-  | None -> Ok (Laws.PL_nothing, None)
+  | None -> Ok (None, None)
   | Some kept ->
     let* ends = optional (Instant.exact "end of segment") kept.ends_at in
-    if not (Laws.before_end now ends) then Ok (Laws.PL_nothing, ends)
+    if not (Laws.before_end now ends) then Ok (None, ends)
     else
       let* sound = classify db kept in
       if sound = Laws.PL_nothing then Error "a playing segment has no sound classification"
-      else Ok (sound, ends)
+      else Ok (Some (sound, kept.piece.pc_id), ends)
+
+let sound_of = function
+  | None -> Laws.PL_nothing
+  | Some (sound, _) -> sound
 
 type broadcast = {
   regime : Laws.regime;
@@ -177,10 +181,8 @@ let broadcast stage station ~channel ~at =
   let* now = Instant.exact "clock" at in
   Database.snapshot (Stage.database stage) (fun db ->
     let* ctx = context db station ~channel ~at in
-    let* air, _ = active db ctx ~now in
-    let segment = match air, ctx.playing with
-      | Laws.PL_nothing, _ | _, None -> None
-      | _, Some row -> Some row.piece.pc_id in
+    let* playing, _ = active db ctx ~now in
+    let air = sound_of playing and segment = Option.map snd playing in
     let* stage_audio = Stage.has_audio stage ~channel ~at in
     let+ plan = programme db ctx ~stage:stage_audio in
     { regime = Laws.running now plan; slot = Laws.format_of plan; air; stage_audio; segment })
@@ -276,7 +278,7 @@ let read writing station ~channel ~at ~observe ~live_question ~current_script =
     let* offers = offers available in
     let* active, ends = active db ctx ~now in
     let world = Laws.world_of Instant.scale now hold cut plan
-        floor requests offers active ends in
+        floor requests offers (sound_of active) ends in
     let action = Laws.clock served world in
     let+ start = start available floor action in
     { world; served; deadline = Instant.instant cut.lim_at; reason = cut.lim_reason; action; start }

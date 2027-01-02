@@ -1,5 +1,8 @@
-(** Private connection to the station. The receiver supplies only the body
-    of a report. No receiver identity is returned to any caller. *)
+(** Private connection to the station. A listener supplies only the body of
+    a request, reaction or report. The host supplies the output names and
+    requests the station clock with [null] or supplies a fixed instant.
+    A newly written request and its signals commit before the station
+    learns of the wake. A receipt check never enqueues a second signal. *)
 
 val protocol : Yojson.Safe.t
 

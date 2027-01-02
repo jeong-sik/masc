@@ -134,9 +134,12 @@ participating Keepers through Patchbay cables.
   the keys, receivers send nothing, `/listening` answers 404, these readings are
   absent and `radio_listeners` is refused.
 
-  One private `radio-audience` process handles reports, sampling, the
-  operator observation and history for the station. Only the host supplies
-  the time and caller identity. It checks membership on every history read.
+  One private `radio-audience` process handles listener requests and
+  reactions as well as reports, sampling, operator observations and history.
+  The host supplies its output names and caller identity. A live write
+  reads the station's clock after obtaining the database lock. An isolated
+  host can provide a fixed instant. A listener cannot choose either.
+  The station checks membership on every history read.
   Restarting the counter drops the live tabs and starts a new warm-up period.
   If the station settings cannot be loaded for a report or sample, the
   next successful sample starts a fresh three-period wait. Reports that
@@ -147,6 +150,13 @@ participating Keepers through Patchbay cables.
   If the counter is unavailable, the operator card still shows playout,
   queue and request counts. It shows `listeners_state` as `unavailable`
   and omits the listener numbers until a fresh reading succeeds.
+
+  A request is saved with the presenter's notification and any separate
+  `request_received` signal wired by the station. If the private response
+  is lost the receiver answers 503 and does not resend the write. Use
+  `receipt_only` with the original submission ID and request details to
+  recover its receipt. A click for a previous programme returns the current
+  totals without changing them or emitting a reaction event.
 - **What an operator is warned of**: a channel with a programme and nothing on
   the air for a minute logs a warning, and its return logs how long the gap was.
   A line that no configured voice could read logs an error. The `radio/air`

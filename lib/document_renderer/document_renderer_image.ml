@@ -24,6 +24,8 @@ let image_inputs =
     ; { path = "page_letters.py"; contents = Document_renderer_image_source.page_letters_py }
     ; { path = "page_look.py"; contents = Document_renderer_image_source.page_look_py }
     ; { path = "sheet_formula.py"; contents = Document_renderer_image_source.sheet_formula_py }
+    ; { path = "slide_plan.py"; contents = Document_renderer_image_source.slide_plan_py }
+    ; { path = "slide_reference.py"; contents = Document_renderer_image_source.slide_reference_py }
     ; { path = "word_reference.py"; contents = Document_renderer_image_source.word_reference_py }
     ; { path = "workbook.py"; contents = Document_renderer_image_source.workbook_py }
     ; { path = "workbook_kept.py"; contents = Document_renderer_image_source.workbook_kept_py }

@@ -717,20 +717,24 @@ def apart_from_tables(
     return spaced, after_table
 
 
-def without_tags(node: object) -> object:
-    """The same content without the HTML tags that a Markdown draft has in it, as pandoc writes it into Word."""
+# The HTML tags that a Markdown draft has in it. pandoc leaves them out of Word and slides.
+TAGS = ("RawInline", "RawBlock")
+
+
+def without(node: object, kinds: tuple[str, ...]) -> object:
+    """The same content without the elements of these kinds."""
     match node:
         case list(items):
-            return [without_tags(item) for item in items if not (isinstance(item, dict) and item.get("t") in ("RawInline", "RawBlock"))]
+            return [without(item, kinds) for item in items if not (isinstance(item, dict) and item.get("t") in kinds)]
         case dict(fields):
-            return {name: without_tags(value) for name, value in fields.items()}
+            return {name: without(value, kinds) for name, value in fields.items()}
         case _:
             return node
 
 
 def document_name(document: dict[str, object], said: str = "") -> str:
     """What the page [said] it is called, the title of the document, or else its first heading."""
-    match without_tags(document):
+    match without(document, (*TAGS, "Note")):
         case {"meta": dict(meta), "blocks": list(blocks)}:
             headings = (one_line([block]) for block in blocks if isinstance(block, dict) and block.get("t") == "Header")
             return " ".join(UNPRINTABLE.sub("", said).split()) or page_title(meta) or next(filter(None, headings), "")

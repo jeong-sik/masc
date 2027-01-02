@@ -60,8 +60,9 @@ HWPUNIT_PER_PIXEL = 75  # 7,200 to the inch, and a CSS pixel is 1/96 inch.
 PAGE_READER = "html-native_divs-native_spans"
 # A workbook reads from a span which cell its number comes from.
 SHEET_READER = "html-native_divs"
-# word_reference.py made it while the image was built.
+# word_reference.py and slide_reference.py made these while the image was built.
 WORD_REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference.docx")
+SLIDE_REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference.pptx")
 
 
 def fail_refusal(kind: str, detail: str) -> NoReturn:
@@ -681,6 +682,20 @@ def write_word(
     write_from_tree(page_blocks.word_document(tree), ["--reference-doc=" + dressed], out_path, workdir)
 
 
+def write_slides(
+    tree: dict[str, object], out_path: str, workdir: str, said: str = "", accent: "page_color.Color | None" = None
+) -> None:
+    import page_blocks
+    import slide_plan
+    import slide_reference
+
+    dressed = os.path.join(workdir, "reference.pptx")
+    with open(SLIDE_REFERENCE, "rb") as made, open(dressed, "wb") as out:
+        title = page_blocks.document_name(tree, said)
+        out.write(slide_reference.dressed(made.read(), title, slide_reference.ACCENT if accent is None else accent))
+    write_from_tree(slide_plan.deck(tree), ["--slide-level=2", "--reference-doc=" + dressed], out_path, workdir)
+
+
 def handle_export(fmt: str, payload: bytes) -> None:
     ext = EXPORT_EXT.get(fmt)
     if ext is None:
@@ -702,10 +717,7 @@ def handle_export(fmt: str, payload: bytes) -> None:
             md_path = files.get("document.md")
             if md_path is None:
                 fail_refusal("corrupt", "pptx export tar missing document.md")
-            import page_blocks
-
-            tree = pandoc_tree(md_path, "gfm", workdir)
-            write_from_tree(page_blocks.slides(tree), ["--slide-level=1"], out_path, workdir)
+            write_slides(pandoc_tree(md_path, "gfm", workdir), out_path, workdir)
         elif fmt == "pdf":
             md_path = files.get("document.md")
             if md_path is None:
@@ -773,8 +785,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         write_word(tree, out_path, workdir, page.title, page.accent)
         return out_path
     if fmt == "pptx":
-        # A page is one title with sections under it; each section is a slide.
-        write_from_tree(page_blocks.slides(tree), ["--slide-level=2"], out_path, workdir)
+        write_slides(tree, out_path, workdir, page.title, page.accent)
         return out_path
     spec = page_blocks.hwpx_spec(tree, can_follow)
     if spec is None:

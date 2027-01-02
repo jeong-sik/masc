@@ -18,6 +18,7 @@ HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+SLIDE = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 INK = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
@@ -177,6 +178,7 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertEqual(len(pictures), 6, f"{name}: {pictures}")
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
+        self.check_slides(root / "page.pptx")
         self.check_page_that_ends_with_a_table(root)
         self.check_formulas(root / "budget.xlsx")
         self.check_page_that_scrolls(root)
@@ -408,6 +410,25 @@ class DraftRoundtrip(unittest.TestCase):
         ]
         self.assertIn(sides[1], (["right"], ["end"]))
         self.assertNotIn(sides[0], (["right"], ["end"]))
+
+    def check_slides(self, path: Path) -> None:
+        with zipfile.ZipFile(path) as deck:
+            read = {name: ET.fromstring(deck.read(name)) for name in deck.namelist() if name.endswith((".xml", ".rels"))}
+        theme, main = read["ppt/theme/theme1.xml"], read["ppt/slideMasters/slideMaster1.xml"]
+        self.assertEqual(theme.find(f".//{INK}accent2/{INK}srgbClr").get("val"), "0B6B57")
+        self.assertTrue("".join(main.itertext()).startswith("12월 결산"))
+        size = read["ppt/presentation.xml"].find(f"{SLIDE}sldSz")
+        width, height = int(size.get("cx")), int(size.get("cy"))
+        slides = [name for name in read if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)]
+        self.assertGreater(len(slides), 1)
+        for name in slides:
+            # pandoc starts a slide without a heading for what it finds no place for.
+            kinds = [place.get("type") for place in read[name].iter(SLIDE + "ph")]
+            self.assertTrue({"title", "ctrTitle"} & set(kinds), f"{name} has no heading")
+            for spot in (*read[name].iter(INK + "xfrm"), *read[name].iter(SLIDE + "xfrm")):
+                start, area = spot.find(INK + "off"), spot.find(INK + "ext")
+                self.assertLessEqual(int(start.get("x")) + int(area.get("cx")), width, name)
+                self.assertLessEqual(int(start.get("y")) + int(area.get("cy")), height, name)
 
     def check_page_that_scrolls(self, root: Path) -> None:
         def shown(picture: str) -> set[bytes]:

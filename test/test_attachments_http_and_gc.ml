@@ -989,6 +989,26 @@ let test_opaque_serve_and_ephemeral_scope () =
       |> split_response
     in
     Alcotest.(check int) "worker refused operator-keeper ephemeral 403" 403 st_other;
+    (* A header that only names the owning Keeper is not a credential. *)
+    List.iter
+      (fun path ->
+         let status, _, body =
+           dispatch_in_eio
+             ~router
+             ~meth:"GET"
+             ~path
+             ~headers:[ "X-MASC-Keeper-Name", "op-keeper" ]
+             ~body:""
+             ()
+           |> split_response
+         in
+         Alcotest.(check int) ("no credential: 401 " ^ path) 401 status;
+         Alcotest.(check bool) ("no credential: no bytes " ^ path) false (String.equal frame body))
+      [ "/api/v1/attachments/" ^ eph_meta.id
+      ; "/api/v1/attachments/" ^ eph_meta.id ^ "/meta"
+      ; "/api/v1/media/" ^ eph_meta.id
+      ; "/api/v1/media/" ^ hex eph_meta
+      ];
     (* [node(id:)] over HTTP asks the same judge for the same callers. *)
     let graphql_router =
       Http.Router.create ()

@@ -271,12 +271,16 @@ let latest_words db ~channel ~author =
           AND json_type(v.copy_json, '$.panel_reply') IS NULL ORDER BY v.rowid DESC LIMIT 1"
          [ Db.text channel; Db.text author ])
 
-let versions db id ?before ~most () =
+(* As SQLite reads LIMIT. *)
+let without_limit = -1
+
+let versions db id ?before ?most () =
   Database.rows db
     (Printf.sprintf
        "SELECT %s FROM radio_script_versions v WHERE v.script_id = ?1 AND (?2 IS NULL OR v.revision < ?2) \
         ORDER BY v.revision DESC LIMIT ?3" of_the_version)
-    [ Db.text id; Db.number_or_null before; Db.number most ] (fun row -> version_at row 0)
+    [ Db.text id; Db.number_or_null before; Db.number (Option.value most ~default:without_limit) ]
+    (fun row -> version_at row 0)
 
 let collection channel author = [ "s.channel = ?", channel; "s.author = ?", author ]
 

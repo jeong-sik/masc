@@ -77,11 +77,8 @@ PANEL_REPORT = closed({
 SCRIPT_SOURCE = closed({
     **CITATION, "checked_on": {**STR, "maxLength": 10, "description": "Date read, YYYY-MM-DD in station time."},
 }, (*CITATION, "checked_on"))
-# The store's Script_form has the same bound. In a week of news the most that
-# one script named was three publications.
-SCRIPT_SOURCES_MAX = 4
 SCRIPT_SOURCES = {
-    "type": "array", "maxItems": SCRIPT_SOURCES_MAX, "items": SCRIPT_SOURCE,
+    "type": "array", "items": SCRIPT_SOURCE,
     "description": "Every article or document behind the facts in these words, one entry each. "
                    "Private to the reviewing desk.",
 }

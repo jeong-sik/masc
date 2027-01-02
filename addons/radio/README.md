@@ -5131,7 +5131,7 @@ Use them for a reported fact,
 a historical detail or a service notice. Cite the original documents and
 include any limits that would change a listener's plans. For example, a
 library may accept book returns on a holiday while its indoor box is closed.
-If the words name several articles, attach each of them, up to four.
+If the words name several articles, attach each of them.
 
 ```json
 [

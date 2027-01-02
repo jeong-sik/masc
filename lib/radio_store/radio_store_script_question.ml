@@ -5,7 +5,6 @@ module Copy = Radio_store_copy
 module Date = Radio_store_date
 module History = Radio_store_history
 module Json = Addon_records.Json
-module Pages = Radio_store_script_pages
 module Requests = Radio_store_requests
 module Schedule = Radio_station.Schedule
 module Script = Radio_store_script
@@ -126,15 +125,13 @@ let written json =
 type material = {
   draft : (string * Yojson.Safe.t) list;
   earlier : Yojson.Safe.t list;  (* The last version before the draft first. *)
-  older : bool;  (* There are versions before these, too. *)
   attached : (string * Yojson.Safe.t) list;
 }
 
 let material db (ctx : Clock.context) desk (kept : Script.kept) =
   let zone = ctx.station.zone and script = kept.script and copy = kept.version.copy in
   let* now = local zone ctx.at in
-  let* versions = Script.versions db script.sc_id ~most:Pages.history_size () in
-  let oldest = List.fold_left (fun _ (v : Script.version) -> v.revision) script.sc_revision versions in
+  let* versions = Script.versions db script.sc_id () in
   let* versions = Masc_result_list.map (Summary.version ~previous:(desk.previous kept)) versions in
   let* request = named "listener_request" (request db zone) (Copy.request copy) in
   let* song = named "song_in_catalogue" (song db) (Copy.song copy) in
@@ -145,7 +142,7 @@ let material db (ctx : Clock.context) desk (kept : Script.kept) =
   | draft :: earlier ->
     Ok { draft = [ "script_id", text script.sc_id; "author", text script.sc_author; "channel", text kept.channel;
                    "local_time", now; "programme", `Assoc kept.context; "draft", draft ];
-         earlier; older = oldest > 1; attached = question @ request @ song @ excerpt }
+         earlier; attached = question @ request @ song @ excerpt }
 
 (* So many of them go along: [few] do and [many] do not. *)
 let rec between fits few many =
@@ -179,7 +176,7 @@ let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept
     written
       (`Assoc (material.draft @
                [ "earlier_versions", `List (List.take versions material.earlier);
-                 "older_versions_left_out", `Bool (material.older || versions < all_versions) ] @
+                 "older_versions_left_out", `Bool (versions < all_versions) ] @
                material.attached @
                [ "sources", `List (List.map source_json sources);
                  "recently_aired", `List (List.take lines said);

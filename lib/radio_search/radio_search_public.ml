@@ -19,6 +19,7 @@ type offer =
 type offers = {
   offers : offer list;
   unanswered : (Track.source * string) list;
+  unreadable : int;
 }
 
 let name = function
@@ -30,7 +31,7 @@ let one_name offer = let artist, title = name offer in Search.normal (artist ^ "
 let same_name a b = String.equal (one_name a) (one_name b)
 
 let by_words db services ~country ~most ~unanswered text =
-  let+ known = Search.public_matches db ~most text in
+  let+ { Search.selected = known; unreadable } = Search.public_matches db ~most text in
   let known = List.map (fun song -> Known song) known in
   let is_full = List.compare_length_with (Laws.distinct same_name known) most >= 0 in
   let sold, unanswered = match services with
@@ -40,30 +41,30 @@ let by_words db services ~country ~most ~unanswered text =
       let { Links.songs; silent } = Services.named_on_itunes services ~country ~most text in
       List.map (fun song -> Sold song) songs,
       unanswered @ Option.to_list (Option.map (fun reason -> Radio_catalog_laws.Apple_music, reason) silent) in
-  { offers = Laws.listed same_name most known sold; unanswered }
+  { offers = Laws.listed same_name most known sold; unanswered; unreadable }
 
 let by_link db services ~country ~most text (place : Track.place) =
-  let* known = Search.public_link db place.id in
+  let* { Search.selected = known; unreadable } = Search.public_link db place.id in
   match known, services with
-  | Some song, _ -> Ok { offers = [ Known song ]; unanswered = [] }
+  | Some song, _ -> Ok { offers = [ Known song ]; unanswered = []; unreadable }
   | None, Catalog when Track.is_a_bare_video place.id text ->
     by_words db Catalog ~country ~most ~unanswered:[] text
-  | None, Catalog -> Ok { offers = []; unanswered = [] }
+  | None, Catalog -> Ok { offers = []; unanswered = []; unreadable }
   | None, Online services ->
     match Services.described services ~country place with
-    | Ok song -> Ok { offers = [ Sold song ]; unanswered = [] }
+    | Ok song -> Ok { offers = [ Sold song ]; unanswered = []; unreadable }
     | Error { page; trouble } ->
       let unanswered =
         Option.to_list (Option.map (fun reason -> Track.source place.id, reason) trouble) in
       match page with
-      | Some page -> Ok { offers = [ Described page ]; unanswered }
+      | Some page -> Ok { offers = [ Described page ]; unanswered; unreadable }
       | None when Track.is_a_bare_video place.id text -> by_words db (Online services) ~country ~most ~unanswered text
-      | None -> Ok { offers = []; unanswered }
+      | None -> Ok { offers = []; unanswered; unreadable }
 
 let offers db services ~country ~most text =
   let text = Json.stripped text in
   match Track.of_link text with
   | Some place -> by_link db services ~country ~most text place
   | None ->
-    if String.equal text "" then Ok { offers = []; unanswered = [] }
+    if String.equal text "" then Ok { offers = []; unanswered = []; unreadable = 0 }
     else by_words db services ~country ~most ~unanswered:[] text

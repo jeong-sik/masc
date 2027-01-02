@@ -110,16 +110,28 @@ let songs db ?source query =
 (* An offer needs a decodable public record. Reject only that candidate,
    before ranking or taking the page. SQL errors still leave [Database.rows]
    as errors, including a missing column in an incompatible catalogue. *)
+type 'a selection = { selected : 'a; unreadable : int }
+
 let public_candidate row first =
+  let valid = String.is_valid_utf_8 in
+  let label = function Some value -> valid value | None -> true in
   match Song.public_at row first with
-  | Ok song -> song
-  | Error _ -> None
+  | Ok (Some song) when valid song.artist && valid song.title && valid song.address
+                        && label song.channel && label song.album -> Some song
+  | Ok _ | Error _ -> None
+
+let selection rows =
+  let selected, unreadable = List.fold_left (fun (kept, count) -> function
+      | Some row -> row :: kept, count
+      | None -> kept, count + 1) ([], 0) rows in
+  { selected = List.rev selected; unreadable }
 
 let public_link db id =
   let+ rows = Database.rows db
       ("SELECT " ^ Song.public_columns ^ " FROM tracks t WHERE t.id = ?")
       [ Db.text (Track.to_string id) ] (fun row -> Ok (public_candidate row 0)) in
-  List.find_map Fun.id rows
+  let { selected; unreadable } = selection rows in
+  { selected = List.nth_opt selected 0; unreadable }
 
 (* One read captures the searchable words and their public credits. Tags
    help match a name but never appear in an offer. Older catalogues can
@@ -130,13 +142,13 @@ let public_matches db ~most query =
     Ok (Option.map (fun (item : Song.t) ->
         let names = [item.artist; item.title; Option.value item.channel ~default:""] in
         let words = match Radio_store_column.texts_at row 0 with
-          | Ok tags -> names @ tags
+          | Ok tags -> names @ List.filter String.is_valid_utf_8 tags
           | Error _ -> names in
         item, String.concat " " words) song) in
   let+ rows = Database.rows db
       ("SELECT t.tags_json," ^ Song.public_columns ^ " FROM tracks t ORDER BY t.added_at DESC") [] read in
-  let rows = List.filter_map Fun.id rows in
+  let { selected = rows; unreadable } = selection rows in
   let matches = match normal query with
     | "" -> List.map fst rows
     | needle -> ranked needle query rows in
-  List.take most matches
+  { selected = List.take most matches; unreadable }

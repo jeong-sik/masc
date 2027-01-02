@@ -28,10 +28,10 @@ from models import (
     token,
     video_id,
 )
-from store_schema import MAX_SEED_BYTES
 from store_session import StoreSession
 
 LOG = logging.getLogger("radio.store")
+MAX_SEED_BYTES = 4 * 1024 * 1024
 
 
 class TracksStoreMixin(StoreSession):

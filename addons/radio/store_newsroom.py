@@ -25,15 +25,40 @@ from models import (
     plain,
     slug,
 )
-from store_schema import (
-    LIVE_CALLS,
-    LIVE_ONLY_SIGNALS,
-    MAX_SIGNAL_ATTEMPTS,
-    _signal_priority,
-)
 from store_session import StoreSession
 
 LOG = logging.getLogger("radio.store")
+MAX_SIGNAL_ATTEMPTS = 20
+LIVE_CALLS = (
+    SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
+    SignalKind.SHIFT_PREPARE, SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
+    SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
+)
+LIVE_ONLY_SIGNALS = (
+    *LIVE_CALLS, SignalKind.SCRIPT_REVIEW, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
+)
+
+
+def _signal_priority(kind: SignalKind | str) -> int:
+    k = str(kind)
+    if k in (
+        SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED,
+        SignalKind.PANEL_ASK,
+        SignalKind.PANEL_REPLY,
+        SignalKind.STANDBY_OFFER,
+    ):
+        return 10
+    if k in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.BREAK_REMINDER):
+        return 9
+    if k == SignalKind.SHIFT_PREPARE:
+        return 8
+    if k == SignalKind.NEWSROOM_BRIEF:
+        return 7
+    if k == SignalKind.SHIFT_INVITE:
+        return 6
+    if k == SignalKind.LISTENER_REQUEST:
+        return 5
+    return 1
 
 
 class NewsroomSignalsStoreMixin(StoreSession):

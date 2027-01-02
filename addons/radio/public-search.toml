@@ -1,0 +1,10 @@
+# Public receiver only. A full catalogue page needs no music service call.
+default_results = 8
+maximum_results = 12
+requests_per_minute = 20
+concurrent_searches = 2
+
+# One request and one reply per line. Allow JSON escaping of the HTTP request line.
+request_bytes = 65536
+reply_bytes = 1048576
+timeout_seconds = 30

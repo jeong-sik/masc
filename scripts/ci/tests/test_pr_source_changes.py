@@ -124,6 +124,7 @@ class BuildInputs(unittest.TestCase):
             "addons/radio/media-assets.sql",
             "addons/radio/playlist.sql",
             "addons/radio/playout-tail.sql",
+            "addons/radio/public-search.toml",
             "addons/radio/queue-order.sql",
             "addons/radio/queue-songs.sql",
             "addons/radio/site-routes.toml",

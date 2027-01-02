@@ -480,6 +480,10 @@ class PublishTests(PublicationFixture):
         published = tool_specs(descriptions)
         manifest = tomllib.loads(installed.read_text())
         self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
+        self.assertEqual((res["presenter_review"], res["presenter_routes"]), ("script_review", []))
+        command = manifest["command"]
+        self.assertEqual(command.count("--presenter-review"), 1)
+        self.assertEqual(command[command.index("--presenter-review") + 1], res["presenter_review"])
         self.assertLessEqual(set(manifest["world"]["tools"]["export"]), published.keys())
         self.assertIn("script_review", manifest["world"]["outputs"])
         patch_path = Path(res["patch_path"])
@@ -490,7 +494,8 @@ class PublishTests(PublicationFixture):
 
         rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
         patch_path.write_text(rewired, encoding="utf-8")
-        again = self.install(*args)
+        self.refusal(*args, "--presenter-review", "script_review_old", "--dry-run")
+        again = self.install(*args, "--presenter-review", "script_review")
         self.assertTrue(again["patch_preserved"])
         self.assertEqual(patch_path.read_text(), rewired)
         self.assertEqual(again["digest"], res["digest"])
@@ -788,9 +793,19 @@ fi"""):
                 "--local-channel", "main"]
         preview = self.install(*args, "--dry-run")
         first = Path(self.install(*args, "--publish", preview["publish_id"])["manifest_path"])
-        # Reproduce the installed layout before packages carried a wiring
-        # policy and roster. Use its on-disk digest contract as an independent
-        # input to the new publisher, with all other package bytes intact.
+        # Reproduce the command before invitation review was explicit. The
+        # old package must upgrade without adding or moving any argument.
+        source = first.read_text()
+        previous = tomllib.loads(source)
+        argv = previous["command"]
+        index = argv.index("--presenter-review")
+        self.assertEqual(argv.pop(index), "--presenter-review")
+        self.assertEqual(argv.pop(index), "script_review")
+        first.write_text("".join(
+            f"command = {json.dumps(argv, ensure_ascii=False)}\n" if row.partition("=")[0].strip() == "command" else row
+            for row in source.splitlines(keepends=True)))
+        self.assertEqual(tomllib.loads(first.read_text()), previous)
+        # Rebuild the former package digest without today's wiring policy and roster.
         omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
                    "public-search.toml",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",

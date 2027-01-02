@@ -866,6 +866,8 @@ default_host = "host-a"
         manifest = tomllib.loads(installed.read_text())
         values = {"{state_dir}": str(self.state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
         command = [values.get(arg, arg) for arg in manifest["command"]]
+        self.assertEqual(command.count("--presenter-review"), 1)
+        self.assertEqual(command[command.index("--presenter-review") + 1], "script_verdict")
         commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
                                        "params": {"name": name, "arguments": arguments}}) + "\n"
                            for index, (name, arguments) in enumerate(calls))
@@ -928,6 +930,8 @@ default_host = "host-a"
         options = [*self.flags, "--steer", "--prepare-panel"]
         seed = closed_database()
         initial = self.install(*options)
+        self.assertEqual(initial["presenter_review"], "script_verdict")
+        self.assertTrue(initial["presenter_routes"])
         self.assertEqual(closed_database(), seed)
         read_panel(first, first)
 

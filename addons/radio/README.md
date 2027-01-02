@@ -4325,7 +4325,11 @@ connects one.
 2. Use the same installation options as before. Include `--data-dir` with
    `station.toml` and add `--presenter-review script_verdict` to the preview.
    Presenter copy, bulletins and guest replies then all go to this jack.
-   Without this option new copy goes to the invitation desk.
+   For a manual installation, omitting the option selects the invitation
+   desk (`script_review`). The publisher writes the choice to the command
+   in `lane.toml` and shows the same output in `presenter_review`.
+   An automatic upgrade keeps the installed arguments, including an older
+   command that used the invitation desk without naming it.
 3. Inspect `presenter_routes` in the preview. Check the direct `inputs` of
    every enabled patch wired to this jack, including those with no answering
    `walks`. A panel can receive the same material and use another model.

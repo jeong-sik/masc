@@ -911,7 +911,7 @@ class NewsroomSignalsStoreMixin(StoreSession):
     def controller_attached(self) -> None:
         # Let the normal outbox run the query off the handshake path.
         self.controller_generation += 1
-            self.notify_signal_listeners()
+        self.notify_signal_listeners()
 
     def recheck_live_calls(self, now: float) -> None:
         """After reconnect, re-evaluate failed time-sensitive calls on their original wire."""

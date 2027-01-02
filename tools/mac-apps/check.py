@@ -756,7 +756,9 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
         # Things lies over Details when the run presses in it on macOS 26, and there nobody can click Details.
         slowly, at_once = [save, wait, wait, save], [save, step("waitForTimeout", milliseconds=300)] * 6
         moments = [("Edge", "Things", slowly, 2.0), ("Details", "Edge", slowly, 2.0)]
-        moments += [("Details", "Edge", at_once, tenths / 10) for tenths in range(10, 18)]
+        # Where a press does not bring the window of the run up, it does not cover what they have just clicked.
+        if a_press_brings_a_window_up():
+            moments += [("Details", "Edge", at_once, tenths / 10) for tenths in range(10, 18)]
         for start, window, steps, seconds in moments:
             they_go_to(s, "Edge")
             if start == "Details":

@@ -19,8 +19,7 @@ let reads_only req = match req.action with Report _ -> true | Reflect _ -> false
 let number fields name default =
   if List.mem_assoc name fields then Fields.need Fields.as_whole name fields else Ok default
 
-let request fields =
-  let* name = Fields.need Fields.as_text "action" fields in
+let details fields read =
   let* id = Result.bind (Fields.need Fields.as_text "shift_id" fields) Text.sha256 in
   let* channel =
     if List.mem_assoc "channel" fields then
@@ -28,20 +27,28 @@ let request fields =
       let+ value = Text.slug raw in
       Some value
     else Ok None in
-  let+ action = match name with
-    | "report" ->
-      let* () = Fields.only [ "action"; "channel"; "shift_id"; "offset"; "limit" ] fields in
+  let+ action = read fields in
+  { id; channel; action }
+
+let request fields =
+  let invalid code result = Result.map_error (fun reason -> Command.Refused { code; reason }) result in
+  let read allowed action =
+    let* () = invalid "invalid_fields" (Fields.only ("action" :: "channel" :: "shift_id" :: allowed) fields) in
+    invalid "invalid_input" (details fields action) in
+  let* name = invalid "invalid_input" (Fields.need Fields.as_text "action" fields) in
+  match name with
+  | "report" ->
+    read [ "offset"; "limit" ] (fun fields ->
       let* offset = number fields "offset" 0 in
       let* limit = number fields "limit" 5 in
       if offset < 0 then Error "offset must be nonnegative"
       else if limit < 1 || limit > 10 then Error "limit must be between 1 and 10"
-      else Ok (Report { offset; limit })
-    | "reflect" ->
-      let* () = Fields.only [ "action"; "channel"; "shift_id"; "self_review"; "reflection_revision" ] fields in
+      else Ok (Report { offset; limit }))
+  | "reflect" ->
+    read [ "self_review"; "reflection_revision" ] (fun fields ->
       let+ note = Aircheck.correction fields in
-      Reflect note
-    | _ -> Error "choose report or reflect" in
-  { id; channel; action }
+      Reflect note)
+  | _ -> Command.refused "invalid_input" "choose report or reflect"
 
 let slot (kept : Shifts.kept) =
   let s = kept.shift in

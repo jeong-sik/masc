@@ -53,16 +53,18 @@ let booking asked =
   | "release" -> changes Release
   | _ -> Error "the action must be list, book, accept, decline or release"
 
-let parsed asked =
-  let* fields = Radio_store_fields.as_object Result.ok "radio_shifts" asked in
-  let* action = Radio_store_fields.need Radio_store_fields.as_text "action" fields in
+let invalid result = Result.map_error (fun reason -> Refused { code = "invalid_input"; reason }) result
+
+let request asked =
+  let* fields = invalid (Radio_store_fields.as_object Result.ok "radio_shifts" asked) in
+  let* action = invalid (Radio_store_fields.need Radio_store_fields.as_text "action" fields) in
   match action with
   | "report" | "reflect" ->
     let+ report = Report.request fields in
     Review report
-  | _ -> booking asked
-
-let request asked = Result.map_error (fun reason -> Refused { code = "invalid_input"; reason }) (parsed asked)
+  | _ when List.mem_assoc "self_review" fields || List.mem_assoc "reflection_revision" fields ->
+    refused "invalid_fields" "Only reflect accepts self_review and reflection_revision"
+  | _ -> invalid (booking asked)
 
 let reads_only = function
   | Day _ -> true

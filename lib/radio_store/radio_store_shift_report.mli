@@ -2,7 +2,9 @@
 
 type request
 
-val request : Radio_store_fields.fields -> (request, string) result
+val request : Radio_store_fields.fields -> (request, Radio_store_command.trouble) result
+(** Refuse fields belonging to another action with [invalid_fields].
+    An invalid argument value has code [invalid_input]. *)
 val reads_only : request -> bool
 
 val run :

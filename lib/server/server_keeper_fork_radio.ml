@@ -69,10 +69,9 @@ let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
 ;;
 
 let admitted surface {origin;_} name =
-  let export =
-    Option.bind (Surface.find_descriptor_by_name surface name)
-      (fun d -> Keeper_tool_descriptor.lane_addon_export d.runtime_handler) in
-  let* export = Option.to_result ~none:("unavailable to this Keeper: " ^ name) export in
+  let* export =
+    Option.to_result ~none:("unavailable to this Keeper: " ^ name)
+      (Surface.find_addon_export surface name) in
   let* () = check
       (Export.belongs_to export.owner ~run_id:origin.run_id ~installation_id:origin.installation_id
          ~package_id:origin.installation_id && String.equal export.tool.name name)

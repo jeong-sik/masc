@@ -1,0 +1,17 @@
+name = "masc_machine_meta"
+domain = "play"
+description = """
+Report which emulator core a shared machine was built with. Read-only.
+
+It gives the core's source digest, the digest CI builds against and whether they
+match. A mismatch means this machine runs another core than the one CI
+checked."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."

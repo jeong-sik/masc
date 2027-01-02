@@ -1,0 +1,74 @@
+name = "masc_machine_press"
+domain = "play"
+description = """
+Press keys, or type text, on a shared machine.
+
+Say how long with frames, in 1/60 s of the machine's time. The keys go down
+together, e.g. ["right", "space"], stay down for hold_frames, and the call runs
+exactly frames. To hold a key for longer than one call, pass hold_frames equal
+to frames and send the same keys again: no time passes between calls, so the
+game sees one long press. sequence=true taps the keys one after another instead,
+frames for each, as in ["down", "down", "return"].
+
+dos: leave the length out when the program waits for an answer. Each key then
+goes in when the program is ready for it, and the call returns when the program
+waits again (settled=true), which does not prove a game's final prompt. Put all
+the keys of one answer in one call: ["y"], ["5", "enter"], ["1", "0", "0",
+"enter"]; a digit goes alone where it acts without enter. Name a length in a
+game that keeps moving by itself. watches_keys=true in an answer says that the
+program reads keys going down and up, so their length matters. keys_pressed
+says how many keys landed.
+
+msx: without a length, hold_frames is 5, a tap, and frames is 30.
+
+text goes in one character after another, for a name a game asks for. An
+unknown key is refused before anything is pressed. Every press is in the
+ledger with your name."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "keys"
+type = "array"
+items = { type = "string" }
+min_items = 1
+max_items = 64
+description = "Keys by name: up down left right space return esc backspace shift ctrl f1-f5, or one character. dos also has enter tab backtab home end pgup pgdn insert delete alt f6-f10; msx also has graph select trigger_a trigger_b. Give keys or text."
+
+[[params]]
+name = "text"
+type = "string"
+min_length = 1
+max_length = 256
+description = "Characters to type, e.g. \"saved\". On msx each one is the tap of its key, so a capital is refused: press [\"shift\", \"a\"] for one. Give keys or text."
+
+[[params]]
+name = "hold_frames"
+type = "integer"
+minimum = 1
+maximum = 400
+description = "How long the keys stay down. 5 is a tap, and the default when frames or sequence is given. At most frames."
+
+[[params]]
+name = "frames"
+type = "integer"
+minimum = 1
+maximum = 400
+description = "How long the call runs, the hold included; for each key with sequence. Default 30 once a length is given. At most 400 on dos, where a whole sequence has to fit, and 300 on msx, for each key. Not for text on dos, which waits for the program between characters."
+
+[[params]]
+name = "sequence"
+type = "boolean"
+description = "Tap the keys one after another instead of holding them together. Default false."
+
+[[params]]
+name = "include_frame"
+type = "boolean"
+description = "dos only. true adds the screen this call leaves as a PNG, so reading it takes no second call. Default false."

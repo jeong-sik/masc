@@ -1,0 +1,20 @@
+name = "masc_machine_eject"
+domain = "play"
+description = """
+Turn off a shared machine.
+
+What it was running is dropped. The input ledger stays on disk, and the next
+masc_machine_load starts a new one.
+
+dos: files the program wrote that were not yet kept go with it. The last
+autosave stays and masc_machine_restore slot=autosave brings it back, but a
+worker restart does not."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."

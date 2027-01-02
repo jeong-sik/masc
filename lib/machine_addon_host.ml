@@ -46,6 +46,12 @@ let event_batch ~principal ~name =
       Some (Machine_addon_events.create ~author ~relay:Machine_msx_host_events.relay)
   | Some (Lane_addon_sources.Tool_completed) | None | Some (Lane_addon_sources.Browser_changed) -> None
 
+let notify_activity ~config ~worker_tool =
+  Option.iter (fun operation ->
+    Lane_addon_instance.notify_activity ~config
+      ~activity:(Lane_addon_sources.activity_of_misc_operation operation))
+    (Tool_schemas_misc.misc_operation_of_tool_name worker_tool)
+
 (* The machine that must be switched on for the call. *)
 let execution_machine operation arguments =
   match operation with
@@ -178,8 +184,8 @@ let call_checked_webhook ~route ~recheck =
   call_with_participation ~webhook_check:(Some (route,recheck)) ~participation:Pad.Named_only
 
 (* Every host tool name: an Add-on export under one of them is never served. *)
-let host_tool_names () = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
-  Config.raw_all_tool_schemas
+let host_tool_names () = Machine_tools.names
+  @ List.map (fun (schema : Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas
 
 let call_shared_with_participation ~principal ~config ~participation ~name ~arguments =
   let access = Lane_addon_sources.Unauthenticated in

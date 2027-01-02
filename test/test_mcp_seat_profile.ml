@@ -22,8 +22,10 @@ let member name = function
 let room_tools = [ "masc_play_room" ]
 
 let seat_tools =
-  [ "masc_dos_pass"; "masc_dos_press"; "masc_dos_screen"; "masc_dos_step"; "masc_dos_type"
+  [ "masc_machine_pass"; "masc_machine_press"; "masc_machine_screen"; "masc_machine_step"
   ; "masc_play_room" ]
+
+let on_dos fields = `Assoc (("machine", `String "dos") :: fields)
 
 let tool_names response =
   match Option.bind (member "result" response) (member "tools") with
@@ -99,7 +101,7 @@ tools-support = false
                 check (list string) label room_tools
                   (tool_names (handle (request "tools/list")));
                 let call = handle (request "tools/call" ~params:(`Assoc [
-                  "name", `String "masc_dos_screen"; "arguments", `Assoc []])) in
+                  "name", `String "masc_machine_screen"; "arguments", on_dos []])) in
                 check bool "unavailable seat tool is refused before dispatch" true
                   (Option.bind (member "error" call) (member "code") =
                     Some (`Int (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Method_not_found))) in
@@ -203,15 +205,17 @@ let test_the_seat_refuses_a_tool_it_does_not_list () =
     check bool "with the profile's refusal" true
       (String_util.contains_substring (Yojson.Safe.to_string refused)
          "not available on this MCP endpoint");
-    check bool "masc_dos_screen passes the profile gate" false
-      (String_util.contains_substring (Yojson.Safe.to_string (call "masc_dos_screen"))
+    check (option int) "the worker's own tool is not one of the seat's" (Some method_not_found)
+      (error_code (call "masc_dos_screen"));
+    check bool "masc_machine_screen passes the profile gate" false
+      (String_util.contains_substring (Yojson.Safe.to_string (call "masc_machine_screen"))
          "not available on this MCP endpoint"))
 
 let invalid_params = Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_params
 
-let call_tool handle name =
+let call_tool ?(arguments = `Assoc []) handle name =
   handle ?profile:None
-    (request ~params:(`Assoc [ "name", `String name; "arguments", `Assoc [] ]) "tools/call")
+    (request ~params:(`Assoc [ "name", `String name; "arguments", arguments ]) "tools/call")
 
 (* The protocol cases above run with auth off; this one runs as an invitee,
    so the credential store, the catalog permission check and the profile gate
@@ -226,8 +230,8 @@ let test_an_invite_plays_through_the_seat_with_auth_on () =
     check bool "ping is answered" true (member "result" (handle (request "ping")) <> None);
     check (option int) "masc_status is refused to an invite" (Some method_not_found)
       (error_code (call_tool handle "masc_status"));
-    let screen = call_tool handle "masc_dos_screen" in
-    check (option int) "masc_dos_screen is not a protocol error" None (error_code screen);
+    let screen = call_tool ~arguments:(on_dos []) handle "masc_machine_screen" in
+    check (option int) "masc_machine_screen is not a protocol error" None (error_code screen);
     (* No machine is loaded, so the lane itself answers: the call got past the
        permission check and ran as the invitee. *)
     let call_meta =
@@ -239,7 +243,7 @@ let test_an_invite_plays_through_the_seat_with_auth_on () =
       | Some (`String value) -> Some value
       | _ -> None
     in
-    check (option string) "masc_dos_screen ran as the invitee" (Some "pi") (meta_string "agent_id");
+    check (option string) "masc_machine_screen ran as the invitee" (Some "pi") (meta_string "agent_id");
     check (option string) "the attached worker reports an unloaded machine"
       (Some "no_machine")
       (match Option.bind (member "result" screen) (member "_meta")
@@ -341,7 +345,7 @@ let test_an_invite_recovers_only_a_stopped_keepers_controller () =
                     (request ~params:(`Assoc [ "name", `String name; "arguments", arguments ])
                        "tools/call")
                 in
-                ignore (call_tool handle "masc_dos_screen" : Yojson.Safe.t);
+                ignore (call_tool ~arguments:(on_dos []) handle "masc_machine_screen" : Yojson.Safe.t);
                 check (option string) "watching leaves the controller" (Some holder)
                   (controller ());
                 let response = call () in
@@ -353,10 +357,10 @@ let test_an_invite_recovers_only_a_stopped_keepers_controller () =
                 | Some result ->
                   check bool "only a running holder blocks the move" running
                     (member "isError" result = Some (`Bool true)))))
-        [ "masc_dos_press", `Assoc [ "keys", `List [ `String "a" ] ]
-        ; "masc_dos_type", `Assoc [ "text", `String "a" ]
-        ; "masc_dos_step", `Assoc [ "steps", `Int 1 ]
-        ; "masc_dos_pass", `Assoc [ "to", `String "pi" ]
+        [ "masc_machine_press", on_dos [ "keys", `List [ `String "a" ] ]
+        ; "masc_machine_press", on_dos [ "text", `String "a" ]
+        ; "masc_machine_step", on_dos [ "frames", `Int 1 ]
+        ; "masc_machine_pass", on_dos [ "to", `String "pi" ]
         ])
     [ false; true ]
 
@@ -387,8 +391,8 @@ let test_an_invite_passes_only_to_someone_at_the_machine () =
         let response =
           handle
             (request
-               ~params:(`Assoc [ "name", `String "masc_dos_pass"
-                               ; "arguments", `Assoc [ "to", `String "nobody" ] ])
+               ~params:(`Assoc [ "name", `String "masc_machine_pass"
+                               ; "arguments", on_dos [ "to", `String "nobody" ] ])
                "tools/call")
         in
         let result = match member "result" response with

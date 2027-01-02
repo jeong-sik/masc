@@ -1263,7 +1263,7 @@ let test_delete_and_slot_cap () =
   check bool "a third name past the cap is refused" true (rejected full);
   check bool "and the refusal says how many to delete, with which tool" true
     (let message = Tool_result.message full
-     and needle = "delete 1 of them with masc_msx_delete" in
+     and needle = "delete 1 of them with masc_machine_delete" in
      let n = String.length needle in
      let rec go i =
        i + n <= String.length message && (String.sub message i n = needle || go (i + 1))

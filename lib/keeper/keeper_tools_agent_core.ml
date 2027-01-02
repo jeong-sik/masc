@@ -56,6 +56,7 @@ let descriptor_admitted ?(image_generation_admitted = true) ~(attached_service :
     image_generation_admitted
   | Keeper_tool_descriptor.Tool_music_render
   | Keeper_tool_descriptor.Tool_lane_addon _
+  | Keeper_tool_descriptor.Tool_machine _
   | Keeper_tool_descriptor.Tool_execute
   | Keeper_tool_descriptor.Tool_search_files
   | Keeper_tool_descriptor.Tool_read_file

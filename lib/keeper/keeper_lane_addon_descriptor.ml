@@ -57,6 +57,70 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   in
   descriptor
 
+let make_machine (served : Machine_tools.served) : Keeper_tool_descriptor.t =
+  let open Keeper_tool_descriptor in
+  let tool = served.definition in
+  (* The workers behind it are part of what it is, as an export's own is. *)
+  let id = "machine-tool:" ^ Agent_core_sha256.(to_hex (digest_string
+    (Yojson.Safe.to_string (`List (`String tool.name
+      :: List.map (fun (export : Lane_addon_tool_export.t) -> `String export.instance_id)
+           (Machine_tools.served_exports served)))))) in
+  { id
+  ; capability_id = id
+  ; keeper_model_projection = Preferred_public_name
+  ; input_schema_source = Descriptor_owned
+  ; public_name = tool.name
+  ; internal_name = tool.name
+  ; description = Option.value ~default:"" tool.description
+  ; input_schema = tool.input_schema
+  ; schema_check = check_input_schema ~tool_name:tool.name tool.input_schema
+  ; model_output_projection = Tool_output.default_model_projection
+  ; execution = Ordinary Serial
+  ; policy = { readonly_of_input = (fun _ -> None); readonly_hint = None;
+      cwd_scope = None; leaves_masc = true }
+  ; executor = In_process
+  ; backend = Ocaml_runtime
+  ; sandbox = No_sandbox
+  ; runtime_handler = Tool_machine served
+  ; input_translation = Identity Validate_once_before_translation
+  ; receipt_labels = ["descriptor_id", id; "capability_id", id; "runtime_handler", "tool_machine"]
+  ; eval_tags = []
+  ; examples = []
+  }
+
+(* Kept with the first of its exports: a turn that reads its surface twice gets
+   the same descriptor, and one worker replaced makes another. *)
+let machine_descriptors :
+  (Lane_addon_tool_export.t list * Keeper_tool_descriptor.t) list Descriptors.t =
+  Descriptors.create 0
+
+let create_machine served =
+  let exports = Machine_tools.served_exports served in
+  let same (held, (descriptor : Keeper_tool_descriptor.t)) =
+    String.equal descriptor.public_name (Machine_tools.served_name served)
+    && List.equal (fun left right -> left == right) held exports in
+  match exports with
+  | [] -> make_machine served
+  | first :: _ ->
+    with_descriptors (fun () ->
+      let kept = Option.value ~default:[] (Descriptors.find_opt machine_descriptors first) in
+      match List.find_opt same kept with
+      | Some (_, descriptor) -> descriptor
+      | None ->
+        Descriptors.clean machine_descriptors;
+        let descriptor = make_machine served in
+        Descriptors.replace machine_descriptors first ((exports, descriptor) :: kept);
+        descriptor)
+;;
+
+let with_machine_tools (descriptors : Keeper_tool_descriptor.t list) =
+  let export (descriptor : Keeper_tool_descriptor.t) =
+    Keeper_tool_descriptor.lane_addon_export descriptor.runtime_handler in
+  List.filter (fun descriptor ->
+    not (Option.fold ~none:false ~some:Machine_tools.merges (export descriptor))) descriptors
+  @ List.map create_machine (Machine_tools.merge (List.filter_map export descriptors))
+;;
+
 let create export =
   with_descriptors (fun () ->
     match Descriptors.find_opt descriptors export with

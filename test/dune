@@ -3296,6 +3296,7 @@
 (include stanzas/test_mcp_seat_profile.inc)
 
 (include stanzas/test_mcp_dos_screen_image.inc)
+(include stanzas/test_machine_tools.inc)
 
 (include stanzas/test_mcp_tool_matrix.inc)
 

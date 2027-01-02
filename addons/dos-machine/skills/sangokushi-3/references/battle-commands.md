@@ -95,7 +95,7 @@ mode, send `1`, Enter, and answer `y` only when the mouse-change confirmation
 is visible. These settings prompts need Enter even though ordinary battle
 commands open with a digit alone.
 
-After switching, `masc_dos_click` with `buttons: 1` selected information, the
+After switching, `masc_machine_click` with `buttons: 1` selected information, the
 friendly side and the acting unit, opening the same Liu Bei panel. Select
 coordinates from the current PNG; the replay's coordinates are not a layout
 contract. The panel asked for a mouse click; a left click dismissed it.

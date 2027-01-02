@@ -14,10 +14,10 @@ machine as a host process" in
 never the operator's workspace `.masc/`: a file put there is not seen. Below,
 `/state` stands for that directory.
 
-The images sit in `/state/.masc/msx/carts/`. `masc_msx_meta` with
-`include_inventory=true` lists them as `inventory.carts`. A Keeper passes one
-of those names (with or without `.rom`) as `cart` to `masc_msx_load`; a path is
-refused.
+The images sit in `/state/.masc/msx/carts/`. `masc_machine_inventory`
+with `"machine":"msx"` lists them as `inventory.carts`. A Keeper passes one
+of those names (with or without `.rom`) as `program` to `masc_machine_load`; a path is
+refused. Every `masc_machine_*` call below takes `"machine":"msx"` too.
 
 The volume starts empty and nothing in the install or the server fills it. An
 operator places the files in the Add-on's volume, following "Provision or
@@ -42,7 +42,7 @@ to 16 KB is refused by name; the load never falls back to a machine without it.
 
 ## FM-PAC
 
-`masc_msx_load` with `"sound_cartridge":"fmpac"` plugs an FM-PAC into slot 1
+`masc_machine_load` with `"sound_cartridge":"fmpac"` plugs an FM-PAC into slot 1
 at power-on, beside the game in slot 2 or the disk in the drive. The FM-PAC
 carries a YM2413, its FM-BIOS and 8 KB of SRAM. Software that looks for the
 "PAC2OPLL" signature reads it from the image in slot 1, and the FM-BIOS it
@@ -96,7 +96,7 @@ openMSX's software database. Copy `softwaredb.xml` from an openMSX install
 two shapes, and both are read. The file belongs to the openMSX and blueMSX
 teams; nothing in the install ships or fetches it.
 
-`masc_msx_load` returns `cartridge_mapper` with the mapper's `name` and its
+`masc_machine_load` returns `cartridge_mapper` with the mapper's `name` and its
 `source`:
 
 - `database`: the database names it.
@@ -123,11 +123,11 @@ saves work.
 
 ## Disk images (.dsk)
 
-`cart` also takes a raw `.dsk` floppy image: a name ending in `.dsk` (the
+`program` also takes a raw `.dsk` floppy image: a name ending in `.dsk` (the
 extension can be left off) loads into the drive instead of the slot, from
 the same `carts/` inventory. The load itself runs the C-BIOS warm-up and
 replays the Disk ROM's second-stage call, so the first observation is
-the result of the boot-sector handoff. A Keeper can step `masc_msx_step`
+the result of the boot-sector handoff. A Keeper can step `masc_machine_step`
 from there; a successful load does not establish game compatibility.
 The observation names the image under `disk`;
 `cartridge` reads null while a disk runs.
@@ -202,8 +202,8 @@ Genghis Khan, Rune Master and Super Daisenryaku. These are media-load and
 rendering checks; they do not promote those games to campaign-complete.
 
 The same day, the MASC tool path was exercised from a copied operator
-checkpoint at the Sangokushi II player-count prompt. `masc_msx_restore` restored
-frame 3,925, `masc_msx_press` selected zero human players, and 3,000 subsequent
+checkpoint at the Sangokushi II player-count prompt. `masc_machine_restore` restored
+frame 3,925, `masc_machine_press` selected zero human players, and 3,000 subsequent
 space presses (300 frames per call) reached frame 904,045 and a rendered
 `204年 4月` AI-turn/event screen. This proves a long-running observer session
 through the Lane and Tool boundary, including input-ledger growth and bitmap
@@ -218,7 +218,7 @@ and reached frame 3,000,000, PC `0x49a6`, with the rendered `301年 1月` KOEI
 copyright termination screen. This is a current-core all-AI observer ending,
 not a human unification victory. The accelerated replay is kept separate from
 the MASC Tool-path evidence above because its cadence is a diagnostic probe,
-not the production `masc_msx_press` frame budget.
+not the production `masc_machine_press` frame budget.
 
 Campaign acceptance still requires readable interactive menus, starting a
 scenario, taking turns, completing a battle, saving progress, restarting and
@@ -229,10 +229,10 @@ Use named checkpoints for persistence; the input ledger alone is not a save.
 ## Checkpoints
 
 Keepers use
-`masc_msx_save {"slot":"campaign"}` and
-`masc_msx_restore {"slot":"campaign"}` for named checkpoints. Names contain
-1–64 letters, digits, underscores or hyphens. `masc_msx_save` without a slot
-writes `quick`; `masc_msx_restore` without a slot lists the saved checkpoints
+`masc_machine_save {"machine":"msx","slot":"campaign"}` and
+`masc_machine_restore {"machine":"msx","slot":"campaign"}` for named checkpoints. Names contain
+1–64 letters, digits, underscores or hyphens. `masc_machine_save` without a slot
+writes `quick`; `masc_machine_restore` without a slot lists the saved checkpoints
 and restores nothing.
 
 Checkpoints live in `/state/.masc/msx/saves/` in the Add-on volume. They
@@ -245,8 +245,8 @@ the current machine intact. Saving again replaces that named checkpoint.
 The worker keeps 100 slots (`--max-saved-slots` in the manifest command). A
 save under a new name past that is refused, says how many slots must go, and
 writes nothing; nothing is removed to make room. Save over a kept name, or
-remove a slot with `masc_msx_delete {"slot":"<name>"}`. The
-`before-disk-change` backup that `masc_msx_change_disk` writes is the machine's
+remove a slot with `masc_machine_delete {"machine":"msx","slot":"<name>"}`. The
+`before-disk-change` backup that `masc_machine_change_disk` writes is the machine's
 own: it is not counted, and a save or a delete to that name is refused.
 
 These are emulator checkpoints, separate from a game's own disk-save menu.
@@ -256,7 +256,7 @@ ending is supported. Keep a checkpoint before experimenting with later stages.
 ## Multi-disk games
 
 When the game requests another disk, Keepers use
-`masc_msx_change_disk {"disk":"game-b.dsk"}`. This preserves CPU, RAM and
+`masc_machine_change_disk {"machine":"msx","disk":"game-b.dsk"}`. This preserves CPU, RAM and
 frame count; it does not reload or reboot the game.
 
 The outgoing machine is checkpointed as `before-disk-change` before replacement.

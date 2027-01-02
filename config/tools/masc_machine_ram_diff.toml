@@ -1,0 +1,16 @@
+name = "masc_machine_ram_diff"
+domain = "play"
+description = """
+Compare a shared machine's memory with the last masc_machine_peek.
+
+It gives the runs of bytes that changed, with their address and the bytes before
+and after, and the total. At most 64 runs; truncated says there are more."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."

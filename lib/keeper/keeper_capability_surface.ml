@@ -143,18 +143,20 @@ let create_with_descriptors_policy
      [candidate_invocation_name] answers only for an active candidate.
      Descriptors with no model-visible names ([Operator_only],
      [Transport_alias]) remain [Not_model_invocable]. *)
+  let is_lane_addon (descriptor : Keeper_tool_descriptor.t) =
+    Option.is_some (Keeper_tool_descriptor.lane_addon_export descriptor.runtime_handler) in
+  (* [addon:masc_dos_press] names one machine's tool, [addon:masc_machine_press]
+     the tool the model calls, which is every machine's. *)
+  let policy_names descriptor =
+    let names = Keeper_tool_descriptor.keeper_model_names descriptor in
+    if is_lane_addon descriptor then names @ Machine_tools.names_reaching names else names in
   let allowed descriptor =
-    match tool_allow, Keeper_tool_descriptor.keeper_model_names descriptor with
+    match tool_allow, policy_names descriptor with
     | None, _ | Some _, [] -> true
     | Some allow, (_ :: _ as names) ->
+      let lane_addon = is_lane_addon descriptor in
       List.exists
-        (fun name ->
-           let lane_addon =
-             Option.is_some
-               (Keeper_tool_descriptor.lane_addon_export
-                  descriptor.Keeper_tool_descriptor.runtime_handler)
-           in
-           List.exists (Keeper_tool_deny.matches ~lane_addon ~name) allow)
+        (fun name -> List.exists (Keeper_tool_deny.matches ~lane_addon ~name) allow)
         names
   in
   (* A one-item batch can perform a single create. An existing profile
@@ -165,17 +167,14 @@ let create_with_descriptors_policy
       tool_deny
   in
   let denied descriptor =
+    let lane_addon = is_lane_addon descriptor in
     tool_deny <> []
     && List.exists
          (fun name ->
-           let lane_addon =
-             Option.is_some
-               (Keeper_tool_descriptor.lane_addon_export
-                  descriptor.Keeper_tool_descriptor.runtime_handler) in
            List.exists (Keeper_tool_deny.matches ~lane_addon ~name) tool_deny
            || (creation_denied && not lane_addon
                && Tool_name.Task_name.(of_string name = Some Batch_add_tasks)))
-         (Keeper_tool_descriptor.keeper_model_names descriptor)
+         (policy_names descriptor)
   in
   let in_masc_tools descriptor =
     match masc_tools with
@@ -217,6 +216,7 @@ let create_with_descriptors_policy
       (List.filter (fun descriptor -> Keeper_tool_descriptor.keeper_model_names descriptor <> []) tool_descriptors)
       |> List.filter (fun descriptor ->
         Option.is_none (off_turn_availability descriptor))
+      |> Keeper_lane_addon_descriptor.with_machine_tools
   in
   let effective_skill_names = if skills_offered then skill_names else Some [] in
   let effective_global_catalog =
@@ -244,6 +244,21 @@ let create_with_descriptors_policy
               | [] -> Not_model_invocable
               | _ :: _ -> Active))
       })
+    (* A machine's worker tool this Keeper may call is offered as the machines'
+       one tool. One it may not call keeps its own row, which says why. *)
+    |> List.filter (fun ({ descriptor; availability } : tool_capability) ->
+      match availability, Keeper_tool_descriptor.lane_addon_export descriptor.runtime_handler with
+      | Active, Some export -> not (Machine_tools.merges export)
+      | ( ( Active | Outside_skill_surface | Not_model_invocable | Denied_by_profile
+          | Github_reader_not_ready _ | Invalid_definition | Missing_configured_skill )
+        , (Some _ | None) ) -> true)
+    |> fun rows ->
+    rows
+    @ List.filter_map (fun (descriptor : Keeper_tool_descriptor.t) ->
+        match Keeper_tool_descriptor.addon_tool descriptor.runtime_handler with
+        | Some (Every_machine _) -> Some { descriptor; availability = Active }
+        | Some (One_export _) | None -> None)
+      descriptors
   in
   let skill_capabilities =
     if not skills_offered
@@ -324,6 +339,12 @@ let find_descriptor_by_id surface id =
 let find_descriptor_by_name surface name =
   List.find_opt (fun (descriptor : Keeper_tool_descriptor.t) ->
     List.mem name (Keeper_tool_descriptor.registered_names descriptor)) surface.descriptors
+
+let find_addon_export surface name =
+  List.find_map (fun (descriptor : Keeper_tool_descriptor.t) ->
+    List.find_opt (fun (export : Lane_addon_tool_export.t) ->
+      String.equal export.tool.name name)
+      (Keeper_tool_descriptor.addon_exports descriptor.runtime_handler)) surface.descriptors
 
 let descriptors surface = surface.descriptors
 let admits surface descriptor = descriptor_admitted surface.descriptors descriptor

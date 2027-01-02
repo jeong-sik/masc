@@ -102,13 +102,13 @@ type error =
 let error_to_string = function
   | Activity_disabled -> "machines.msx is off; enable it before new machine work"
   | Activity_unobserved -> "Machine activity configuration is unavailable"
-  | No_machine -> "no MSX machine is loaded: call masc_msx_load first"
+  | No_machine -> "no MSX machine is loaded: call masc_machine_load first"
   | Invalid_request message -> message
   | Unreadable message | Effect_unknown message | Dependency_unavailable message -> message
   | No_room (Machine_checkpoint.Full { kept; cap; to_free }) ->
     Printf.sprintf
       "%d slots are saved and this machine keeps %d, so nothing was written: save over a name \
-       already kept, or delete %d of them with masc_msx_delete (masc_msx_restore with no slot \
+       already kept, or delete %d of them with masc_machine_delete (masc_machine_restore with no slot \
        lists them)"
       kept (cap :> int) to_free
   | No_room (Machine_checkpoint.Uncounted message) ->
@@ -1169,7 +1169,7 @@ type ram_diff = { changes : ram_change list; truncated : bool; changed_bytes : i
 
 let ram_diff () =
   match !last_peek with
-  | None -> Error (Invalid_request "no snapshot yet: call masc_msx_peek first")
+  | None -> Error (Invalid_request "no snapshot yet: call masc_machine_peek first")
   | Some snap ->
     with_machine (fun st ->
       let* now = memory_of st in

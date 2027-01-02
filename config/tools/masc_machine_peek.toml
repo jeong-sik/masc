@@ -1,0 +1,32 @@
+name = "masc_machine_peek"
+domain = "play"
+description = """
+Read a shared machine's memory. Read-only.
+
+dos: physical addresses 0x00000-0xFFFFF. The text page is at 0xB8000, a
+character then its attribute, and the BIOS data area at 0x00400.
+
+msx: logical addresses 0x0000-0xFFFF. The read also takes the snapshot that
+masc_machine_ram_diff compares with."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "address"
+type = "string"
+required = true
+description = "In hex, with or without 0x: \"b8000\", \"0xE000\". Digits alone are hex too, so \"4096\" is 0x4096."
+
+[[params]]
+name = "length"
+type = "integer"
+minimum = 1
+maximum = 256
+description = "Bytes to read. Default 16."

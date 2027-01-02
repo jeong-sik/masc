@@ -275,8 +275,8 @@ let resolve_cart ~base_path name =
   if not (is_inventory_name trimmed) then
     Error
       (Printf.sprintf
-         "cart %S is not an inventory name: pass a file name from masc_msx_meta \
-          include_inventory=true, not a path"
+         "cart %S is not an inventory name: pass a name from \
+          masc_machine_inventory, not a path"
          trimmed)
   else begin
     let dir = carts_dir ~base_path in
@@ -435,8 +435,8 @@ let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
        it never runs without something to load. The inventory is read through
        masc_msx_meta, which changes nothing. *)
     reject ~tool_name ~start_time
-      "cart is required: loading replaces the running machine. List the inventory with \
-       masc_msx_meta include_inventory=true and pass one of those names."
+      "cart is required: loading replaces the running machine. masc_machine_inventory lists \
+       the names."
 ;;
 
 let handle_eject ~relay ~tool_name ~start_time ~agent_name _args =

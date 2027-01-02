@@ -201,6 +201,7 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_edit_file
   | Descriptor.Tool_write_file -> true
   | Descriptor.Tool_lane_addon (_ : Lane_addon_tool_export.t)
+  | Descriptor.Tool_machine (_ : Machine_tools.served)
   | Descriptor.Tool_lane_status
   | Descriptor.Tool_tools_list
   | Descriptor.Tool_capability_search

@@ -39,6 +39,18 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
       (Before_call
          (L.addon_writers
             [ Lane_addon_tool_export.installation_id export.owner, export.tool.name ]))
+  | D.Tool_machine served ->
+    (* The machine the call names is the one that answers it. A call that names
+       none goes nowhere, and is judged as any of them. *)
+    let kind, exports = match Machine_tools.route served input with
+      | Ok (export, (_ : Yojson.Safe.t)) -> Lane_addon_tool_export.effect_kind export, [ export ]
+      | Error (_ : Machine_tools.refusal) ->
+        Machine_tools.effect_kind served, Machine_tools.served_exports served in
+    known kind
+      (Before_call
+         (L.addon_writers
+            (List.map (fun (export : Lane_addon_tool_export.t) ->
+               Lane_addon_tool_export.installation_id export.owner, export.tool.name) exports)))
   | D.Tool_execute ->
     let stored_stdin = Keeper_tool_execute_typed_input.reads_stored_result input in
     known V.runs_command (command_writers ~stored_stdin)

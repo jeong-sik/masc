@@ -70,6 +70,8 @@ type input_translation =
 
 type runtime_handler =
   | Tool_lane_addon of Lane_addon_tool_export.t
+  | Tool_machine of Machine_tools.served
+      (** The machines' exports, called through one tool. *)
   | Tool_execute
   | Tool_search_files
   | Tool_read_file
@@ -188,10 +190,21 @@ val sandbox_to_string : sandbox -> string
 
 val runtime_handler_to_string : runtime_handler -> string
 
+(** What an Add-on's tool is called by. *)
+type addon_tool =
+  | One_export of Lane_addon_tool_export.t
+  | Every_machine of Machine_tools.served
+
 (** The retained export a Lane Add-on handler calls into. Every handler the
     host implements itself answers [None]; a new handler is classified here
     and nowhere else. *)
+val addon_tool : runtime_handler -> addon_tool option
+
 val lane_addon_export : runtime_handler -> Lane_addon_tool_export.t option
+(** The export of {!One_export}. *)
+
+val addon_exports : runtime_handler -> Lane_addon_tool_export.t list
+(** Every export a call through the descriptor may reach. *)
 
 (** Where a call of this handler reaches, for the turn preview. [None] when
     the handler's tools or input reach different places, or an add-on tool

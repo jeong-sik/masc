@@ -1,8 +1,8 @@
 # DOS machine worker
 
-This package owns a DOS machine in a separate stdio MCP worker. Attached
+This package owns a DOS machine in a separate stdio MCP worker. Its
 `masc_dos_*` tools expose the machine; `lane_observe` publishes owned screen
-context. Screen calls return PNG image blocks and structured observations,
+context. A model calls them through `masc_machine_*`, with `machine` set to `dos`. Screen calls return PNG image blocks and structured observations,
 and so do step, press, click and type calls asked with `include_frame`.
 The declared `skills` directory supplies DOS play instructions.
 

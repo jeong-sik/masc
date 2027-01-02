@@ -1,0 +1,24 @@
+name = "masc_machine_export_disk"
+domain = "play"
+description = """
+Write the mounted floppy, with the game's own saves, to a new .dsk in the inventory.
+
+Use it once the game has finished writing its data disk and before swapping the
+disk out. It never overwrites a file, and changes neither time nor the mounted
+disk. A checkpoint keeps the running machine; this keeps the disk for a fresh
+boot."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "filename"
+type = "string"
+required = true
+description = "The new name: 1..64 letters, digits, _ or -, then .dsk. No path."

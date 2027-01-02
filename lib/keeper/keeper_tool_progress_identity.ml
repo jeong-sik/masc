@@ -97,7 +97,8 @@ let memory_identity ~tool_name ~input ~evidence =
   | Keeper_tool_answer.Keeper_handler Keeper_tool_descriptor.Tool_memory_retract ->
     Option.map (fun memory_id -> Memory_retract memory_id)
       (memory_id_of_json input)
-  | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_lane_addon _)
+  | Keeper_tool_answer.Keeper_handler
+      (Keeper_tool_descriptor.Tool_lane_addon _ | Keeper_tool_descriptor.Tool_machine _)
   | Keeper_tool_answer.Outside_keeper_descriptors
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_execute)
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_search_files)

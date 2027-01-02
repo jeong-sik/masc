@@ -21,7 +21,7 @@ let test_no_machine () =
     let result = dispatch ~base_path "masc_dos_screen" [] in
     check bool "screen without a machine is refused" false (is_completed result);
     check bool "and says which tool starts one" true
-      (contains "masc_dos_load" (Tool_result.message result)))
+      (contains "masc_machine_load" (Tool_result.message result)))
 ;;
 
 (* A click needs a machine to land on, like every other input tool: without one
@@ -31,7 +31,7 @@ let test_click_without_a_machine_is_refused () =
     let result = dispatch ~base_path "masc_dos_click" [ ("x", `Int 1); ("y", `Int 1) ] in
     check bool "click without a machine is refused" false (is_completed result);
     check bool "and says which tool starts one" true
-      (contains "masc_dos_load" (Tool_result.message result)))
+      (contains "masc_machine_load" (Tool_result.message result)))
 ;;
 
 let test_load_runs_to_the_first_key_request () =
@@ -404,7 +404,8 @@ let test_a_timed_press_that_cannot_be_is_refused () =
     refused "a hold longer than the call" (press_timed ~base_path [ "x" ] ~hold:31 ~frames:30);
     refused "a hold of no time" (press_timed ~base_path [ "x" ] ~hold:0 ~frames:30);
     refused "taps longer than a call runs"
-      (press_timed ~base_path ~sequence:true (List.init 11 (fun _ -> "x")) ~hold:5 ~frames:30);
+      (press_timed ~base_path ~sequence:true
+         (List.init (Dos_lane.max_frames_per_call / 30 + 1) (fun _ -> "x")) ~hold:5 ~frames:30);
     refused "shift with no time, which types nothing"
       (dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "shift" ]) ]);
     refused "a time without a hold"
@@ -556,6 +557,28 @@ let test_step_cap () =
     check bool "over the cap is refused" false (is_completed result);
     check bool "and names the cap" true
       (contains (string_of_int Dos_lane.max_steps_per_call) (Tool_result.message result)))
+;;
+
+(* A step said in frames is that much of the machine's time, whatever the program
+   does with it: this one waits for a key all along, which ends a step without a
+   length. Both lengths at once would leave one of them unsaid. *)
+let test_a_step_lasts_the_frames_it_says () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "hello.com" hello_com;
+    boot ~base_path "hello.com";
+    let step fields = dispatch ~base_path "masc_dos_step" fields in
+    let one = step [ "frames", `Int 10 ] and two = step [ "frames", `Int 20 ] in
+    check bool "the steps run" true (is_completed one && is_completed two);
+    let ratio =
+      float_of_int (int_field "elapsed_cycles" two) /. float_of_int (int_field "elapsed_cycles" one) in
+    check bool "twice the frames are twice the time" true (Float.abs (ratio -. 2.) < 0.01);
+    check bool "and a length is not a wait for rest" false (bool_field "settled" two);
+    List.iter
+      (fun (name, fields) -> check bool (name ^ " is refused") false (is_completed (step fields)))
+      [ "no time", [ "frames", `Int 0 ]
+      ; "more than a call runs", [ "frames", `Int (Dos_lane.max_frames_per_call + 1) ]
+      ; "a length in steps beside it", [ "frames", `Int 10; "steps", `Int 1000 ]
+      ])
 ;;
 
 let test_peek_reads_the_text_page () =
@@ -848,6 +871,7 @@ let test_prepared_load_rejects_changed_save_snapshot () =
 let suites =
   [ ( "machine"
     , [ test_case "no machine" `Quick test_no_machine
+      ; test_case "a step lasts the frames it says" `Quick test_a_step_lasts_the_frames_it_says
       ; test_case "click no machine" `Quick test_click_without_a_machine_is_refused
       ; test_case "load" `Quick test_load_runs_to_the_first_key_request
       ; test_case "text page trim" `Quick test_trim_text_page_drops_only_padding

@@ -1,8 +1,9 @@
 # MSX machine worker
 
-This package owns an MSX machine in a separate stdio MCP worker. Attached
+This package owns an MSX machine in a separate stdio MCP worker. Its
 `masc_msx_*` tools expose input, checkpoints, inventory and PNG screens;
-`lane_observe` publishes screen context without advancing emulation. The host
+`lane_observe` publishes screen context without advancing emulation. A model calls
+them through `masc_machine_*`, with `machine` set to `msx`. The host
 passes admitted caller identity through the private `lane_call` port and relays
 machine announcements after the call leaves its authority boundary.
 
@@ -26,7 +27,7 @@ negotiates the version supported by its installed SDK.
 
 
 Guest floppy writes remain in the machine until checkpointed or exported.
-`masc_msx_export_disk` publishes the currently mounted disk to a new `.dsk` in
+`masc_machine_export_disk` publishes the currently mounted disk to a new `.dsk` in
 `carts/`, refusing existing names and preserving source images. Export a game's
 data floppy after its save finishes, before swapping it out, to load that save
 after a fresh boot independently of an emulator checkpoint. See the

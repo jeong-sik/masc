@@ -1,0 +1,33 @@
+name = "masc_machine_step"
+domain = "play"
+description = """
+Let a shared machine run with no key pressed.
+
+Say how long with frames, in 1/60 s of the machine's time: a title, a fade or a
+level intro plays out.
+
+dos: without frames it runs until the program waits for a key and the screen is
+at rest (settled=true), which does not prove a game's final prompt.
+
+msx: without frames it runs 60, one second."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "frames"
+type = "integer"
+minimum = 1
+maximum = 400
+description = "Frames to run. At most 400 on dos and 300 on msx."
+
+[[params]]
+name = "include_frame"
+type = "boolean"
+description = "dos only. true adds the screen this call leaves as a PNG, so reading it takes no second call. Default false."

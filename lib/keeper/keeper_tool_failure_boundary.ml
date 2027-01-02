@@ -10,6 +10,7 @@ type boundary =
 let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
   match handler with
   | Keeper_tool_descriptor.Tool_lane_addon _
+  | Keeper_tool_descriptor.Tool_machine _
   | Keeper_tool_descriptor.Tool_execute
   (* An unconfirmed fork or check launch may have started. A failed
      call cannot authorize issuing a replacement command in this turn. *)

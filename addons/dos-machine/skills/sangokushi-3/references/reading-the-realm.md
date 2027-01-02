@@ -17,13 +17,13 @@ Each row starts at the command prompt `<군주>님, <번호>.<도시>에 명령�
 
 | Screen | `keys`, one list per call | What to count |
 | --- | --- | --- |
-| 세력지도 | `["4","enter"]`, `["6","enter"]`, then `masc_dos_step` | cities of each colour; white is a city without a ruler |
+| 세력지도 | `["4","enter"]`, `["6","enter"]`, then `masc_machine_step` | cities of each colour; white is a city without a ruler |
 | 속령일람 | `["4","enter"]`, `["4","enter"]`, then `["0"]` | first page: people, gold, food; after `0`: soldiers and officers. `*` is a delegated city |
 | 이동 | `["1","enter"]`, `["1","enter"]` | arrows: where an officer of this city can go, empty cities included |
 | 전쟁 | `["1","enter"]`, `["4","enter"]` | arrows: which enemy cities this one can attack |
 
 The call that opens 세력지도 came back black with `settled: false`; one
-`masc_dos_step` drew the map. Any key closes it. At each of the other three, one
+`masc_machine_step` drew the map. Any key closes it. At each of the other three, one
 empty `enter` led straight back to the command prompt.
 
 The small squares beside the city numbers on the ordinary map have the same colours

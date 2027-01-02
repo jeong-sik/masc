@@ -52,6 +52,7 @@ type input_translation =
 
 type runtime_handler =
   | Tool_lane_addon of Lane_addon_tool_export.t
+  | Tool_machine of Machine_tools.served
   | Tool_execute
   | Tool_search_files
   | Tool_read_file
@@ -194,6 +195,7 @@ let input_schema_source_to_string = function
 
 let runtime_handler_to_string = function
   | Tool_lane_addon _ -> "tool_lane_addon"
+  | Tool_machine _ -> "tool_machine"
   | Tool_execute -> "tool_execute"
   | Tool_search_files -> "tool_search_files"
   | Tool_read_file -> "tool_read_file"
@@ -259,8 +261,13 @@ let runtime_handler_to_string = function
   | Tool_music_render -> "tool_music_render"
 ;;
 
-let lane_addon_export = function
-  | Tool_lane_addon export -> Some export
+type addon_tool =
+  | One_export of Lane_addon_tool_export.t
+  | Every_machine of Machine_tools.served
+
+let addon_tool : runtime_handler -> addon_tool option = function
+  | Tool_lane_addon export -> Some (One_export export)
+  | Tool_machine served -> Some (Every_machine served)
   | Tool_execute
   | Tool_search_files
   | Tool_read_file
@@ -326,6 +333,19 @@ let lane_addon_export = function
   | Tool_music_render -> None
 ;;
 
+let lane_addon_export handler =
+  match addon_tool handler with
+  | Some (One_export export) -> Some export
+  | Some (Every_machine _) | None -> None
+;;
+
+let addon_exports handler =
+  match addon_tool handler with
+  | Some (One_export export) -> [ export ]
+  | Some (Every_machine served) -> Machine_tools.served_exports served
+  | None -> []
+;;
+
 (* RFC open-tool-carries-cohort-and-reach D2/D3. Each arm names the function
    that does the call's I/O. A handler whose tools or input reach different
    places answers [None]: the preview says it does not know rather than pick
@@ -340,6 +360,8 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
       | Some { Mcp_protocol.Mcp_types.open_world_hint = Some false; _ } ->
           Some Keeper_tool_reach.Sandbox
       | Some { Mcp_protocol.Mcp_types.open_world_hint = None; _ } | None -> None)
+  (* The machines' workers say nothing of it. *)
+  | Tool_machine _ -> None
   (* Keeper_tool_execute_runtime, Keeper_workspace_ops,
      Keeper_tool_filesystem_runtime, Keeper_tool_ide_runtime. *)
   | Tool_execute | Tool_search_files | Tool_read_file | Tool_edit_file | Tool_write_file
@@ -630,6 +652,7 @@ let descriptor
     match runtime_handler with
     | Tool_surface_post -> Terminal
     | ( Tool_lane_addon _
+      | Tool_machine _
       | Tool_execute
       | Tool_memory_write
       | Tool_memory_retract

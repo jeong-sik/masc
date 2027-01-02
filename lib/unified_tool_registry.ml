@@ -122,7 +122,7 @@ let tag_of_runtime_handler
   | Tool_masc_file_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_lane_addon _
+  | Tool_lane_addon _ | Tool_machine _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> Mod_external
 
 (** Resolve only exact schema or descriptor membership. *)
@@ -207,7 +207,8 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
     | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
     | Keeper_tool_descriptor.Tool_music_render
-    | Keeper_tool_descriptor.Tool_lane_addon _ -> Config.raw_all_tool_schemas
+    | Keeper_tool_descriptor.Tool_lane_addon _
+    | Keeper_tool_descriptor.Tool_machine _ -> Config.raw_all_tool_schemas
   in
   List.find_opt
     (fun (schema : Masc_domain.tool_schema) ->
@@ -268,6 +269,7 @@ let enforce_visible_tag_coverage () =
     registers. *)
 let reserved_tool_names () =
   List.map (fun (schema : Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas
+  @ Machine_tools.names
   @ (Keeper_tool_descriptor.all_descriptors ()
      |> List.concat_map Keeper_tool_descriptor.registered_names)
   |> List.sort_uniq String.compare

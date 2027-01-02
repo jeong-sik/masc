@@ -82,7 +82,7 @@ let error_to_string = function
   | Held_by holder ->
     Printf.sprintf
       "%s holds the controller, so nothing was done: wait until they pass it with \
-       masc_dos_pass. masc_dos_screen needs no controller"
+       masc_machine_pass. masc_machine_screen needs no controller"
       holder
   | Guest_fault message ->
     "the program ran something this machine does not implement, and stopped there: "
@@ -103,7 +103,7 @@ let error_to_string = function
   | No_room (Machine_checkpoint.Full { kept; cap; to_free }) ->
     Printf.sprintf
       "%d named slots are saved and this machine keeps %d, so nothing was written: save over \
-       a name already kept, or delete %d of them with masc_dos_delete (masc_dos_restore with \
+       a name already kept, or delete %d of them with masc_machine_delete (masc_machine_restore with \
        no slot lists them)"
       kept (cap :> int) to_free
   | No_room (Machine_checkpoint.Uncounted message) ->
@@ -1872,7 +1872,7 @@ module Play = Msx_play_laws
 type timed = { hold_frames : int; frames : int; sequence : bool }
 
 let frames_per_second = 60
-let max_frames_per_call = 300
+let max_frames_per_call = 400
 
 let run_frames st ~down ~frames =
   let cycles = frames * Dos_machine.cpu_hz st.m / frames_per_second in
@@ -1881,12 +1881,26 @@ let run_frames st ~down ~frames =
   advance_blind st ~down ~budget:cycles ~stop:(fun _ -> clock st >= until)
 ;;
 
+let frames_out_of_range frames =
+  Printf.sprintf "frames must be 1..%d, got %d" max_frames_per_call frames
+;;
+
+let step_frames ~who ~frames =
+  with_control ~who (fun st ->
+    if frames < 1 || frames > max_frames_per_call
+    then Error (Invalid_request (frames_out_of_range frames))
+    else begin
+      let ran = run_frames st ~down:[] ~frames in
+      note_activity ~who (Printf.sprintf "step %d frames" frames);
+      ran_then_kept st ~who ran
+    end)
+;;
+
 let why_not_timed { hold_frames; frames; sequence = _ } = function
   | Play.No_keys -> "keys must name at least one key"
   | Play.Hold_out_of_range ->
     Printf.sprintf "hold_frames must be 1..%d, got %d" max_frames_per_call hold_frames
-  | Play.Frames_out_of_range ->
-    Printf.sprintf "frames must be 1..%d, got %d" max_frames_per_call frames
+  | Play.Frames_out_of_range -> frames_out_of_range frames
   | Play.Held_longer_than_the_call ->
     Printf.sprintf "hold_frames (%d) cannot exceed frames (%d)" hold_frames frames
   | Play.No_such_key (name, _) -> Printf.sprintf "the keyboard has no key for %S" name

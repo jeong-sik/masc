@@ -1,0 +1,25 @@
+name = "masc_machine_save"
+domain = "play"
+description = """
+Save a whole shared machine under a name, without advancing it.
+
+It keeps everything the machine holds and the input ledger, and survives a
+server restart. A name already used is replaced. Bring it back with
+masc_machine_restore. A game's own save menu is separate.
+
+The worker keeps a fixed number of slots. A new name past it is refused and says
+how many to delete; nothing is removed to make room."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "slot"
+type = "string"
+description = "1..64 letters, digits, _ or -. Default quick. dos keeps autosave and autosave-prev for itself, and msx before-disk-change."

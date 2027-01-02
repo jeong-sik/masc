@@ -1120,7 +1120,9 @@ let register_delivery ~sw ~clock =
 
 let register_graphql_image_inspector ~clock =
   Graphql_runtime_tools_usage.install_lane_addon_exported_tools_reader
-    (fun config -> Lane_addon_exports.exported_tool_names ~config);
+    (fun config ->
+      let workers = Lane_addon_exports.exported_tool_names ~config in
+      workers @ Machine_tools.names_reaching workers);
   Graphql_lane_addons.install_image_inspector (fun package ->
       match current_server_state () with
       | None ->

@@ -198,7 +198,7 @@ let checkpoint_status_fields (s : Dos_lane.autosave_status) =
 let slot_status_fields ~slot (s : Dos_lane.autosave_status) =
   checkpoint_status_fields s
   @ [ ( "resume"
-      , `String (Printf.sprintf "masc_dos_restore slot=%s" (Machine_checkpoint.slot_to_string slot)) )
+      , `String (Printf.sprintf "masc_machine_restore machine=dos slot=%s" (Machine_checkpoint.slot_to_string slot)) )
     ]
 ;;
 
@@ -353,48 +353,48 @@ let no_machine_message guidance =
     "discard_previous_autosave=true"
   in
   match guidance with
-  | Load_a_program -> refusal ^ ": call masc_dos_load first"
+  | Load_a_program -> refusal ^ ": call masc_machine_load first"
   | Restore_previous_autosave s ->
     Printf.sprintf
-      "%s. There is no autosave, but %s holds %s. Resume it with masc_dos_restore slot=%s."
+      "%s. There is no autosave, but %s holds %s. Resume it with masc_machine_restore machine=dos slot=%s."
       refusal previous (describe_held (Dos_lane.Held s)) previous
   | Unreadable_previous_autosave reason ->
     Printf.sprintf "%s. There is no autosave, and %s is a file this server cannot read (%s)."
       refusal previous reason
   | Restore_autosave { autosave; discards = None } ->
     Printf.sprintf
-      "%s. An autosave is waiting: %s. Resume it with masc_dos_restore slot=%s. \
-       masc_dos_load starts a different program instead; the autosave then moves to %s \
+      "%s. An autosave is waiting: %s. Resume it with masc_machine_restore machine=dos slot=%s. \
+       masc_machine_load starts a different program instead; the autosave then moves to %s \
        and stays there."
       refusal (describe_held (Dos_lane.Held autosave)) current previous
   | Restore_autosave { autosave; discards = Some held } ->
     Printf.sprintf
-      "%s. An autosave is waiting: %s. Resume it with masc_dos_restore slot=%s, which \
-       leaves %s as it is. masc_dos_load starts a different program instead; its first \
+      "%s. An autosave is waiting: %s. Resume it with masc_machine_restore machine=dos slot=%s, which \
+       leaves %s as it is. masc_machine_load starts a different program instead; its first \
        save would replace what %s holds (%s), so it needs %s."
       refusal (describe_held (Dos_lane.Held autosave)) current previous previous
       (describe_held held) consent
   | Restore_failed_at_start { reason; discards = None } ->
     Printf.sprintf
       "%s. An autosave is there, but this worker could not restore it when it started: %s. \
-       masc_dos_load starts a program instead; the autosave then moves to %s and stays \
+       masc_machine_load starts a program instead; the autosave then moves to %s and stays \
        there."
       refusal reason previous
   | Restore_failed_at_start { reason; discards = Some held } ->
     Printf.sprintf
       "%s. An autosave is there, but this worker could not restore it when it started: %s. \
-       masc_dos_load starts a program instead; its first save would replace what %s holds \
+       masc_machine_load starts a program instead; its first save would replace what %s holds \
        (%s), so it needs %s."
       refusal reason previous (describe_held held) consent
   | Unreadable_autosave { reason; discards = None } ->
     Printf.sprintf
-      "%s. An autosave file is there but this server cannot read it: %s. masc_dos_load \
+      "%s. An autosave file is there but this server cannot read it: %s. masc_machine_load \
        moves it to %s and starts the program."
       refusal reason previous
   | Unreadable_autosave { reason; discards = Some held } ->
     Printf.sprintf
       "%s. An autosave file is there but this server cannot read it: %s. %s holds %s, which \
-       masc_dos_load would replace, so it needs %s."
+       masc_machine_load would replace, so it needs %s."
       refusal reason previous (describe_held held) consent
 ;;
 
@@ -479,11 +479,11 @@ let would_discard_previous ~tool_name ~start_time
     Printf.sprintf
       "nothing was done: %s holds %s, and the first save of the new machine would replace \
        it. The current autosave (%s) would move to %s and survive there. To keep what %s \
-       holds, restore it first with masc_dos_restore slot=%s (that asks for nothing) and \
-       save it under a name. To go on and discard it, call %s again with \
-       discard_previous_autosave=true."
+       holds, restore it first with masc_machine_restore machine=dos slot=%s (that asks for \
+       nothing) and save it under a name. To go on and discard it, make the same call again \
+       with discard_previous_autosave=true."
       previous (describe_held discard.previous) (describe_held discard.current)
-      previous previous previous tool_name
+      previous previous previous
   in
   let data =
     [ ( "would_discard"
@@ -1241,12 +1241,24 @@ let handle_screen ~tool_name ~start_time ~base_path args =
         (Ok observation)
 ;;
 
+let given args name =
+  match args with
+  | `Assoc fields -> List.mem_assoc name fields
+  | _ -> false
+;;
+
 let handle_step ~tool_name ~start_time ~base_path ~who args =
   after_announcing @@
   of_lane_run ~base_path ~tool_name ~start_time
-    (off_domain @@ fun () -> Dos_lane.step ~who
-       ~steps:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_step.steps)
-       ~until_ready:(Tool_defaults.read get_bool args Tool_defaults.Masc_dos_step.until_ready))
+    (off_domain @@ fun () ->
+     match get_int_opt args "frames", List.find_opt (given args) [ "steps"; "until_ready" ] with
+     | Some _, Some other ->
+       Error (Dos_lane.Invalid_request ("frames says how long the call runs, so " ^ other ^ " cannot be beside it"))
+     | Some frames, None -> Dos_lane.step_frames ~who ~frames
+     | None, _ ->
+       Dos_lane.step ~who
+         ~steps:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_step.steps)
+         ~until_ready:(Tool_defaults.read get_bool args Tool_defaults.Masc_dos_step.until_ready))
 ;;
 
 (* How a press call wants its keys: [hold_frames] makes it one that lasts a
@@ -1256,11 +1268,6 @@ type pressing =
   | Timed of Dos_lane.timed
 
 let pressing args =
-  let given name =
-    match args with
-    | `Assoc fields -> List.mem_assoc name fields
-    | _ -> false
-  in
   match get_int_opt args "hold_frames" with
   | Some hold_frames ->
     Ok
@@ -1270,7 +1277,7 @@ let pressing args =
          ; sequence = Tool_defaults.read get_bool args Tool_defaults.Masc_dos_press.sequence
          })
   | None ->
-    (match List.find_opt given [ "frames"; "sequence" ] with
+    (match List.find_opt (given args) [ "frames"; "sequence" ] with
      | Some name -> Error (Dos_lane.Invalid_request (name ^ " needs hold_frames beside it"))
      | None -> Ok Until_ready)
 ;;

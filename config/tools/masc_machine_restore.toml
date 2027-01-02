@@ -1,0 +1,49 @@
+name = "masc_machine_restore"
+domain = "play"
+description = """
+Resume a saved machine, or list the saved ones.
+
+With slot it replaces the running machine, once the checkpoint has been read,
+and the input ledger goes on from there. Without slot it lists the
+checkpoints, newest first, a page at a time, and changes nothing: when more
+remain, pass the answer's next_cursor as cursor.
+
+dos: you then hold the controller, which has to be free or yours. Restoring a
+named slot starts a new machine whose first save moves the autosave to
+autosave-prev; when that would lose what autosave-prev holds, the restore is
+refused and says so. Restoring autosave or autosave-prev never asks. A worker
+that starts restores the autosave by itself when it holds the machine that was
+running; after an eject, an exit or a fault, restore it here.
+
+msx: masc_machine_checkpoint_info shows what one slot holds without restoring."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "slot"
+type = "string"
+description = "The checkpoint to restore. Omit to list them."
+
+[[params]]
+name = "limit"
+type = "integer"
+minimum = 1
+maximum = 200
+description = "Without slot: rows in one page. Default 50."
+
+[[params]]
+name = "cursor"
+type = "string"
+description = "Without slot: next_cursor from the previous page, as it came."
+
+[[params]]
+name = "discard_previous_autosave"
+type = "boolean"
+description = "dos only. Set true only after a refused restore showed what autosave-prev holds and you do not need it. Default false."

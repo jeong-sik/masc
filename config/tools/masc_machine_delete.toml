@@ -1,0 +1,24 @@
+name = "masc_machine_delete"
+domain = "play"
+description = """
+Delete one saved checkpoint of a machine by name.
+
+It makes room for a save under a new name, and needs no running machine.
+masc_machine_restore without a slot lists the slots. The slots a machine writes
+for itself are refused: autosave and autosave-prev on dos, before-disk-change on
+msx."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."
+
+[[params]]
+name = "slot"
+type = "string"
+required = true
+description = "The slot to delete: 1..64 letters, digits, _ or -."

@@ -1,5 +1,5 @@
 id = "dos-machine"
-revision = "0.2.9"
+revision = "0.2.10"
 title = "DOS machine"
 ui_category = "execution_environment"
 contributions = ["observe"]

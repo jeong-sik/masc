@@ -1,0 +1,21 @@
+name = "masc_machine_inventory"
+domain = "play"
+description = """
+List what a shared machine can start, without changing it.
+
+Pass a name from here as program to masc_machine_load.
+
+dos: programs and game directories, with the sizes and digests of their files as
+they came. Saves a program wrote are put over them at the load and are not
+listed.
+
+msx: cartridges and .dsk floppies, and what is in the machine now."""
+
+defer_loading = true
+
+[[params]]
+name = "machine"
+type = "string"
+required = true
+enum = ["msx", "dos"]
+description = "The shared machine to use."

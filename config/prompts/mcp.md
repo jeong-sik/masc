@@ -34,5 +34,5 @@ endpoint lists: read the screen, press keys, type text, run the machine, and
 hand the turn on. No other MASC tool or MCP method is available here.
 The screen answer names the controller: only the controller's press, type and
 step move the machine; anyone else's are refused. When the controller is you,
-play your turn, then pass it to the next player with masc_dos_pass. When it is
+play your turn, then pass it to the next player with masc_machine_pass. When it is
 someone else, wait and read the screen again later.

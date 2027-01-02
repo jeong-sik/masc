@@ -353,7 +353,7 @@ module For_testing_diff : sig
   (** Run the host [/api/v1/git/diff] computation on [path] under [base],
       invoking [on_after_before_snapshot] right after the pre-diff snapshot
       and [on_after_git_diff] right after [git diff] returns so tests can
-      deterministically exercise concurrent edits. *)
+      deterministically exercise concurrent edits and ABA races. *)
   val host_diff_payload_with_hooks
     :  on_after_before_snapshot:(unit -> unit)
     -> on_after_git_diff:(unit -> unit)
@@ -362,6 +362,15 @@ module For_testing_diff : sig
     -> base_ref:string option
     -> commit:string option
     -> (Yojson.Safe.t, string) result
+
+  (** Pure consistency check proving whether [diff_lines] transforms
+      [base_blob] into [snapshot_content] (closing even same-tick ABA races). *)
+  val diff_consistent_with_snapshot
+    :  base_blob:[ `Blob of string | `Absent | `Unreadable ]
+    -> snapshot_content:string
+    -> path:string
+    -> string list
+    -> (bool, string) result
 end
 
 module For_testing_sandbox : sig

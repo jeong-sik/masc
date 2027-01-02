@@ -685,11 +685,12 @@ let diff_anchor_to_json anchor =
          :: ("commit", `String commit)
          :: rev_field file_revision)
 
-(* The diff route's core fields from Git's lines about [path], wherever Git ran. *)
-let git_diff_payload_fields ~path diff_lines =
+(* The diff route's core fields from Git's lines about [path], wherever Git ran,
+   alongside the parsed patch and rows for snapshot consistency verification. *)
+let git_diff_payload_parsed ~path diff_lines =
   match Git_unified_diff.patch_of_file ~path diff_lines with
   | Error _ as refused -> refused
-  | Ok None -> Ok [ ("unified", `List []); ("has_changes", `Bool false) ]
+  | Ok None -> Ok (None, [], [ ("unified", `List []); ("has_changes", `Bool false) ])
   | Ok (Some patch) ->
     (match Git_unified_diff.parse patch with
      | Error detail -> Error (Git_unified_diff.Malformed detail)
@@ -705,8 +706,169 @@ let git_diff_payload_fields ~path diff_lines =
          | _ :: _ -> []
        in
        Ok
-         ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
-          ; ("has_changes", `Bool true) ] @ metadata))
+         ( Some patch
+         , rows
+         , ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
+            ; ("has_changes", `Bool true) ] @ metadata) ))
+
+let git_diff_payload_fields ~path diff_lines =
+  Result.map (fun (_, _, fields) -> fields) (git_diff_payload_parsed ~path diff_lines)
+
+let split_content_lines content =
+  if String.equal content "" then [||]
+  else
+    let trimmed =
+      if String.ends_with ~suffix:"\n" content
+      then String.sub content 0 (String.length content - 1)
+      else content
+    in
+    Array.of_list (String.split_on_char '\n' trimmed)
+
+(* Determine whether a unified patch marks the post-image as lacking a trailing
+   newline: Git prints [\ No newline at end of file] right after the last [+]
+   or [ ] line inside a hunk when the new file has no final LF. *)
+let patch_post_missing_newline (patch : string list) =
+  let rec scan in_hunk last_marker = function
+    | [] -> false
+    | line :: rest ->
+      if String.starts_with ~prefix:"@@ " line then scan true None rest
+      else if not in_hunk then scan false None rest
+      else if String.starts_with ~prefix:"\\ " line then
+        (match last_marker with
+         | Some ('+' | ' ') -> true
+         | Some _ | None -> scan true None rest)
+      else if String.length line > 0 && (line.[0] = '+' || line.[0] = '-' || line.[0] = ' ') then
+        scan true (Some line.[0]) rest
+      else scan false None rest
+  in
+  scan false None patch
+
+let reconstruct_post_lines ~base_lines (rows : Git_unified_diff.row list) =
+  let base_len = Array.length base_lines in
+  let copy_range acc from_line to_line =
+    if from_line > to_line then Ok acc
+    else if from_line < 1 || to_line > base_len then Error ()
+    else
+      let rec loop acc i =
+        if i > to_line then Ok acc
+        else loop (base_lines.(i - 1) :: acc) (i + 1)
+      in
+      loop acc from_line
+  in
+  let rec apply old_pos acc = function
+    | [] ->
+      (match copy_range acc old_pos base_len with
+       | Ok final -> Ok (Array.of_list (List.rev final))
+       | Error () -> Error ())
+    | Git_unified_diff.Hunk { old_start; old_count; _ } :: rest ->
+      let copy_until, next_old =
+        if old_count = 0 then old_start, old_start + 1
+        else old_start - 1, old_start
+      in
+      if copy_until + 1 < old_pos then Error ()
+      else
+        (match copy_range acc old_pos copy_until with
+         | Error () -> Error ()
+         | Ok acc -> apply next_old acc rest)
+    | Git_unified_diff.Context { old_line; new_line = _; text } :: rest ->
+      if old_line <> old_pos || old_pos < 1 || old_pos > base_len
+         || not (String.equal base_lines.(old_pos - 1) text)
+      then Error ()
+      else apply (old_pos + 1) (text :: acc) rest
+    | Git_unified_diff.Deleted { old_line; text } :: rest ->
+      if old_line <> old_pos || old_pos < 1 || old_pos > base_len
+         || not (String.equal base_lines.(old_pos - 1) text)
+      then Error ()
+      else apply (old_pos + 1) acc rest
+    | Git_unified_diff.Added { new_line = _; text } :: rest ->
+      apply old_pos (text :: acc) rest
+  in
+  apply 1 [] rows
+
+let hunk_lines_match_snapshot ~snap_lines (rows : Git_unified_diff.row list) =
+  let snap_len = Array.length snap_lines in
+  List.for_all
+    (function
+      | Git_unified_diff.Hunk _ | Git_unified_diff.Deleted _ -> true
+      | Git_unified_diff.Context { new_line; text; _ }
+      | Git_unified_diff.Added { new_line; text } ->
+        new_line >= 1
+        && new_line <= snap_len
+        && String.equal snap_lines.(new_line - 1) text)
+    rows
+
+(* Verify that the returned diff transforms [base_blob] into [snapshot_content].
+   Combined with pre/post metadata + content checks, this closes even a
+   same-tick in-place ABA edit ([v1 -> v2 -> v1]) on filesystems with coarse
+   timestamp ticks. *)
+let diff_consistent_with_snapshot
+    ~(base_blob : Keeper_sandbox_tree_search.base_blob)
+    ~(snapshot_content : string)
+    ~(patch : Git_unified_diff.patch option)
+    ~(rows : Git_unified_diff.row list)
+    =
+  match patch, rows with
+  | None, ([] | _ :: _) ->
+    (match base_blob with
+     | Keeper_sandbox_tree_search.Base_blob blob -> String.equal blob snapshot_content
+     | Keeper_sandbox_tree_search.Base_absent -> true
+     | Keeper_sandbox_tree_search.Base_unreadable -> false)
+  | Some patch_lines, [] ->
+    (match Git_unified_diff.classify_no_hunk_change patch_lines with
+     | Some Git_unified_diff.File_deleted -> false
+     | Some Git_unified_diff.File_added -> String.equal snapshot_content ""
+     | Some (Git_unified_diff.Mode_changed _) ->
+       (match base_blob with
+        | Keeper_sandbox_tree_search.Base_blob blob -> String.equal blob snapshot_content
+        | Keeper_sandbox_tree_search.Base_absent -> true
+        | Keeper_sandbox_tree_search.Base_unreadable -> false)
+     | Some Git_unified_diff.Binary_changed ->
+       (match base_blob with
+        | Keeper_sandbox_tree_search.Base_blob blob -> not (String.equal blob snapshot_content)
+        | Keeper_sandbox_tree_search.Base_absent
+        | Keeper_sandbox_tree_search.Base_unreadable -> true)
+     | None -> false)
+  | Some patch_lines, (_ :: _ as rows) ->
+    let snap_lines = split_content_lines snapshot_content in
+    if not (hunk_lines_match_snapshot ~snap_lines rows) then false
+    else
+      let check_trailing_newline ~base_has_nl =
+        if String.equal snapshot_content "" then true
+        else
+          let snap_has_nl = String.ends_with ~suffix:"\n" snapshot_content in
+          let snap_len = Array.length snap_lines in
+          let last_line_in_hunk =
+            List.exists
+              (function
+                | Git_unified_diff.Context { new_line; _ }
+                | Git_unified_diff.Added { new_line; _ } -> Int.equal new_line snap_len
+                | Git_unified_diff.Hunk _ | Git_unified_diff.Deleted _ -> false)
+              rows
+          in
+          let post_has_nl =
+            if patch_post_missing_newline patch_lines then false
+            else if last_line_in_hunk then true
+            else base_has_nl
+          in
+          Bool.equal post_has_nl snap_has_nl
+      in
+      (match base_blob with
+       | Keeper_sandbox_tree_search.Base_unreadable -> false
+       | Keeper_sandbox_tree_search.Base_absent ->
+         (match reconstruct_post_lines ~base_lines:[||] rows with
+          | Ok reconstructed ->
+            Int.equal (Array.length reconstructed) (Array.length snap_lines)
+            && Array.for_all2 String.equal reconstructed snap_lines
+            && check_trailing_newline ~base_has_nl:true
+          | Error () -> false)
+       | Keeper_sandbox_tree_search.Base_blob blob ->
+         let base_lines = split_content_lines blob in
+         (match reconstruct_post_lines ~base_lines rows with
+          | Ok reconstructed ->
+            Int.equal (Array.length reconstructed) (Array.length snap_lines)
+            && Array.for_all2 String.equal reconstructed snap_lines
+            && check_trailing_newline ~base_has_nl:(String.ends_with ~suffix:"\n" blob)
+          | Error () -> false))
 
 let git_diff_payload ~anchor ~path diff_lines =
   Result.map
@@ -2127,7 +2289,9 @@ type host_file_snapshot =
   { dev : int
   ; ino : int
   ; mtime : float
+  ; ctime : float
   ; size : int
+  ; content : string
   ; revision : string
   }
 
@@ -2135,7 +2299,9 @@ let same_host_file_snapshot a b =
   Int.equal a.dev b.dev
   && Int.equal a.ino b.ino
   && Float.equal a.mtime b.mtime
+  && Float.equal a.ctime b.ctime
   && Int.equal a.size b.size
+  && String.equal a.content b.content
   && String.equal a.revision b.revision
 
 let load_host_file_snapshot ~base file =
@@ -2160,7 +2326,13 @@ let load_host_file_snapshot ~base file =
             then None
             else
               let content = read_fd_to_string fd after_open.Unix.st_size in
-              if String.length content <> after_open.Unix.st_size
+              let after_read = Unix.fstat fd in
+              if
+                String.length content <> after_open.Unix.st_size
+                || (not (same_file_identity after_open after_read))
+                || after_read.Unix.st_size <> after_open.Unix.st_size
+                || (not (Float.equal after_read.Unix.st_mtime after_open.Unix.st_mtime))
+                || not (Float.equal after_read.Unix.st_ctime after_open.Unix.st_ctime)
               then None
               else
                 let revision =
@@ -2170,7 +2342,9 @@ let load_host_file_snapshot ~base file =
                   { dev = after_open.Unix.st_dev
                   ; ino = after_open.Unix.st_ino
                   ; mtime = after_open.Unix.st_mtime
+                  ; ctime = after_open.Unix.st_ctime
                   ; size = after_open.Unix.st_size
+                  ; content
                   ; revision
                   })
       | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK | Unix.S_LNK ->
@@ -2178,12 +2352,11 @@ let load_host_file_snapshot ~base file =
     with
     | Unix.Unix_error _ | Sys_error _ -> None)
 
-(* For [commit] diffs, bind [file_revision] to the exact immutable Git blob
-   [<commit>:<rel>] rather than the current working tree, omitting it when
-   the commit deleted the file, the entry is not a regular blob, or its size
-   exceeds the file read ceiling. *)
-let host_commit_file_revision ~base ~repo_root ~rel ~safe ~commit =
-  let obj = commit ^ ":" ^ rel in
+(* Read an immutable [<ref>:<rel>] Git blob on the host, distinguishing a
+   missing path ([Base_absent]) from an oversize/non-blob/unreadable entry
+   ([Base_unreadable]). *)
+let host_base_blob ~repo_root ~rel ~ref_name =
+  let obj = ref_name ^ ":" ^ rel in
   let max_bytes = workspace_file_read_max_bytes () in
   match git_read ~cwd:repo_root [ "cat-file"; "-t"; obj ] with
   | Ok [ kind ] when String.equal (String.trim kind) "blob" ->
@@ -2193,19 +2366,33 @@ let host_commit_file_revision ~base ~repo_root ~rel ~safe ~commit =
         | Some size when size >= 0 && size <= max_bytes ->
           (match Repo_git.run_git_read_only_raw ~cwd:repo_root [ "cat-file"; "blob"; obj ] with
            | Ok content when String.length content <= max_bytes ->
-             Some (Agent_core_sha256.to_hex (workspace_file_revision ~base safe content))
-           | Ok _ | Error (Repo_git.Git_failed _ | Repo_git.Output_too_large _) -> None)
-        | Some _ | None -> None)
+             Keeper_sandbox_tree_search.Base_blob content
+           | Ok _ | Error (Repo_git.Git_failed _ | Repo_git.Output_too_large _) ->
+             Keeper_sandbox_tree_search.Base_unreadable)
+        | Some _ | None -> Keeper_sandbox_tree_search.Base_unreadable)
      | Ok ([] | _ :: _ :: _)
      | Error (Repo_git.Read_failed _ | Repo_git.Read_timed_out _ | Repo_git.Read_too_large _) ->
-       None)
-  | Ok _
-  | Error (Repo_git.Read_failed _ | Repo_git.Read_timed_out _ | Repo_git.Read_too_large _) ->
+       Keeper_sandbox_tree_search.Base_unreadable)
+  | Ok _ -> Keeper_sandbox_tree_search.Base_unreadable
+  | Error (Repo_git.Read_failed _) -> Keeper_sandbox_tree_search.Base_absent
+  | Error (Repo_git.Read_timed_out _ | Repo_git.Read_too_large _) ->
+    Keeper_sandbox_tree_search.Base_unreadable
+
+(* For [commit] diffs, bind [file_revision] to the exact immutable Git blob
+   [<commit>:<rel>] rather than the current working tree, omitting it when
+   the commit deleted the file, the entry is not a regular blob, or its size
+   exceeds the file read ceiling. *)
+let host_commit_file_revision ~base ~repo_root ~rel ~safe ~commit =
+  match host_base_blob ~repo_root ~rel ~ref_name:(commit_named commit) with
+  | Keeper_sandbox_tree_search.Base_blob content ->
+    Some (Agent_core_sha256.to_hex (workspace_file_revision ~base safe content))
+  | Keeper_sandbox_tree_search.Base_absent | Keeper_sandbox_tree_search.Base_unreadable ->
     None
 
 (* For working-tree diffs ([Uncommitted], [Since_fork]), verify the host file's
-   identity and content hash before AND after [git diff] and omit
-   [file_revision] if a concurrent edit occurred. *)
+   identity, timestamps ([mtime], [ctime]), content hash before AND after
+   [git diff], AND mathematical consistency between the returned diff and the
+   snapshot bytes; omit [file_revision] if any mutation or ABA race occurred. *)
 let host_diff_answer_with
     ~on_after_before_snapshot
     ~on_after_git_diff
@@ -2232,20 +2419,31 @@ let host_diff_answer_with
   | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
   | Ok diff_lines ->
     on_after_git_diff ();
-    (match git_diff_payload_fields ~path:rel diff_lines with
-     | Ok fields ->
+    (match git_diff_payload_parsed ~path:rel diff_lines with
+     | Ok (patch, rows, fields) ->
        let file_revision =
+         let wt_revision ~ref_name =
+           match before_snapshot with
+           | None -> None
+           | Some snap_before ->
+             (match load_host_file_snapshot ~base safe with
+              | Some snap_after when same_host_file_snapshot snap_before snap_after ->
+                let base_blob = host_base_blob ~repo_root ~rel ~ref_name in
+                if
+                  diff_consistent_with_snapshot
+                    ~base_blob
+                    ~snapshot_content:snap_before.content
+                    ~patch
+                    ~rows
+                then Some snap_before.revision
+                else None
+              | Some _ | None -> None)
+         in
          match target with
          | Commit_changes commit ->
            host_commit_file_revision ~base ~repo_root ~rel ~safe ~commit
-         | Uncommitted | Since_fork _ ->
-           (match before_snapshot with
-            | None -> None
-            | Some snap_before ->
-              (match load_host_file_snapshot ~base safe with
-               | Some snap_after when same_host_file_snapshot snap_before snap_after ->
-                 Some snap_before.revision
-               | Some _ | None -> None))
+         | Uncommitted -> wt_revision ~ref_name:(commit_named "HEAD")
+         | Since_fork base_ref -> wt_revision ~ref_name:(commit_named base_ref)
        in
        let anchor = diff_anchor_of_target ~file_revision target in
        `OK, `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ])
@@ -2297,6 +2495,19 @@ module For_testing_diff = struct
                 ~target
             in
             if status = `OK then Ok body else Error (Yojson.Safe.to_string body)))
+
+  let diff_consistent_with_snapshot ~base_blob ~snapshot_content ~path diff_lines =
+    let base_blob =
+      match base_blob with
+      | `Blob s -> Keeper_sandbox_tree_search.Base_blob s
+      | `Absent -> Keeper_sandbox_tree_search.Base_absent
+      | `Unreadable -> Keeper_sandbox_tree_search.Base_unreadable
+    in
+    match git_diff_payload_parsed ~path diff_lines with
+    | Ok (patch, rows, _fields) ->
+      Ok (diff_consistent_with_snapshot ~base_blob ~snapshot_content ~patch ~rows)
+    | Error Git_unified_diff.Not_one_file -> Error "Invalid path"
+    | Error (Git_unified_diff.Malformed detail) -> Error detail
 end
 
 (* --- Routes --- *)
@@ -3004,24 +3215,49 @@ let handle_git_log_get
                  host_log_answer ~cwd:repo_root
                    (Server_git_log.args ~limit @ [ "--"; rel ])))))
 
-let sandbox_diff_file_revision ~state ~name ~base ~file_path =
-  match resolve_workspace_file base file_path, sandbox_keeper ~state name with
-  | Error (Path_traversal | Confidential_component _ | Symlink_escape), (Some _ | None)
-  | Ok _, None ->
-    None
-  | Ok file, Some (config, meta) ->
-    let module R = Keeper_sandbox_tree_read in
-    let max_bytes = workspace_file_read_max_bytes () in
-    let timeout_sec = sandbox_read_timeout_sec () in
+let sandbox_file_diff_with_snapshot
+    ~state ~name ~base ~path ~must_exist ~base_ref ~max_bytes args =
+  let open Result.Syntax in
+  let file_max_bytes = workspace_file_read_max_bytes () in
+  let rec view ~climbed ~host_dir ~file_name =
     match
-      R.read_prefix ~config ~meta ~host_path:file.lexical_path
-        ~max_bytes:(if max_bytes = Int.max_int then max_bytes else max_bytes + 1)
-        ~timeout_sec ()
+      sandbox_keeper_read ~state ~name (fun ~config ~meta ->
+        match
+          Keeper_sandbox_tree_search.git_diff_with_snapshot ~config ~meta ~host_path:host_dir
+            ~file_name ~must_exist ~base_ref ~max_bytes ~file_max_bytes
+            ~timeout_sec:(sandbox_read_timeout_sec ()) args
+        with
+        | Error error -> Error (sandbox_failure_of_error error)
+        | Ok answer ->
+          if sandbox_place_shown answer.diff_git.git_directory then Ok answer
+          else Error Sandbox_invalid_path)
     with
-    | Ok opened
-      when sandbox_place_shown opened.opened && String.length opened.content <= max_bytes ->
-      Some (Agent_core_sha256.to_hex (workspace_file_revision ~base file opened.content))
-    | Ok _ | Error (R.Refused _ | R.Not_running _ | R.Unreadable _) -> None
+    | Ok answer ->
+      if climbed && String.equal answer.diff_git.git_output "" then
+        Error Sandbox_directory_unavailable
+      else
+        Ok
+          ( git_output_lines answer.diff_git.git_output
+          , sandbox_git_rel answer.diff_git file_name
+          , answer.diff_snapshot
+          , answer.diff_base_blob )
+    | Error Sandbox_directory_unavailable
+      when
+        (not must_exist)
+        && (not (String.equal (Filename.dirname host_dir) host_dir))
+        && path_within ~base (Filename.dirname host_dir) ->
+      view ~climbed:true ~host_dir:(Filename.dirname host_dir)
+        ~file_name:(Filename.concat (Filename.basename host_dir) file_name)
+    | Error
+        (( Sandbox_invalid_path | Sandbox_directory_unavailable
+         | Sandbox_repository_unavailable | Sandbox_no_git
+         | Sandbox_keeper_unavailable | Sandbox_file_missing
+         | Sandbox_history_missing | Sandbox_git_failed _
+         | Sandbox_not_running _ | Sandbox_unreadable _ ) as failure) ->
+      Error failure
+  in
+  let* host_dir, file_name = sandbox_file ~base path in
+  view ~climbed:false ~host_dir ~file_name
 
 let sandbox_commit_file_revision ~state ~name ~base ~file_path ~rel ~commit =
   match resolve_workspace_file base file_path, sandbox_file ~base file_path with
@@ -3029,7 +3265,7 @@ let sandbox_commit_file_revision ~state ~name ~base ~file_path ~rel ~commit =
   | Ok _, Error (_ : sandbox_read_failure) ->
     None
   | Ok file, Ok (host_dir, _) ->
-    let obj = commit ^ ":" ^ rel in
+    let obj = commit_named commit ^ ":" ^ rel in
     let max_bytes = workspace_file_read_max_bytes () in
     let ask ~host_dir ~max_bytes args =
       sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
@@ -3114,6 +3350,44 @@ let handle_git_diff_get
         let payload = `Assoc (fields @ [ ("anchor", diff_anchor_to_json anchor) ]) in
         json_response_with_source ~status:`OK ~source request reqd payload
       in
+      let respond_working_tree ~base_ref =
+        match
+          sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
+            ~max_bytes:sandbox_git_list_max_bytes (sandbox_diff_history_args target)
+        with
+        | Error failure -> refuse failure
+        | Ok (held, _) when history_missing held -> refuse Sandbox_history_missing
+        | Ok (_, _) ->
+          (match
+             sandbox_file_diff_with_snapshot ~state ~name ~base ~path:file_path
+               ~must_exist:false ~base_ref ~max_bytes:sandbox_git_text_max_bytes
+               (git_diff_args target)
+           with
+           | Error failure -> refuse failure
+           | Ok (lines, rel, diff_snapshot, diff_base_blob) ->
+             (match git_diff_payload_parsed ~path:rel lines with
+              | Ok (patch, rows, fields) ->
+                let file_revision =
+                  match resolve_workspace_file base file_path, diff_snapshot with
+                  | Ok file, Some snap
+                    when
+                      sandbox_place_shown snap.snapshot_opened
+                      && diff_consistent_with_snapshot
+                           ~base_blob:diff_base_blob
+                           ~snapshot_content:snap.snapshot_content
+                           ~patch
+                           ~rows ->
+                    Some
+                      (Agent_core_sha256.to_hex
+                         (workspace_file_revision ~base file snap.snapshot_content))
+                  | (Ok _ | Error _), (Some _ | None) -> None
+                in
+                respond_fields ~file_revision fields
+              | Error Git_unified_diff.Not_one_file ->
+                json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+              | Error (Git_unified_diff.Malformed detail) ->
+                refuse (Sandbox_git_failed detail)))
+      in
       (match target with
        | Commit_changes commit ->
          (match
@@ -3132,36 +3406,8 @@ let handle_git_diff_get
                json_response ~status:`Bad_request request reqd (json_error "Invalid path")
              | Error (Git_unified_diff.Malformed detail) -> refuse (Sandbox_git_failed detail))
           | Error failure -> refuse failure)
-       | Uncommitted | Since_fork _ ->
-         (match
-            sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
-              ~max_bytes:sandbox_git_list_max_bytes (sandbox_diff_history_args target)
-          with
-          | Error failure -> refuse failure
-          | Ok (held, _) when history_missing held -> refuse Sandbox_history_missing
-          | Ok (_, _) ->
-            let before = sandbox_diff_file_revision ~state ~name ~base ~file_path in
-            (match
-               sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
-                 ~max_bytes:sandbox_git_text_max_bytes (git_diff_args target)
-             with
-             | Error failure -> refuse failure
-             | Ok (lines, rel) ->
-               (match git_diff_payload_fields ~path:rel lines with
-                | Ok fields ->
-                  let file_revision =
-                    match before with
-                    | None -> None
-                    | Some rev_before ->
-                      (match sandbox_diff_file_revision ~state ~name ~base ~file_path with
-                       | Some rev_after when String.equal rev_before rev_after -> Some rev_before
-                       | Some _ | None -> None)
-                  in
-                  respond_fields ~file_revision fields
-                | Error Git_unified_diff.Not_one_file ->
-                  json_response ~status:`Bad_request request reqd (json_error "Invalid path")
-                | Error (Git_unified_diff.Malformed detail) ->
-                  refuse (Sandbox_git_failed detail)))))
+       | Uncommitted -> respond_working_tree ~base_ref:(commit_named "HEAD")
+       | Since_fork ref_name -> respond_working_tree ~base_ref:(commit_named ref_name))
     | (`Project | `Repository _) as source ->
     (match resolve_workspace_file base file_path with
      | Error _ ->

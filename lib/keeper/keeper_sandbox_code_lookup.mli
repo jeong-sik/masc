@@ -103,9 +103,11 @@ val search_with :
   name:string ->
   (search, refusal Keeper_sandbox_tree_read.error) result
 (** Like {!search}; when [exclude_confidential] is [true], refuses any target
-    whose resolved path contains a confidential component before running [rg],
-    excludes confidential globs inside [rg], and filters confidential hits
-    before returning. *)
+    whose resolved path contains a confidential component (splitting on both
+    [/] and [\], matching {!Workspace_confidential_path}) before running [rg],
+    excludes confidential globs inside [rg], and filters confidential rows
+    BEFORE applying the byte budget so confidential files can never consume
+    search budget or alter [cut]. *)
 
 (** Ctags' TypeScript parser also tags imports as aliases. A pattern
     containing an assignment can guide which lines to read first. Both
@@ -208,3 +210,18 @@ val outline :
   root:string ->
   path:string ->
   (outline, refusal Keeper_sandbox_tree_read.error) result
+
+module For_testing : sig
+  (** Run {!search_with} with a caller-supplied [max_bytes] budget so tests
+      can exercise pre-budget confidential filtering and byte truncation
+      against real [sh]/[rg]/[python3] commands. *)
+  val search_with_max_bytes :
+    max_bytes:int ->
+    exclude_confidential:bool ->
+    run:run ->
+    timeout_sec:float ->
+    root:string ->
+    path:string ->
+    name:string ->
+    (search, refusal Keeper_sandbox_tree_read.error) result
+end

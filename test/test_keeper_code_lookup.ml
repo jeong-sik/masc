@@ -798,6 +798,146 @@ let test_exclude_confidential_filters_before_caps_and_detects_toctou () =
   | Ok _ | Error _ -> Alcotest.fail "expected Place_changed refusal on TOCTOU swap"
 ;;
 
+let rec rm_rf path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | _ -> Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+;;
+
+let rec mkdir_p path =
+  if not (Sys.file_exists path)
+  then (
+    mkdir_p (Filename.dirname path);
+    Unix.mkdir path 0o755)
+;;
+
+let write_file path content =
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+;;
+
+let run_local_sh ~timeout_sec:_ argv =
+  let ic = Unix.open_process_args_in "sh" (Array.of_list argv) in
+  let output = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | Unix.WEXITED code -> Ok (code, output)
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "local sh script was stopped"
+;;
+
+let test_search_script_excludes_confidential_before_byte_budget () =
+  let tmp = Filename.temp_dir "keeper-lookup-prebudget-" "" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf tmp)
+    (fun () ->
+       let local_root = Unix.realpath tmp in
+       let clean_dir = Filename.concat local_root "clean" in
+       let dirty_dir = Filename.concat local_root "dirty" in
+       List.iter
+         (fun dir ->
+            write_file (Filename.concat dir "lib/a.ml") "let alpha = 1\n";
+            write_file (Filename.concat dir "lib/b.ml") "let beta = alpha + 1\n")
+         [ clean_dir; dirty_dir ];
+       (* Populate dirty_dir with confidential files exceeding the 256-byte cap
+          by >100x, including POSIX filenames containing literal backslashes. *)
+       let huge = String.concat "" (List.init 400 (fun _ -> "alpha alpha alpha alpha\n")) in
+       List.iter
+         (fun rel -> write_file (Filename.concat dirty_dir rel) huge)
+         [ "sub\\prod.env"
+         ; "dir\\.env.local"
+         ; "foo\\.git"
+         ; "bar\\my_CREDENTIALS.txt"
+         ; "prod.env"
+         ; ".env"
+         ; "Credentials/secret.ml"
+         ; "nested/.git/alpha.ml"
+         ];
+       let search_at ~max_bytes target =
+         match
+           Lookup.For_testing.search_with_max_bytes
+             ~max_bytes
+             ~exclude_confidential:true
+             ~run:run_local_sh
+             ~timeout_sec:5.0
+             ~root:local_root
+             ~path:target
+             ~name:"alpha"
+         with
+         | Ok res -> res
+         | Error (Read.Refused refusal) ->
+           Alcotest.failf "unexpected refusal exit %d" (Lookup.exit_of_refusal refusal)
+         | Error (Read.Not_running d | Read.Unreadable d) -> Alcotest.fail d
+       in
+       let hit_pairs (s : Lookup.search) =
+         s.hits
+         |> List.map (fun (h : Lookup.hit) -> h.file, h.line)
+         |> List.sort compare
+       in
+       let clean_res = search_at ~max_bytes:256 clean_dir in
+       let dirty_res = search_at ~max_bytes:256 dirty_dir in
+       Alcotest.(check bool) "clean search not cut" false clean_res.cut;
+       Alcotest.(check bool) "dirty search not cut despite huge confidential files" false dirty_res.cut;
+       Alcotest.(check (list (pair string int)))
+         "identical allowed hits with vs without confidential files"
+         (hit_pairs clean_res)
+         (hit_pairs dirty_res);
+       Alcotest.(check (list (pair string int)))
+         "expected allowed files found"
+         [ "lib/a.ml", 1; "lib/b.ml", 1 ]
+         (hit_pairs dirty_res);
+       (* End-to-end by_name_structured using real sh search for clean vs dirty. *)
+       let run_hybrid ~dir =
+         let step = ref 0 in
+         let header = dir ^ "\000d\000" in
+         fun ~timeout_sec argv ->
+           incr step;
+           if !step = 1
+           then run_local_sh ~timeout_sec argv
+           else Ok (Lookup.exit_of_ending Lookup.Finished, header ^ read_file [] ^ read_file [])
+       in
+       let struct_of dir =
+         match
+           Answer.by_name_structured
+             ~exclude_confidential:true
+             ~run:(run_hybrid ~dir)
+             ~budget_sec:5.0
+             ~root:local_root
+             ~path:dir
+             ~symbol:"alpha"
+         with
+         | Ok r -> r
+         | Error _ -> Alcotest.fail "expected structured lookup Ok"
+       in
+       let clean_struct = struct_of clean_dir in
+       let dirty_struct = struct_of dirty_dir in
+       Alcotest.(check bool) "clean truncated=false" false clean_struct.truncated;
+       Alcotest.(check bool) "dirty truncated=false" false dirty_struct.truncated;
+       Alcotest.(check bool) "dirty definitions_complete=true" true dirty_struct.definitions_complete;
+       Alcotest.(check (list string)) "dirty notes empty" [] dirty_struct.notes;
+       Alcotest.(check (list string))
+         "clean notes empty"
+         clean_struct.notes
+         dirty_struct.notes;
+       (* Directly targeting a backslash confidential file is refused before rg runs. *)
+       (match
+          Lookup.For_testing.search_with_max_bytes
+            ~max_bytes:256
+            ~exclude_confidential:true
+            ~run:run_local_sh
+            ~timeout_sec:5.0
+            ~root:local_root
+            ~path:(Filename.concat dirty_dir "sub\\prod.env")
+            ~name:"alpha"
+        with
+        | Error (Read.Refused Lookup.Confidential_path) -> ()
+        | Ok _ | Error _ -> Alcotest.fail "expected Confidential_path for backslash target");
+       (* Allowed output exceeding a tiny byte budget still triggers cut=true. *)
+       let capped = search_at ~max_bytes:16 clean_dir in
+       Alcotest.(check bool) "allowed output still respects byte cap" true capped.cut)
+;;
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run
@@ -810,6 +950,8 @@ let () =
             test_by_name_structured_distinguishes_complete_zero_defs_from_incomplete_ctags
         ; case "exclude_confidential filters before caps and detects TOCTOU"
             test_exclude_confidential_filters_before_caps_and_detects_toctou
+        ; case "search script excludes confidential files before byte budget (real sh)"
+            test_search_script_excludes_confidential_before_byte_budget
         ; case "a comment above is read" test_a_comment_above_is_read
         ; case "another definition's comment is not borrowed" test_another_definitions_comment_is_not_borrowed
         ; case "its own comment is told" test_its_own_comment_is_told

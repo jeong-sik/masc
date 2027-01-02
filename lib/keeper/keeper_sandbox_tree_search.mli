@@ -166,6 +166,66 @@ type git_answer = {
   git_output : string;  (** Git's standard output, below the bound. *)
 }
 
+(** A regular working-tree file snapshot captured without following symlinks
+    in the same sandbox command as [git diff], verified unchanged in
+    [(dev, ino, size, mtime_ns, ctime_ns, realpath, content)] immediately
+    before and immediately after [git diff]. *)
+type file_snapshot = {
+  snapshot_opened : string list;
+      (** Where the opened file resolved, as physical components under the root. *)
+  snapshot_dev : int64;
+  snapshot_ino : int64;
+  snapshot_size : int;
+  snapshot_mtime_ns : int64;
+  snapshot_ctime_ns : int64;
+  snapshot_content : string;
+}
+
+(** The immutable [<base_ref>:<path>] blob read in the same sandbox command
+    when a consistent working-tree snapshot was captured. *)
+type base_blob =
+  | Base_blob of string
+  | Base_absent
+  | Base_unreadable
+
+type git_diff_snapshot_answer = {
+  diff_git : git_answer;
+  diff_snapshot : file_snapshot option;
+  diff_base_blob : base_blob;
+}
+
+(** The [sh] argv that captures a pre-diff regular-file snapshot, runs
+    [git --no-pager --literal-pathspecs -c core.fsmonitor=false] with [args]
+    and [-- <path>], verifies the post-diff snapshot matches in
+    [(dev, ino, size, mtime_ns, ctime_ns, realpath, content)], and reads the
+    immutable [<base_ref>:<path>] blob when unchanged. *)
+val git_diff_with_snapshot_argv :
+  root:string ->
+  dir:string ->
+  file_name:string ->
+  must_exist:bool ->
+  base_ref:string ->
+  max_bytes:int ->
+  file_max_bytes:int ->
+  string list ->
+  string list
+
+(** Run a working-tree [git diff] together with an atomic pre/post file
+    snapshot and [<base_ref>:<path>] base blob read in one sandbox command. *)
+val git_diff_with_snapshot :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  host_path:string ->
+  file_name:string ->
+  must_exist:bool ->
+  base_ref:string ->
+  max_bytes:int ->
+  file_max_bytes:int ->
+  timeout_sec:float ->
+  string list ->
+  (git_diff_snapshot_answer, refusal Keeper_sandbox_tree_read.error) result
+
 (** The [sh] argv that finds the checkout owning [dir] under [root] and runs
     [git --no-pager --literal-pathspecs -c core.fsmonitor=false] with
     [args], then [-- <path>] for a {!File}. The output is the checkout's
@@ -234,6 +294,18 @@ module For_testing : sig
     max_bytes:int ->
     string list ->
     (git_answer, refusal Keeper_sandbox_tree_read.error) result
+
+  val git_diff_with_snapshot_with :
+    run:run ->
+    root:string ->
+    dir:string ->
+    file_name:string ->
+    must_exist:bool ->
+    base_ref:string ->
+    max_bytes:int ->
+    file_max_bytes:int ->
+    string list ->
+    (git_diff_snapshot_answer, refusal Keeper_sandbox_tree_read.error) result
 
   val last_worked_with :
     run:run ->

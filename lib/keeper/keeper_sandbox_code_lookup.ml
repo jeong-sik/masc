@@ -107,21 +107,21 @@ let end_with ending = "exit " ^ string_of_int (exit_of_ending ending)
    substitution drops the line breaks at its end, which may be the name's, so
    a dot is put after them. *)
 (* Reject any resolved component below [$1] that matches
-   {!Workspace_confidential_path.component_is_confidential} before running
-   [rg], [ctags], or excerpt reads. Uses a pure POSIX loop without word
-   splitting or glob expansion so spaces and metacharacters stay literal. *)
+   {!Workspace_confidential_path.path_has_confidential_component} (splitting on
+   both [/] and [\]) before running [rg], [ctags], or excerpt reads. Uses a
+   pure POSIX loop without word splitting or glob expansion so spaces and
+   metacharacters stay literal. *)
 let check_not_confidential =
   String.concat
     "\n"
-    [ {|check_path=${o#"$1"}|}
+    [ {|check_path=$(printf '%s.' "${o#"$1"}" | tr '\134A-Z' '/a-z')|}
+    ; {|check_path=${check_path%.}|}
     ; {|while [ -n "$check_path" ]; do|}
     ; {|  check_path=${check_path#/}|}
     ; {|  seg=${check_path%%/*}|}
     ; {|  case "$check_path" in */*) check_path=${check_path#*/} ;; *) check_path= ;; esac|}
     ; {|  [ -n "$seg" ] || continue|}
-    ; {|  low=$(printf '%s.' "$seg" | tr 'A-Z' 'a-z')|}
-    ; {|  low=${low%.}|}
-    ; {|  case "$low" in .git|.ssh|.masc*|.env*|*.env|*credentials*) |}
+    ; {|  case "$seg" in .git|.ssh|.masc*|.env*|*.env|*credentials*) |}
       ^ exit_with Confidential_path
       ^ {| ;; esac|}
     ; {|done|}
@@ -166,26 +166,108 @@ let cut_pipe_exit = 141
 (* rg exits 1 when nothing matched. *)
 let rg_no_match_exit = 1
 
-(* [$3] the byte bound, [$4] rg's seconds, [$5] the name. A pipeline's
-   status is its last command's, so rg's own goes to fd 3. *)
+(* Streaming pre-budget confidential row filter matching
+   {!Workspace_confidential_path.path_has_confidential_component} byte-for-byte
+   (splitting on both [/] and [\], ASCII case-folding). Counts and caps output
+   bytes ONLY on allowed records so confidential files can never consume search
+   budget, displace allowed hits, or trigger [cut]/[truncated]. *)
+let confidential_filter_py =
+  {|import sys
+limit = int(sys.argv[1])
+stdin = sys.stdin.buffer
+stdout = sys.stdout.buffer
+def bad_comp(c):
+    c = c.lower()
+    return (
+        c == b".git"
+        or c == b".ssh"
+        or c.startswith(b".masc")
+        or c.startswith(b".env")
+        or c.endswith(b".env")
+        or b"credentials" in c
+    )
+def is_conf(path):
+    for part in path.replace(b"\\", b"/").split(b"/"):
+        if part and bad_comp(part):
+            return True
+    return False
+buf = bytearray()
+written = 0
+while True:
+    chunk = stdin.read(65536)
+    if not chunk:
+        break
+    buf.extend(chunk)
+    pos = 0
+    while True:
+        nul = buf.find(b"\x00", pos)
+        if nul < 0:
+            break
+        nl = buf.find(b"\n", nul + 1)
+        if nl < 0:
+            break
+        path = bytes(buf[pos:nul])
+        if path.startswith(b"./"):
+            path = path[2:]
+        if not is_conf(path):
+            rec = bytes(buf[pos:nl + 1])
+            rem = limit - written
+            if len(rec) >= rem:
+                if rem > 0:
+                    stdout.write(rec[:rem])
+                    stdout.flush()
+                sys.exit(0)
+            stdout.write(rec)
+            written += len(rec)
+        pos = nl + 1
+    if pos:
+        del buf[:pos]
+stdout.flush()
+|}
+;;
+
+(* [$3] the byte bound, [$4] rg's seconds, [$5] the name (and [$6] the
+   pre-budget confidential filter when [exclude_confidential] is [true]). A
+   pipeline's status is its last command's, so stage exits go to fd 3. *)
 let make_search_script ~exclude_confidential =
-  let globs = if exclude_confidential then " " ^ rg_confidential_globs else "" in
-  String.concat
-    "\n"
-    [ enter_with ~exclude_confidential
-    ; {|command -v rg >/dev/null 2>&1 || |} ^ exit_with Rg_missing
-    ; "exec 4>&1"
-    ; Printf.sprintf
-        {|s=$( { { timeout "$4" rg --no-config --color=never --no-heading --with-filename --line-number --null --only-matching --word-regexp --fixed-strings%s -e "$5" -- "$t" 3>&- 4>&- </dev/null; echo "$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
-        globs
-    ; Printf.sprintf
-        {|case "$s" in 0|%d|%d) ;; %d) %s;; *) %s;; esac|}
-        rg_no_match_exit
-        cut_pipe_exit
-        timeout_exit
-        (end_with Out_of_time)
-        (end_with Ended_badly)
-    ]
+  if not exclude_confidential
+  then
+    String.concat
+      "\n"
+      [ enter_with ~exclude_confidential:false
+      ; {|command -v rg >/dev/null 2>&1 || |} ^ exit_with Rg_missing
+      ; "exec 4>&1"
+      ; {|s=$( { { timeout "$4" rg --no-config --color=never --no-heading --with-filename --line-number --null --only-matching --word-regexp --fixed-strings -e "$5" -- "$t" 3>&- 4>&- </dev/null; echo "$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
+      ; Printf.sprintf
+          {|case "$s" in 0|%d|%d) ;; %d) %s;; *) %s;; esac|}
+          rg_no_match_exit
+          cut_pipe_exit
+          timeout_exit
+          (end_with Out_of_time)
+          (end_with Ended_badly)
+      ]
+  else
+    String.concat
+      "\n"
+      [ enter_with ~exclude_confidential:true
+      ; {|command -v rg >/dev/null 2>&1 || |} ^ exit_with Rg_missing
+      ; {|if command -v python3 >/dev/null 2>&1; then py=python3; elif [ -x /usr/bin/python3 ]; then py=/usr/bin/python3; elif [ -x /usr/local/bin/python3 ]; then py=/usr/local/bin/python3; else |}
+        ^ end_with Ended_badly
+        ^ {|; fi|}
+      ; "exec 4>&1"
+      ; Printf.sprintf
+          {|st=$( { { timeout "$4" rg --no-config --color=never --no-heading --with-filename --line-number --null --only-matching --word-regexp --fixed-strings %s -e "$5" -- "$t" 3>&- 4>&- </dev/null; echo "r$?" >&3; } | { "$py" -I -S -c "$6" "$3" >&4 3>&- 4>&-; echo "f$?" >&3; }; } 3>&1 )|}
+          rg_confidential_globs
+      ; {|r=; f=; for l in $st; do case "$l" in r*) r=${l#r};; f*) f=${l#f};; esac; done|}
+      ; {|case "$f" in 0) ;; *) |} ^ end_with Ended_badly ^ {|;; esac|}
+      ; Printf.sprintf
+          {|case "$r" in 0|%d|%d) ;; %d) %s;; *) %s;; esac|}
+          rg_no_match_exit
+          cut_pipe_exit
+          timeout_exit
+          (end_with Out_of_time)
+          (end_with Ended_badly)
+      ]
 ;;
 
 let search_script = make_search_script ~exclude_confidential:false
@@ -397,7 +479,7 @@ let parse_hits text =
 ;;
 
 let place_is_confidential (place : place) =
-  List.exists Workspace_confidential_path.component_is_confidential place.below_root
+  List.exists Workspace_confidential_path.path_has_confidential_component place.below_root
 ;;
 
 let same_kind a b =
@@ -420,17 +502,24 @@ let verify_place ~exclude_confidential ~expected_place place =
     | Some _ | None -> Ok ())
 ;;
 
-let search_with ~exclude_confidential ~run ~timeout_sec ~root ~path ~name =
-  let script = if exclude_confidential then search_script_filtered else search_script in
-  let* place, ending, rows =
-    completed
-      ~run
-      ~timeout_sec
-      ~root
-      (sh
-         script
-         [ root; path; string_of_int (search_max_bytes + 1); program_seconds timeout_sec; name ])
+let search_with_max_bytes ~max_bytes ~exclude_confidential ~run ~timeout_sec ~root ~path ~name =
+  let max_bytes = max 0 max_bytes in
+  let script, args =
+    if exclude_confidential
+    then
+      ( search_script_filtered
+      , [ root
+        ; path
+        ; string_of_int (max_bytes + 1)
+        ; program_seconds timeout_sec
+        ; name
+        ; confidential_filter_py
+        ] )
+    else
+      ( search_script
+      , [ root; path; string_of_int (max_bytes + 1); program_seconds timeout_sec; name ] )
   in
+  let* place, ending, rows = completed ~run ~timeout_sec ~root (sh script args) in
   let* () = verify_place ~exclude_confidential ~expected_place:None place in
   let* hits = parse_hits rows in
   let hits =
@@ -441,7 +530,18 @@ let search_with ~exclude_confidential ~run ~timeout_sec ~root ~path ~name =
         hits
     else hits
   in
-  Ok { place; hits; cut = String.length rows > search_max_bytes; ending }
+  Ok { place; hits; cut = String.length rows > max_bytes; ending }
+;;
+
+let search_with ~exclude_confidential ~run ~timeout_sec ~root ~path ~name =
+  search_with_max_bytes
+    ~max_bytes:search_max_bytes
+    ~exclude_confidential
+    ~run
+    ~timeout_sec
+    ~root
+    ~path
+    ~name
 ;;
 
 let search ~run ~timeout_sec ~root ~path ~name =
@@ -671,3 +771,7 @@ let outline ~run ~timeout_sec ~root ~path =
   | [ tags ] -> Ok { place; tags = Some tags; ending; text }
   | _ :: _ :: _ -> unreadable "Ctags answered for more files than it was given"
 ;;
+
+module For_testing = struct
+  let search_with_max_bytes = search_with_max_bytes
+end

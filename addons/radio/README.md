@@ -2590,6 +2590,9 @@ section 3.6). It waits up to `decide_timeout_seconds` (default and maximum
 0.2 seconds). If the process is still starting, the song keeps its usual end.
 An incompatible greeting prevents requests. A late answer or an unexpected
 line causes the worker to replace the process before another exchange.
+If a process exits before its first answer, only a question can start
+another one. A process that has answered and exits between songs is
+replaced on the next live tick.
 
 Live ticks no longer send a second request to compare decisions or append
 to `clock-shadow.jsonl`. Keep any existing file for the offline report.

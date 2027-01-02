@@ -29,6 +29,7 @@ import news_wire  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from models import plain  # noqa: E402
 from news_wire import DC_DATE, FEEDS  # noqa: E402
+from radio_fixture import parse_feed  # noqa: E402
 
 CATALOG = (Path(__file__).resolve().parents[1] / "radio" / "news-sources.toml").read_text(encoding="utf-8")
 SOURCES = tomllib.loads(CATALOG)
@@ -425,6 +426,39 @@ class FeedsInOcaml(unittest.TestCase):
                     self.assertIsInstance(reply["refused"], str)
                 else:
                     self.assertEqual(reply, {"ok": wanted})
+
+    def test_many_headlines_for_one_publication_keep_the_first_spelling_in_feed_order(self) -> None:
+        key = "khan-world"
+        feed = FEEDS[key]
+        prefix = PREFIX[feed.publisher]
+        address = prefix + "202612240000001"
+        other = prefix + "202612240000002"
+        time = "2026-12-24T00:00:00Z"
+        stamp = datetime.fromisoformat(time).timestamp()
+
+        def entry(title: str, url: str = address, at: str = time) -> str:
+            return (f"<item><title>{title}</title><link>{html.escape(url)}</link>"
+                    f"<dc:date>{at}</dc:date></item>")
+
+        # Every title competes at one URL and instant. Feed order differs from
+        # lexical order, and the first title uses a space the next copy omits.
+        titles = [f"Ed {n}" for n in range(15_501, 0, -1)]
+        repeated = titles[0]
+        titles[0] = repeated.replace(" ", "  ")
+        items = "".join(entry(title) for title in titles)
+        items += entry(repeated, address + feed.rss_suffix) + entry(titles[-1])
+        items += entry(repeated, other) + entry(repeated, at="2026-12-24T00:00:00.25Z")
+        raw = (f'<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>{items}</channel></rss>').encode()
+        self.assertLessEqual(len(raw), news_wire.MAX_FEED_BYTES)
+
+        articles = parse_feed(key, raw, stamp + 0.25)
+        self.assertEqual(len(articles), len(titles) + 2)
+        expected = [(address, repeated, stamp + 0.25)]
+        expected.extend((address, title, stamp) for title in titles)
+        expected.append((other, repeated, stamp))
+        for row, (url, title, published) in zip(articles, expected, strict=True):
+            self.assertEqual((row["url"], row["title"], row["published_at"], row["expires_at"]),
+                             (url, title, published, published + feed.lifetime))
 
     def test_the_same_feeds_hold_the_same_articles(self) -> None:
         rng = random.Random(65_000)

@@ -46,16 +46,24 @@ let article (feed : Feeds.t) item =
       Some { address; headline; published_at; expires_at = published_at +. float_of_int feed.lifetime }
     | (Some _ | None), (Ok _ | Error _) -> None
 
-let same a b =
-  String.equal a.address b.address && Float.equal a.published_at b.published_at
-  && String.equal (one_line a.headline) (one_line b.headline)
+module Editions = Set.Make (struct
+  type t = string * float * string
+  let compare = Stdlib.compare
+end)
 
 let read feed text =
   let* text = utf_8 text in
   let* items = Rss.items text in
-  let keep kept article = if List.exists (same article) kept then kept else article :: kept in
-  let articles = List.rev (List.fold_left keep [] (List.filter_map (article feed) items)) in
-  Ok (List.stable_sort (fun a b -> Float.compare b.published_at a.published_at) articles)
+  (* The set records identity only. Preserve the first spelling and the
+     publisher's order among different headlines issued at the same time. *)
+  let keep ((seen, kept) as previous) item =
+    match article feed item with
+    | None -> previous
+    | Some row ->
+      let key = row.address, row.published_at, one_line row.headline in
+      if Editions.mem key seen then previous else Editions.add key seen, row :: kept in
+  let _, reversed = List.fold_left keep (Editions.empty, []) items in
+  Ok (List.stable_sort (fun a b -> Float.compare b.published_at a.published_at) (List.rev reversed))
 
 (* -- Pages. -- *)
 

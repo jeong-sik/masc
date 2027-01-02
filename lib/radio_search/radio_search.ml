@@ -1,4 +1,5 @@
 module Answers = Radio_search_answers
+module Desk = Radio_search_desk
 module Find = Radio_search_find
 module Linker = Radio_search_linker
 module Links = Radio_search_links

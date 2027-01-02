@@ -7,7 +7,7 @@ import {
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId, subscribeObserverFrames } from '../../core/observer'
-import { apiGet, apiMutate } from '../../core/transport'
+import { apiGet, apiMutate, apiReadOnce } from '../../core/transport'
 import { formatTimeHms } from '../../lib/format-time'
 import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
@@ -107,8 +107,10 @@ type ProgramPad =
   | { readonly kind: 'none' }
   | { readonly kind: 'unreadable'; readonly why: string }
 
+// Each read is its own request. A shared one could still be answering for the
+// program before, or with the layout as it was before somebody changed it.
 async function readProgramPad(): Promise<ProgramPad> {
-  const result = await apiGet<unknown>('/api/v1/play/pad')
+  const result = await apiReadOnce<unknown>({ method: 'GET', path: '/api/v1/play/pad', cache: 'no-store' })
   if (!result.ok) {
     return result.error.kind === 'not_found' ? { kind: 'none' } : { kind: 'unreadable', why: result.error.message }
   }
@@ -515,11 +517,14 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const followProgramPad = () => {
     const asked = program.current
     if (source.id !== 'dos' || asked === null || programPad.current?.program === asked) return
-    programPad.current = { program: asked, pad: null }
+    const reading = { program: asked, pad: null }
+    programPad.current = reading
     void readProgramPad().then((pad) => {
-      if (programPad.current?.program === asked) programPad.current = { program: asked, pad }
+      if (programPad.current === reading) programPad.current = { program: asked, pad }
     })
   }
+  // Somebody may have changed the layout since the screen was last turned to.
+  const forgetProgramPad = () => { programPad.current = null }
   const pressOfButton = (button: PadButton): PadPress | undefined => {
     if (source.id !== 'dos') return keyboard.pad[button]
     const pad = programPad.current?.pad ?? null
@@ -968,10 +973,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             if (!event.repeat) keyDown('keyboard', event.code || event.key, key)
           }}
           onKeyUp=${(event: ReactKeyboardEvent) => keyUp('keyboard', event.code || event.key)}
-          onFocus=${() => {
-            // Somebody may have changed the layout since the screen was last clicked.
-            programPad.current = null
-          }}
+          onFocus=${forgetProgramPad}
+          onPointerDown=${/* A click on the screen that has the focus already. */ forgetProgramPad}
           onBlur=${() => {
             letGo('keyboard')
             letGo('gamepad')

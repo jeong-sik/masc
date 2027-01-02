@@ -430,9 +430,15 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asset["origin"], "existing")
         self.assertEqual(asset["asset_id"], hashlib.sha256(TINY_PNG).hexdigest())
         self.assertEqual(asset["media_path"], f"/media/{asset['asset_id']}")
-        verified = self.hub.vault.read_verified(asset["asset_id"])
-        self.assertIsNotNone(verified)
-        self.assertEqual(verified[0], TINY_PNG)
+        vault = self.hub.vault
+        png_meta = vault.lookup_file_meta(asset["asset_id"])
+        assert png_meta is not None
+        filename, mime, size = png_meta
+        self.assertEqual((mime, size), ("image/png", len(TINY_PNG)))
+        png_bytes = await asyncio.to_thread(
+            vault.verify_and_read_slice, filename, size, asset["asset_id"], 0, size - 1,
+        )
+        self.assertEqual(png_bytes, TINY_PNG)
 
         # 2. Outside --media-dir is strictly forbidden for Keeper (proven_pre_effect!)
         outside_img = self.root / "secret.png"
@@ -493,16 +499,31 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(gen_img.get("isError"))
         svg_asset = gen_img["structuredContent"]["asset"]
         self.assertEqual(svg_asset["mime"], "image/svg+xml")
-        svg_bytes, _ = self.hub.vault.read_verified(svg_asset["asset_id"])
+        svg_id = svg_asset["asset_id"]
+        svg_meta = vault.lookup_file_meta(svg_id)
+        assert svg_meta is not None
+        filename, mime, size = svg_meta
+        self.assertEqual((mime, size), (svg_asset["mime"], svg_asset["bytes"]))
+        svg_bytes = await asyncio.to_thread(
+            vault.verify_and_read_slice, filename, size, svg_id, 0, size - 1,
+        )
+        assert svg_bytes is not None
+        self.assertEqual(hashlib.sha256(svg_bytes).hexdigest(), svg_id)
         self.assertIn(b"&lt;script&gt;", svg_bytes)
         self.assertNotIn(b"<script>", svg_bytes)
 
-        # 7. Tampering vault file on disk fails SHA-256 read_verified AND file_path
-        tamper_path = self.hub.vault.file_path(svg_asset["asset_id"])
+        # 7. A change to the final byte must invalidate even a request for the first byte.
+        tamper_path = await vault.file_path_async(svg_id)
         assert tamper_path is not None
-        tamper_path.write_bytes(svg_bytes[:-1] + b"X")
-        self.assertIsNone(self.hub.vault.read_verified(svg_asset["asset_id"]))
-        self.assertIsNone(self.hub.vault.file_path(svg_asset["asset_id"]))
+        tamper_path.write_bytes(svg_bytes[:-1] + bytes([svg_bytes[-1] ^ 1]))
+        os.utime(tamper_path, (0, 0))  # Distinct cache stamp even on coarse filesystems.
+        self.assertIsNone(await asyncio.to_thread(vault.verify_and_read_slice, filename, size, svg_id, 0, 0))
+        self.assertIsNone(vault.file_path(svg_id))
+        tamper_path.write_bytes(svg_bytes)
+        self.assertEqual(
+            await asyncio.to_thread(vault.verify_and_read_slice, filename, size, svg_id, 0, 0),
+            svg_bytes[:1],
+        )
 
         # 8. Built-in FFmpeg audio & video generation when ffmpeg is present
         if shutil.which("ffmpeg"):
@@ -2086,7 +2107,7 @@ vm.runInNewContext(APP_JS, sandbox);
     async def test_vault_thread_safety_generator_perms_stage_spot_and_spotify(self):
         # 1. MediaVault thread-safe _verified_cache + file_path hardlink/mode check
         assets = [
-            self.hub.vault.generate("host-a", {
+            await self.hub.vault.generate_async("host-a", {
                 "kind": "image", "title": f"Card {i}", "prompt": f"Prompt {i}", "channel": "main",
             })
             for i in range(4)
@@ -3865,7 +3886,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self._tmp.cleanup()
 
     async def test_media_range_svg_sandbox_csp_and_stage_projection(self):
-        svg_asset = self.hub.vault.generate("host-a", {
+        svg_asset = await self.hub.vault.generate_async("host-a", {
             "kind": "image", "title": "Stage Banner", "prompt": "Neon amber", "channel": "main",
         })
         aid = svg_asset["asset_id"]

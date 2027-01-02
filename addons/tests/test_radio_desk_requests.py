@@ -129,7 +129,7 @@ class Requests(ScriptDeskCase):
         detail = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
         self.assertIs(detail["history"][0]["copy"]["allow_station_music"], False)
         queued = await self.review(EDITOR, **ref, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIs(self.store.listener_music_choice(queued["track_segment_id"]), False)
 
     async def test_fallback_choice_survives_wording_edits_but_reselect_needs_a_new_choice(self):
         self.fallback_choice()
@@ -149,7 +149,7 @@ class Requests(ScriptDeskCase):
         history = (await self.call(EDITOR, "radio_scripts", grant=self.event(third)))["history"]
         self.assertEqual([v["copy"]["allow_station_music"] for v in history], [False, True, True])
         queued = await self.review(EDITOR, **third, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIs(self.store.listener_music_choice(queued["track_segment_id"]), False)
 
     async def test_fallback_choice_never_required_for_a_request_or_spoken_copy(self):
         self.fallback_choice()
@@ -160,14 +160,14 @@ class Requests(ScriptDeskCase):
                         allow_station_music=True, rejected=True)
         ref = await self.draft(request_id=request)
         queued = await self.review(EDITOR, **ref, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIsNone(self.store.listener_music_choice(queued["track_segment_id"]))
 
     async def test_fallback_choice_leaves_existing_drafts_and_disabled_playback_alone(self):
         self.fallback_choice(policy="false")
         first = await self.draft()
         self.fallback_choice()
         approved = await self.review(EDITOR, **first, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(approved["track_segment_id"]))
+        self.assertIsNone(self.store.listener_music_choice(approved["track_segment_id"]))
 
     async def test_fallback_choice_only_allows_a_substitute_after_approval(self):
         self.fallback_choice()
@@ -177,13 +177,13 @@ class Requests(ScriptDeskCase):
         self.assertIsNone(self.store.next_queued())
         queued = await self.review(EDITOR, script_id=draft["script_id"], revision=draft["revision"],
                                    decision="approve")
-        self.assertTrue(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIs(self.store.listener_music_choice(queued["track_segment_id"]), True)
 
     async def test_fallback_choice_keeps_an_ad_lib_outside_the_script_desk(self):
         self.fallback_choice()
         await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib")
         self.assertFalse((await self.call("host-a", "radio_scripts"))["scripts"])
-        self.assertFalse(self.store.allows_listener_music(self.store.next_queued()["id"]))
+        self.assertIsNone(self.store.listener_music_choice(self.store.next_queued()["id"]))
 
     async def test_fallback_choice_preserves_review_of_an_ad_lib_callback_with_music(self):
         self.fallback_choice()
@@ -199,7 +199,7 @@ class Requests(ScriptDeskCase):
         self.assertEqual(await self.call("host-a", "radio_speak", **callback), draft)
         ref = {key: draft[key] for key in ("script_id", "revision")}
         queued = await self.review(EDITOR, **ref, decision="approve", feedback="한 대목을 더 묻습니다.")
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIsNone(self.store.listener_music_choice(queued["track_segment_id"]))
 
     async def test_panel_song_intro_exposes_the_fallback_choice_without_making_it(self):
         self.fallback_choice()
@@ -252,20 +252,20 @@ class Requests(ScriptDeskCase):
                                   text=REVISION, allow_station_music=False)
         ref = {k: changed[k] for k in first}
         approved = await self.review(EDITOR, **ref, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(approved["track_segment_id"]))
+        self.assertIs(self.store.listener_music_choice(approved["track_segment_id"]), False)
 
     async def test_listener_fallback_retains_approval_when_only_words_change(self):
         first = await self.draft(allow_station_music=True)
         await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
         changed = await self.call("host-a", "radio_script_revise", **first, consent=True, text=REVISION)
         approved = await self.review(EDITOR, **{k: changed[k] for k in first}, decision="approve")
-        self.assertTrue(self.store.allows_listener_music(approved["track_segment_id"]))
-        self.assertFalse(self.store.allows_listener_music(approved["voice_segment_id"]))
+        self.assertIs(self.store.listener_music_choice(approved["track_segment_id"]), True)
+        self.assertIsNone(self.store.listener_music_choice(approved["voice_segment_id"]))
 
     async def test_listener_fallback_protects_unmarked_comparisons_by_default(self):
         ref = await self.draft()
         queued = await self.review(EDITOR, **ref, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIsNone(self.store.listener_music_choice(queued["track_segment_id"]))
 
     async def test_reselect_can_offer_listener_music_again_for_the_new_recording(self):
         first = await self.draft()
@@ -280,7 +280,7 @@ class Requests(ScriptDeskCase):
         approved = await self.review(EDITOR, **ref, decision="approve")
         segment = self.store.get_segment(approved["track_segment_id"])
         self.assertEqual(segment["track_id"], other["id"])
-        self.assertTrue(self.store.allows_listener_music(segment["id"]))
+        self.assertIs(self.store.listener_music_choice(segment["id"]), True)
 
     async def test_listener_fallback_requires_review_and_refuses_listener_requests(self):
         base = dict(self.speech, allow_station_music=True)
@@ -301,7 +301,7 @@ class Requests(ScriptDeskCase):
                         allow_station_music=True, rejected=True)
         changed = await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION)
         queued = await self.review(EDITOR, **{k: changed[k] for k in ref}, decision="approve")
-        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+        self.assertIsNone(self.store.listener_music_choice(queued["track_segment_id"]))
 
     async def test_repeated_requests_keep_distinct_messages_and_one_catalog_choice(self):
         song = self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,

@@ -2,7 +2,9 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import asdict, replace
 import errno
+import json
 import math
 from pathlib import Path
 import select
@@ -16,8 +18,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from clock_decider import Decider
-from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
-                         Unanswered, World, answer, names_line, same_names, song_ending)
+from clock_model import (Action, Air, Head, Panel, Refusal, Regime, Request, Slot, SongEnding, SongQuestion,
+                         Unanswered, World, decode, names_line, same_names, song_ending)
 from clock_state import Deadline
 
 
@@ -33,13 +35,6 @@ def world(**changes) -> World:
 
 
 class ClockModelTests(unittest.TestCase):
-    def test_a_request_writes_every_key_once(self):
-        line = Request(4, world(occurrence=Occurrence(5, True))).line()
-        self.assertEqual(line, '{"served":4,"world":{"regime":"live","occurrence":{"slot":5,"paid":true},'
-                               '"slot":"hosted","head":"none","turn":false,"panel":"none","air":"nothing",'
-                               '"left":600,"opening":null,"song":180,"news":null,"report":null,"part":null,'
-                               '"ambience":false,"listener":false}}')
-
     def test_negative_seconds_are_not_a_world(self):
         for changes in ({"left": -1}, {"song": -1}, {"occurrence": None, "part": -3}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
@@ -47,27 +42,27 @@ class ClockModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Request(-1, world())
 
-    def test_an_answer_is_an_action_or_a_refusal(self):
-        self.assertIs(answer('{"action":"song"}'), Action.SONG)
-        self.assertEqual(answer('{"error":"request has no served"}'), Refusal("request has no served"))
-        for line in ('{"action":"report","action":"song"}', '{"action":"dance"}', '{"action":"song","error":"x"}', "[]", "song", ""):
-            with self.subTest(line=line):
-                self.assertIsInstance(answer(line), Refusal)
-
     def test_the_end_of_a_song_is_two_instants_or_a_refusal(self):
-        self.assertEqual(SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,)).line(),
-                         '{"song":{"now":1000,"served":0,"intro":10,"length":180,"least":60,"day":9000,'
-                         '"closing":null,"booked":[1100]}}')
+        question = SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,))
+        self.assertEqual(decode(question.line()), {"song": {
+            "now": 1000, "served": 0, "intro": 10, "length": 180, "least": 60, "day": 9000,
+            "closing": None, "booked": [1100],
+        }})
         self.assertEqual(song_ending('{"plan":{"ends_at":1100,"clip":null}}'), SongEnding(1100, None))
         self.assertEqual(song_ending('{"plan":{"ends_at":1050,"clip":1050}}'), SongEnding(1050, 1050))
+        self.assertEqual(song_ending('{"error":"song has no now"}'), Refusal("song has no now"))
         for line in ('{"plan":{"ends_at":1100}}', '{"plan":{"ends_at":true,"clip":null}}', '{"plan":{"ends_at":1.5,"clip":null}}',
-                     '{"plan":{"ends_at":1,"clip":null,"at":2}}', '{"action":"song"}', '{"error":"song has no now"}'):
+                     '{"plan":{"ends_at":1,"clip":false}}', '{"plan":{"ends_at":1,"clip":null,"at":2}}',
+                     '{"plan":{"ends_at":1100,"ends_at":1200,"clip":null}}',
+                     '{"plan":{"ends_at":1100,"clip":null},"error":"x"}', '{"action":"song"}', "[]", "song", ""):
             with self.subTest(line=line):
                 self.assertIsInstance(song_ending(line), Refusal)
 
     def test_the_names_line_is_read_whole(self):
         self.assertTrue(same_names(names_line()))
-        self.assertFalse(same_names(names_line().replace('"listener"', '"listeners"')))
+        incomplete = json.loads(names_line())
+        incomplete["names"]["song"].remove("booked")
+        self.assertFalse(same_names(json.dumps(incomplete)))
         self.assertFalse(same_names("not json"))
 
 
@@ -325,6 +320,10 @@ class ArchivePlaybackTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
+    SONG = SongQuestion(now=1000, served=0, intro=10, length=180, least=60, day=9000, closing=None, booked=(1100,))
+    PLAN = '{"plan":{"ends_at":1100,"clip":null}}'
+    LATER = '{"plan":{"ends_at":1150,"clip":null}}'
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -332,7 +331,8 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
 
     def program(self, body: str) -> str:
         path = self.dir / f"decide-{len(list(self.dir.iterdir()))}"
-        path.write_text(f"#!{sys.executable}\nimport json, os, sys, time\nNAMES = {names_line()!r}\n{body}\n")
+        path.write_text(f"#!{sys.executable}\nimport json, os, sys, time\nNAMES = {names_line()!r}\n"
+                        f"PLAN = {self.PLAN!r}\nLATER = {self.LATER!r}\n{body}\n")
         path.chmod(0o700)
         return str(path)
 
@@ -350,28 +350,25 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
 
     ANSWERS = ("print(NAMES, flush=True)\n"
                "for line in sys.stdin:\n"
-               "    print('{\"action\":\"song\"}', flush=True)")
-
-    BY_STATE = ("print(NAMES, flush=True)\n"
-                "for line in sys.stdin:\n"
-                "    action = 'song' if json.loads(line)['served'] == 0 else 'silence'\n"
-                "    print(json.dumps({'action':action}), flush=True)")
+               "    at, = json.loads(line)['song']['booked']\n"
+               "    print(json.dumps({'plan': {'ends_at': at, 'clip': None}}), flush=True)")
 
     async def test_each_answer_belongs_to_the_question_before_it(self):
-        decider = self.decider(self.BY_STATE)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        decider = self.decider(self.ANSWERS)
+        self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
         first = await self.settle(decider)
-        self.assertEqual([decider.ask(Request(served, world()), TIMEOUT) for served in (0, 1, 0)],
-                         [Action.SONG, Action.SILENCE, Action.SONG])
+        later = replace(self.SONG, booked=(1150,))
+        self.assertEqual([decider.ask_song(question, TIMEOUT) for question in (self.SONG, later, self.SONG)],
+                         [SongEnding(1100, None), SongEnding(1150, None), SongEnding(1100, None)])
         self.assertIs(decider.ready(), first)
 
     async def test_nothing_else_in_the_station_runs_between_a_question_and_its_answer(self):
         decider = self.decider("print(NAMES, flush=True)\nfor line in sys.stdin:\n    time.sleep(0.05)\n"
-                               "    print('{\"action\":\"song\"}', flush=True)")
+                               "    print(PLAN, flush=True)")
         await self.settle(decider)
         ran = []
         asyncio.get_running_loop().call_soon(ran.append, "other work")
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
         self.assertEqual(ran, [])
         await asyncio.sleep(0)
         self.assertEqual(ran, ["other work"])
@@ -380,84 +377,86 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         decider = self.decider("sys.stdin.read()")
         began = time.monotonic()
         for _ in range(20):
-            self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+            self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
         self.assertLess(time.monotonic() - began, TIMEOUT)
 
     async def test_a_late_answer_is_missing_and_never_answers_the_next_question(self):
         body = ("again = os.path.exists(__file__ + '.once')\nopen(__file__ + '.once', 'w').close()\n"
                 "print(NAMES, flush=True)\n"
                 "for line in sys.stdin:\n    again or time.sleep(0.3)\n"
-                "    print(json.dumps({'action': 'silence' if again else 'song'}), flush=True)")
+                "    print(LATER if again else PLAN, flush=True)")
         decider = self.decider(body)
         first = await self.settle(decider)
         began = time.monotonic()
-        self.assertIs(decider.ask(Request(0, world()), 0.1), Unanswered.LATE)
+        self.assertIs(decider.ask_song(self.SONG, 0.1), Unanswered.LATE)
         self.assertGreaterEqual(time.monotonic() - began, 0.1)
-        self.assertIs(decider.ask(Request(0, world()), 0.1), Unanswered.STARTING)
+        later = replace(self.SONG, booked=(1150,))
+        self.assertIs(decider.ask_song(later, 0.1), Unanswered.STARTING)
         self.assertIsNot(await self.settle(decider), first)
-        # The first program's `song` would arrive here if its pipe were still in use.
+        # The first program's earlier ending must never reach the next song.
         await asyncio.sleep(0.3)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SILENCE)
+        self.assertEqual(decider.ask_song(later, TIMEOUT), SongEnding(1150, None))
         self.assertIsNotNone(first.process.returncode)
 
     async def test_the_budget_covers_a_reply_that_arrives_in_pieces(self):
+        pause = 0.05
         decider = self.decider("print(NAMES, flush=True)\nsys.stdin.readline()\n"
-                               "for part in '{\"action\":\"song\"}':\n    print(part, end='', flush=True)\n"
-                               "    time.sleep(0.05)\nprint(flush=True)\nsys.stdin.read()")
+                               "for part in PLAN:\n    print(part, end='', flush=True)\n"
+                               f"    time.sleep({pause})\nprint(flush=True)\nsys.stdin.read()")
         await self.settle(decider)
         began = time.monotonic()
-        self.assertIs(decider.ask(Request(0, world()), 0.2), Unanswered.LATE)
-        # The 17 pieces alone take 0.85 seconds.
-        self.assertLess(time.monotonic() - began, 0.85)
+        self.assertIs(decider.ask_song(self.SONG, 0.2), Unanswered.LATE)
+        self.assertLess(time.monotonic() - began, len(self.PLAN) * pause)
 
     async def test_an_incomplete_reply_is_missing_and_the_program_starts_again(self):
         for name, body in {
             "exits": "sys.stdin.readline()",
-            "exits inside its reply": "sys.stdin.readline()\nsys.stdout.write('{\"action\":\"song\"}')",
+            "exits inside its reply": "sys.stdin.readline()\nsys.stdout.write(PLAN)",
             "never ends its line": "sys.stdin.readline()\nwhile True:\n    sys.stdout.write(NAMES)",
         }.items():
             with self.subTest(name):
                 decider = self.decider("print(NAMES, flush=True)\n" + body)
                 first = await self.settle(decider)
-                self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
-                self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+                self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.EXITED)
+                self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
                 self.assertIsNot(await self.settle(decider), first)
 
     async def test_two_lines_for_one_question_are_not_an_answer(self):
         decider = self.decider("print(NAMES, flush=True)\nfor line in sys.stdin:\n"
-                               "    sys.stdout.write('{\"action\":\"song\"}\\n{\"action\":\"queue\"}\\n')\n"
+                               "    sys.stdout.write(PLAN + '\\n' + LATER + '\\n')\n"
                                "    sys.stdout.flush()")
         await self.settle(decider)
-        self.assertIsInstance(decider.ask(Request(0, world()), TIMEOUT), Refusal)
+        self.assertIsInstance(decider.ask_song(self.SONG, TIMEOUT), Refusal)
 
     async def test_a_line_nobody_asked_for_never_answers_the_next_question(self):
-        say = "print('{\"action\":\"%s\"}', flush=True)\n"
-        decider = self.decider("print(NAMES, flush=True)\nsys.stdin.readline()\n" + say % "song"
-                               + "while not os.path.exists(__file__ + '.go'):\n    time.sleep(0.005)\n"
-                               + say % "queue" + "sys.stdin.read()")
+        decider = self.decider("print(NAMES, flush=True)\nsys.stdin.readline()\nprint(PLAN, flush=True)\n"
+                               "while not os.path.exists(__file__ + '.go'):\n    time.sleep(0.005)\n"
+                               "print(LATER, flush=True)\nsys.stdin.read()")
         first = await self.settle(decider)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
         Path(decider.program + ".go").touch()
         await asyncio.to_thread(select.select, [first.link], [], [], TIMEOUT)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+        self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.EXITED)
         self.assertIsNot(await self.settle(decider), first)
 
     async def test_a_silent_program_is_replaced_on_demand_after_its_greeting_time(self):
         body = ("again = os.path.exists(__file__ + '.once')\nopen(__file__ + '.once', 'w').close()\n"
                 "again and print(NAMES, flush=True)\nfor line in sys.stdin:\n"
-                "    print('{\"action\":\"song\"}', flush=True)")
+                "    print(PLAN, flush=True)")
         decider = self.decider(body, greeting_timeout=1.0)
         self.assertIs(decider.ready(), Unanswered.STARTING)
         async with asyncio.timeout(TIMEOUT):
             while not Path(decider.program + ".once").exists():
                 await asyncio.sleep(0.005)
         self.assertIs(await self.settle(decider), Unanswered.EXITED)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
         await self.settle(decider)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
 
     async def test_a_program_that_cannot_serve_is_never_started_again(self):
-        other = "print(NAMES.replace('listener', 'listeners'), flush=True)\nsys.stdin.read()"
+        # The station checks even the fields that a song question does not send.
+        other = ("greeting = json.loads(NAMES)\ngreeting['names']['world'].remove('listener')\n"
+                 "print(json.dumps(greeting), flush=True)\nsys.stdin.read()")
         for name, program, reason in (
             ("missing", str(self.dir / "missing"), Unanswered.NOT_RUNNABLE),
             ("says nothing", self.program("pass"), Unanswered.NOT_RUNNABLE),
@@ -469,19 +468,19 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
                 self.addAsyncCleanup(decider.close)
                 self.assertIs(await self.settle(decider), reason)
                 with patch("clock_decider.subprocess.Popen") as launch:
-                    self.assertIs(decider.ask(Request(0, world()), TIMEOUT), reason)
+                    self.assertIs(decider.ask_song(self.SONG, TIMEOUT), reason)
                 launch.assert_not_called()
 
     async def test_a_start_that_fails_for_now_is_tried_again(self):
         decider = self.decider(self.ANSWERS)
         with patch("clock_decider.subprocess.Popen", side_effect=OSError(errno.EAGAIN, "busy")) as launch:
-            self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+            self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.EXITED)
             for _ in range(40):
                 self.assertIs(decider.ready(), Unanswered.EXITED)
             launch.assert_called_once()
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
         await self.settle(decider)
-        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
 
     async def test_a_greeting_alone_does_not_restart_a_program_on_idle_ticks(self):
         for code in (0, 1):
@@ -496,9 +495,9 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(child.link.fileno(), -1)
                     launch.assert_not_called()
                     decider.program = self.program(self.ANSWERS)
-                    self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+                    self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
                     await self.settle(decider)
-                    self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+                    self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
                     launch.assert_called_once()
 
     async def test_closing_stops_the_program_and_no_later_question_starts_one(self):
@@ -509,7 +508,7 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
                 process = decider._state.child.process if starting else child.process
                 await asyncio.wait_for(decider.close(), TIMEOUT)
                 self.assertIsNotNone(process.returncode)
-                self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+                self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.EXITED)
 
     @unittest.skipUnless(shutil.which("masc-radio-decide"), "masc-radio-decide is not built")
     async def test_live_playout_owns_the_decider_without_collecting_clock_logs(self):
@@ -530,13 +529,12 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         air.decider = decider
         previous = store.state_dir / "clock-shadow.jsonl"
         previous.write_bytes(b'{"legacy":true}\n')
-        question = SongQuestion(1000, 0, 10, 180, 60, 9000, None, (1100,))
 
         async def prepared():
             self.assertIsInstance(decider._state, Greeting)
             child = decider._state.child
             self.assertIs(await self.settle(decider), child)
-            self.assertEqual(decider.ask_song(question, TIMEOUT), SongEnding(1100, None))
+            self.assertEqual(decider.ask_song(self.SONG, TIMEOUT), SongEnding(1100, None))
             return child
 
         store.set_mode(PlaybackMode.OFF, now=at)
@@ -547,7 +545,7 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
             await air.tick(at)
             await air.tick(at)
             link.assert_called_once()
-        self.assertIs(decider.ask_song(question, TIMEOUT), Unanswered.STARTING)
+        self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.STARTING)
         first = await prepared()
         first.process.terminate()
         await asyncio.wait_for(asyncio.to_thread(first.process.wait), TIMEOUT)
@@ -560,7 +558,7 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(OSError):
                 await asyncio.wait_for(air.shutdown(), TIMEOUT)
         self.assertIsNotNone(second.process.returncode)
-        self.assertIs(decider.ask_song(question, TIMEOUT), Unanswered.EXITED)
+        self.assertIs(decider.ask_song(self.SONG, TIMEOUT), Unanswered.EXITED)
 
 
 @unittest.skipUnless(shutil.which("radio-store-driver"), "radio-store-driver is not built")
@@ -580,7 +578,7 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def case(at, deadline, bound, *, inputs, slot=Slot.HOSTLESS, served=0, action=Action.SILENCE, start=None, **facts):
         wanted = world(slot=slot, left=int(deadline - at), song=None, **facts)
-        return inputs, deadline, {"request": Request(served, wanted).as_json(), "bound": bound.value,
+        return inputs, deadline, {"request": asdict(Request(served, wanted)), "bound": bound.value,
                                   "action": action.value, "start": start}
 
     @asynccontextmanager
@@ -627,7 +625,7 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(set(reply), {"refused"})
                 else:
                     self.assertIn("ok", reply)
-                    self.assertEqual(reply["ok"]["request"], expected.as_json())
+                    self.assertEqual(reply["ok"]["request"], asdict(expected))
         return replies
 
     def queue_case(self, source, air, channel, at, segment, head):
@@ -684,7 +682,7 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
                             with store.playout_queue(channel) as waiting:
                                 self.assertEqual({line["id"] for line in waiting}, reading.queued, channel)
                         observed[channel] = {
-                            "request": Request(reading.served, reading.world).as_json(), "bound": reading.bound.value,
+                            "request": asdict(Request(reading.served, reading.world)), "bound": reading.bound.value,
                             "action": choice.action.value, "start": after["id"] if choice.started else None,
                         }
 
@@ -1055,7 +1053,6 @@ name = "Waiting"
             self.assertEqual((reply["ok"]["action"], reply["ok"]["start"]), expected)
 
     async def test_panel_duty_follows_the_actual_presenter_and_current_programme(self):
-        import json
         from models import ShiftStatus
         from radio_fixture import _kst_ts
 
@@ -1327,7 +1324,6 @@ review_panel_sources = {str(review).lower()}
 
     async def tick_with_report(self, seed, at, report, outputs, held):
         """Try the same ready report on a private copy. A tick can withdraw a stale draft."""
-        import json
         from contextlib import closing
         from air import AirEngine
         from clock_state import taken, world as observe
@@ -1365,7 +1361,7 @@ review_panel_sources = {str(review).lower()}
                 choice = taken(air, reading.before, after, at, reading.queued)
                 started = after["audio_file"] if choice.started else None
                 self.assertEqual((choice.action, started), (Action.SILENCE, None) if held else (Action.REPORT, audio))
-                return inputs, {"request": Request(reading.served, reading.world).as_json(), "bound": reading.bound.value,
+                return inputs, {"request": asdict(Request(reading.served, reading.world)), "bound": reading.bound.value,
                                 "deadline": ch.current_show(at, station.tz())[2], "action": choice.action.value,
                                 "start": started}
             finally:
@@ -1441,7 +1437,6 @@ review_panel_sources = {str(review).lower()}
         await self.compare_observations(archive, [(source, "main", at, self.devices(), observed)])
 
     async def test_incomplete_or_contradictory_inputs_never_become_an_empty_station(self):
-        from dataclasses import replace
         from models import SegmentKind
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 

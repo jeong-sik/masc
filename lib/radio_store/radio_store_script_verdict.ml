@@ -20,6 +20,7 @@ type cause =
   | Invalid_output
   | Input_refused
   | Output_limit_reached
+  | Answer_too_large
   | Outcome_unknown
   | Not_allowed
   | Request_id_reused
@@ -44,19 +45,21 @@ let fault_to_string = function
   | Laws.Excerpt_not_confirmed -> "excerpt_not_confirmed"
   | Laws.No_song_to_change -> "no_song_to_change"
 
-(* The last six are the words of the host for a request that ended without an
-   answer. *)
+(* All but the faults are the words of the host for a request that ended without
+   an answer that the station can read. *)
 let cause_to_string = function
   | Fault fault -> fault_to_string fault
   | Invalid_output -> "invalid_output"
   | Input_refused -> "input_refused"
   | Output_limit_reached -> "output_limit_reached"
+  | Answer_too_large -> "result_exceeds_frame"
   | Outcome_unknown -> "outcome_unknown"
   | Not_allowed -> "not_allowed"
   | Request_id_reused -> "request_id_reused"
 
 let ended_without_an_answer =
-  [ Invalid_output; Input_refused; Output_limit_reached; Outcome_unknown; Not_allowed; Request_id_reused ]
+  [ Invalid_output; Input_refused; Output_limit_reached; Answer_too_large; Outcome_unknown; Not_allowed;
+    Request_id_reused ]
 
 let outcome_to_string = function
   | Ruled decision -> Script.decision_to_string decision

@@ -24,12 +24,12 @@ shows = [ { start_hour = 0, end_hour = 1, title = "Night", host = "hana" },
 let hour = 3600.
 let during_the_morning = (2. *. hour) +. 300.
 
-let heard db n speaker at words =
+let heard ?(kind = "voice") db n speaker at words =
   Radio_break_cases.change db
     "INSERT INTO segments(id,kind,status,speaker,text,audio_file,duration,programme_key, \
                           created_at,started_at,ends_at,start_seq) \
-     VALUES (?1,'voice','finished',?2,?3,'voice',10,'show',?4,?4,?4+10,?5)"
-    [ Db.text (Printf.sprintf "line-%d" n); Db.text speaker; Db.text words; Db.real at; Db.number n ]
+     VALUES (?1,?6,'finished',?2,?3,'voice',10,'show',?4,?4,?4+10,?5)"
+    [ Db.text (Printf.sprintf "line-%d" n); Db.text speaker; Db.text words; Db.real at; Db.number n; Db.text kind ]
 
 let url = "https://transit.example/bus"
 
@@ -50,8 +50,8 @@ let desk ?(fits = Fun.const true) ?(fetched = fun _ -> Ok page) () : Question.de
 let context db = Radio_assignment_cases.context db station during_the_morning
 
 (* The station composes it in the transaction that files the script. *)
-let compose ?fits ?fetched db kept =
-  let ctx = context db in
+let compose ?ctx ?fits ?fetched db kept =
+  let ctx = match ctx with Some ctx -> ctx | None -> context db in
   Database.transaction db (fun w -> Question.write (Database.reading w) ctx (desk ?fits ?fetched ()) kept)
 
 let shown (question : Verdict.question) = Yojson.Safe.from_string question.text
@@ -68,6 +68,7 @@ let lines db =
 
 let whole db =
   lines db;
+  heard ~kind:"spot" db 4 "station" ((2. *. hour) +. 120.) "Rain until noon";
   let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"Jun"
       ~query:"Is there a late bus?" ~at:(2. *. hour) in
   let first = Radio_verdict_cases.script db ~copy:(copy ~request "The last bus leaves at eight") () in
@@ -89,7 +90,8 @@ let whole db =
   sources "which the records say, too" [ url, None ] (not_fetched asked.sources);
   Alcotest.(check string) "what the listener wrote" "Is there a late bus?"
     Json.(json |> member "listener_request" |> member "query" |> to_string);
-  texts "this programme and the one before it" [ "Good morning"; "The first trains are running" ]
+  texts "this programme and the one before it, with what the station announced"
+    [ "Rain until noon"; "Good morning"; "The first trains are running" ]
     (strings "text" (list "recently_aired" json))
 
 let room db =
@@ -113,6 +115,57 @@ let room db =
     (Result.is_error (compose db kept ~fits:(at_most 10)));
   let closed = ok (compose db kept ~fetched:(fun _ -> Error "the server answered with HTTP 404")) in
   sources "why there is no text" [ url, Some "the server answered with HTTP 404" ] (not_fetched closed.sources)
+
+(* Nothing ends at the turn of an hour there. *)
+let continuous = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "rin"
+|})
+
+let without_programmes db =
+  let day = 24. *. hour in
+  let at = (3. *. day) +. during_the_morning in
+  heard db 1 "rin" ((2. *. day) -. 60.) "Before yesterday";
+  heard db 2 "rin" (2. *. day) "Yesterday";
+  heard db 3 "rin" (at -. 360.) "Before the hour";
+  let kept = Radio_verdict_cases.script db ~copy:(copy "The last bus leaves at eight") () in
+  let question = ok (compose db kept ~ctx:(Radio_assignment_cases.context db continuous at)) in
+  texts "since yesterday began" [ "Before the hour"; "Yesterday" ]
+    (strings "text" (list "recently_aired" (shown question)))
+
+(* Long work on a script does not keep it from being judged. *)
+let rewritten db =
+  lines db;
+  let bytes request = String.length (Yojson.Safe.to_string request) in
+  let rewrite (kept : Script.kept) words =
+    let asked = Radio_verdict_cases.ask db ~sources:[ Radio_verdict_cases.held url ] kept in
+    let _ = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "revise" ~note:"Say on which days") in
+    write db (fun w ->
+      Script.revise w "first" ~revision:kept.script.sc_revision (ok (Copy.of_string (copy words))) ~at:104.) in
+  let kept = Radio_verdict_cases.script db ~copy:(copy "The last bus leaves at eight") () in
+  let kept = rewrite (rewrite kept "It leaves at eight on weekdays") "It leaves at eight, but not on holidays" in
+  let revisions question = List.map (fun row -> Json.(member "revision" row |> to_int))
+      (list "earlier_versions" (shown question)) in
+  let left_out question = Json.(shown question |> member "older_versions_left_out" |> to_bool) in
+  let check label (question : Verdict.question) expected =
+    Alcotest.(check (pair (list int) bool)) label expected (revisions question, left_out question);
+    sources "with the source" [ url, None ] (not_fetched question.sources) in
+  let whole = ok (compose db kept) in
+  check "both versions before it" whole ([ 2; 1 ], false);
+  let part name question = bytes (Json.member name (shown question)) in
+  let size = bytes (Verdict.widest_request kept whole.text) in
+  let without most = ok (compose db kept ~fits:(fun request -> bytes request <= size - most)) in
+  check "the lines go first" (without (part "recently_aired" whole)) ([ 2; 1 ], false);
+  let no_lines = ok (compose db kept ~fits:(fun request ->
+    let text = Json.(member "messages" request |> to_list |> List.hd |> member "text" |> to_string) in
+    list "recently_aired" (Yojson.Safe.from_string text) = [] && bytes request < size)) in
+  let size = bytes (Verdict.widest_request kept no_lines.text) in
+  let without most = ok (compose db kept ~fits:(fun request -> bytes request <= size - most)) in
+  check "then the oldest version" (without 1) ([ 2 ], true);
+  check "then the other one" (without (part "earlier_versions" no_lines)) ([], true)
 
 let several db =
   let kept = Radio_verdict_cases.script db ~copy:(copy ~urls:[ url; holidays ] "The last bus leaves at eight") () in

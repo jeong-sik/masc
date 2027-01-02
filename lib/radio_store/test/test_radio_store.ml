@@ -971,6 +971,8 @@ let () =
         station "a question holds all that belongs to the script" Radio_question_cases.whole;
         station "a source goes along whole or not at all" Radio_question_cases.room;
         station "one source without room does not take the others with it" Radio_question_cases.several;
+        station "earlier versions make room for the draft and its sources" Radio_question_cases.rewritten;
+        station "a channel without programmes remembers yesterday" Radio_question_cases.without_programmes;
         station "a guest's answer comes with the article behind the question" Radio_question_cases.answer;
         station "an approved script is recorded and queued" Radio_release_cases.from_a_patch;
         station "an invited editor can share a name with the patch output" Radio_release_cases.from_an_invitation;

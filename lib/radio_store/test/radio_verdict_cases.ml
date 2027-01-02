@@ -139,7 +139,8 @@ let faults db =
   check "no song" (answer "reselect") "no_song_to_change";
   check "no verdict" (answer "maybe") "invalid_output";
   List.iter (fun status -> check status (`Assoc [ "status", `String status ]) status)
-    [ "invalid_output"; "input_refused"; "output_limit_reached"; "outcome_unknown"; "not_allowed"; "request_id_reused" ];
+    [ "invalid_output"; "input_refused"; "output_limit_reached"; "result_exceeds_frame"; "outcome_unknown";
+      "not_allowed"; "request_id_reused" ];
   let asked = ask db (script db ~id:"unknown end" ()) in
   let result = `Assoc [ "status", `String "later" ] in
   Alcotest.(check bool) "no end that the host has" true

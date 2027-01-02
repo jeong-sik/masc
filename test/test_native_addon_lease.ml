@@ -135,6 +135,7 @@ let test_partial_slot_replacement () = with_fixture (fun fixture ->
   stop fixture c pid_c;
   let pid_b = start fixture b "b-started" in
   stop fixture b pid_b)
+let previous_boot = "7b650bef-b361-4d94-b447-02e38214c170"
 (* The surviving child owns the group in this boot. Reuse that exact
    number in the receipt of a different, already retired installation. *)
 let recover_previous_boot fixture ~group ~birth =
@@ -144,17 +145,19 @@ let recover_previous_boot fixture ~group ~birth =
   let write_birth started =
     write (Filename.concat directory "owner.json") (Yojson.Safe.to_string
       (`Assoc ["instance_id",`String "previous";"pid",`Int group;"started",`String started])) in
-  let boot = "7b650bef-b361-4d94-b447-02e38214c170" in
   let started = "darwin:1.000000" in
   write_birth started;
+  let expected : Lease.process = {instance_id="previous";pid=group;started} in
+  let current = match Kernel_boot.id () with Some id -> id | None -> Alcotest.fail "boot ID unavailable" in
+  rejected (Lease.confirm_previous_boot ~directory ~expected ~previous_boot:current);
   rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"replacement");
   (match String.split_on_char ':' birth with
    | ["darwin";_] ->
        let args = [|!launcher;"confirm-previous-boot";"--instance";"previous";"--slot";directory;
-         "--pid";string_of_int group;"--started";started;"--boot-id";boot|] in
+         "--pid";string_of_int group;"--started";started;"--boot-id";previous_boot|] in
        let child = Unix.create_process !launcher args Unix.stdin Unix.stdout Unix.stderr in
        check "operator confirms this retired launch" true (snd (Unix.waitpid [] child)=Unix.WEXITED 0)
-   | ["proc";_;_] -> write_birth ("proc:" ^ boot ^ ":1")
+   | ["proc";_;_] -> write_birth ("proc:" ^ previous_boot ^ ":1")
    | _ -> Alcotest.fail "unrecognized launcher identity");
   ok (Lease.request_termination old);settled old;
   let replacement = prepare [directory] "replacement" in
@@ -183,9 +186,14 @@ let test_receipt_not_signal_authority () = with_fixture (fun fixture ->
   let pid = start fixture a "a-started" in
   let owner = Filename.concat directory "owner.json" in
   let original = In_channel.with_open_bin owner In_channel.input_all in
-  write owner (Yojson.Safe.to_string (`Assoc ["instance_id",`String "a";
-    "pid",`Int pid;"started",`String "darwin:1.000000"]));
+  let started = (live a).started in
+  let conflicting = match String.split_on_char ':' started with
+    | ["darwin";_] -> ["started",`String started;"kernel_boot",`String previous_boot]
+    | ["proc";_;tick] -> ["started",`String ("proc:" ^ previous_boot ^ ":" ^ tick)]
+    | _ -> Alcotest.fail "unrecognized launcher identity" in
+  write owner (Yojson.Safe.to_string (`Assoc (("instance_id",`String "a")::("pid",`Int pid)::conflicting)));
   rejected (Lease.request_termination a);
+  rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"replacement");
   Unix.kill pid 0;
   write owner original;
   stop fixture a pid)

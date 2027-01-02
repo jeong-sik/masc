@@ -213,8 +213,10 @@ macOS에서 부팅 UUID 없이 남은 실행은 먼저 일반 분리를 시도�
 독립적으로 확인했을 때만 아래 명령을 쓴다. 시작 시각만으로 추정하거나 새 UUID를 발급하지 않는다.
 확인할 수 없으면 그룹이 끝난 뒤 일반 분리를 다시 시도한다.
 
-`slot`은 `<lane-addons 저장소>/native-claims/<설치 ID의 SHA-256 소문자 16진수>`의 절대 경로다.
-`masc_lane_inspect`가 반환한 실행 ID, `resource.pid`, `resource.started`를 `owner.json`과 대조한다.
+`masc_lane_inspect`에 정리할 `instance_id`를 전달한다. 인자 없이 조회하면 현재 실행 목록만 나온다.
+설치 ID는 반환된 `execution_authority.installation_id`다. 선언 없이 직접 시작한 실행은 설치 ID와
+`instance_id`가 같다. `slot`은 `<lane-addons 저장소>/native-claims/<설치 ID의 SHA-256 소문자 16진수>`의
+절대 경로다. 실행 ID, `resource.pid`, `resource.started`를 `owner.json`과 대조한 뒤 아래 순서대로 입력한다.
 
 ```sh
 masc-native-addon-launcher confirm-previous-boot \

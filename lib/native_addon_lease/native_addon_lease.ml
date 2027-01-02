@@ -194,12 +194,17 @@ let reserved_instance slot instance = with_history slot instance (fun fd ->
   | Reserved -> Ok ()
   | Consumed -> Error Consumed_claim
   | Revoked -> Error (Stale_claim (Printf.sprintf "instance %s was revoked in native claim %s" instance slot.path)))
+(* A process of another account can reuse the PID. EPERM says the
+   number is occupied. Only the birth token can name its incarnation. *)
+let pid_in_use pid =
+  match Unix.kill pid 0 with
+  | () | exception Unix.Unix_error (Unix.EPERM,_,_) -> true
+  | exception Unix.Unix_error (Unix.ESRCH,_,_) -> false
 let original_alive process =
-  try Unix.kill process.pid 0;
-    match Posix_spawn_detached.process_start process.pid with
-    | Some started -> Ok (String.equal started process.started)
-    | None -> Error Identity_unavailable
-  with Unix.Unix_error (Unix.ESRCH,_,_) -> Ok false
+  if not (pid_in_use process.pid) then Ok false else
+  match Posix_spawn_detached.process_start process.pid with
+  | Some started -> Ok (String.equal started process.started)
+  | None -> Error Identity_unavailable
 let other_boot = function
   | Unnamed -> Ok false
   | Linux id | Darwin id | Confirmed id ->
@@ -493,16 +498,13 @@ let confirm_previous_boot ~directory ~(expected:process) ~previous_boot =
               refused "expected the exact owner receipt without a boot identity" in
         let* holder = lease_holder slot in
         if Option.is_some holder then refused "the native lease is held" else
-        (match Unix.kill process.pid 0 with
-         | () -> refused "the process number is still in use"
-         | exception Unix.Unix_error (Unix.ESRCH,_,_) ->
-             match darwin_time process.started,
-                   Option.bind (Posix_spawn_detached.process_start 1) darwin_time with
-             | Some start,Some init when start < init ->
-                 write_metadata slot "owner.json" (owner_json process (Confirmed boot));
-                 Ok ()
-             | Some _,Some _ | None,_ | Some _,None ->
-                 refused "cannot confirm a Darwin start before this boot")
+        if pid_in_use process.pid then refused "the process number is still in use" else
+        (match darwin_time process.started,Option.bind (Posix_spawn_detached.process_start 1) darwin_time with
+         | Some start,Some init when start < init ->
+             write_metadata slot "owner.json" (owner_json process (Confirmed boot));
+             Ok ()
+         | Some _,Some _ | None,_ | Some _,None ->
+             refused "cannot confirm a Darwin start before this boot")
     | [] | _::_::_ -> refused "expected one native installation slot")
 let live_holder {process;boot} =
   match boot with

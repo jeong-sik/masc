@@ -14,7 +14,9 @@ let () =
         (match instance with
          | Some instance_id -> Native_addon_lease.exec ~instance_id ~directories ~command ~arguments
          | None -> Error (Native_addon_lease.Invalid_claim "--instance is required"))
-    | _ -> Error (Native_addon_lease.Invalid_claim "usage: masc-native-addon-launcher --instance ID --slot PRIVATE_DIR [--slot PRIVATE_DIR] -- COMMAND [ARG ...]") in
+    | _ -> Error (Native_addon_lease.Invalid_claim
+        "usage: masc-native-addon-launcher --instance ID --slot PRIVATE_DIR [--slot PRIVATE_DIR] -- COMMAND [ARG ...]\n\
+         or: masc-native-addon-launcher confirm-previous-boot --instance ID --slot PRIVATE_DIR --pid PID --started TOKEN --boot-id UUID") in
   match options None [] (List.tl (Array.to_list Sys.argv)) with
   | Ok () -> ()
   | Error error -> prerr_endline (Native_addon_lease.error_to_string error);exit 1

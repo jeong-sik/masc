@@ -252,14 +252,13 @@ let with_writer path save =
       save current)
   with Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 
-let save writes path ~was text =
+let save ?(guard = fun () -> Ok ()) writes path ~was text =
   with_writer path (fun current ->
     let* () = current was in
-    if String.equal was text then Ok ()
+    if String.equal was text then guard ()
     else
-      let verify expected = Result.map_error (fun why -> `Changed why) (current expected) in
-      let check () = verify was in
-      Addon_records.Writes.perform writes (fun ~fsync ->
-        let* () = Addon_records.Disk.replace_checked ~fsync ~check path text in
-        verify text)
+      let matches expected () =
+        let check = let* () = current expected in guard () in
+        Result.map_error (fun why -> `Changed why) check in
+      Addon_records.Disk.publish_checked writes ~check:(matches was) ~verify:(matches text) path text
       |> Result.map_error (function `Io_error why | `Changed why -> why))

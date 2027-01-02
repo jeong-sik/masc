@@ -57,10 +57,16 @@ val programmes : string -> edit list -> (string, string) result
     programmes, even when those numbers came from their positions.
     Additions cannot reuse numbers removed in the same edit. *)
 
-val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
+val save :
+  ?guard:(unit -> (unit, string) result) ->
+  Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
 (** Take the same nonblocking directory lock as the operator's voice editor.
     Check its identity, contents and permissions before staging and again
     immediately before rename. Re-read the published bytes after syncing
     the directory. Only a change writes a new, owner-only file.
+    A [guard] checks another input to the edit, such as the voice
+    mappings. Check it even for an unchanged file. Both editors
+    observe publication from rename so a refusal after staging still
+    proves that this edit did not replace the operator's file.
     This serializes cooperating writers. An independent editor that ignores
     the directory lock can still replace the file. *)

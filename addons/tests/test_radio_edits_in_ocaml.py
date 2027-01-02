@@ -302,9 +302,11 @@ class EditsInOcaml(unittest.TestCase):
     def test_the_original_is_checked_after_sync_and_staging_files_are_private(self) -> None:
         root = self.folder()
         before, ours, theirs = (f'[station]\nname = "{name}"\n' for name in ("첫 방송", "새 편성", "다른 편성"))
-        cases = (("raced", ["another", theirs], theirs, "started", False),
+        # Only a rename can publish our change. A stale station or a failure
+        # syncing the private staging file is still a proven refusal.
+        cases = (("raced", ["another", theirs], theirs, "nothing", False),
                  ("superseded", ["after rename", theirs], theirs, "started", False),
-                 ("file failure", "file", before, "started", False),
+                 ("file failure", "file", before, "nothing", False),
                  ("directory failure", "directory", ours, "started", False),
                  ("saved", None, ours, "done", True))
         for label, event, wanted, state, saved in cases:

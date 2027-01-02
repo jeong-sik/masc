@@ -579,7 +579,7 @@ default_host = "host-a"
         write_manifest(["./masc-addon-worker", "radio-controller", "--state-dir", "{state_dir}",
                         "--max-reply-bytes", "{max_reply_bytes}", "--station-socket", str(self.link)])
         service = pkg / "radio-service.toml"
-        service.write_text("command = " + json.dumps([*cmd, "--station-service"]) + "\n", encoding="utf-8")
+        service.write_text("command = " + json.dumps([*cmd, "--published-service"]) + "\n", encoding="utf-8")
         service.chmod(0o600)
         fake_file = str(pkg / "station_service.py")
 
@@ -594,7 +594,7 @@ default_host = "host-a"
             "--state-dir", str(state_dir.resolve()),
             "--max-reply-bytes", "524288",
             "--station-socket", str(self.link),
-            "--station-service",
+            "--published-service",
         ]
         mock_execv.assert_called_once_with(sys.executable, expected_argv)
 

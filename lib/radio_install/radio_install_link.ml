@@ -27,7 +27,7 @@ let timing directory =
   timeout, retry
 
 let service_command worker =
-  let argv = worker @ [ "--station-service" ] in
+  let argv = worker @ [ "--published-service" ] in
   let text = "command = [" ^ String.concat ", " (List.map Otoml_strings.quote argv) ^ "]\n" in
   let* parsed = Otoml_strings.parse text in
   let* doc = Table.table service parsed in
@@ -45,9 +45,9 @@ let launch ~directory ~socket ~worker =
       "--max-reply-bytes"; "{max_reply_bytes}"; "--station-socket"; path ],
     Some document
 
-(* Both processes bind the greeting to the package and every word passed
-   to execv. NUL cannot be part of a Unix argument. The controller only
-   reads that invocation, even when there is no service listening. *)
+(* Bind the greeting to the published launcher and the arguments passed
+   to execv. Framework launchers can replace argv[0]. NUL cannot occur in
+   a Unix argument. The controller never starts the station itself. *)
 let greeting ~directory ~state ~limit ~socket_path =
   let* doc = load directory service in
   let* () = Table.only [ "command" ] doc in

@@ -16,6 +16,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import shlex
 import shutil
 import socket
 import subprocess
@@ -545,7 +546,12 @@ class PublishedController(unittest.IsolatedAsyncioTestCase):
     async def test_a_published_controller_can_rejoin_but_cannot_start_or_replace_a_clock(self):
         station = publication.publisher(self)
         address = station.base / "방송.sock"
-        result = station.install("--station-socket", str(address), "--python", sys.executable, "--no-youtube")
+        # As with a macOS framework launcher, argv[0] inside the interpreter
+        # differs from the path selected at publication.
+        launcher = station.base / "station python"
+        launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        launcher.chmod(0o700)
+        result = station.install("--station-socket", str(address), "--python", str(launcher), "--no-youtube")
         path = Path(result["manifest_path"])
         package = path.parent
         manifest = tomllib.loads(path.read_text())
@@ -609,7 +615,7 @@ class PublishedController(unittest.IsolatedAsyncioTestCase):
         state = root / "state"
         command = [PROGRAM, "radio-controller", "--state-dir", str(state),
                    "--max-reply-bytes", "524288", "--station-socket", str(address)]
-        invocation = ["/unused", "-B", "worker.py", *command[2:], "--station-service"]
+        invocation = ["/unused", "-B", "worker.py", *command[2:], "--published-service"]
         (root / "radio-service.toml").write_text(document({"command": invocation}))
         config = root / "station-link.toml"
         config.write_text("handshake_seconds = 0.25\nconnect_retry_seconds = 0.01\n")

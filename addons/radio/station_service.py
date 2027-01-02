@@ -93,6 +93,26 @@ def bind_socket(path: Path):
                     path.unlink()
 
 
+def published_command():
+    service = Path(__file__).resolve().with_name("radio-service.toml")
+    command = tomllib.loads(read_private_file(service, secret=True).decode())["command"]
+    if (not isinstance(command, list) or not all(isinstance(arg, str) and arg for arg in command)
+            or command[1:3] != ["-B", "worker.py"] or not Path(command[0]).is_absolute()):
+        raise ValueError("Invalid separate station command")
+    return command
+
+
+def invocation(mode, actual):
+    if mode == "direct":
+        return actual
+    if mode == "published":
+        # macOS framework launchers and environment shims exec another
+        # interpreter. Its argv[0] can change. Bind the selected launcher
+        # from the same release as the controller and retain every argument.
+        return [published_command()[0], *actual[1:]]
+    raise ValueError("Unknown station launch mode")
+
+
 def identity(args) -> bytes:
     """Bind the link to the installed package, resolved state and full invocation.
 
@@ -279,17 +299,16 @@ def run_published(argv=None):
             socket_path = Path(address)
         case _:
             parser.error("Publish the radio package with --station-socket first")
-    service = tomllib.loads(read_private_file(package / "radio-service.toml", secret=True).decode())
-    command = service["command"]
-    if (not isinstance(command, list) or not all(isinstance(arg, str) and arg for arg in command)
-            or command[1:3] != ["-B", "worker.py"] or not Path(command[0]).is_absolute()):
-        parser.error("Invalid separate station command")
+    try:
+        command = published_command()
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(f"Invalid separate station command: {exc}")
     state = args.state_dir.resolve(strict=True)
     limit = manifest["resources"]["max_reply_bytes"]
     values = {"{state_dir}": str(state), "{max_reply_bytes}": str(limit)}
     argv = [values.get(arg, arg) for arg in command]
     station = build_parser().parse_args(argv[3:])
-    if (not station.station_service or not socket_path.is_absolute() or station.station_socket != socket_path
+    if (station.station_service != "published" or not socket_path.is_absolute() or station.station_socket != socket_path
             or station.base_path is None or station.installation != manifest["id"]
             or station.state_dir != state or station.max_reply_bytes != limit):
         parser.error("The separate station command does not match the installed controller")

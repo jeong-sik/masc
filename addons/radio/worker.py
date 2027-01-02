@@ -1246,7 +1246,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--station-socket", type=Path, help="Private Unix socket of a separately supervised station")
-    parser.add_argument("--station-service", action="store_true", help="Own the station independently of MCP stdio")
+    service = parser.add_mutually_exclusive_group()
+    service.add_argument("--station-service", dest="station_service", action="store_const", const="direct",
+                         help="Run a standalone station with its own command line")
+    service.add_argument("--published-service", dest="station_service", action="store_const", const="published",
+                         help="Use the launcher declared in this package's radio-service.toml")
     parser.add_argument("--max-reply-bytes", type=int, default=524288)
     parser.add_argument("--patchbay-worker", default="masc-addon-worker")
     parser.add_argument("--presenter-review", type=PresenterReview, choices=list(PresenterReview),
@@ -1296,5 +1300,6 @@ if __name__ == "__main__":
     with contextlib.suppress(asyncio.CancelledError):
         settings = build_parser().parse_args()
         if settings.station_service:
-            settings.station_command = sys.orig_argv
+            from station_service import invocation
+            settings.station_command = invocation(settings.station_service, sys.orig_argv)
         asyncio.run(serve(settings))

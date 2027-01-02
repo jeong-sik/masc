@@ -494,12 +494,12 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
         return dict(id=segment_id, private_question=private_question, voice_ready=voice_ready)
 
     @staticmethod
-    def devices(*, first=None, turn_running=False, recording_request=None, served=None, next_minute=None):
+    def devices(*, first=None, turn_running=False, recording_request=None, served=None, next_minute=None, outputs=()):
         """Facts supplied by the booth and the material selector before either clock runs."""
         return dict(turn_running=turn_running, recording_request=recording_request, first=first,
                     announced=None, chime=None, ambience=None, answer_by=None, next_minute=next_minute,
                     served=served, timed=None, opening=None, song=None, news=None, report=None, part=None,
-                    current_scripts=[])
+                    outputs=sorted(outputs))
 
     @staticmethod
     def case(at, deadline, bound, *, inputs, slot=Slot.HOSTLESS, served=0, action=Action.SILENCE, start=None, **facts):
@@ -1046,53 +1046,212 @@ host = "host-b"
                 cases.append(self.panel_case(revised, air, at, *waiting))
         await self.compare_observations(archive, cases)
 
-    async def test_request_reservation_needs_the_current_script_and_revision(self):
-        from models import Delivery, TrackSource
-        from radio_fixture import _kst_ts
-
-        def programme(title):
-            return f"""
+    @staticmethod
+    def request_programme(*, title="Requests", host="host-a", language="ko", review=False, hold=90,
+                          credit="Studio", direction="Keep the introduction short"):
+        return f"""
 [station]
 timezone = "Asia/Seoul"
+language = "{language}"
+request_hold_seconds = {hold}
 [participants]
-hosts = ["host-a"]
+hosts = ["host-a", "host-b"]
+standby_hosts = ["cover"]
 [[channels]]
 id = "main"
 name = "Listener radio"
 [[channels.shows]]
 title = "{title}"
-host = "host-a"
-start_hour = 0
-end_hour = 24
+host = "{host}"
+credit = "{credit}"
+direction = "{direction}"
+start_hour = 16
+end_hour = 18
+review_panel_sources = {str(review).lower()}
 """
 
-        at = _kst_ts(16, 12)
-        original = programme("Requests")
+    async def request_draft(self, air, host, at):
+        from models import Delivery, TrackSource
+
+        # Only the draft can hold the floor. Its original listener request is already too old.
+        expired = at - air.config.station.request_hold_seconds
+        song = air.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                      artist="Sky", title="Hills", seconds=140, now=expired - 2)
+        request = air.store.add_listener_request(channel="main", listener_name="listener", query_text="Hills",
+                                                 track_id=song["id"], now=expired - 1)
+        draft = await air.speak(actor=host, channel="main", text="Here is {song}.", consent=True,
+                                request_id=request["id"], track_id=song["id"], delivery=Delivery.SCRIPTED)
+        self.assertFalse(air.store.has_pending_listener_request("main", since=expired))
+        self.assertTrue(air.store.has_pending_listener_request("main"))
+        return air.scripts._get(draft["script_id"])
+
+    async def test_revising_a_listener_script_does_not_restart_its_hold(self):
+        from models import binding_id
+        from radio_fixture import _kst_ts
+        from script_desk import Verdict
+
+        # The slot start is inclusive. The end of the first submission's hold is exclusive.
+        at = _kst_ts(16, 0)
+        original = self.request_programme()
         cases = []
         async with self.station_copy(original, at) as (archive, air):
-            # The request alone no longer holds the floor. Its new draft can reserve it.
-            expired = at - air.config.station.request_hold_seconds
-            song = air.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
-                                          artist="Sky", title="Hills", seconds=140, now=expired - 2)
-            request = air.store.add_listener_request(channel="main", listener_name="listener", query_text="Hills",
-                                                     track_id=song["id"], now=expired - 1)
-            draft = await air.speak(actor="host-a", channel="main", text="Here is {song}.", consent=True,
-                                    request_id=request["id"], track_id=song["id"], delivery=Delivery.SCRIPTED)
-            script, revision = draft["script_id"], draft["revision"]
-            self.assertFalse(air.store.has_pending_listener_request("main", since=expired))
+            draft = await self.request_draft(air, "host-a", at)
+            script = draft["script_id"]
+            air.clock = lambda: at + 20
+            await air.scripts.review("editor", script, 1, Verdict.REVISE, "Name the artist first.", None,
+                                     draft["review_event_id"], lambda: None)
+            air.scripts.revise("host-a", script, 1, "Sky plays Hills for our listener.", True, None)
             row = air.scripts._get(script)
-            for source, reserved in ((original, True), (programme("Concert"), False)):
+            self.assertEqual((row["revision"], row["submitted_at"]), (2, at + 20))
+            end = draft["submitted_at"] + air.config.station.request_hold_seconds
+            now = row["submitted_at"]
+            back = binding_id("script", "host-a")
+            other = binding_id("script", "host-b")
+            both = {"script_review", back}
+            for source, when, outputs, current, held in (
+                (original, now, set(), True, True),
+                (original, now, both, True, True),
+                (original, now, {back}, False, False),
+                (original, now, {"script_review"}, False, False),
+                (original, now, {"script_review", other}, False, False),
+                (self.request_programme(title="Concert"), now, both, False, False),
+                (self.request_programme(host="host-b"), now, both, False, False),
+                (self.request_programme(language="en"), now, both, False, False),
+                (self.request_programme(credit="Guest studio"), now, both, False, False),
+                # The private direction is outside the programme shown to listeners.
+                (self.request_programme(direction="Mention the recording"), now, both, True, True),
+                (self.request_programme(review=True), now, both, False, False),
+                (self.request_programme(hold=20), now, both, True, False),
+                (original, math.nextafter(end, -math.inf), both, True, True),
+                (original, end, both, True, False),
+            ):
                 air.config.station_path.write_text(source, encoding="utf-8")
                 air.config.reload_strict()
-                current = air.scripts._current(row, at)
-                self.assertIs(current, reserved)
-                observed = self.reading(air, at)
-                self.assertIs(observed.world.listener, reserved)
-                inputs = {**self.devices(), "current_scripts": [[script, revision, current]]}
-                cases.append((source, "main", at, inputs, observed))
-                for missing in ([], [[request["id"], revision, current]], [[script, revision + 1, current]]):
-                    cases.append((source, "main", at, {**inputs, "current_scripts": missing}, None))
+                air.wired_outputs = outputs
+                self.assertIs(air.scripts._current(row, when), current)
+                observed = self.reading(air, when)
+                self.assertIs(observed.world.listener, held)
+                cases.append((source, "main", when, self.devices(outputs=air.wired_outputs), observed))
+            # Even a correct answer for the exact revision is not an equipment fact.
+            for supplied in ([], [[script, 2, True]], [[script, 2, False]], [[script, 1, True]]):
+                inputs = {**self.devices(outputs=both), "current_scripts": supplied}
+                cases.append((original, "main", now, inputs, None))
         await self.compare_observations(archive, cases)
+
+    async def tick_with_report(self, seed, at, report, outputs, held):
+        """Try the same ready report on a private copy. A tick can withdraw a stale draft."""
+        import json
+        from contextlib import closing
+        from air import AirEngine
+        from clock_state import taken, world as observe
+        from radio_fixture import FakeVoice
+        from station_breaks import Rotation, StationBreaks, StationClip
+        from store import RadioStore
+        from traffic import read_plan
+
+        with tempfile.TemporaryDirectory() as folder, closing(RadioStore(Path(folder))) as store:
+            self.assertFalse(seed.store.db.in_transaction)
+            seed.store.db.backup(store.db)
+            air = AirEngine(store, seed.config, FakeVoice(store.audio_dir), clock=lambda: at, wired_outputs=outputs)
+            try:
+                plan = Path(folder) / "traffic.json"
+                plan.write_text(json.dumps(dict(version=1, source="seoul_topis", channels=["main"], interval_minutes=5)))
+                plan.chmod(0o600)
+                air.traffic.home, air.traffic.plan = plan.parent, read_plan(plan.parent)
+                audio, duration = report.filename, report.duration
+                shutil.copy2(seed.store.audio_dir / audio, store.audio_dir / audio)
+                air.traffic.latest = report
+                # No fallback notice or music is scheduled at this cut.
+                air.breaks = StationBreaks(store.audio_dir, [
+                    StationClip("Notice", "Later", "notice.mp3", 5, None, Rotation(start=at + 60)),
+                    StationClip("Song", "Later", "song.mp3", 60, 2, Rotation("original", start=at + 60)),
+                ])
+                station = air.config.station
+                ch = station.channel("main")
+                inputs = {**self.devices(outputs=air.wired_outputs), "report": {"id": audio, "seconds": duration}}
+                before = store.db.total_changes
+                reading = observe(air, ch, station, at, None, None)
+                self.assertEqual(store.db.total_changes, before)
+                self.assertEqual((reading.world.listener, reading.world.report), (held, duration))
+                await air.tick(at)
+                after = air.current_air(ch, at, observe=True)
+                choice = taken(air, reading.before, after, at, reading.queued)
+                started = after["audio_file"] if choice.started else None
+                self.assertEqual((choice.action, started), (Action.SILENCE, None) if held else (Action.REPORT, audio))
+                return inputs, {"request": Request(reading.served, reading.world).as_json(), "bound": reading.bound.value,
+                                "deadline": ch.current_show(at, station.tz())[2], "action": choice.action.value,
+                                "start": started}
+            finally:
+                await air.shutdown()
+
+    async def test_a_cover_needs_review_and_their_own_return_to_hold_a_report(self):
+        from models import binding_id
+        from radio_fixture import _kst_ts
+        from station_breaks import Rotation, StationClip
+
+        source, at = self.request_programme(), _kst_ts(16, 12)
+        back = binding_id("script", "cover")
+        scheduled = binding_id("script", "host-a")
+        ports = {"script_review", scheduled, back}
+        requests, expected = [], []
+        async with self.station_copy(source, at) as (archive, air):
+            station = air.config.station
+            show, start, end = station.channel("main").current_show(at, station.tz())
+            shift = air.store.upsert_shift(channel="main", slot_start=start, slot_end=end, show_title=show.title,
+                                           host="cover", now=at - 1)
+            self.assertIsNotNone(shift["programme_booking_id"])
+            row = await self.request_draft(air, "cover", at)
+            self.assertTrue(air.scripts._current(row, at))
+            audio, duration = await air.voice.synthesize("station", "Roads")
+            report = StationClip("Roads", "Roads", audio, duration, None, Rotation("traffic", start=at, end=at + 60))
+            for outputs, held in ((ports, True), (ports - {scheduled}, True),
+                                  (ports - {back}, False), (ports - {"script_review"}, False)):
+                inputs, outcome = await self.tick_with_report(air, at, report, outputs, held)
+                requests.append(["decide", source, "main", at, inputs])
+                expected.append({"ok": outcome})
+        replies = await self.decisions(archive, requests)
+        for request, actual, wanted in zip(requests, replies, expected, strict=True):
+            with self.subTest(outputs=request[-1]["outputs"]):
+                self.assertEqual(actual, wanted)
+
+    async def test_rebooking_the_same_presenter_does_not_restore_the_old_script(self):
+        from radio_fixture import _kst_ts
+
+        source, at = self.request_programme(), _kst_ts(16, 12)
+        async with self.station_copy(source, at) as (archive, air):
+            station = air.config.station
+            show, start, end = station.channel("main").current_show(at, station.tz())
+
+            def book(host, when):
+                return air.store.upsert_shift(channel="main", slot_start=start, slot_end=end, show_title=show.title,
+                                              host=host, now=when)["programme_booking_id"]
+
+            first = book("cover", at - 1)
+            row = await self.request_draft(air, "cover", at)
+            self.assertTrue(air.scripts._current(row, at))
+            book("host-b", at + 1)
+            self.assertNotEqual(book("cover", at + 2), first)
+            self.assertFalse(air.scripts._current(row, at + 2))
+            observed = self.reading(air, at + 2)
+            self.assertFalse(observed.world.listener)
+        await self.compare_observations(archive, [(source, "main", at + 2, self.devices(), observed)])
+
+    async def test_an_approved_request_without_audio_remains_reserved_but_permits_fill(self):
+        from radio_fixture import _kst_ts
+        from script_desk import Verdict
+
+        source, at = self.request_programme(), _kst_ts(16, 12)
+        async with self.station_copy(source, at) as (archive, air):
+            draft = await self.request_draft(air, "host-a", at)
+            with patch.object(air.voice, "synthesize", return_value=(None, 0.0)):
+                approved = await air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None,
+                                                    None, draft["review_event_id"], lambda: None)
+            self.assertTrue(approved["awaiting_recording"])
+            self.assertTrue(air.scripts.has_reserved_request("main", at))
+            self.assertFalse(air.scripts.has_reserved_request("main", at, for_fill=True))
+            observed = self.reading(air, at)
+            self.assertFalse(observed.world.listener)
+        await self.compare_observations(archive, [(source, "main", at, self.devices(), observed)])
 
     async def test_incomplete_or_contradictory_inputs_never_become_an_empty_station(self):
         from dataclasses import replace
@@ -1124,8 +1283,8 @@ end_hour = 24
         invalid += [{**facts, **bad} for bad in (
             {"stage_audio": False}, {"live_questions": []}, {"live_questions": [[question["id"], live]]},
             {"live_questions": [[question["id"], True]]},
-            {"current_scripts": [["script", 2, True], ["script", 2, False]]},
-            {"current_scripts": [["script", 0, False]]}, {"first": {**head, "id": "other"}},
+            {"outputs": None}, {"outputs": "script_review"}, {"outputs": [""]}, {"outputs": [False]},
+            {"outputs": ["script_review", "script_review"]}, {"first": {**head, "id": "other"}},
             {"first": {**head, "id": "missing"}}, {"first": {**head, "continues": "false"}},
             {"timed": {"id": "unpaid", "slot": -1, "paid": False}}, {"served": -1},
             {"report": {"id": "silence", "seconds": 0}}, {"recording_request": ["one"]},

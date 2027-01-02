@@ -203,10 +203,8 @@ let observe stage : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let module Inputs = Radio_clock_requests in
     let module Wire = Radio_clock_wire in
     let* config, at = station_at source instant in
-    let* input = Inputs.read facts in
-    let+ decision = Radio_store.Clock.replay stage config ~channel ~at
-        ~observe:(Inputs.observe input)
-        ~current_script:(Inputs.current_script input) in
+    let* observe = Inputs.read facts in
+    let+ decision = Radio_store.Clock.replay stage config ~channel ~at ~observe in
     let request = Wire.request_json { served = decision.served; world = decision.world } in
     `Assoc [ "request", request; "bound", written (Wire.boundary_name decision.reason);
              "deadline", `Float decision.deadline; "action", written (Wire.action_name decision.action);

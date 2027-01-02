@@ -85,6 +85,9 @@ val read :
 (** Supply the settings file's station and the tick's Unix time. Dynamic
     channels and timetables are read in this transaction. The callbacks read
     the same programme and time without mutating the station.
+    [live_question] supplies guest availability for every open question
+    on this channel. A positive observation requires an actual broadcast
+    in the reply window. A question queued for preparation is insufficient.
 
     [first] is the queue head after expiry and withdrawals, including a
     private question still awaiting its recording. Use this same head for

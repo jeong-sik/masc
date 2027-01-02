@@ -190,7 +190,31 @@ let broadcast stage station ~channel ~at =
     let+ plan = programme db ctx ~stage:stage_audio in
     { regime = Laws.running now plan; slot = Laws.format_of plan; air; stage_audio; segment; queue })
 
-let floor db ctx ~hold ~live_question (available : _ available) =
+(* The booth can report that a guest is no longer on duty. It cannot
+   turn an unaired or expired invitation into an on-air question. A
+   queued question may be usable for preparing a reply before broadcast.
+   Check every observation even if another guest is already waiting. *)
+let waiting ctx ~live ~now ~live_question asks =
+  let module Panel_laws = Radio_panel_laws in
+  let cutoff = Instant.parts (ctx.at -. float_of_int ctx.station.panel_ask_timeout_seconds) in
+  let eligible (ask : Radio_store_ask.kept) =
+    let exchange = Radio_store_ask.exchange ask in
+    live && Panel_laws.usable cutoff exchange &&
+    match Panel_laws.question exchange with
+    | None -> false
+    | Some q ->
+      Panel_laws.named ask.ask.ak_question q.pc_id && Panel_laws.on_air q &&
+      Option.fold ~none:false ~some:(fun start -> start <= now) q.pc_started in
+  let rec check found = function
+    | [] -> Ok found
+    | ask :: rest ->
+      let* reported = live_question ctx ask in
+      if reported && not (eligible ask) then
+        Error ("No live broadcast for panel question " ^ ask.ask.ak_id)
+      else check (reported || found) rest in
+  check false asks
+
+let floor db ctx ~live ~now ~hold ~live_question (available : _ available) =
   let channel = ctx.place.channel.id in
   (* This is the settled queue. A previous programme's withdrawn item
      cannot bar the opening, and a private question is still a head. *)
@@ -201,7 +225,7 @@ let floor db ctx ~hold ~live_question (available : _ available) =
       ln_linked = line.continues; ln_own_voice = own && line.voice_ready } in
   let* fl_line = optional front available.first in
   let* asks = Panel.undecided db ~channel () in
-  let* fl_question = any (live_question ctx) asks in
+  let* fl_question = waiting ctx ~live ~now ~live_question asks in
   let+ fl_pickup = pickup db ~channel ~programme:ctx.programme ~hold in
   { Laws.fl_line; fl_question; fl_pickup; fl_turn = available.turn_running;
     fl_announced = Option.is_some available.announced; fl_chime = Option.is_some available.chime }
@@ -275,7 +299,7 @@ let decide db station ~channel ~at ~observe ~live_question ~current_script =
     let hold = Instant.parts (float_of_int ctx.station.panel_pickup_hold_seconds) in
     let* plan = programme db ctx ~stage:available.stage_audio in
     let* cut = deadline ctx available in
-    let* floor = floor db ctx ~hold ~live_question available in
+    let* floor = floor db ctx ~live:plan.pr_live ~now ~hold ~live_question available in
     let* requests = requests db ctx ~now ~current_script available.recording_request in
     let* offers = offers available in
     let* active, ends = active db ctx ~now in

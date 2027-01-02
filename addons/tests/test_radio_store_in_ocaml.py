@@ -154,10 +154,11 @@ def answer(store: RadioStore, request: Request) -> dict[str, object]:
     try:
         match request:
             case ["open channel", dict() as entry, float() as at]:
-                # Opening a stored row is independent of the file selected by a later station query.
-                one, = StationConfig(channels=()).with_dynamic_channels([entry]).channels
+                # The writer trims and composes labels. The stored-row reader
+                # preserves them, including an explicitly supplied frequency.
                 fields = {key: normalize("NFC", value.strip()) if isinstance(value, str) else value
                           for key, value in entry.items()}
+                one, = StationConfig(channels=()).with_dynamic_channels([fields]).channels
                 fixture_row(store, "dynamic_channels", {**fields, "frequency": one.frequency}, at)
                 return {"ok": None}
             case ["close channel", str() as channel_id]:
@@ -335,6 +336,20 @@ class StoreInOcaml(unittest.TestCase):
                 asked: Request = ["station", str(path), [rng.randrange(1_262_304_000, 2_524_608_000) for _ in range(4)]]
                 requests.extend([asked] * rng.randint(1, 2))
         return requests
+
+    def test_opening_normalizes_the_frequency_only_at_write_time(self) -> None:
+        ours, theirs = self.folder / "native", self.folder / "fixture"
+        requests = [
+            ["open channel", {"id": "pop", "name": "Pop", "frequency": " Cafe\u0301 "}, 1.0],
+            ["open channel", {"id": "jazz", "name": "Music"}, 2.0],
+        ]
+        with closing(RadioStore(theirs)) as store:
+            self.assertEqual([answer(store, request) for request in requests], [{"ok": None}] * 2)
+        self.assertEqual(ask(ours, requests), [{"ok": None}] * 2)
+        for folder in (ours, theirs):
+            with closing(RadioStore(folder)) as store:
+                self.assertEqual(dict(store.db.execute("SELECT id, frequency FROM dynamic_channels")),
+                                 {"pop": "Café", "jazz": "JAZZ"})
 
     def test_the_same_work_leaves_the_same_records(self) -> None:
         rng = random.Random(62_100)

@@ -633,6 +633,10 @@ id = "cinema"''')
                   patch("asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as launch):
                 cards.start(restart_after=60.0)  # Longer than the test, unless shutdown wakes it.
                 await waiting.wait()
+                for channel in ("main", "cinema"):
+                    with self.assertRaises(NotesUnavailable):
+                        await cards.recent(channel)
+                await cards.look_for([])
                 await cards.close()
                 launch.assert_awaited_once()
 

@@ -83,6 +83,7 @@ class StdioLineProcess(Generic[RefusalT]):
         self._shutdown = asyncio.Event()
         self._supervisor: asyncio.Task[None] | None = None
         self._restart_after: float | None = None
+        self._waiting_to_restart = False
         # One question at a time on the pipe: an answer belongs to the line written before it.
         self._lock = asyncio.Lock()
         # Set once and kept: another version or a missing program will not change by retrying.
@@ -135,8 +136,14 @@ class StdioLineProcess(Generic[RefusalT]):
         if self._closed or self._refused is not None or self._process is not None:
             return None
         delay = self._restart_after if pending is not None else None
-        self._transition = asyncio.create_task(self._launch(delay=delay))
+        self._schedule(delay=delay)
         return self._transition
+
+    def _schedule(self, *, delay: float | None, previous: asyncio.subprocess.Process | None = None) -> None:
+        # Publish the delay before scheduling. An incoming question can arrive
+        # before the launch coroutine has had its first turn.
+        self._waiting_to_restart = delay is not None
+        self._transition = asyncio.create_task(self._launch(previous=previous, delay=delay))
 
     async def request_until(self, line: str, deadline: float) -> bytes | ExchangeFailure:
         """Send one line and read one complete newline-terminated reply before `deadline`."""
@@ -151,6 +158,8 @@ class StdioLineProcess(Generic[RefusalT]):
                     if loop.time() >= deadline:
                         return ExchangeFailure.LATE
                     pending = self._ensure_start()
+                    if self._waiting_to_restart:
+                        return ExchangeFailure.EXITED
                     if pending is not None:
                         await asyncio.shield(pending)
                         if self._closed:
@@ -185,15 +194,16 @@ class StdioLineProcess(Generic[RefusalT]):
     def _replace(self, process: asyncio.subprocess.Process) -> None:
         # Detach synchronously before unlocking the exchange.
         self._process = None
-        self._transition = asyncio.create_task(self._launch(previous=process, delay=self._restart_after))
+        self._schedule(previous=process, delay=self._restart_after)
 
     async def _launch(self, *, previous: asyncio.subprocess.Process | None = None, delay: float | None = None) -> None:
         if previous is not None:
             await end_process(previous)
-        # All callers join the same delayed launch. Shutdown interrupts the delay.
+        # A question during this delay cannot accelerate a retry or queue for it.
         if delay is not None and not self._closed:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._shutdown.wait(), delay)
+        self._waiting_to_restart = False
         if self._closed:
             return
         try:

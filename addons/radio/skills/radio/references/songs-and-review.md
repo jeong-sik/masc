@@ -20,6 +20,7 @@
 - `performer`에는 가수나 밴드의 앨범과 글이 있습니다. 앨범 목록도 MusicBrainz에서 왔습니다.
 - 자료는 검색한 뒤부터 모읍니다. `looking_up`이면 원고를 쓰기 전에 한 번 더 읽으세요.
 - `not_looked_up`이면 아직 찾지 않은 곡입니다. `radio_search`로 먼저 검색하세요.
+- `unavailable`이면 자료를 읽는 연결이 응답하지 못했습니다. 잠시 뒤 같은 `track_id`로 `radio_song_notes`를 다시 읽으세요.
 - 다음 셋은 다시 검색해도 달라지지 않습니다. 기사나 인터뷰를 직접 찾고, 못 찾았으면 짧게 소개합니다.
   - `none`: MusicBrainz에 이 녹음이 없습니다.
   - `no_number`: 방송국이 이 곡의 녹음 번호를 몰라 물어보지 못했습니다.
@@ -28,6 +29,8 @@
 글은 그 곡의 모든 판본을 다룹니다. 지금 틀 녹음의 이야기인지 확인하고 내 말로 옮기세요. 가사는 길게 인용하지 않습니다.
 곡이 나간 뒤 이어 말할 때도 같은 자료를 봅니다. 패널은 `radio_inbox`의 `recent_songs`에서,
 검수자는 `radio_scripts`의 `song_notes`와 `recent_songs`에서 방금 나간 곡의 자료를 읽습니다.
+`recent_songs_state`가 `unavailable`이면 최근 곡을 확인할 수 없는 상태입니다.
+전체 수신함의 `recent_songs_unavailable`에는 해당 채널들이 표시됩니다. 곡이 없다고 단정하지 말고 잠시 뒤 다시 읽으세요.
 
 DJ는 `radio_search`의 `airplay`에서 지난 한 달 기록을 봅니다. `recently_played=false`여도 어제 방송했을 수 있습니다.
 검수자는 `radio_scripts`의 `airplay`에서 이전 소개와 같은 시간대의 선곡을 실제 대담과 비교합니다.

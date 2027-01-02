@@ -27,7 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_station_in_ocaml as stations  # noqa: E402
 from hub import BroadcastHub  # noqa: E402
-from models import PlaybackMode, StationConfig  # noqa: E402
+from models import (  # noqa: E402
+    PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity,
+)
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts  # noqa: E402
 from stage import StageDirector  # noqa: E402
 from store import RadioStore  # noqa: E402
@@ -257,6 +259,53 @@ class StoreInOcaml(unittest.TestCase):
         self.assertGreater(refused, FOLDERS)
 
 
+class QueuedChannel:
+    """Admit recordings at a common timestamp so the queue has to use their actual admission order."""
+
+    def __init__(self, store: RadioStore, channel: str, host: str, at: float) -> None:
+        self.store, self.channel, self.host, self.at = store, channel, host, at
+
+    def voice(self, *, thread: str | None = None) -> str:
+        return self.store.enqueue_segment(channel=self.channel, kind=SegmentKind.VOICE, duration=6,
+                                          text="On air", speaker=self.host, thread_id=thread, now=self.at)["id"]
+
+    def song(self, track: str, *, intro: str | None = None) -> dict:
+        self.store.upsert_track(track_id=track, source=TrackSource.YOUTUBE, artist="Band", title=track,
+                                seconds=120, now=self.at)
+        piece = self.store.enqueue_segment(channel=self.channel, speaker=self.host, kind=SegmentKind.TRACK,
+                                           track_id=track, duration=120, now=self.at)
+        if intro is not None:
+            self.store.attach_intro(piece["id"], intro)
+        return piece
+
+    def reviewed_pick(self, track: str, *, previous: str | None = None) -> tuple[str, str]:
+        intro = self.voice()
+        song = self.song(track, intro=intro)["id"]
+        # Seed the released pair. The previous draft did not refer to the preceding recording.
+        script = identity("script", intro)
+        self.store.db.execute(
+            """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision,
+                                         state, voice_segment_id, track_segment_id)
+               VALUES(?, ?, ?, ?, '{}', 2, 'queued', ?, ?)""",
+            (script, self.channel, self.host, identity("programme", self.channel), intro, song))
+        self.store.db.execute(
+            """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at, reviewer, decision)
+               VALUES(?1, 1, ?2, ?3, 'editor', 'revise'), (?1, 2, ?4, ?3, 'editor', 'approve')""",
+            (script, json.dumps({"track_id": track}), self.at,
+             json.dumps({"track_id": track, "previous_segment_id": previous})))
+        return intro, song
+
+    def request(self, song: dict) -> str:
+        request = self.store.add_listener_request(channel=self.channel, listener_name="Listener", query_text="Song",
+                                                  track_id=song["track_id"], now=self.at)
+        self.store.attach_listener_request(request["id"], song)
+        return request["id"]
+
+    def order(self) -> list[str]:
+        with self.store.playout_queue(self.channel) as rows:
+            return [row["id"] for row in rows]
+
+
 @unittest.skipUnless(shutil.which(PROGRAM), f"{PROGRAM} is not built")
 class ClockArchiveInOcaml(unittest.TestCase):
     def setUp(self) -> None:
@@ -308,6 +357,107 @@ class ClockArchiveInOcaml(unittest.TestCase):
         self.assertTrue(done.stderr.strip())
         self.assertEqual(self.contents(state), before)
 
+    def check_queues(self, **expected: list[str]) -> None:
+        before = self.contents(self.state)
+        replies = ask_archive(self.state, [self.observation(channel=channel) for channel in expected])
+        for (channel, order), reply in zip(expected.items(), replies, strict=True):
+            with self.subTest(channel=channel):
+                view = self.view(reply)
+                self.assertEqual(view["channel"], channel)
+                self.assertEqual(view["queue"], order)
+        self.assertEqual(self.contents(self.state), before)
+
+    def test_request_passes_a_reviewed_pick_but_not_a_reference_to_the_previous_song(self) -> None:
+        with archive_files(self.state) as (store, _):
+            main = QueuedChannel(store, "main", "host-a", self.at)
+            cinema = QueuedChannel(store, "cinema", "host-b", self.at)
+            previous = QueuedChannel(store, "main", "host-a", self.at - 120).song("ABCDEFGHIJK")["id"]
+            self.assertIsNotNone(store.start_segment(previous, self.at - 120))
+            store.finish_segment(previous, now=self.at)
+            linked = main.reviewed_pick("KJIHGFEDCBA", previous=previous)
+            pick = main.reviewed_pick("01234567890")
+            other = cinema.voice(thread="discussion")
+            store.create_panel_ask(ask_segment_id=other, guest="guest-c", prompt="Which recording?", now=self.at)
+            station = QueuedChannel(store, "cinema", "station", self.at)
+            opening = station.voice()
+            reserve = station.song("ZYXWVUTSRQP", intro=opening)["id"]
+            started = store.start_segment(opening, self.at)
+            self.assertIsNotNone(started)
+            store.record_station_play(started, "reserve", None, None)
+            store.reserve_before_panel("cinema", other, reserve)
+            # Neither the other channel's conversation nor its reserve changes this insertion point.
+            self.assertEqual(store.first_yielding_intro("main"), pick[0])
+            intro = main.voice()
+            song = main.song("UVWXYZABCDE", intro=intro)
+            main.request(song)
+            # Starting a later conversation closes the insertion point for future requests only.
+            question = main.voice(thread="discussion")
+            self.assertIsNone(store.first_yielding_intro("main"))
+            order = [*linked, intro, song["id"], *pick, question]
+            self.assertEqual(main.order(), order)
+            self.assertEqual(cinema.order(), [reserve, other])
+            self.assertTrue(store.queued_song("main", requested_only=True))
+            self.assertFalse(store.queued_song("main", requested_only=True, excluding=(song["id"],)))
+            self.assertTrue(store.queued_song("cinema"))
+            self.assertFalse(store.queued_song("cinema", station_songs=False))
+            self.assertFalse(store.queued_song("cinema", requested_only=True))
+
+            page = store.queued_segments("main", limit=2, offset=3)
+            self.assertEqual([row["id"] for row in page], [song["id"], pick[0]])
+            self.assertEqual(page[0]["track"]["id"], song["track_id"])
+            # Omit the introductions and give the IDs out of order. Filter the air order before paging.
+            subset = (pick[1], other, song["id"], linked[1])
+            page = store.queued_segments("main", only_ids=subset, limit=2, offset=1)
+            self.assertEqual([row["id"] for row in page], [song["id"], pick[1]])
+            self.assertEqual(store.queued_segments("main", only_ids=()), [])
+        self.check_queues(main=order, cinema=[reserve, other])
+
+    def test_heard_introductions_keep_their_songs_after_the_request_closes_or_a_pick_is_cancelled(self) -> None:
+        with archive_files(self.state) as (store, _):
+            main = QueuedChannel(store, "main", "host-a", self.at - 6)
+            displaced = main.reviewed_pick("ABCDEFGHIJK")
+            line = main.voice()
+            intro = main.voice()
+            song = main.song("01234567890", intro=intro)
+            request = main.request(song)
+            self.assertEqual(main.order(), [intro, song["id"], *displaced, line])
+            self.assertIsNotNone(store.start_segment(intro, self.at - 6))
+            self.assertTrue(store.update_listener_request(request, status=RequestStatus.DISMISSED, now=self.at - 1))
+            for piece in displaced:
+                store.finish_segment(piece, SegmentStatus.CANCELLED, now=self.at - 1)
+            store.finish_segment(intro, now=self.at)
+            after = [song["id"], line]
+            self.assertEqual(main.order(), after)
+
+            cinema = QueuedChannel(store, "cinema", "host-b", self.at - 1)
+            announcing, first = cinema.reviewed_pick("KJIHGFEDCBA")
+            self.assertIsNotNone(store.start_segment(announcing, self.at - 1))
+            self.assertIsNone(store.first_yielding_intro("cinema"))
+            next_intro = cinema.voice()
+            second = cinema.song("UVWXYZABCDE", intro=next_intro)
+            cinema.request(second)
+            waiting = [first, next_intro, second["id"]]
+            self.assertEqual(cinema.order(), waiting)
+        self.check_queues(main=after, cinema=waiting)
+
+    def test_a_request_cannot_pass_a_queued_conversation_even_on_a_filtered_page(self) -> None:
+        with archive_files(self.state) as (store, _):
+            main = QueuedChannel(store, "main", "host-a", self.at)
+            earlier = main.reviewed_pick("ABCDEFGHIJK")
+            question = main.voice(thread="discussion")
+            live_intro = main.voice()
+            live_song = main.song("KJIHGFEDCBA", intro=live_intro)["id"]
+            self.assertIsNone(store.first_yielding_intro("main"))
+            later = main.reviewed_pick("01234567890")
+            self.assertEqual(store.first_yielding_intro("main"), later[0])
+            request = main.song("UVWXYZABCDE")
+            main.request(request)
+            order = [*earlier, question, live_intro, live_song, request["id"], *later]
+            self.assertEqual(main.order(), order)
+            songs = store.queued_segments("main", only_ids=(request["id"], later[1], earlier[1], live_song))
+            self.assertEqual([row["id"] for row in songs], [earlier[1], live_song, request["id"], later[1]])
+        self.check_queues(main=order)
+
     def test_cue_holds_only_its_channel_until_its_end_without_writing(self) -> None:
         with archive_files(self.state) as (_, hub):
             self.cue(hub)
@@ -328,6 +478,7 @@ class ClockArchiveInOcaml(unittest.TestCase):
                 self.assertEqual((view["channel"], view["at"]), (request[2], request[3]))
                 self.assertIs(view["stage_audio"], sounding)
                 self.assertEqual(view["regime"], "held" if sounding else "live")
+                self.assertEqual(view["queue"], [])
         self.assertEqual(self.contents(self.state), before)
 
     def test_off_air_station_stays_off_with_an_audible_cue(self) -> None:

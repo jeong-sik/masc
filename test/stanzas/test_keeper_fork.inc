@@ -76,6 +76,7 @@
 (rule
  (alias runtest-test_keeper_fork_station)
  (deps ../addons/radio/recording-approval.sql
+       ../addons/radio/queue-order.sql ../addons/radio/queue-songs.sql
        ../addons/tests/radio_fixture.py ../addons/tests/radio_script_desk_case.py
        ../addons/protocol.py (glob_files ../addons/radio/*.py)
        ../addons/radio/clock-material.toml ../addons/radio/patchbay.toml

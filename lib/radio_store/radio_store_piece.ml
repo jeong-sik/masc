@@ -106,6 +106,15 @@ let playing db ~channel =
   let* there = found db "WHERE s.channel = ? AND s.status = 'playing'" [ Db.text channel ] in
   match there with [] -> Ok None | _ :: _ -> Result.map Option.some (Db.only there)
 
+let playout =
+  String.concat "\n" [ Radio_store_ddl.queue_songs; "SELECT " ^ columns "s"; Radio_store_ddl.queue_order ]
+
+let waiting db ~channel =
+  let all_ids = Db.text_or_null None in
+  Database.rows db playout [ Db.text channel; all_ids ] (fun row ->
+    let* id = Db.text_at row 0 in
+    there row 0 id)
+
 let heard_in db ~channel ~thread ~words_only ~most =
   let* latest_first =
     found db

@@ -83,6 +83,8 @@ NAMED_BUILD_INPUTS = frozenset({
     "addons/music-studio/lane.toml",
     "addons/operator-quiz/lane.toml",
     "addons/radio/clock-material.toml",
+    "addons/radio/queue-order.sql",
+    "addons/radio/queue-songs.sql",
     "addons/radio/recording-approval.sql",
     "addons/radio/site-routes.toml",
     "addons/radio/weather-points.toml",

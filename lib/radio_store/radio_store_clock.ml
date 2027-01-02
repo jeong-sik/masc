@@ -175,6 +175,7 @@ type broadcast = {
   air : Laws.playing;
   stage_audio : bool;
   segment : string option;
+  queue : string list;
 }
 
 let broadcast stage station ~channel ~at =
@@ -183,9 +184,11 @@ let broadcast stage station ~channel ~at =
     let* ctx = context db station ~channel ~at in
     let* playing, _ = active db ctx ~now in
     let air = sound_of playing and segment = Option.map snd playing in
+    let* waiting = Piece.waiting db ~channel in
+    let queue = List.map (fun (item : Piece.kept) -> item.piece.pc_id) waiting in
     let* stage_audio = Stage.has_audio stage ~channel ~at in
     let+ plan = programme db ctx ~stage:stage_audio in
-    { regime = Laws.running now plan; slot = Laws.format_of plan; air; stage_audio; segment })
+    { regime = Laws.running now plan; slot = Laws.format_of plan; air; stage_audio; segment; queue })
 
 let floor db ctx ~hold ~live_question (available : _ available) =
   let channel = ctx.place.channel.id in

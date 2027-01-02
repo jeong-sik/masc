@@ -66,14 +66,15 @@ type broadcast = private {
   air : Laws.playing;
   stage_audio : bool;
   segment : string option;
+  queue : string list;
 }
 
 val broadcast :
   Radio_store_stage.t -> Radio_station.Config.t -> channel:string -> at:float ->
   (broadcast, string) result
-(** Observe the recorded programme, active segment and multimedia stage
-    in one station snapshot. The remaining queue and in-memory offers
-    belong to the tick. This observation cannot decide the next sound. *)
+(** Observe the recorded programme, active segment, queue in playout order
+    and multimedia stage in one station snapshot. The tick still checks
+    eligibility and in-memory offers before deciding the next sound. *)
 
 val read :
   Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->

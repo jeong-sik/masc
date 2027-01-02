@@ -152,7 +152,7 @@ type html_limits = {
 
 type html_refusal = Allocation | Cpu | Recoveries | Depth | Unclosed
 
-let parse_html_text_with_closed_element ~limits ~name ~id text =
+let bounded_html_text ?context ~limits ~report text consume =
   let exception Budget of html_refusal in
   let errors = ref 0 in
   let start = Sys.time () and allocated = Gc.allocated_bytes () in
@@ -160,15 +160,11 @@ let parse_html_text_with_closed_element ~limits ~name ~id text =
   let check () =
     if Gc.allocated_bytes () -. allocated > bytes then raise (Budget Allocation);
     if Sys.time () -. start > float_of_int limits.cpu_seconds then raise (Budget Cpu) in
-  let selected = ref Locations.empty and unmatched = ref Locations.empty in
-  let report location error =
+  let recovery location error =
     incr errors;
     if !errors > limits.recoveries then raise (Budget Recoveries);
     check ();
-    match error with
-    | `Unmatched_start_tag tag when String.equal name tag ->
-      unmatched := Locations.add location !unmatched
-    | _ -> () in
+    report location error in
   (* Markup may retain formatting elements until EOF, without emitting
      either errors or signals. Check while it consumes the input too. *)
   let parse () =
@@ -178,23 +174,37 @@ let parse_html_text_with_closed_element ~limits ~name ~id text =
       if i mod 1024 = 0 || i = String.length source then check ();
       if i = String.length source then None
       else (incr cursor; Some source.[i])) in
-    let parser = Markup.parse_html ~report ~encoding:Markup.Encoding.utf_8 input in
-    let remember (signal : Markup.signal) =
-      check ();
-      (match signal with
-       | `Start_element ((_, tag), attributes)
-         when String.equal tag name && List.assoc_opt ("", "id") attributes = Some id ->
-         selected := Locations.add (Markup.location parser) !selected
-       | _ -> ());
-      signal in
-    let nodes = Markup.signals parser |> bounded_depth |> Markup.map remember |> trees ~element:html_element in
+    let parser = Markup.parse_html ?context ~report:recovery ~encoding:Markup.Encoding.utf_8 input in
+    let signals = Markup.signals parser |> bounded_depth |> Markup.map (fun signal -> check (); signal) in
+    (* Only expose the checked stream. The source position still belongs
+       to the original parser, including for buffered signals. *)
+    let result = consume ~location:(fun () -> Markup.location parser) signals in
     check ();
-    nodes in
+    result in
   match parse () with
   | exception Budget why -> Error why
   | exception Depth_limit -> Error Depth
-  | nodes when Locations.disjoint !selected !unmatched -> Ok nodes
-  | _ -> Error Unclosed
+  | result -> Ok result
+
+let parse_html_text_with_closed_element ~limits ~name ~id text =
+  let selected = ref Locations.empty and unmatched = ref Locations.empty in
+  let report location = function
+    | `Unmatched_start_tag tag when String.equal name tag ->
+      unmatched := Locations.add location !unmatched
+    | _ -> () in
+  let document ~location signals =
+    let remember (signal : Markup.signal) =
+      (match signal with
+       | `Start_element ((_, tag), attributes)
+         when String.equal tag name && List.assoc_opt ("", "id") attributes = Some id ->
+         selected := Locations.add (location ()) !selected
+       | _ -> ());
+      signal in
+    signals |> Markup.map remember |> trees ~element:html_element in
+  match bounded_html_text ~limits ~report text document with
+  | Error _ as error -> error
+  | Ok nodes when Locations.disjoint !selected !unmatched -> Ok nodes
+  | Ok _ -> Error Unclosed
 
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of
@@ -221,7 +231,7 @@ let html_head source =
     let children = function Element { children; _ } -> children | Text _ -> [] in
     List.concat_map children (trees ~element:html_element head)
 
-let html_head_meta_text text =
+let html_head_meta_text ~limits text =
   (* Markup discards repeated attributes. It reports the token (the name)
      at the start tag's location. An error in a value or a neighbouring
      tag must not discredit another attribute with the same name. *)
@@ -236,27 +246,27 @@ let html_head_meta_text text =
       String.equal token (if prefix = "" then name else prefix ^ ":" ^ name) in
     Hashtbl.find_all tokens location
     |> List.filter (fun token -> List.exists (named token) attributes) in
-  let parser = html_parser ~report ~context:`Document ~encoding:Markup.Encoding.utf_8 text in
-  let signals = Markup.signals parser in
-  let rec head () =
-    match Markup.next signals with
-    | None -> []
-    | Some (`Start_element ((_, "head"), _)) -> inside (Markup.location parser) 0 []
-    | Some _ -> head ()
-  and inside opening depth kept =
-    match Markup.next signals with
-    | None -> List.rev kept
-    | Some _ when !broken_boundary -> List.rev kept
-    (* An implicit head and its first child are emitted for one token. *)
-    | Some _ when Markup.location parser = opening -> []
-    | Some `End_element when depth = 0 -> List.rev kept
-    | Some `End_element -> inside opening (depth - 1) kept
-    | Some (`Start_element (((ns, "meta") as tag), attributes)) when depth = 0 && ns = Markup.Ns.html ->
-      let errors = recovered (Markup.location parser) attributes in
-      inside opening (depth + 1) ((html_element tag attributes [], errors) :: kept)
-    | Some (`Start_element _) -> inside opening (depth + 1) kept
-    | Some (`Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _) -> inside opening depth kept in
-  head ()
+  let metadata ~location signals =
+    let rec head () =
+      match Markup.next signals with
+      | None -> []
+      | Some (`Start_element ((_, "head"), _)) -> inside (location ()) 0 []
+      | Some _ -> head ()
+    and inside opening depth kept =
+      match Markup.next signals with
+      | None -> List.rev kept
+      | Some _ when !broken_boundary -> List.rev kept
+      (* An implicit head and its first child are emitted for one token. *)
+      | Some _ when location () = opening -> []
+      | Some `End_element when depth = 0 -> List.rev kept
+      | Some `End_element -> inside opening (depth - 1) kept
+      | Some (`Start_element (((ns, "meta") as tag), attributes)) when depth = 0 && ns = Markup.Ns.html ->
+        let errors = recovered (location ()) attributes in
+        inside opening (depth + 1) ((html_element tag attributes [], errors) :: kept)
+      | Some (`Start_element _) -> inside opening (depth + 1) kept
+      | Some (`Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _) -> inside opening depth kept in
+    head () in
+  bounded_html_text ~context:`Document ~limits ~report text metadata
 
 (* https://www.w3.org/TR/xml/#charsets *)
 let is_xml_character character =

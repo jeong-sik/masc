@@ -119,7 +119,9 @@ let publication head =
 
 let preview publisher ~address ~headline page =
   let* page = utf_8 page in
-  let head = Document.html_head_meta_text page in
+  let* head =
+    Document.html_head_meta_text ~limits:Feeds.preview_limits page
+    |> Result.map_error (fun _ -> "the article exceeded the HTML reader limits") in
   let headline = one_line headline in
   let* its_address = property head "og:url" in
   let* its_title = property head "og:title" in

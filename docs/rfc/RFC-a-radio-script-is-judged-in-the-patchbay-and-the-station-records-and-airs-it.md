@@ -279,10 +279,10 @@ Rocq 로 증명할 것:
 | 돌아보기 | 채널과 회차의 시작 시각, 요청 번호, 답을 기다리는 동안의 보낸 글, 끝난 모양과 까닭, 받은 답 |
 | 여는 말 | 다음 프로그램의 여는 말과 그 녹음. 프로그램이 시작해 대기열에 들어갈 때 `radio_scripts` 의 대본이 된다 |
 
-표는 쓰는 층이 만든다. 판정 요청은 4층, 돌아보기는 4b층, 여는 말은 6층이다. 그 층이 `lib/radio_store/schema.sql` 과 `addons/radio/store_schema.py` 에 같은 표를 함께 더한다.
+표는 쓰는 층이 만든다. 판정 요청은 4층, 돌아보기는 4b층, 여는 말은 6층이다. 그 층이 `addons/radio/station-schema.sql`에 표를 한 번 추가한다. OCaml 빌드와 방송 패키지가 이 SQL을 함께 쓴다.
 
-- 7층 전까지 Python 워커가 방송국 DB 를 열어 세 표를 만든다. 4b층부터는 `radio_status` 와 `radio_shifts` 의 `report` 에 실을 때 돌아보기 표에서 확정된 답을 읽는다. 요청과 답을 적는 쪽은 OCaml 이다. Python 워커는 여는 말 표를 읽지 않는다. OCaml 저장소는 `schema.sql` 의 표가 모두 있는 파일만 열고 표를 만들어 주지 않는다(`lib/radio_store/radio_store_database.mli` 의 `open_`).
-- 그래서 여는 규칙과 두 스키마를 비교하는 시험(`addons/tests/test_radio_store_in_ocaml.py`)은 그대로다. `schema.sql` 머리말의 「6층 전에는 새 표가 없다」에는 세 표가 예외라고 적는다.
+- 7층 전까지 Python 워커가 방송국 DB를 열어 세 표를 만든다. 4b층부터는 `radio_status`와 `radio_shifts`의 `report`에 실을 때 돌아보기 표에서 확정된 답을 읽는다. 요청과 답을 적는 쪽은 OCaml이다. Python 워커는 여는 말 표를 읽지 않는다.
+- 기존 DB에서 업그레이드로 생기는 열을 참조하는 인덱스와 트리거는 `addons/radio/station-constraints.sql`에 둔다. 이전 열을 보완한 뒤 같은 트랜잭션 안에서 적용한다. `addons/tests/test_radio_store_in_ocaml.py`에서 양쪽이 만든 파일을 서로 다시 열고, 구형 파일의 재생 순서와 신호 수신 기록이 유지되는지 확인한다.
 
 ### 5.1 OCaml 워커로 넘어가기와 되돌리기
 

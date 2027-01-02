@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from itertools import takewhile
 import re
 
+import page_color
 import workbook
 
 UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -409,7 +410,7 @@ def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[work
                     if heading:
                         words, links = with_links([block], lead)
                         lines.append(workbook.Heading(level, re.sub(r"\s", " ", words), links))
-                case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
+                case {"t": "Table", "c": [[_, _, list(attributes)], [_, list(caption)], *_]}:
                     grid = table_grid(block)
                     if grid.rows:
                         lines.append(workbook.TableHere(len(found), lead))
@@ -419,6 +420,7 @@ def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[work
                             # The first row of a chart names its columns, whatever tag it was written with.
                             head=grid.head if chart is None else max(grid.head, 1),
                             foot=grid.foot, labels=grid.labels, merged=grid.merged, formulas=grid.formulas, chart=chart,
+                            colors=page_color.read_all(dict(attributes).get("masc-chart-colors", "")),
                         ))
                 case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
                     visit(inner, figure, chart, depth, lead)

@@ -136,7 +136,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <tbody><tr><td>앱</td><td class="n">1,042</td><td>결제 문의가 가장 많았고 업데이트한 날에 몰렸습니다.</td></tr>
 <tr><td>전화</td><td class="n">311</td><td>0215771234</td></tr></tbody>
 <tfoot><tr><td>합계</td><td class="n">1,353</td><td></td></tr></tfoot></table>
-<figure data-masc-chart="Bar"><figcaption>월별 건수</figcaption><table>
+<figure data-masc-chart="Bar" style="--brass-1: light-dark(#8a2be2, #d0a0ff)"><figcaption>월별 건수</figcaption><table>
 <tr><th>달</th><th>건수</th></tr><tr><td>10월</td><td>7</td></tr><tr><td>11월</td><td>9</td></tr></table></figure>
 <details><summary>근거</summary><p>접힌 설명</p></details>
 <div class="masc-tabs"><input type="radio" name="t" id="t1" checked><label for="t1">요약</label>
@@ -149,7 +149,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <div role="img" aria-label="방문 추이" style="position: relative; width: 400px; height: 60px; margin-top: 60px">
 <svg viewBox="0 0 40 6" width="400" height="60"><rect width="40" height="6" fill="#7a1fa2"/></svg>
 <b style="position: absolute; left: 0; top: -40px; padding: 0 40px; background: #0b6b57; color: #fff">그림 위 이름</b></div>
-<figure data-masc-chart="column"><figcaption>시간대별 건수</figcaption><details><summary>표 보기 (단위: 건)</summary><table>
+<figure data-masc-chart="column" style="--brass-1: #0000ff80"><figcaption>시간대별 건수</figcaption><details><summary>표 보기 (단위: 건)</summary><table>
 <tr><th>시간</th><th>건수</th></tr><tr><td>16시</td><td>6</td></tr><tr><td>17시</td><td>3</td></tr></table></details></figure>
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture

@@ -11,6 +11,8 @@ import sys
 from xml.sax.saxutils import escape
 import zipfile
 
+from page_color import Color
+
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -20,13 +22,9 @@ MUTED = "64748B"
 LINE = "CBD5E1"
 HEAD_LINE = "94A3B8"
 
-Color = tuple[int, int, int]  # red, green and blue, each to 255
-ACCENT: Color = (0x1D, 0x4F, 0x91)
-WHITE = 255
-# How much of the accent is in a fill, and the rest is the white of the paper.
+ACCENT = Color(0x1D, 0x4F, 0x91)
+# How much of the accent is in a fill.
 HEAD_SHARE, QUOTE_SHARE, BAND_SHARE = 0.10, 0.05, 0.03
-# WCAG AA asks for this much of letters of any size.
-READABLE = 4.5
 LONGEST_FOOTER_TITLE = 48
 FONTS = '<w:rFonts w:ascii="맑은 고딕" w:hAnsi="맑은 고딕" w:eastAsia="맑은 고딕" w:cs="Arial"/>'
 CODE_FONTS = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="맑은 고딕" w:cs="Consolas"/>'
@@ -60,21 +58,6 @@ def ink(color: str) -> str:
     return f'<w:color w:val="{color}"/>'
 
 
-def code(color: Color) -> str:
-    return "".join(f"{part:02X}" for part in color)
-
-
-def tint(color: Color, share: float) -> str:
-    red, green, blue = (round(WHITE + (part - WHITE) * share) for part in color)
-    return code((red, green, blue))
-
-
-def contrast_on_paper(color: Color) -> float:
-    """WCAG 2.2, against white."""
-    linear = [part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in (value / WHITE for value in color)]
-    return 1.05 / (0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] + 0.05)
-
-
 def space(before: int, after: int, line: int | None = None) -> str:
     height = f' w:line="{line}" w:lineRule="auto"' if line else ""
     return f'<w:spacing w:before="{before}" w:after="{after}"{height}/>'
@@ -98,8 +81,8 @@ KEEP = "<w:keepNext/>"
 
 def styles(accent: Color = ACCENT) -> str:
     """Every style of the document. An accent too light to read on paper still draws its lines."""
-    line, band = code(accent), tint(accent, BAND_SHARE)
-    words = line if contrast_on_paper(accent) >= READABLE else INK
+    line, band = accent.code, accent.tint(BAND_SHARE)
+    words = line if accent.readable_on_paper() else INK
     return "".join((
         f'<w:docDefaults><w:rPrDefault><w:rPr>{FONTS}{ink(INK)}{size(BODY_SIZE)}'
         '<w:lang w:val="en-US" w:eastAsia="ko-KR" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>'
@@ -122,7 +105,7 @@ def styles(accent: Color = ACCENT) -> str:
         heading(4, 22, INK, 240, 80),
         heading(5, 21, MUTED, 200, 60),
         heading(6, 20, MUTED, 200, 60),
-        paragraph("BlockText", "Block Text", f"<w:pBdr>{edge('left', line, 24, 10)}</w:pBdr>{fill(tint(accent, QUOTE_SHARE))}{space(80, 160)}"
+        paragraph("BlockText", "Block Text", f"<w:pBdr>{edge('left', line, 24, 10)}</w:pBdr>{fill(accent.tint(QUOTE_SHARE))}{space(80, 160)}"
                   '<w:ind w:left="284" w:right="142"/>', base="BodyText"),
         paragraph("SourceCode", "Source Code", "<w:pBdr>" + "".join(edge(side, LINE, 4, 6) for side in ("top", "left", "bottom", "right"))
                   + f'</w:pBdr>{fill(band)}<w:wordWrap w:val="0"/>{space(120, 200, 276)}<w:ind w:left="142" w:right="142"/>',
@@ -152,7 +135,7 @@ def styles(accent: Color = ACCENT) -> str:
         '</w:tblBorders><w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="110" w:type="dxa"/>'
         '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr>'
         f'<w:tblStylePr w:type="firstRow"><w:rPr><w:b/><w:bCs/></w:rPr><w:tcPr><w:tcBorders>{edge("bottom", HEAD_LINE, 8)}</w:tcBorders>'
-        f'{fill(tint(accent, HEAD_SHARE))}<w:vAlign w:val="center"/></w:tcPr></w:tblStylePr>'
+        f'{fill(accent.tint(HEAD_SHARE))}<w:vAlign w:val="center"/></w:tcPr></w:tblStylePr>'
         f'<w:tblStylePr w:type="lastRow"><w:rPr><w:b/><w:bCs/></w:rPr><w:tcPr><w:tcBorders>{edge("top", HEAD_LINE, 8)}</w:tcBorders>'
         f"{fill(band)}</w:tcPr></w:tblStylePr>"
         '<w:tblStylePr w:type="firstCol"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr>'

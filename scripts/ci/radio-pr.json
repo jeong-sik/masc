@@ -9,7 +9,6 @@
     "addons/tests/test_radio_show_songs.py",
     "addons/tests/test_radio_live_questions.py",
     "addons/tests/test_radio_programme_briefs.py",
-    "addons/tests/test_radio_daily_studio.py",
     "addons/tests/test_radio_studio.py",
     "addons/tests/test_radio_chapter_break.py",
     "addons/tests/test_radio_traffic.py",
@@ -27,7 +26,8 @@
     "addons/tests/test_radio_canonical_recordings.py",
     "addons/tests/test_radio_broadcast_station.py",
     "addons/tests/test_radio_song_endings.py",
-    "addons/tests/test_radio_clock_decider.py"
+    "addons/tests/test_radio_clock_decider.py",
+    "addons/tests/test_radio_daily_studio.py"
   ],
   "web_inputs": [
     "scripts/lib/radio_channel_levels.py",

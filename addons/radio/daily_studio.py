@@ -17,7 +17,7 @@ import stat
 import tempfile
 from zoneinfo import ZoneInfo
 
-from daily_page import Publication, SongStarts, render, render_preview, source
+from daily_page import Publication, SongStarts, render, render_preview, source, timing
 from models import (SegmentStatus, StationConfig, directory, identity, programme_identity, programme_window,
                     read_private_file)
 from news_wire import FEEDS, active_sources
@@ -27,7 +27,6 @@ from store import latest_by_feed
 LOG = logging.getLogger("radio.daily")
 OUTPUT = "daily-studio"
 CONFIG = OUTPUT + ".json"
-REFRESH = 120
 
 
 @dataclass(frozen=True)
@@ -584,7 +583,7 @@ def _save_context(root, edition):
     return edition
 
 
-def publish(home: Path, database: Path, edition: Edition, *, current: bool, observed=None):
+def publish(home: Path, database: Path, edition: Edition, *, program: str, current: bool, observed=None):
     """Write complete dated files before advancing the stable entry point."""
     if not enabled(home):
         return None
@@ -603,7 +602,7 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
             wires = _aired_wires(db, edition.start, edition.end, cut)
             signature = _signature(db, edition.day, edition.start, edition.end, reply_waits=book.reply_waits, wires=wires)
             air, reviews = ledger(db, edition, observed=observed, wires=wires)
-        page: Publication = render(book, air, reviews, days)
+        page: Publication = render(book, air, reviews, days, program=program)
         with reader(database) as db:
             if (signature[2] == _recalls(db, edition.start, edition.end)
                     and wires == _aired_wires(db, edition.start, edition.end, cut)
@@ -622,7 +621,7 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
     return signature
 
 
-def _close_days(home: Path, database: Path, today: Edition):
+def _close_days(home: Path, database: Path, today: Edition, *, program: str):
     """Repair interrupted closures and late guest withdrawals, including after a restart."""
     context = directory(directory(home / OUTPUT) / ".editions")
     index = context / "closed.json"
@@ -642,7 +641,7 @@ def _close_days(home: Path, database: Path, today: Edition):
         try:
             previous = _context(path)
             completed = publish(home, database, replace(previous, at=previous.end),
-                                current=False, observed=today.at)
+                                program=program, current=False, observed=today.at)
             if completed is not None:
                 closed[path.stem] = completed
                 _save(context, index.name, json.dumps(closed).encode())
@@ -650,10 +649,10 @@ def _close_days(home: Path, database: Path, today: Edition):
             LOG.warning("Could not close %s (%s)", path.stem, type(error).__name__)
 
 
-def _stage_preview(temp, home: Path, database: Path, plan: Edition):
+def _stage_preview(temp, home: Path, database: Path, plan: Edition, *, program: str):
     with reader(database) as db:
         book, versions = _programme_notes(db, plan, home, preview=True)
-    _flush(temp, render_preview(book))
+    _flush(temp, render_preview(book, program=program))
     return book, versions
 
 
@@ -687,7 +686,7 @@ def _unavailable_preview(home: Path) -> None:
         LOG.warning("Could not clear the previous preview (%s)", type(error).__name__)
 
 
-async def _preview(air, home, today):
+async def _preview(air, home, today, *, program: str):
     """The next local day has no archives, close receipts or air logs."""
     for _ in range(2):
         now = float(air.clock())
@@ -699,7 +698,7 @@ async def _preview(air, home, today):
             break
         root = directory(home / OUTPUT)
         with _staging(root) as temp:
-            prepared = await asyncio.to_thread(_stage_preview, temp, home, air.store.db_path, plan)
+            prepared = await asyncio.to_thread(_stage_preview, temp, home, air.store.db_path, plan, program=program)
             # A rebooking can keep the same host and retire their copy.
             # Never yield between checking the current occurrence and rename.
             if not _preview_current(air, home, plan, revision, prepared):
@@ -712,7 +711,7 @@ async def _preview(air, home, today):
     raise ValueError("Next day's plan changed during publication")
 
 
-async def update(air, home: Path) -> Edition | None:
+async def update(air, home: Path, *, program: str) -> Edition | None:
     if not await asyncio.to_thread(enabled, home):
         return None
     try:
@@ -724,27 +723,32 @@ async def update(air, home: Path) -> Edition | None:
         await asyncio.to_thread(_unavailable_preview, home)
         return today
     try:
-        await asyncio.to_thread(publish, home, air.store.db_path, today, current=True)
+        await asyncio.to_thread(publish, home, air.store.db_path, today, current=True, program=program)
     finally:
         # A failed archive must not keep a withdrawn note on the preview.
         try:
-            await _preview(air, home, today)
+            await _preview(air, home, today, program=program)
         except (OSError, ValueError, sqlite3.Error, TypeError, KeyError) as error:
             LOG.warning("Could not refresh tomorrow's studio (%s)", type(error).__name__)
             await asyncio.to_thread(_unavailable_preview, home)
         finally:
-            await asyncio.to_thread(_close_days, home, air.store.db_path, today)
+            await asyncio.to_thread(_close_days, home, air.store.db_path, today, program=program)
     return today
 
 
-async def daily_loop(air, home: Path | None) -> None:
-    """This optional projection never starts another worker or wakes a Keeper."""
+async def daily_loop(air, home: Path | None, *, program: str) -> None:
+    """Only the published renderer runs for a snapshot. No Keeper is woken."""
     if not home:
         return
+    try:
+        refresh = (await asyncio.to_thread(timing)).refresh_seconds
+    except (OSError, ValueError, OverflowError) as error:
+        LOG.warning("Invalid daily edition package (%s)", type(error).__name__)
+        return
     while True:
-        delay = REFRESH
+        delay = refresh
         try:
-            latest = await update(air, home)
+            latest = await update(air, home, program=program)
             if latest:
                 delay = min(delay, max(1, latest.end - air.clock()))
         except Exception as error:

@@ -1234,7 +1234,7 @@ async def run_station(args, sock):
 
         tasks = [
             asyncio.create_task(air_loop(air)),
-            asyncio.create_task(daily_loop(air, args.data_dir)),
+            asyncio.create_task(daily_loop(air, args.data_dir, program=program)),
             asyncio.create_task(station_break_loop(air, args.data_dir, revision)),
             asyncio.create_task(reading_loop(air, args.data_dir, reading_revision)),
             asyncio.create_task(news_loop(air, args.data_dir)),

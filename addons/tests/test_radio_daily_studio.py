@@ -3,23 +3,58 @@ import asyncio
 import csv
 from datetime import datetime
 from email.utils import formatdate
+from html.parser import HTMLParser
 from io import StringIO
 import json
 from pathlib import Path
 import sys
 import threading
 from unittest.mock import patch
+from xml.etree.ElementTree import TreeBuilder
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 import daily_studio
-import daily_page
 from daily_page import source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
 from news_wire import refresh_news
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
+
+
+class DeskDocument(HTMLParser):
+    """Read the published cards under the tabs and channels used by the desk's controls."""
+
+    void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+            "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self, html):
+        super().__init__()
+        self.tree = TreeBuilder()
+        self.feed(html)
+        self.close()
+        self.root = self.tree.close()
+        self.stats = [(n.tail, int(n.text)) for n in self.root.findall(".//section[@class='stats']/div/strong")]
+        self.tabs = {b.attrib["data-view"]: [] for b in self.root.findall(".//nav/button[@data-view]")}
+        for card in self.root.findall(".//details[@data-card]"):
+            self.tabs[card.attrib["data-card"]].append(card)
+
+    def handle_starttag(self, tag, attrs):
+        self.tree.start(tag, {name: "" if value is None else value for name, value in attrs})
+        if tag in self.void:
+            self.tree.end(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in self.void:
+            self.tree.end(tag)
+
+    def handle_data(self, data):
+        self.tree.data(data)
+
+    def headings(self, tab):
+        return [(card.attrib["data-ch"], card.findtext("summary/span[@class='info']/b"))
+                for card in self.tabs[tab]]
 
 
 class DailyTests(NewsDeskCase):
@@ -35,7 +70,7 @@ class DailyTests(NewsDeskCase):
         self.config.chmod(0o600)
 
     async def refresh(self):
-        return await daily_studio.update(self.air, self.root)
+        return await daily_studio.update(self.air, self.root, program="masc-addon-worker")
 
     def csv(self, name, day=None):
         with ZipFile(self.output / ((day or self.day) + ".zip")) as f:
@@ -723,23 +758,48 @@ class DailyTests(NewsDeskCase):
 
     async def test_private_book_is_escaped_and_no_recordings_are_archived(self):
         self.enable()
-        await self.prepare('=1+1 <script>notExecuted()</script>')
-        name = "station-" + "f" * 64 + ".mp3"
-        clip = StationClip("겨울 행사", "처음 듣는 겨울", name, 13, None, Rotation("promo", months=(12,)))
+        station = 'Studio "East" & <i>West</i>'
+        self.station.write_text(self.schedule.replace('"Unified Station"', json.dumps(station)))
+        self.cfg.reload_strict()
+        note = "=1+1 <script>notExecuted()</script>"
+        await self.prepare(note)
+        recording = "f" * 64 + ".mp3"
+        clip = StationClip('겨울 "행사" & <img src=x>', "처음 듣는 겨울", "station-" + recording,
+                           13, None, Rotation("promo", months=(12,)))
         expired = StationClip("지난 행사", "지난 소식", "gone.mp3", 90, 9, Rotation("original", months=(11,)))
         self.air.breaks = StationBreaks(self.root, [clip, expired])
+        # A historical entry can outlive its channel. Treat its filter value as untrusted.
+        old = 'old"&<br>'
+        song = self.start(kind=SegmentKind.TRACK, track_id=self.recording("abcdefghijk", "원곡 가수"))
+        self.finish(song)
+        self.store.db.execute("UPDATE segments SET channel=? WHERE id=?", (old, song))
         await self.refresh()
-        html = (self.output / "index.html").read_text()
-        self.assertIn("&lt;script&gt;notExecuted()", html)
-        self.assertNotIn("<script>notExecuted()", html)
-        self.assertIn("겨울 행사", html)
-        self.assertNotIn("지난 행사", html)
-        self.assertIn("../station-breaks/", html)
-        self.assertIn("'=1+1", str(self.csv("programmes")))
+        local = DeskDocument((self.output / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("'" + note, [row[16] for row in self.csv("programmes")[1:]])
         with ZipFile(self.output / (self.day + ".zip")) as z:
             self.assertIsNone(z.testzip())
-            self.assertNotIn(b"../station-breaks/", z.read("index.html"))
+            html = z.read("index.html").decode("utf-8")
+            self.assertNotIn("../station-breaks/", html)
+            archived = DeskDocument(html)
             self.assertEqual({Path(f).suffix for f in z.namelist()}, {".csv", ".html"})
+        for edition, desk in (("local", local), ("archive", archived)):
+            with self.subTest(edition=edition):
+                self.assertEqual(desk.root.findtext("head/title"), f"{self.day} · {station} 오늘의 방송 준비실")
+                self.assertCountEqual(desk.stats, [("시간대", 2), ("취재 후보·추천", 1), ("완료한 대화", 0), ("시작한 곡", 1)])
+                self.assertEqual(desk.headings("playlist"), [(old, "같은 제목")])
+                options = desk.root.findall(".//select[@id='where']/option")
+                self.assertEqual([(o.attrib["value"], o.text) for o in options],
+                                 [("", "모든 채널"), ("lounge", "LOUNGE"), ("main", "MAIN"), (old, old.upper())])
+                self.assertEqual(desk.headings("breaks"), [("main lounge", clip.title)])
+                self.assertIsNone(desk.tabs["breaks"][0].find(".//img"))
+                brief, = desk.root.findall(".//p[@class='brief']")
+                self.assertEqual(brief.text, note)
+                self.assertFalse(list(brief))
+        player, = local.root.findall(".//audio")
+        self.assertIs(local.tabs["breaks"][0].find("div/audio"), player)
+        self.assertEqual(player.attrib, {"controls": "", "preload": "none", "aria-label": clip.title,
+                                         "src": "../station-breaks/" + recording})
+        self.assertFalse(archived.root.findall(".//audio"))
         self.assertFalse(source("javascript:alert(0)"))
         self.assertFalse(source("https://user:pw@example.org/foo"))
         self.assertFalse(source("file:///Users/test"))
@@ -1243,10 +1303,10 @@ class DailyTests(NewsDeskCase):
         started, resume = asyncio.Event(), threading.Event()
         loop, render = asyncio.get_running_loop(), daily_studio.render
 
-        def hold(*args):
+        def hold(*args, program):
             loop.call_soon_threadsafe(started.set)
             resume.wait()
-            return render(*args)
+            return render(*args, program=program)
 
         with patch.object(daily_studio, "render", side_effect=hold):
             task = asyncio.create_task(self.refresh())
@@ -1286,7 +1346,8 @@ class DailyTests(NewsDeskCase):
         today = await self.refresh()
         preview = self.output / "tomorrow.html"
         self.assertEqual(preview.stat().st_mode & 0o777, 0o600)
-        self.assertIn('href="tomorrow.html"', (self.output / "index.html").read_text())
+        local = DeskDocument((self.output / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("tomorrow.html", [a.attrib["href"] for a in local.root.findall(".//div[@class='actions']/a")])
         tomorrow = preview.read_text()
         self.assertIn("내일 진행 방향 &lt;한 가지&gt;", tomorrow)
         self.assertIn("Lounge Hour", tomorrow)
@@ -1297,9 +1358,12 @@ class DailyTests(NewsDeskCase):
         self.assertFalse((self.output / "2026-12-14.html").exists())
         self.assertFalse((self.output / ".editions" / "2026-12-14.json").exists())
         with ZipFile(self.output / (today.day + ".zip")) as archive:
-            for name in archive.namelist():
-                self.assertNotIn("내일 진행 방향", archive.read(name).decode())
-                self.assertNotIn(b'tomorrow.html', archive.read(name))
+            files = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+        archived = DeskDocument(files["index.html"])
+        self.assertNotIn("tomorrow.html", [a.get("href") for a in archived.root.iter("a")])
+        for contents in files.values():
+            self.assertNotIn("내일 진행 방향", contents)
+            self.assertNotIn("tomorrow.html", contents)
         self.assertEqual(self.store.db.total_changes, unseen)
         self.assertFalse(self.voice.calls)
         self.clock.advance(today.end - self.clock())
@@ -1311,43 +1375,47 @@ class DailyTests(NewsDeskCase):
     async def test_preview_follows_reassignment_and_withdrawal(self):
         self.enable()
         slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
-
-        async def preview_groups():
-            # Observe the groups passed to the view after the real preview refresh.
-            with patch.object(daily_page, "page", wraps=daily_page.page) as render:
-                before = self.store.db.total_changes
-                await self.refresh()
-                self.assertEqual(self.store.db.total_changes, before)
-            pages = [c for c in render.call_args_list if c.kwargs.get("preview")]
-            _, tabs, totals, _ = pages[-1].args
-            self.assertEqual(dict(totals)["메모 필요"], len(tabs["missing"][2]))
-            return {name: {c[2] for c in tab[2] if c[0] == "main"} for name, tab in tabs.items()}
-
-        self.assertEqual((await preview_groups())["missing"], {"Evening Talk"})
-        saved = await self.prepare("예전 진행자의 취재 메모", slot=slot)
-        self.assertFalse((await preview_groups())["missing"])
         preview = self.output / "tomorrow.html"
-        self.assertIn("예전 진행자의 취재 메모", preview.read_text())
+
+        async def check_preview(title, *, prepared=0, missing=False, withdrawn=False):
+            before = self.store.db.total_changes
+            await self.refresh()
+            self.assertEqual(self.store.db.total_changes, before)
+            desk = DeskDocument(preview.read_text(encoding="utf-8"))
+            self.assertEqual(desk.root.find("body").attrib["class"], "preview")
+            main, lounge = ("main", title), ("lounge", "Lounge Hour")
+            self.assertCountEqual(desk.headings("programmes"), [main, lounge])
+            self.assertCountEqual(desk.headings("missing"), [main, lounge] if missing else [lounge])
+            self.assertEqual("withdrawn" in desk.tabs, withdrawn)
+            if withdrawn:
+                self.assertEqual(desk.headings("withdrawn"), [main])
+            self.assertCountEqual(desk.stats, [("채널", 2), ("편성", 2), ("메모 있음", prepared),
+                                               ("메모 필요", len(desk.tabs["missing"]))])
+            card, = [c for c in desk.tabs["programmes"] if c.attrib["data-ch"] == "main"]
+            return card
+
+        await check_preview("Evening Talk", missing=True)
+        saved = await self.prepare("예전 진행자의 취재 메모", slot=slot)
+        prepared = await check_preview("Evening Talk", prepared=1)
+        self.assertEqual(prepared.findtext("div/p[@class='brief']"), "예전 진행자의 취재 메모")
         self.station.write_text(self.schedule.replace("Evening Talk", "Replacement"))
         self.cfg.reload_strict()
-        self.assertEqual((await preview_groups())["missing"], {"Replacement"})
-        self.assertIn("Replacement", preview.read_text())
-        self.assertIn("편성 변경", preview.read_text())
+        replacement = await check_preview("Replacement", missing=True)
+        self.assertEqual(replacement.findtext("summary/span[@class='info']/small"),
+                         "20:00까지 · Host Alpha · 예정 · 편성 변경 · 새 메모 필요")
         self.assertNotIn("예전 진행자의 취재 메모", preview.read_text())
         self.station.write_text(self.schedule)
         self.cfg.reload_strict()
         reply = await self.call(args={"action": "withdraw_brief", **slot, "brief_revision": saved["brief_revision"]})
         self.assertFalse(reply["isError"])
-        groups = await preview_groups()
-        self.assertFalse(groups["missing"])
-        self.assertEqual(groups["withdrawn"], {"Evening Talk"})
+        await check_preview("Evening Talk", withdrawn=True)
         self.assertNotIn("예전 진행자의 취재 메모", preview.read_text())
         self.station.write_text(self.schedule.replace("Evening Talk", "Replacement"))
         self.cfg.reload_strict()
         await self.prepare("바뀐 회차의 메모", slot=slot)
         self.station.write_text(self.schedule)
         self.cfg.reload_strict()
-        self.assertEqual(await preview_groups(), groups)
+        await check_preview("Evening Talk", withdrawn=True)
         self.assertNotIn("바뀐 회차의 메모", preview.read_text())
         self.assertNotIn("예전 진행자의 취재 메모", preview.read_text())
 
@@ -1382,8 +1450,8 @@ class DailyTests(NewsDeskCase):
         await self.prepare("이전 회차의 메모", slot=slot)
         render = daily_studio.render_preview
 
-        def change_cast(edition):
-            html = render(edition)
+        def change_cast(edition, *, program):
+            html = render(edition, program=program)
             self.station.write_text(self.schedule.replace("Evening Talk", "New booking"))
             return html
 
@@ -1413,8 +1481,8 @@ class DailyTests(NewsDeskCase):
         render, sync = daily_studio.render_preview, daily_studio.os.fsync
         preview = threading.Event()
 
-        def rendered(edition):
-            raw = render(edition)
+        def rendered(edition, *, program):
+            raw = render(edition, program=program)
             preview.set()
             return raw
 
@@ -1535,8 +1603,8 @@ class DailyTests(NewsDeskCase):
         loop = asyncio.get_running_loop()
         render = daily_studio.render_preview
 
-        def withdraw(edition):
-            html = render(edition)
+        def withdraw(edition, *, program):
+            html = render(edition, program=program)
             slot, note = notes.pop(0)
             response = asyncio.run_coroutine_threadsafe(self.call(args={
                 "action": "withdraw_brief", **slot, "brief_revision": note["brief_revision"],
@@ -1565,8 +1633,8 @@ class DailyTests(NewsDeskCase):
         self.assertFalse(reply["isError"])
         render = daily_studio.render_preview
 
-        def cross_midnight(edition):
-            html = render(edition)
+        def cross_midnight(edition, *, program):
+            html = render(edition, program=program)
             self.clock.advance(today.end - self.clock())
             return html
 

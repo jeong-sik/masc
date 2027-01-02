@@ -64,29 +64,6 @@ PALETTES = {
 }
 
 
-def init_vault_schema(db: sqlite3.Connection) -> None:
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS media_assets (
-            asset_id TEXT PRIMARY KEY,
-            kind TEXT NOT NULL,
-            origin TEXT NOT NULL,
-            title TEXT NOT NULL,
-            artist TEXT,
-            channel_id TEXT,
-            creator TEXT NOT NULL,
-            mime TEXT NOT NULL,
-            filename TEXT,
-            external_ref TEXT,
-            bytes INTEGER NOT NULL DEFAULT 0,
-            duration REAL,
-            prompt TEXT,
-            tags TEXT NOT NULL,
-            created_at REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS assets_by_kind_time ON media_assets(kind, created_at DESC);
-    """)
-
-
 def _svg_safe_text(raw: str, limit: int) -> str:
     return html.escape(XML_CTRL_RE.sub("", raw)[:limit])
 
@@ -151,7 +128,7 @@ class MediaVault:
         clock=time.time,
     ):
         self.db = db
-        init_vault_schema(self.db)
+        self.db.executescript(Path(__file__).with_name("media-assets.sql").read_text(encoding="utf-8"))
         self.root = directory(root)
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
         self.image_gen = Path(image_gen) if image_gen else None

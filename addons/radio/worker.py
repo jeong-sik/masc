@@ -22,6 +22,7 @@ import sqlite3
 import sys
 import time
 import tomllib
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
@@ -106,8 +107,14 @@ def _load_wired_outputs(manifest_path: Path) -> tuple[str, set[str]]:
     return version, outputs
 
 
+class HostExchange(NamedTuple):
+    reply: HostResult
+    settings_changed: bool
+    signals_ready: bool
+
+
 class StationHost(StdioLineProcess[str]):
-    """Serialized requests to the native host. No exchange replays an operator edit."""
+    """Serialized requests to the native host. Never replay a lost reply."""
 
     def __init__(self, program: str, state: Path, settings: Path | None, limit: int):
         super().__init__(
@@ -116,10 +123,10 @@ class StationHost(StdioLineProcess[str]):
             not_runnable="unavailable", other_names="incompatible",
             arguments=("radio-patchbay", "--state", str(state), "--max-reply-bytes", str(limit),
                        *(("--settings", str(settings)) if settings else ())),
-            stream_limit=limit + len(b'{"reply":,"settings_changed":false}\n'),
+            stream_limit=limit + len(b'{"reply":,"settings_changed":false,"signals_ready":false}\n'),
         )
 
-    async def _exchange(self, frame: list) -> tuple[dict, bool]:
+    async def _exchange(self, frame: list) -> HostExchange:
         line = json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
         if reply in (ExchangeFailure.REFUSED, ExchangeFailure.CLOSED):
@@ -131,28 +138,45 @@ class StationHost(StdioLineProcess[str]):
             validate_json(envelope)
         except (ValueError, RecursionError) as exc:
             raise OSError("Invalid station host reply") from exc
-        if (not isinstance(envelope, dict) or envelope.keys() != {"reply", "settings_changed"}
-                or type(envelope["settings_changed"]) is not bool or not isinstance(envelope["reply"], dict)
+        if (not isinstance(envelope, dict) or envelope.keys() != {"reply", "settings_changed", "signals_ready"}
+                or type(envelope["settings_changed"]) is not bool or type(envelope["signals_ready"]) is not bool
+                or not isinstance(envelope["reply"], dict)
                 or type(envelope["reply"].get("isError")) is not bool):
             raise OSError("Invalid station host envelope")
-        return HostResult(envelope["reply"]), envelope["settings_changed"]
+        return HostExchange(HostResult(envelope["reply"]), envelope["settings_changed"], envelope["signals_ready"])
 
     async def call(self, name: str, args: dict) -> dict:
-        reply, changed = await self._exchange([name, args])
-        if changed:
+        result = await self._exchange([name, args])
+        if result.settings_changed or result.signals_ready:
             raise OSError("Unexpected station edit on a host question")
-        return reply
+        return result.reply
+
+    @staticmethod
+    def _operator_result(reply: HostResult) -> None:
+        status = reply.get("structuredContent")
+        if (reply["isError"] or not isinstance(status, dict) or not isinstance(status.get("result"), dict)
+                or status.get("status") not in ("confirmed", "failed_before_effect", "outcome_unknown")):
+            raise OSError("Invalid station operator result")
 
     async def operator(self, args: dict, *, previous_pending: bool, equipment: dict | None = None) -> tuple[dict, bool]:
         frame = ["lane_operator", previous_pending, args]
         if equipment is not None:
             frame.append({"voice_equipment": equipment})
-        reply, changed = await self._exchange(frame)
-        status = reply.get("structuredContent")
-        if (reply["isError"] or not isinstance(status, dict) or not isinstance(status.get("result"), dict)
-                or status.get("status") not in ("confirmed", "failed_before_effect", "outcome_unknown")):
-            raise OSError("Invalid station operator result")
-        return reply, changed
+        result = await self._exchange(frame)
+        if result.signals_ready:
+            raise OSError("Unexpected signal from a station editor")
+        self._operator_result(result.reply)
+        return result.reply, result.settings_changed
+
+    async def shifts(self, name: str, args: dict, *, previous_pending: bool, outputs: set[str]) -> tuple[HostResult, bool]:
+        result = await self._exchange([name, previous_pending, args, {"station_outputs": sorted(outputs)}])
+        if result.settings_changed:
+            raise OSError("Unexpected settings change from the shift desk")
+        if name == "lane_operator":
+            self._operator_result(result.reply)
+        elif name != "lane_call" or not isinstance(result.reply.get("structuredContent"), dict):
+            raise OSError("Invalid station shift result")
+        return result.reply, result.signals_ready
 
 
 class RadioWorker:

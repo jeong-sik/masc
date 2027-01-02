@@ -180,15 +180,18 @@ let own_channel db (station : Config.t) ~by ~now =
   | Some channel, _ | None, channel :: _ -> Ok channel
   | None, [] -> refused "invalid_input" "the station has no channel"
 
-let invite db ~mic ~returns ~by ~now (kept : Shifts.kept) =
+type outcome = Unchanged | Shift_changed | Invitation_ready
+
+let invite db station ~route ~by ~now (kept : Shifts.kept) =
   let shift = kept.shift in
-  Signals.post db ~binding:(mic shift.sh_host) Radio_signals_laws.Shift_invite
+  let* binding, returns = route station shift.sh_host in
+  Signals.post db ~binding Radio_signals_laws.Shift_invite
     [ "shift_id", `String shift.sh_id; "channel", `String shift.sh_channel; "host", `String shift.sh_host;
       "show_title", `String shift.sh_title; "slot_start", `Int shift.sh_start; "slot_end", `Int shift.sh_end;
       "invited_by", `String by ]
     ~key:(Printf.sprintf "shift-inv:%s:%s" shift.sh_id shift.sh_host) ~returns ~at:now ()
 
-let book db (station : Config.t) ~by ~mic ~returns ~now channel host index date note =
+let book db (station : Config.t) ~by ~route ~now channel host index date note =
   let reading = Database.reading db in
   let* () = match by with
     | Some who when not (Presenters.is_host station who) ->
@@ -221,19 +224,21 @@ let book db (station : Config.t) ~by ~mic ~returns ~now channel host index date 
     found.shift
   with
   | Not_booked why, _ -> turned_down why
-  | Has_it _, Some kept -> Ok (one kept)
+  | Has_it _, Some kept -> Ok (kept, Unchanged)
   | Has_it _, None -> Error (Failed "the shift was there a moment ago")
   | Booked_as (status, continues), _ ->
     let* asked =
       failed
         (Shifts.shift ~channel:channel.id ~start ~until ~title:show.sh_about.title ~host ~status ~roster:false
            ~note:(Option.value note ~default:"")) in
-    let* kept = failed (Shifts.book db asked ~continues ~at:now) in
-    let+ () = match by with
+    let* booked = failed (Shifts.book_with_effect db asked ~continues ~at:now) in
+    let+ wakes = match by with
       | Some by when Laws.same_status status Laws.Invited ->
-        failed (Result.map (fun (_ : Signals.posted) -> ()) (invite db ~mic ~returns ~by ~now kept))
-      | Some _ | None -> Ok () in
-    one kept
+        let+ posted = failed (invite db station ~route ~by ~now booked.kept) in
+        posted.wakes
+      | Some _ | None -> Ok false in
+    let outcome = if wakes then Invitation_ready else if booked.written then Shift_changed else Unchanged in
+    booked.kept, outcome
 
 (* -- An answer to one, or its end. -- *)
 
@@ -256,25 +261,64 @@ let change db (station : Config.t) ~by ~now change id note =
       | Release -> Ok (Laws.to_release by second shift) in
     (match verdict with
      | Cannot why -> turned_down why
-     | Becomes status -> Result.map one (failed (Shifts.move db id status ~by ~note ~at:now)))
+     | Becomes status ->
+       let+ kept = failed (Shifts.move db id status ~by ~note ~at:now) in
+       kept, Shift_changed)
 
-let run db ~station ~by ~mic ~returns ~now ~fits ~mark_effect = function
+let fit ~fits page =
+  if fits page then Ok page
+  else refused "response_too_large" "The shift reply would not fit in one message"
+
+let staged_reply ~fits = function
+  | Error (Failed reason) -> Error reason
+  | Error (Refused _ as refusal) -> Ok (Error refusal)
+  | Ok (kept, outcome) ->
+    let page = fit ~fits (one kept) in
+    Ok (Result.map (fun page -> page, outcome) page)
+
+(* A new shift id is allocated inside the writer. Measure the real receipt
+   with its invitation still in the savepoint. A size refusal must unwind
+   both before [in_one_piece] can finish the transaction. *)
+let edit db ~station ~now ~fits ~mark_effect ~signal_ready apply =
+  let+ page, outcome = in_one_piece db ~now (fun writer ~now ->
+    let* current = station (Database.reading writer) in
+    let stage () = staged_reply ~fits (apply writer current ~now) in
+    let* staged = failed (Database.trial writer stage) in
+    let+ page, outcome = staged in
+    (match outcome with Unchanged -> () | Shift_changed | Invitation_ready -> mark_effect ());
+    page, outcome) in
+  (match outcome with Invitation_ready -> signal_ready () | Unchanged | Shift_changed -> ());
+  page
+
+let run db ~station ~by ~route ~now ~fits ~mark_effect ~signal_ready request =
+  let edit = edit db ~station ~now ~fits ~mark_effect ~signal_ready in
+  match request with
   | Review request -> Report.run db ~station ~by ~now ~fits ~mark_effect request
   | Day { channel; host; date } ->
     Radio_store_command.read db (fun reading ->
       let* current = station reading in
-      list reading current ~by ~now:(now ()) channel host date)
+      let* page = list reading current ~by ~now:(now ()) channel host date in
+      fit ~fits page)
   | Book { channel; host; index; date; note } ->
-    in_one_piece db ~now (fun writing ~now ->
-      let* current = station (Database.reading writing) in
-      book writing current ~by ~mic ~returns ~now channel host index date note)
+    edit (fun writer current ~now ->
+      book writer current ~by ~route ~now channel host index date note)
   | Change { change = to_do; id; note } ->
-    in_one_piece db ~now (fun writing ~now ->
-      let* current = station (Database.reading writing) in
-      change writing current ~by ~now to_do id note)
+    edit (fun writer current ~now -> change writer current ~by ~now to_do id note)
 
-let answer db station =
-  run db ~station:(fun _ -> Ok station) ~fits:(fun _ -> true) ~mark_effect:ignore
+let supplied ~mic ~returns _station host = Ok (mic host, returns)
 
-let invoke db ~load ~by =
+let answer db station ~by ~mic ~returns ~now =
+  run db ~station:(fun _ -> Ok station) ~by ~route:(supplied ~mic ~returns) ~now
+    ~fits:(Fun.const true) ~mark_effect:ignore ~signal_ready:ignore
+
+let invoke db ~load ~by ~mic ~returns ~now ~fits ~mark_effect =
   run db ~station:(fun reading -> Presenters.for_participant reading ~load ~by) ~by
+    ~route:(supplied ~mic ~returns) ~now ~fits ~mark_effect ~signal_ready:ignore
+
+let invoke_wired db ~load ~by ~outputs ~now ~fits ~mark_effect ~signal_ready =
+  let route station host =
+    let* binding = Radio_store_signal.presenter_line ~outputs From_wire (Some host) in
+    let+ returns = Radio_store_lines.returns station ~outputs in
+    binding, returns in
+  run db ~station:(fun reading -> Presenters.for_participant reading ~load ~by) ~by ~route
+    ~now ~fits ~mark_effect ~signal_ready

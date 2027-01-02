@@ -33,17 +33,22 @@ val call :
     [previous_pending] is the controller's report about the preceding
     operation. An answer of the patch does not wait for that. [id] is the actual JSON-RPC id used to measure a reply. *)
 
-val operator_settings :
+val host_protocol : Yojson.Safe.t
+(** Greeting of the station's private connection to [radio-patchbay]. *)
+
+val exchange :
   connect:(unit -> (Radio_store.Database.t, string) result) ->
-  station:string option -> settings_changed:(unit -> unit) ->
-  max_reply_bytes:int -> previous_pending:bool -> ?equipment:Yojson.Safe.t -> ?id:Mcp_protocol.Jsonrpc.id ->
-  string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
-(** Serve [lane_operator] requests for [radio_settings] or the [status]
-    and [save] actions of [radio_voices] on a trusted host connection.
-    Only the latter carry [equipment], reported by the station outside the
-    caller's arguments. [station] names station.toml. With [None] the station
-    has no data directory and settings requests are refused before file access.
-    Only an admitted operator request with valid arguments calls [connect].
-    Uses the same admission, live lineup check, write reporting and reply limit
-    as {!call}, without starting the other desks. See {!create} for
-    [settings_changed]. *)
+  station:string option -> now:(unit -> float) -> max_reply_bytes:int ->
+  question:(Questions.tool -> Yojson.Safe.t -> Mcp_protocol.Mcp_types.tool_result) ->
+  string -> Yojson.Safe.t
+(** Read one frame from the station. The two host question tools use
+    [question]. An operator can read and update station settings and
+    voice profiles. Both authenticated ports can ask about shifts.
+    Only the station can supply voice equipment or the installed output
+    names. Parse the request and verify authority before opening records.
+    Recheck the roster and clock inside the shift transaction.
+
+    The reply reports two independent facts. [settings_changed] means
+    the editor reached replacement. [signals_ready] means this request
+    committed a signal that wakes the sender. A lost reply authorizes no
+    second attempt. Neither flag is supplied by the caller. *)

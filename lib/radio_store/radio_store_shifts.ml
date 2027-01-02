@@ -279,19 +279,29 @@ let there kept = Option.to_result kept ~none:"there is no such shift"
 let busy (other : Laws.shift) =
   Error (Printf.sprintf "%s has a shift on %s at that time" other.sh_host other.sh_channel)
 
-let book db (asked : Laws.shift) ~continues ~at =
+type booking = { kept : kept; written : bool }
+
+let book_with_effect db (asked : Laws.shift) ~continues ~at =
   let reading = Database.reading db in
   let place () = at_place reading ~channel:asked.sh_channel ~start:asked.sh_start in
   let* known = place () in
   let* hours = hours reading asked in
   let* id = Database.fresh_id db in
-  let* () =
-    match Laws.booked hours (Option.map (fun kept -> kept.shift) known) { asked with sh_id = id } with
-    | Laws.Refused other -> busy other
-    | Laws.Known _ -> Ok ()
-    | Laws.Confirmed (was, shift) -> change db was shift ~at
-    | Laws.Assigned shift -> assign db shift ~continues ~at in
-  Result.bind (place ()) there
+  let saved result =
+    let* () = result in
+    let+ kept = Result.bind (place ()) there in
+    { kept; written = true } in
+  match Laws.booked hours (Option.map (fun kept -> kept.shift) known) { asked with sh_id = id } with
+  | Laws.Refused other -> busy other
+  | Laws.Known _ ->
+    let+ kept = there known in
+    { kept; written = false }
+  | Laws.Confirmed (was, shift) -> saved (change db was shift ~at)
+  | Laws.Assigned shift -> saved (assign db shift ~continues ~at)
+
+let book db asked ~continues ~at =
+  let+ result = book_with_effect db asked ~continues ~at in
+  result.kept
 
 let move db id status ~by ~note ~at =
   let reading = Database.reading db in

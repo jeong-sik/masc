@@ -4382,10 +4382,18 @@ the values, and `save` takes the revision with a list such as
 
 The station uses its published `masc-addon-worker radio-patchbay` for
 these settings, the timetable and speech profiles. Publish the worker
-and companion together. Protocol 3 reports when the editor reaches
+and companion together. Protocol 4 reports when the editor reaches
 the rename. Reads, refusals before rename and unchanged saves leave
 the on-air cache alone. A lost reply or a failed directory sync can
 follow a successful replacement. Read the page before retrying.
+
+The same private connection now accepts authenticated `radio_shifts`
+requests. The station supplies the installed output names outside the
+caller's arguments. The host reads the roster and clock under the write
+lock and commits an invitation together with the shift. Its reply
+separately tells the station when to wake the signal sender. The clock
+and signal delivery still belong to the station. The public worker keeps
+its existing shift handler while the two implementations are compared.
 
 For `radio_voices`, the native host serves `status` and `save`. It reads
 `station.toml` and `voices.json` in the station directory. Replacing an

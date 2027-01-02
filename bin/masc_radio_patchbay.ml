@@ -1,6 +1,5 @@
-(* One private connection serves host questions and the operator's editor.
-   Only the former can resume a committed exchange. Never replay an edit
-   after losing its reply. *)
+(* One private connection carries the station's host questions and tools.
+   Never replay a change after losing its reply. *)
 
 open Cmdliner
 open Result.Syntax
@@ -44,23 +43,7 @@ let serve env ~sw ~state ~settings ~max_reply_bytes =
       let prepare = prepare env db ~reader ~load ~now ~max_reply_bytes in
       let may_send = Intake.may_send db ~load ~now in
       Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes tool arguments in
-  let exchange line =
-    let changed = ref false in
-    let settings_changed () = changed := true in
-    let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
-    let operator ?equipment name previous_pending arguments =
-      Radio_worker.operator_settings ~connect ~station ~settings_changed ~max_reply_bytes
-        ~previous_pending ?equipment name (Some arguments) in
-    let reply = match Addon_records.Json.of_string line with
-      | Ok (`List [ `String name; `Bool previous_pending; arguments ]) ->
-        operator name previous_pending arguments
-      | Ok (`List [ `String name; `Bool previous_pending; arguments; `Assoc [ "voice_equipment", equipment ] ]) ->
-        operator ~equipment name previous_pending arguments
-      | Ok (`List [ `String name; arguments ]) ->
-        (match Questions.tool name with None -> invalid () | Some tool -> question tool arguments)
-      | Ok _ | Error _ -> invalid () in
-    `Assoc [ "reply", Mcp_protocol.Mcp_types.tool_result_to_yojson reply;
-             "settings_changed", `Bool !changed ] in
+  let exchange = Radio_worker.exchange ~connect ~station ~now ~max_reply_bytes ~question in
   let input = Eio.Buf_read.of_flow ~max_size:(max (1024 * 1024) (2 * max_reply_bytes)) (Eio.Stdenv.stdin env) in
   let send text = Eio.Flow.copy_string (text ^ "\n") (Eio.Stdenv.stdout env) in
   let rec read () =
@@ -91,7 +74,7 @@ let command =
       ~doc:"Directory holding station.toml for the operator and the station's presenters.") in
   let limit = Arg.(required & opt (some int) None & info [ "max-reply-bytes" ] ~docv:"BYTES"
       ~doc:"The reply limit negotiated with the host.") in
-  Cmd.v (Cmd.info "radio-patchbay" ~doc:"Serve the station's host questions and operator settings.")
+  Cmd.v (Cmd.info "radio-patchbay" ~doc:"Serve the station's host questions, settings and shifts.")
     Term.(const run $ state $ settings $ limit)
 
 let main = function

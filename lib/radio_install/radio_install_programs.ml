@@ -8,7 +8,7 @@ module Process = Radio_install_process
 
 open Result.Syntax
 
-let protocol_value : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 3 ]
+let protocol_value = Radio_worker.host_protocol
 let protocol = Yojson.Safe.to_string protocol_value
 let worker ~package = Filename.concat package Options.companion
 

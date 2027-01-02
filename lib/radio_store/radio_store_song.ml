@@ -27,7 +27,8 @@ let where song =
        link. Recover its canonical player address without rewriting the row. *)
     (match Track.of_link song.address with
      | Some { id = Track.Soundcloud_song _; address } -> [ "soundcloud_url", text address ]
-     | Some _ | None -> [])
+     | Some { id = Track.(Video _ | Spotify_song _ | Apple_song _ | Vault_file _ | Local_file _); _ }
+     | None -> [])
   | Track.Local_file _ -> [ "audio_url", text ("/track/" ^ Track.to_string song.id) ]
   | Track.Vault_file file -> [ "audio_url", text ("/media/" ^ file); "vault_asset", text file ]
 

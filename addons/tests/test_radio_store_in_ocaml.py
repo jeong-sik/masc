@@ -32,6 +32,7 @@ from models import (  # noqa: E402
     PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind, StationConfig, TrackSource, binding_id, identity,
 )
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts  # noqa: E402
+from radio_station_reference import read as read_station  # noqa: E402
 from stage import StageDirector  # noqa: E402
 from store import RadioStore  # noqa: E402
 
@@ -176,7 +177,7 @@ def answer(store: RadioStore, request: Request) -> dict[str, object]:
                 store.db.execute("DELETE FROM channel_slots WHERE channel_id=?", (channel_id,))
                 return {"ok": len(before.get(channel_id, []))}
             case ["station", str() as file, list() as instants]:
-                config = StationConfig.load(Path(file)).with_dynamic_channels(store.list_dynamic_channels())
+                config: StationConfig = read_station(Path(file)).with_dynamic_channels(store.list_dynamic_channels())
                 config = config.with_channel_slots(store.list_channel_slots(), strict_unknown=False)
                 return {"ok": {"revision": config.revision, "instants": [
                     {"at": at, "channels": [stations.on_air(config, one, at) for one in config.channels]}

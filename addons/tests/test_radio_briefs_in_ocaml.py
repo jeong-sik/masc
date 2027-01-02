@@ -37,6 +37,7 @@ from models import ChannelConfig, SlotFormat, StationConfig, binding_id, program
 from music_research import music_window, references  # noqa: E402
 import programme_briefs  # noqa: E402
 from programme_briefs import Occurrence, ProgrammeBriefs, occurrence  # noqa: E402
+from radio_station_reference import read as read_station  # noqa: E402
 import report_excerpt  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
@@ -372,7 +373,7 @@ class Weeks:
     def load(self, document: Fields) -> StationConfig:
         self.file.write_text(stations.document(document), encoding="utf-8")
         self.file.chmod(0o600)
-        return StationConfig.load(self.file)
+        return read_station(self.file)
 
     def ask(self, request: Request, *, any_reason: bool = False) -> Answer:
         said = self.ocaml.ask(request)

@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-from models import RecordingAccess, StationConfig, TrackSource, identity  # noqa: E402
+from models import RecordingAccess, TrackSource, identity  # noqa: E402
+from radio_station_reference import read as read_station  # noqa: E402
 from store import RadioStore  # noqa: E402
 
 FOLDERS = 30
@@ -144,7 +145,7 @@ def settings(rng: random.Random) -> dict[str, object]:
 
 def access(file: str, current: bool) -> RecordingAccess:
     """As the running station reads its settings; not `current` after a failed reload."""
-    config = StationConfig.load(Path(file))
+    config = read_station(Path(file))
     pins = {track: pin for group in config.recordings for track, pin in group.local_sha256.items()}
     return RecordingAccess(config.recordings if current else (), pins, frozenset(config.unavailable_youtube_embeds),
                            config.same_recording_seconds if current else None)

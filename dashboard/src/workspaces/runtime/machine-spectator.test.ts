@@ -678,10 +678,16 @@ it('plays with the newest gamepad layout of the program on the screen, whichever
   await pass(20)
   expect(await pressSouth()).toEqual(['space'])
 
-  // Somebody changes the layout, and the screen that has the focus is clicked.
+  // Somebody changes the layout, and the screen that has the focus is clicked
+  // twice. The first of the two reads answers last, with what it found then.
   fireEvent.pointerDown(canvas)
   await pass(50)
-  reads[2]?.(layoutOf('return'))
+  fireEvent.pointerDown(canvas)
+  await pass(50)
+  expect(reads).toHaveLength(4)
+  reads[3]?.(layoutOf('return'))
+  await pass(20)
+  reads[2]?.(layoutOf('esc'))
   await pass(20)
   expect(await pressSouth()).toEqual(['return'])
 })

@@ -4584,17 +4584,20 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
 
         try:
             async with asyncio.timeout(15):
-                self.assertEqual(json.loads(await child.stdout.readline()), {"radio_discover": 1})
+                self.assertEqual(json.loads(await child.stdout.readline()), {"radio_discover": 2})
                 unavailable = {"unavailable": "reader"}
                 self.assertEqual(await frame(["private draft"]), unavailable)
                 self.assertEqual(await frame(["private country", False, "private draft", None]), unavailable)
                 query = ["KR", False, "private draft", None]
+                listing = ["songs", "private draft", None]
                 self.store.db.execute("ALTER TABLE tracks RENAME COLUMN seconds TO missing_seconds")
                 try:
                     self.assertEqual(await frame(query), unavailable)
+                    self.assertEqual(await frame(listing), unavailable)
                 finally:
                     self.store.db.execute("ALTER TABLE tracks RENAME COLUMN missing_seconds TO seconds")
                 self.assertEqual(await frame(query), {"items": []})
+                self.assertEqual(await frame(listing), {"tracks": []})
                 child.stdin.close()
                 stdout, stderr = await child.communicate()
                 self.assertEqual((child.returncode, stdout), (0, b""))
@@ -4603,7 +4606,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(line[:3], b"<3>")
                     notices.append(json.loads(line[3:]))
                 self.assertEqual(notices, [{"radio_discover": stage} for stage in
-                                           ("invalid_request", "invalid_country", "catalogue_read")])
+                                           ("invalid_request", "invalid_country", "catalogue_read", "catalogue_read")])
         finally:
             if child.returncode is None:
                 child.kill()

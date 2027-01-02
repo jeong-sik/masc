@@ -67,13 +67,14 @@ let says word =
   not (Terms.mem word matching.ignore_with_other_terms) &&
   (not (is_ascii word) || String.length word >= matching.minimum_ascii_length)
 
-let rank ~needle ~asked text =
+let rank ~needle ~single ~asked text =
   let all = normal text in
   let apart = lazy (words text) in
   let has word =
     if is_ascii word && String.length word <= matching.whole_ascii_through then List.mem word (Lazy.force apart)
     else Json.contains all ~sub:word in
-  Laws.rank_of (Json.contains all ~sub:needle) (List.map has asked)
+  let whole = if single then has needle else Json.contains all ~sub:needle in
+  Laws.rank_of whole (List.map has asked)
 
 let texts db source =
   let condition, values = match source with
@@ -91,9 +92,11 @@ let texts db source =
       Ok (id, String.concat " " (artist :: title :: channel :: tags)))
 
 let ranked needle query rows =
-  let asked = Laws.looked_for says (words query) in
+  let terms = words query in
+  let single = List.compare_length_with terms 1 = 0 in
+  let asked = Laws.looked_for says terms in
   let ranked = List.filter_map (fun (item, text) ->
-      Option.map (fun rank -> rank, item) (rank ~needle ~asked text)) rows in
+      Option.map (fun rank -> rank, item) (rank ~needle ~single ~asked text)) rows in
   let order (a, _) (b, _) = if Laws.before a b then -1 else if Laws.before b a then 1 else 0 in
   List.map snd (List.stable_sort order ranked)
 

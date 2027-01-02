@@ -507,17 +507,20 @@ class TracksStoreMixin(StoreSession):
             else:
                 partial.append(tok)
         min_hits = max(1, (len(tokens) + 1) // 2)
+        single_exact = len(raw_tokens) == 1 and bool(exact)
         # The whole query first, then every word, then the more words the better.
         scored: list[tuple[tuple[int, int], dict]] = []
         for tr in tracks:
             raw_hay = f"{tr['artist']} {tr['title']} {tr['channel']} {' '.join(tr['tags'])}"
             hay = normalize_text(raw_hay)
-            if needle in hay:
+            if not single_exact and needle in hay:
                 scored.append(((2, 0), tr))
                 continue
             hay_words = {normalize_text(w) for w in raw_hay.split()} if exact else set()
             hits = sum(tok in hay_words for tok in exact) + sum(tok in hay for tok in partial)
-            if tokens and hits == len(tokens):
+            if single_exact and hits:
+                scored.append(((2, 0), tr))
+            elif tokens and hits == len(tokens):
                 scored.append(((1, 0), tr))
             elif hits >= min_hits:
                 scored.append(((0, hits), tr))

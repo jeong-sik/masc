@@ -359,6 +359,7 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(await tracks(limit="-1")), 1)
             self.assertEqual(set(await tracks(q="Palette")), {VIDEO, OTHER_VIDEO})
             # The channel's "IU" can match an individual short word. "Genius" cannot.
+            self.assertEqual(set(await tracks(q="IU")), {VIDEO, OTHER_VIDEO, f"apple:{APPLE}"})
             self.assertEqual(set(await tracks(q="IU missing")), {VIDEO, OTHER_VIDEO, f"apple:{APPLE}"})
             self.assertEqual(set(await tracks(q="live Palette missing")), {VIDEO, OTHER_VIDEO})
             self.assertEqual(await tracks(q="숨은노래"), [VIDEO])

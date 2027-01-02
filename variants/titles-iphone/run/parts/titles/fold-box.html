@@ -1,8 +1,0 @@
-<style>
-  .box > summary { display: flex; justify-content: space-between; align-items: center; min-height: 44px; list-style: none }
-  .box > summary i { font-style: normal; color: #b06c34 }
-  .box > summary .less { display: none }
-  .box[open] > summary .less { display: inline }
-  .box[open] > summary .more { display: none }
-</style>
-<details class="box"><summary><b>{is-open}</b><i class="more">더 보기</i><i class="less">그만 보기</i></summary><slot></slot></details>

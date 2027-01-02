@@ -253,7 +253,7 @@ let html_head_meta_text ~limits text =
       | Some (`Start_element ((_, "head"), _)) -> inside (location ()) 0 []
       | Some _ -> head ()
     and inside opening depth kept =
-      match Markup.next signals with
+      match (Markup.next signals : Markup.signal option) with
       | None -> List.rev kept
       | Some _ when !broken_boundary -> List.rev kept
       (* An implicit head and its first child are emitted for one token. *)

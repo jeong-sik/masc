@@ -1507,13 +1507,18 @@ class StationConfig:
 
     @classmethod
     def load(cls, path: Path | None, *, program: str = "masc-addon-worker") -> "StationConfig":
+        return cls.read(path, program=program).station
+
+    @classmethod
+    def read(cls, path: Path | None, *, program: str) -> "StationFile":
+        raw = read_private_file(path or STANDALONE_ROSTER, max_bytes=MAX_CONFIG_BYTES, secret=False)
+        station = cls.from_toml(raw, program=program)
         if path is None:
             # Standalone installations historically include the default keys
             # in their revision. A file-backed station uses the native revision.
-            base = replace(cls.load(STANDALONE_ROSTER, program=program), revision="")
-            return replace(base, revision=identity("station-config-v2", base._revision_fields()))
-        raw = read_private_file(path, max_bytes=MAX_CONFIG_BYTES, secret=False)
-        return cls.from_toml(raw, program=program)
+            base = replace(station, revision="")
+            station = replace(base, revision=identity("station-config-v2", base._revision_fields()))
+        return StationFile(station, raw)
 
     @classmethod
     def from_toml(cls, source: bytes, *, program: str = "masc-addon-worker") -> "StationConfig":
@@ -1679,6 +1684,14 @@ def load_spots(path: Path | None) -> list[Spot]:
 
 
 @dataclass(frozen=True)
+class StationFile:
+    """Publish the file and its accepted interpretation as one value."""
+
+    station: StationConfig
+    document: bytes | None = field(repr=False)
+
+
+@dataclass(frozen=True)
 class RejectedStation:
     reason: str
 
@@ -1707,14 +1720,13 @@ class LiveConfig:
         self._file_error: str | None = None
         self._dynamic_error: str | None = None
         self._warned_orphan_channels: set[str] = set()
-        if self.data_dir is None:
-            self._station: StationConfig = StationConfig.load(None, program=self._settings_reader)
-        elif self._has_station_file:
-            self._station = StationConfig.load(self.station_path, program=self._settings_reader)
+        if self.data_dir is None or self._has_station_file:
+            self._active = StationConfig.read(self.station_path, program=self._settings_reader)
         else:
             # Fail-closed when an operator data-dir was explicitly configured without station.toml
             base = StationConfig(allow_open_hosting=False)
-            self._station = replace(base, revision=identity("station-config-v2", base._revision_fields()))
+            revision = identity("station-config-v2", base._revision_fields())
+            self._active = StationFile(replace(base, revision=revision), None)
             self._file_error = "station.toml missing in configured data directory"
         self._spots: list[Spot] = load_spots(self.spots_path)
         self._spots_mtime = self._stamp(self.spots_path)
@@ -1811,17 +1823,17 @@ class LiveConfig:
             LOG.warning("%s", message)
         self._file_error = message
 
-    def _read_candidate(self) -> StationConfig | RejectedStation:
+    def _read_candidate(self) -> StationFile | RejectedStation:
         # No database access here. The on-air reader runs this off the loop.
         try:
-            return StationConfig.load(self.station_path, program=self._settings_reader)
+            return StationConfig.read(self.station_path, program=self._settings_reader)
         except OSError as exc:
             reason = str(exc) if isinstance(exc, StationReaderError) else (exc.strerror or type(exc).__name__)
             return RejectedStation(reason)
         except (ValueError, KeyError) as exc:
             return RejectedStation(str(exc))
 
-    def _accept(self, stamp: tuple[int, ...], candidate: StationConfig | RejectedStation) -> None:
+    def _accept(self, stamp: tuple[int, ...], candidate: StationFile | RejectedStation) -> None:
         # A result describes exactly one version of the file. Do not publish
         # it, or defer a newer edit, if replacement won the race.
         if self._stamp(self.station_path) != stamp:
@@ -1832,7 +1844,7 @@ class LiveConfig:
             self._retry_at = self._monotonic() + READER_RETRY
             return
         try:
-            self.for_broadcast(candidate)
+            self.for_broadcast(candidate.station)
         except sqlite3.Error as exc:
             # The reader succeeded, but a temporary database failure kept
             # us from checking the live lineup. Leave the broadcast running.
@@ -1843,7 +1855,7 @@ class LiveConfig:
         except (ValueError, KeyError) as exc:
             self._warn(f"station.toml reload failed: {exc}")
             return
-        self._station = candidate
+        self._active = candidate
         self._has_station_file = True
         self._station_mtime = stamp
         self._failed_stamp = None
@@ -1887,7 +1899,12 @@ class LiveConfig:
             else:
                 pending = True
                 self._wake_reader()
-        return StationView(self._apply_dynamic(self._station), awaiting_validation=pending)
+        return StationView(self._apply_dynamic(self._active.station), awaiting_validation=pending)
+
+    @property
+    def active_document(self) -> bytes | None:
+        """The accepted file alone. The receiver reads live overlays under its write lock."""
+        return self._active.document
 
     @property
     def station(self) -> StationConfig:
@@ -1919,7 +1936,7 @@ class LiveConfig:
         stamp = self._stamp(self.station_path)
         if self.data_dir is not None and stamp is None:
             raise ValueError("station.toml is missing")
-        loaded = StationConfig.load(self.station_path, program=self._settings_reader)
+        loaded = StationConfig.read(self.station_path, program=self._settings_reader)
         return stamp, loaded
 
     async def reload(self) -> dict:
@@ -1931,16 +1948,16 @@ class LiveConfig:
     def reload_strict(self) -> dict:
         return self._install_reload(*self._read_reload())
 
-    def _install_reload(self, stamp, loaded: StationConfig) -> dict:
+    def _install_reload(self, stamp, loaded: StationFile) -> dict:
         if self._stamp(self.station_path) != stamp:
             raise ValueError("station.toml changed during reload")
         # Validate dynamic channels & schedules strictly BEFORE committing reload so conflicts fail closed
-        merged = self.for_broadcast(loaded)
+        merged = self.for_broadcast(loaded.station)
         try:
             spots = load_spots(self.spots_path) if (self.spots_path and self.spots_path.exists()) else []
         except (KeyError, json.JSONDecodeError) as exc:
             raise ValueError(f"Invalid spots.json: {exc}") from exc
-        self._station = loaded
+        self._active = loaded
         self._spots = spots
         self._has_station_file = stamp is not None
         self._station_mtime = stamp

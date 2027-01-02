@@ -139,6 +139,11 @@ participating Keepers through Patchbay cables.
   The host supplies its output names and caller identity. A live write
   reads the station's clock after obtaining the database lock. An isolated
   host can provide a fixed instant. A listener cannot choose either.
+  Requests and reactions also check the lineup under that lock. During an
+  invalid edit the host supplies the last station file accepted for playout.
+  The receiver applies valid pop-up channels and timetables independently
+  to that file. A database read error aborts the write. These rules also
+  cover the first listener request after the private process restarts.
   The station checks membership on every history read.
   Restarting the counter drops the live tabs and starts a new warm-up period.
   If the station settings cannot be loaded for a report or sample, the

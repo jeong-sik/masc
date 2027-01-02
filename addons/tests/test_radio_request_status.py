@@ -675,6 +675,29 @@ exec masc-addon-worker "$@"
             ("requests", {"channel": "pop", "host": None, "request_id": pop}),
         ])
 
+    async def test_an_invalid_popup_cannot_hide_a_failed_schedule_read(self) -> None:
+        db = self.store.db
+        # Open the real writer on a valid schema before making the next
+        # timetable query fail. A malformed row is a separate condition.
+        warm = await self.receiver.post("/react", headers=HEADERS, json={"channel": "main", "kind": "music"})
+        self.assertEqual(warm.status, 200)
+        db.execute("""INSERT INTO dynamic_channels(id, name, frequency, start_hour, end_hour, updated_at)
+                      VALUES ('broken', 'Closed', 'FM', 7, 7, ?)""", (self.at,))
+        db.execute("ALTER TABLE channel_slots RENAME TO unavailable_slots")
+        try:
+            with self.assertLogs("radio.audience", level="ERROR") as logs:
+                reply = await self.receiver.post("/request", headers=HEADERS, json={
+                    "channel": "main", "query": QUERY, "submission_id": SUBMISSION, "note": "Private message",
+                })
+            self.assertEqual(reply.status, 500)
+            self.assertNotIn("Private message", repr(logs.output))
+            self.assertEqual(self.store.count_pending_requests(), 0)
+            self.assertEqual(self.request_alerts(), [])
+        finally:
+            db.execute("ALTER TABLE unavailable_slots RENAME TO channel_slots")
+        submitted = await self.submit()
+        self.assertEqual([alert["request_id"] for _, alert in self.request_alerts()], [submitted])
+
     async def test_listener_posts_reject_unpaired_surrogates_before_writing(self) -> None:
         headers = {**HEADERS, "Content-Type": "application/json"}
         for path, data in (("/request", br'{"query":"\ud800"}'),

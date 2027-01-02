@@ -14,8 +14,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
 from test_radio_station_in_ocaml import document
-from radio_fixture import (seed_request, APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
-                           FakeVoice, MULTI_CHANNEL_TOML, _kst_ts)
+from radio_fixture import (APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
+                           FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, seed_request)
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity

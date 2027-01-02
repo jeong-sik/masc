@@ -720,8 +720,8 @@ selection, set `allow_station_music=true` on a scripted `radio_speak` or
 `radio_play` introduction only if the exact recording is optional.
 The editor sees that choice with the copy. Edits to the same recording's
 introduction keep the choice unless the author changes it. Changing the
-choice alone needs fresh consent and review. After `reselect`, opt in again
-if a fallback is appropriate for the replacement recording.
+choice alone needs fresh consent and review. After replacing the song, opt in
+again if a fallback is appropriate for the new recording.
 Omitted permission, a listener request, a comparison, an ad lib and a
 standalone stage cue should all keep their original recording. Never opt
 in for a comparison. The worker rejects opt-in on a linked request.
@@ -1063,8 +1063,10 @@ In the current `radio_scripts` detail, compare the conversation and private reas
 `airplay.last_play` and `prior_same_hours`. Only completed introductions appear. Previous slots at the
 same hours may have had a different programme. The editor decides how this song fits. Use `revise`
 for wording or `reselect` with feedback to return a presenter's song. To replace it the author sends
-`radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
-and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
+`radio_script_revise` with a different `replacement_track_id`, the spoken copy, a fresh `break_note`
+and consent. They can do so after `revise` or an unanswered review too, and keep the words when another
+recording of the same song still fits them. A new receipt and independent review are required.
+Listener requests stay bound to their song.
 
 ## Simultaneous station reads
 

@@ -79,20 +79,14 @@ let words copy req =
 let adjust (kept : Script.kept) req =
   let copy = kept.version.copy in
   let song = Option.is_some (Copy.song copy) and asked = Option.is_some (Copy.request copy) in
-  let replacement = Option.is_some req.replacement in
-  match kept.script.sc_decision with
-  | None when Laws.unjudged kept.script ->
-    (* The author can change the words or withdraw their own pick. Only
-       an actual reselect verdict permits a different recording. *)
-    if replacement then invalid "A replacement needs a reselect decision"
-    else if not req.drop_track then Ok Laws.Keep_music
-    else if Laws.other_song_possible song asked then Ok Laws.Drop_music
-    else invalid "Only the presenter's own song can be dropped"
-  | None -> invalid "A revision needs the editor's decision"
-  | Some decision ->
-    match Laws.adjust song asked req.drop_track replacement decision with
-    | Refuse_music -> invalid "Keep the listener's selection and follow the editor's request for a rewrite or new song"
-    | (Keep_music | Drop_music | New_music) as change -> Ok change
+  let* decision = match kept.script.sc_decision with
+    | Some decision -> Ok decision
+    (* Nobody judged it, so its author may do all that a rewrite may. *)
+    | None when Laws.unjudged kept.script -> Ok Laws.Revise
+    | None -> invalid "A revision needs the editor's decision" in
+  match Laws.adjust song asked req.drop_track (Option.is_some req.replacement) decision with
+  | Refuse_music -> invalid "Keep the listener's selection. Replace your own when the editor asks for another song"
+  | (Keep_music | Drop_music | New_music) as change -> Ok change
 
 let inherit_if_omitted fresh previous = match fresh with Some _ -> fresh | None -> previous
 
@@ -107,9 +101,9 @@ let without_song req =
     invalid "Listening cues and alternatives require a song"
   else Ok None
 
-let new_selection (ctx : context) req (song : Copy.song) ~changed =
+let new_selection (ctx : context) req (song : Copy.song) =
   match req.replacement, req.note with
-  | Some chosen, Some _ when changed ->
+  | Some chosen, Some _ ->
     if ctx.requires_choice && Option.is_none req.music then
       Command.refused "station_music_choice_required" "Say whether the station may substitute a recording"
     else
@@ -118,16 +112,16 @@ let new_selection (ctx : context) req (song : Copy.song) ~changed =
         invalid "Select another recording from the verified catalogue"
       else
         Ok { Copy.recording; listen_for = req.listen_for; station_music = req.music; offer = None }
-  | Some _, _ | None, _ -> invalid "Reselection needs a new song, introduction and private break_note"
+  | Some _, None | None, _ -> invalid "Another recording needs replacement_track_id and a private break_note"
 
-let selection ctx req (change : Laws.adjustment) copy ~changed =
+let selection ctx req (change : Laws.adjustment) copy =
   let prior = Copy.song copy in
   let* listen_for = cue req (Option.bind prior (fun (s : Copy.song) -> s.listen_for)) in
   match change, prior with
   | Keep_music, None | Drop_music, Some _ -> without_song req
   | (Keep_music | New_music), Some song ->
     let* next =
-      if change = New_music then new_selection ctx req song ~changed
+      if change = New_music then new_selection ctx req song
       else
         let requested = Option.is_some (Copy.request copy) in
         if requested && req.music = Some true then invalid "The listener has chosen the recording"
@@ -195,8 +189,7 @@ let revise ctx (kept : Script.kept) req =
   let copy = kept.version.copy in
   let* changed = adjust kept req in
   let* words = words copy req in
-  let changed_words = not (Option.equal String.equal (Copy.words copy) (Some words)) in
-  let* song = selection ctx req changed copy ~changed:changed_words in
+  let* song = selection ctx req changed copy in
   let note = note req changed copy in
   let* revised = match copy with
     | Presents { about; reflection; _ } -> presenter ctx req changed about reflection ~words ~note ~song
@@ -216,5 +209,6 @@ let revise ctx (kept : Script.kept) req =
   let comparable version =
     let music, invitation, cited, own = editing version in
     music, invitation, cited, Copy.note version, (if Option.is_some req.reflection then own else None) in
+  let changed_words = not (Option.equal String.equal (Copy.words copy) (Some words)) in
   if changed_words || comparable copy <> comparable revised then Ok revised
   else invalid "Change the wording or editorial choices before resubmitting"

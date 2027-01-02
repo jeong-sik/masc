@@ -35,6 +35,7 @@ DJ는 `radio_search`의 `airplay`에서 지난 한 달 기록을 봅니다. `rec
 유행을 근거로 들면 `radio_status(channel=…, chart="apple_music")`의 출처와 갱신일, 아티스트와 판본을 확인합니다.
 곡 자체에 반대하면 `decision="reselect"`와 이유를 써서 돌려보냅니다. 작성자는 `radio_script_revise`에
 다른 `replacement_track_id`, 새 `break_note`와 소개, 동의를 담아 재검수를 받습니다. 신청곡은 바꾸지 않습니다.
+`revise`로 돌아왔거나 판정을 못 받은 원고에서도 직접 고른 곡은 같은 방법으로 바꿀 수 있습니다. 같은 곡의 다른 녹음으로 바꿨고 소개가 그대로 맞으면 문장은 고치지 않아도 됩니다.
 
 준비한 원고는 `delivery="scripted"`로 검수에 보냅니다. 기본값은 `channel.script_delivery`에 있습니다. 즉흥 대화에는 `delivery="ad_lib"`을 쓸 수 있습니다. 반려된 원고는 수정한 뒤 다시 검수받습니다.
 
@@ -56,7 +57,7 @@ DJ는 `radio_search`의 `airplay`에서 지난 한 달 기록을 봅니다. `rec
 - 작성자는 `radio_script_revise`로 현재 판본에 대한 수정 전문과 새 동의를 보냅니다. 수정본에는 `{song}`이나 `{previous_song}`을 쓸 수 없습니다. 다음 초안을 읽을 때도 직전에 고친 버릇이 또 나왔는지 살핍니다. 질문을 마무리 멘트로 바꿀 때는 `drop_invitation=true`를 함께 보내세요. 초대를 뺀 새 판본도 다시 검수받습니다. 이미 보낸 초대는 바뀌지 않습니다.
 - 선곡을 미루고 이야기를 더 이어 갈 때 검수자는 `revise`로 이유를 짚고 진행자에게 `drop_track=true`를 권하세요. 진행자는 같은 원고의 현재 판본에 `radio_script_revise`로 `drop_track=true`, 멘트 전문과 새 동의를 보냅니다. 음악 옵션은 생략하세요. 문장만 바꾸면 선곡은 남습니다. 같은 말을 `radio_speak`로 따로 내면 이전 원고가 검수를 막습니다. 신청곡은 지키세요.
 - 같은 멘트를 따로 제출해 둔 경우 `radio_scripts`에서 작성자와 원고 ID, 판본을 대조하세요. 중복된 별도 초안만 `radio_script_cancel`로 철회한 뒤 원래 원고를 수정합니다. 신청이나 다른 패널의 차례는 그대로 둡니다.
-- 다른 녹음을 원하면 검수자의 `reselect` 의견에 따라 선곡을 바꿉니다. 예약된 원고가 실제로 방송됐는지는 `voice_status`와 `track_status`에서 확인합니다.
+- 예약된 원고가 실제로 방송됐는지는 `voice_status`와 `track_status`에서 확인합니다.
 
 담당 교체나 연결 복구로 검수 요청을 다시 보내야 할 때 작성자나 운영자는 현재 판본의
 `delivery.delivery_id`를 확인해 `radio_script_redispatch`를 쓸 수 있습니다. 이전

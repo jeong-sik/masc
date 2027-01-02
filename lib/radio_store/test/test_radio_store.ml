@@ -935,7 +935,10 @@ let () =
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "an author explains a revision without a song" Radio_revision_cases.explained;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
-        station "an unjudged pick can be dropped but not replaced" Radio_revision_cases.unjudged_pick;
+        station "an unjudged pick can be dropped" Radio_revision_cases.unjudged_pick;
+        station "a rewrite can bring another recording"
+          Radio_revision_cases.(another_recording sent_back_for_a_rewrite);
+        station "and so can a script that nobody judged" Radio_revision_cases.(another_recording without_a_verdict);
         station "an unjudged introduction must reclaim its slot on revision" Radio_revision_cases.unjudged_request;
         station "a bulletin that nobody judged can be rewritten" Radio_revision_cases.unjudged_news;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];

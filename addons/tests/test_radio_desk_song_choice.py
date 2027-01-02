@@ -104,8 +104,6 @@ class SongChoice(ScriptDeskCase):
         self.cfg_live.reload_strict()
         other = self.store.upsert_track(track_id="ZZZZZZZZZZZ", source=TrackSource.YOUTUBE,
                                         artist="바람", title="등대", seconds=168)
-        alias = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
-                                        artist=self.track["artist"], title=self.track["title"], seconds=178)
         ref = await self.draft(text=REVISION, listen_for="처음 바다 소리", break_note="해변 이야기",
                                allow_station_music=True)
         old = self.event(ref)
@@ -117,10 +115,7 @@ class SongChoice(ScriptDeskCase):
         edit = dict(text="불이 켜질 때까지 기다리는 사람에게, 바람의 등대를 띄웁니다.",
                     consent=True, break_note="기다리는 쪽으로 건너갑니다.", **ref)
         await self.call("host-a", "radio_script_revise", rejected=True, **edit)
-        await self.call("host-a", "radio_script_revise", rejected=True,
-                        replacement_track_id=other["id"], **{**edit, "text": "  " + REVISION})
-        self.assertIsNone(self.store.next_queued())
-        for track_id in (self.track["id"], alias["id"], "unknown"):
+        for track_id in (self.track["id"], "unknown"):
             await self.call("host-a", "radio_script_revise", rejected=True,
                             replacement_track_id=track_id, **edit)
         await self.call("host-a", "radio_script_revise", replacement_track_id=other["id"], **edit)
@@ -531,11 +526,22 @@ class SongChoice(ScriptDeskCase):
         saved = (await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["history"][0]["copy"]
         self.assertEqual((saved["track_id"], saved["request_id"]), (self.track["id"], rid))
 
-    async def test_reselect_does_not_edit_speech_or_normal_rewrites(self):
+    async def test_a_rewrite_can_bring_another_recording_but_speech_has_none_to_replace(self):
+        self.next_song_policy(daily=True)
+        single = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+                                         artist=self.track["artist"], title=self.track["title"], seconds=158)
+        ref = await self.draft(text=REVISION)
+        await self.review(EDITOR, **ref, decision="revise", feedback="말은 좋습니다. 싱글 녹음으로 바꿔 주세요.")
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION,
+                        replacement_track_id=single["id"], break_note="싱글 녹음으로 바꿨습니다.")
+        revised = {**ref, "revision": 2}
+        seen = await self.call(EDITOR, "radio_scripts", grant=self.event(revised))
+        self.assertEqual(seen["history"][0]["copy"]["recording"]["id"], single["id"])
+        await self.call("host-a", "radio_script_cancel", **revised)
         spoken = await self.draft(track_id=None, text="어제의 이야기를 마칩니다.")
         await self.review(EDITOR, **spoken, decision="reselect", feedback=NOTE, rejected=True)
         await self.review(EDITOR, **spoken, decision="revise", feedback=NOTE)
-        await self.call("host-a", "radio_script_revise", replacement_track_id=self.track["id"],
+        await self.call("host-a", "radio_script_revise", replacement_track_id=self.track["id"], break_note=NOTE,
                         consent=True, text=REVISION, **spoken, rejected=True)
 
     async def test_chart_is_opt_in_reports_its_source_and_preserves_unavailability(self):

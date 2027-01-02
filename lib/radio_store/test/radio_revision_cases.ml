@@ -222,7 +222,6 @@ let reselect db =
   let notice = send_back ~other_song:true db "host" (introduction db ()) in
   refused "invalid_input" (invoke db (edit []));
   refused "invalid_input" (invoke db (edit ["replacement_track_id", `String replacement]));
-  refused "invalid_input" (invoke db (edit ~words:"Back to the studio" selection));
   unchanged db Draft.draft notice;
   let _ = accepted (invoke db (edit selection)) in
   let copy = (saved db Draft.draft).version.copy in
@@ -243,7 +242,24 @@ let unjudged_intro db show copy =
       ~context:[] copy ~at:100.) in
   let asked = Radio_verdict_cases.ask db first in
   let _ = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "invalid_output" ]) in
-  refused "invalid_input" (invoke db (edit selection))
+  ()
+
+(* A judge can ask for a better recording of a song, and then the words still
+   fit. So they do when nobody could judge them. *)
+let another_recording returned db =
+  let _ = Radio_curation_cases.register db replacement 45 in
+  returned db (introduction db ());
+  let same_words = edit ~words:"Back to the studio" in
+  refused "invalid_input" (invoke db (same_words [ "replacement_track_id", `String original; "break_note", `String "No" ]));
+  let _ = accepted (invoke db (same_words selection)) in
+  let copy = (saved db Draft.draft).version.copy in
+  let song = require "missing recording" (Copy.song copy) in
+  Alcotest.(check string) "the other recording" replacement (Track.to_string song.recording.track);
+  Alcotest.(check (option string)) "under the same words" (Some "Back to the studio") (Copy.words copy);
+  Alcotest.(check (option string)) "with its own reason" (Some "Second choice") (Copy.note copy)
+
+let sent_back_for_a_rewrite db copy = ignore (send_back db "host" copy : Signal.kept)
+let without_a_verdict db copy = unjudged_intro db (programme db) copy
 
 let unjudged_pick db =
   unjudged_intro db (programme db) (introduction db ());
@@ -268,6 +284,7 @@ let unjudged_request db =
     ~query:"First recording" ~at:99. in
   let show = programme db in
   unjudged_intro db show (introduction db ~request:listener ());
+  refused "invalid_input" (invoke db (edit selection));
   refused "invalid_input" (invoke db (edit [ "drop_track", `Bool true ]));
   let other = String.make 64 'e' in
   let another = ok (Copy.of_string

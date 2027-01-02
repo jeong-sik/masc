@@ -50,7 +50,7 @@ ALLOW_STATION_MUSIC = {
         "cannot play this recording. Omit for requests. Use false for comparisons. When "
         "channel.require_station_music_choice is set, choose true or false on new non-request "
         "scripted picks and replacements. A wording edit keeps "
-        "the choice. After reselect, opt in again for the new recording if appropriate."
+        "the choice. For a replacement, opt in again if appropriate."
     ),
 }
 BREAK_NOTE = {
@@ -192,8 +192,9 @@ TOOL_SPECS = {
         "If it has a panel_report, you can correct that report too. "
         "Omitted citations stay with the draft. "
         "You can revise the private break_note and a presenter's or guest's self_review. Removing a guest or "
-        "changing the song clears the old self_review. For reselect submit replacement_track_id, fresh "
-        "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
+        "changing the song clears the old self_review. To replace a song you picked yourself, after reselect or "
+        "any other feedback, submit replacement_track_id and a break_note that says why. Keep the words if they "
+        "still fit the new recording. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
                 "panel_report": PANEL_REPORT, "script_sources": SCRIPT_SOURCES,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,

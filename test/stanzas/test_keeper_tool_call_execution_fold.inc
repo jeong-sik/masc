@@ -5,6 +5,6 @@
   alcotest
   unix
   yojson
+  masc
   masc.fs_compat
-  masc.dated_jsonl
-  masc.keeper_tool_call_index))
+  masc.dated_jsonl))

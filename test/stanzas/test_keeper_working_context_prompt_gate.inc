@@ -9,5 +9,5 @@
   masc.embedded_config masc.keeper_identity masc.mcp_client masc.skill_config
   masc.skill_reference masc.skill_snapshot masc.config exec_ssh_protocol
   test_operator_control_support masc.keeper_runtime masc.fs_compat
-  masc.keeper_tool_call_index masc.keeper_client_tool_outbox_codec
+  masc.keeper_client_tool_outbox_codec
   masc.browser_lane masc.secret_patterns masc.agent_core))

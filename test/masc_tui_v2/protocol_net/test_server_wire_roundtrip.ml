@@ -2821,11 +2821,12 @@ let patch_evidence operation content =
   | Ok application -> Patch.file_change_evidence application
   | Error e -> Alcotest.fail ("patch failed: " ^ e)
 
-let change_row ?(succeeded = true) ?line_evidence ~path kind : Change.t =
+let change_row ?(succeeded = true) ?(turn_ref = Some "trace-wire#3") ?line_evidence ~path kind : Change.t =
   {
     at = 1795173600.0;
     keeper = "alpha";
     turn = Some 3;
+    turn_ref;
     task_id = None;
     execution_id = Some ("exec-" ^ path);
     line_evidence;
@@ -2928,7 +2929,7 @@ let test_repository_activity_roundtrip () =
         (Change.Materialized { sha256 = Agent_core_sha256.digest_string "x\ny" });
       change_row ~path:"lib/failed.ml" ~succeeded:false
         (Change.Written { content = "zzz" });
-      change_row ~path:"lib/old.ml"
+      change_row ~path:"lib/old.ml" ~turn_ref:None
         (Change.Edited { before = "a"; after = "b"; replace_all = false });
       change_row ~path:"lib/many.ml"
         ~line_evidence:

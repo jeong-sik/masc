@@ -11,10 +11,9 @@ let json_error ?code message =
 
 let json_ok data = `Assoc [ "ok", `Bool true; "data", data ]
 
-(* A read parses every tool-call row in the day files its window touches, so
-   its cost is a straight line in days: measured over the rows of
-   2026-08-22..24, one Keeper's changes took 4.4s over 24h, 8.3s over 48h and
-   11.0s over 72h. Three days is what an operator can wait for. *)
+(* Activity reads use the v11 partial indexes in [Keeper_tool_call_index] and
+   read back only matched file-change rows from the authoritative JSONL ledger.
+   Three days stays the operator-facing cap for activity windows. *)
 let default_window_hours = 24.0
 let max_window_hours = 72.0
 
@@ -102,84 +101,54 @@ let resolve_file_activity_repository ~base_path ~repo_id =
                "repository %s has no canonical codebase"
                repository.id)))
 
-let file_activity_json ~codebase ~repo_id ~file_path ~window_hours =
-  let tally = Keeper_tool_call_log.file_change_tally ~window_hours () in
-  let changes =
-    Keeper_tool_call_file_change.for_repo_file
-      ~repo_id ~codebase:(Some codebase) ~relative_path:file_path tally.changes
-  in
-  let incomplete =
-    Keeper_tool_call_file_change.unreadable_for_repo_file
-      ~repo_id ~codebase:(Some codebase) ~relative_path:file_path tally.unreadable_rows
-  in
-  let count_reason reason =
-    List.fold_left
-      (fun total row -> if row.Keeper_tool_call_file_change.ur_reason = reason then total + 1 else total)
-      0
-  in
-  let incomplete_over_budget = count_reason Keeper_tool_call_file_change.Input_exceeded_log_budget incomplete in
-  let incomplete_malformed =
-    List.fold_left
-      (fun total row ->
-        match row.Keeper_tool_call_file_change.ur_reason with
-        | Keeper_tool_call_file_change.Malformed _ -> total + 1
-        | Keeper_tool_call_file_change.Input_exceeded_log_budget -> total)
-      0 incomplete
-  in
-  let unattributed =
-    List.filter
-      (fun row -> Option.is_none row.Keeper_tool_call_file_change.ur_location)
-      tally.unreadable_rows
-  in
-  let unattributed_over_budget =
-    count_reason Keeper_tool_call_file_change.Input_exceeded_log_budget unattributed
-  in
-  let unattributed_malformed =
-    List.length unattributed - unattributed_over_budget
-  in
+let file_activity_json_of_activity
+      ~codebase ~repo_id ~file_path ~window_hours
+      (activity : Keeper_tool_call_index.file_activity) =
   `Assoc
     [ "schema", `String "masc.ide.file_activity.v1"
     ; "codebase", `String codebase
     ; "repo_id", `String repo_id
     ; "file_path", `String file_path
     ; "window_hours", `Float window_hours
-      (* Same source as the keeper route: the tally already partitions what
-         was read. *)
-    ; "calls_in_window", `Int (Keeper_tool_call_file_change.rows_counted tally)
-    ; "changes", `List (List.map Keeper_tool_call_file_change.to_json changes)
-    ; "incomplete_over_budget", `Int incomplete_over_budget
-    ; "incomplete_malformed", `Int incomplete_malformed
+    ; "calls_in_window", `Int activity.calls_in_window
+    ; "changes", `List (List.map Keeper_tool_call_file_change.to_json activity.changes)
+    ; "incomplete_over_budget", `Int activity.incomplete_over_budget
+    ; "incomplete_malformed", `Int activity.incomplete_malformed
     (* These rows lost even their independent action-radius target. Keep the
        counts explicitly fleet-wide; do not imply that they belong to this
        file or silently omit them. *)
-    ; "unattributed_over_budget", `Int unattributed_over_budget
-    ; "unattributed_malformed", `Int unattributed_malformed
+    ; "unattributed_over_budget", `Int activity.unattributed_over_budget
+    ; "unattributed_malformed", `Int activity.unattributed_malformed
     ]
+;;
+
+let file_activity_json ~codebase ~repo_id ~file_path ~window_hours =
+  Result.map
+    (file_activity_json_of_activity ~codebase ~repo_id ~file_path ~window_hours)
+    (Keeper_tool_call_log.read_file_activity
+       ~codebase ~repo_id ~file_path ~window_hours ())
 ;;
 
 (* A write belongs to the repository by its recorded attribution, joined on
    the catalog URL's canonical form, or, for a row attributed nowhere, by its
    [repos/<id>/] path (#57318). *)
+let repository_activity_json_of_activity
+      ~repo_id ~window_hours
+      (activity : Keeper_tool_call_index.repository_activity) =
+  `Assoc
+    [ "repo_id", `String repo_id
+    ; "window_hours", `Float window_hours
+    ; "changes", `List (List.map Keeper_tool_call_file_change.to_json activity.changes)
+    ; "incomplete", `Int activity.incomplete
+    ; "unattributed", `Int activity.unattributed
+    ]
+;;
+
 let repository_activity_json ~repo_id ~codebase ~window_hours =
-  (* The fleet tally advances its shared ledger cursor once, independent of
-     roster size or assignment. No keeper-specific scan or row cap. *)
-  let tally = Keeper_tool_call_log.file_change_tally ~window_hours () in
-  let changes = Keeper_tool_call_file_change.in_repository ~repo_id ~codebase tally.changes in
-  let incomplete =
-    List.length
-      (Keeper_tool_call_file_change.unreadable_in_repository ~repo_id ~codebase
-         tally.unreadable_rows)
-  in
-  let unattributed =
-    List.length
-      (List.filter
-         (fun (row : Keeper_tool_call_file_change.unreadable_row) ->
-           Option.is_none row.ur_location && Option.is_none row.ur_address)
-         tally.unreadable_rows)
-  in
-  `Assoc ["repo_id", `String repo_id; "window_hours", `Float window_hours;
-          "changes", `List (List.map Keeper_tool_call_file_change.to_json changes);
-          "incomplete", `Int incomplete; "unattributed", `Int unattributed]
+  Result.map
+    (repository_activity_json_of_activity ~repo_id ~window_hours)
+    (Keeper_tool_call_log.read_repository_activity
+       ~repo_id ~codebase ~window_hours ())
 ;;
 
 let status_http_cache_mu = Stdlib.Mutex.create ()
@@ -238,9 +207,16 @@ let add_routes router =
             Http.Response.json_value ~status:`Conflict ~request (json_error detail) reqd
           | Ok (repository : Repo_manager_types.repository) ->
             let codebase = Agent_observation.canonical_url_of_remote (repository.url :> string) in
-            let data = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              repository_activity_json ~repo_id ~codebase ~window_hours) in
-            Http.Response.json_value ~compress:true ~request (json_ok data) reqd)
+            (match repository_activity_json ~repo_id ~codebase ~window_hours with
+             | Ok data ->
+               Http.Response.json_value ~compress:true ~request (json_ok data) reqd
+             | Error (Keeper_tool_call_log.Index_unavailable detail) ->
+               Http.Response.json_value
+                 ~status:`Service_unavailable ~request
+                 (json_error
+                    ~code:Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
+                    detail)
+                 reqd))
   (* Every row carries the exact text a Keeper wrote (before and after
      strings, whole file bodies), fleet-wide over the window, so the read
      needs [CanAdmin]. *)
@@ -296,8 +272,16 @@ let add_routes router =
                         (Agent_observation.Code_address.invalid_to_string invalid))
                      reqd
                  | Ok _ ->
-                   Http.Response.json_value_of_work ~request
-                     (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                        `OK, json_ok (file_activity_json ~codebase ~repo_id ~file_path ~window_hours)))
-                     reqd)))
+                   (match file_activity_json ~codebase ~repo_id ~file_path ~window_hours with
+                    | Ok data ->
+                      Http.Response.json_value_of_work ~request
+                        (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `OK, json_ok data))
+                        reqd
+                    | Error (Keeper_tool_call_log.Index_unavailable detail) ->
+                      Http.Response.json_value
+                        ~status:`Service_unavailable ~request
+                        (json_error
+                           ~code:Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
+                           detail)
+                        reqd))))
 ;;

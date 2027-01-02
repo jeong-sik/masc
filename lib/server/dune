@@ -182,7 +182,6 @@
   masc.json_field
   masc.argument_shape
   masc.trajectory
-  masc.keeper_tool_call_index
   masc.host_config
   masc.telemetry_coverage_gap
   masc.keeper_contract

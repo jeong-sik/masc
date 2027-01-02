@@ -227,6 +227,51 @@ val fold_by_answer_source :
     in the blocking worker and must perform no Eio effects. No Tool bodies are
     retained between callback calls. This proves input membership, not causation. *)
 
+type file_activity =
+  { calls_in_window : int
+  ; changes : Keeper_tool_call_file_change.t list
+  ; incomplete_over_budget : int
+  ; incomplete_malformed : int
+  ; unattributed_over_budget : int
+  ; unattributed_malformed : int
+  }
+
+val file_activity :
+  store:Dated_jsonl.t ->
+  codebase:string ->
+  repo_id:string ->
+  file_path:string ->
+  from:float ->
+  until:float ->
+  (file_activity, string) result
+(** Indexed file-change activity for one file of [repo_id] (whose catalog URL
+    has canonical form [codebase]) over [[from, until)].
+
+    Uses the covering [rows_ts] index for [calls_in_window], the partial
+    file-change indexes ([rows_fc_codebase_file_ts] / [rows_fc_repo_file_ts])
+    to select and read back only matching changes from the authoritative JSONL
+    ledger in chronological order, and the covering partial index
+    [rows_fc_unreadable_ts] for the four incomplete/unattributed counters
+    (matching {!Keeper_tool_call_file_change.classify_all} semantics). *)
+
+type repository_activity =
+  { changes : Keeper_tool_call_file_change.t list
+  ; incomplete : int
+  ; unattributed : int
+  }
+
+val repository_activity :
+  store:Dated_jsonl.t ->
+  repo_id:string ->
+  codebase:string option ->
+  from:float ->
+  until:float ->
+  (repository_activity, string) result
+(** Indexed file-change activity for [repo_id] (and optional canonical
+    [codebase]) over [[from, until)], in chronological order. Each returned
+    change is read back from the authoritative JSONL ledger and placed via
+    {!Keeper_tool_call_file_change.in_repository}. *)
+
 val forget_for_ledger : ledger_dir:string -> unit
 (** Drop the open handle for this ledger. The file stays; the next read
     reopens it. For a caller that has just removed or replaced the ledger
@@ -238,6 +283,19 @@ module For_testing : sig
 
   val select_execution_sql : string
   (** Exact query used by the batch reader, for query-plan regression checks. *)
+
+  val calls_in_window_sql : string
+  val keeperless_calls_in_window_sql : string
+  val file_activity_changes_sql : string
+  val file_activity_unreadable_counters_sql : string
+  val file_activity_keeperless_unreadable_counters_sql : string
+  val repository_activity_changes_with_codebase_sql : string
+  val repository_activity_changes_without_codebase_sql : string
+  val repository_activity_unreadable_counters_with_codebase_sql : string
+  val repository_activity_unreadable_counters_without_codebase_sql : string
+  val repository_activity_keeperless_unreadable_counters_sql : string
+  (** Exact SQL queries used by {!file_activity} and {!repository_activity},
+      for [EXPLAIN QUERY PLAN] zero-table-scan regression checks. *)
 
   val recent_rows :
     ?after_scan:(path:string -> unit) ->

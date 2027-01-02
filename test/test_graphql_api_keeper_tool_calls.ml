@@ -13,7 +13,7 @@ let with_ledger f =
   let ledger_dir = Log.store_dir () in
   Fun.protect
     ~finally:(fun () ->
-      Option.iter (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+      Option.iter (fun ledger_dir -> Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
         ledger_dir;
       Log.reset_for_testing ())
   @@ fun () ->

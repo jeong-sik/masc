@@ -530,7 +530,11 @@ let test_read_recent_result_skips_dot_entries () =
    and its strict reads pass over those names. The names are the ones an
    installed ledger holds. *)
 let read_index_names =
-  [ "read-index.sqlite3"
+  [ "read-index-v11.sqlite3"
+  ; "read-index-v11.sqlite3-wal"
+  ; "read-index-v11.sqlite3-shm"
+  ; "read-index-v11.sqlite3-journal"
+  ; "read-index.sqlite3"
   ; "read-index.sqlite3-wal"
   ; "read-index.sqlite3-shm"
   ; "read-index.sqlite3-journal"

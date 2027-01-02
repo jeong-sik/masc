@@ -323,14 +323,19 @@ let sqlite_wal_suffix = "-wal"
 let sqlite_shm_suffix = "-shm"
 let sqlite_journal_suffix = "-journal"
 
-let tool_call_read_index_basename = "read-index.sqlite3"
+let tool_call_read_index_basename = "read-index-v11.sqlite3"
+let legacy_tool_call_read_index_basename = "read-index.sqlite3"
 
 let tool_call_read_index_filenames =
-  [ tool_call_read_index_basename
-  ; tool_call_read_index_basename ^ sqlite_wal_suffix
-  ; tool_call_read_index_basename ^ sqlite_shm_suffix
-  ; tool_call_read_index_basename ^ sqlite_journal_suffix
-  ]
+  let with_sidecars base =
+    [ base
+    ; base ^ sqlite_wal_suffix
+    ; base ^ sqlite_shm_suffix
+    ; base ^ sqlite_journal_suffix
+    ]
+  in
+  with_sidecars tool_call_read_index_basename
+  @ with_sidecars legacy_tool_call_read_index_basename
 
 let is_tool_call_read_index_file path =
   List.mem (Filename.basename path) tool_call_read_index_filenames

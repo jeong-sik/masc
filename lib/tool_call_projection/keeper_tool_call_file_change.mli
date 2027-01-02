@@ -79,6 +79,12 @@ type t = {
   at : float;  (** Unix time the call was logged. *)
   keeper : string;
   turn : int option;
+  turn_ref : string option;
+      (** Canonical ["<trace_id>#<keeper_turn_id>"] turn reference for deep-linking
+          into the causal waterfall, read from [tool_observation.turn_ref] when
+          present or composed from top-level [trace_id] and [keeper_turn_id].
+          [None] when the row carries neither a valid observation nor a valid
+          trace/turn pair. *)
   task_id : string option;
   execution_id : string option;
   line_evidence : Keeper_file_change_evidence.t option;
@@ -138,6 +144,39 @@ val classify : Yojson.Safe.t -> classification
     No base path is needed: a call's resolved target is already relative to
     the keeper's bundle, and where that bundle sits on disk — local or
     Docker — does not change the address of a file inside it. *)
+
+type indexed_repo_location =
+  { repo_id : string
+  ; relative_path : string
+  }
+
+type indexed_unreadable_reason =
+  | Indexed_over_budget
+  | Indexed_malformed
+
+type index_facts =
+  | Indexed_not_file_change
+  | Indexed_file_change of { repo_location : indexed_repo_location option }
+  | Indexed_unreadable of
+      { reason : indexed_unreadable_reason
+      ; has_location : bool
+          (** [true] iff [location_of_row] succeeded (including bundle, absolute
+              and endpoint targets, which do not produce a [repo_location] and
+              must not increment fleet-wide unattributed counters). *)
+      ; repo_location : indexed_repo_location option
+      }
+
+val index_facts_of_row : Yojson.Safe.t -> index_facts
+(** Single-SSOT classification facts persisted into {!Keeper_tool_call_index}
+    so indexed file-activity and repository-activity queries cannot drift from
+    {!classify} or {!fold_row}. *)
+
+val classifier_version : string
+(** Deterministic SHA-256 fingerprint of this build's classifier logic and
+    registered {!Keeper_tool_descriptor} table. Stored in
+    {!Keeper_tool_call_index}'s metadata so adding or changing a descriptor
+    triggers automatic reclassification of previously indexed rows without
+    needing a manual schema bump. *)
 
 type unreadable_row = {
   ur_location : location option;

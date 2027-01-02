@@ -9,7 +9,7 @@ open Result.Syntax
 (* Bumped when a file made with the earlier schema could not answer a read
    below. A file that does not carry this number is deleted and rebuilt: the
    index is derived, so there is nothing to migrate. *)
-let schema_version = 10
+let schema_version = 11
 
 let database_path ~ledger_dir =
   Filename.concat ledger_dir Common.tool_call_read_index_basename
@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS rows (
   codebase TEXT,
   file_path TEXT,
   observation_invalid INTEGER NOT NULL,
+  is_file_change INTEGER NOT NULL CHECK (is_file_change IN (0, 1)),
+  repo_id TEXT,
+  repo_file_path TEXT,
+  unreadable_reason TEXT CHECK (unreadable_reason IS NULL OR unreadable_reason IN ('over_budget', 'malformed')),
+  ur_has_location INTEGER NOT NULL CHECK (ur_has_location IN (0, 1)),
   PRIMARY KEY (ledger_path, ledger_offset)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rows_keeper_ts ON rows(keeper_name, ts);
@@ -37,6 +42,40 @@ CREATE INDEX IF NOT EXISTS rows_keeper_turn
 CREATE INDEX IF NOT EXISTS rows_keeper_execution ON rows(keeper_name, execution_id);
 CREATE INDEX IF NOT EXISTS rows_codebase_ts ON rows(codebase, ts, ledger_path, ledger_offset);
 CREATE INDEX IF NOT EXISTS rows_observation_invalid ON rows(observation_invalid);
+CREATE INDEX IF NOT EXISTS rows_fc_codebase_file_ts
+  ON rows(codebase, file_path, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_repo_file_ts
+  ON rows(repo_id, repo_file_path, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_codebase_ts
+  ON rows(codebase, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_repo_ts
+  ON rows(repo_id, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_unreadable_ts
+  ON rows(ts, unreadable_reason, ur_has_location, codebase, file_path, repo_id, repo_file_path, ledger_path, ledger_offset)
+  WHERE unreadable_reason IS NOT NULL;
+CREATE TABLE IF NOT EXISTS keeperless_activity_rows (
+  ledger_path TEXT NOT NULL,
+  ledger_offset INTEGER NOT NULL CHECK (ledger_offset >= 0),
+  ts REAL NOT NULL,
+  repo_id TEXT,
+  repo_file_path TEXT,
+  unreadable_reason TEXT CHECK (unreadable_reason IS NULL OR unreadable_reason IN ('over_budget', 'malformed')),
+  ur_has_location INTEGER NOT NULL CHECK (ur_has_location IN (0, 1)),
+  PRIMARY KEY (ledger_path, ledger_offset)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS keeperless_activity_ts
+  ON keeperless_activity_rows(ts);
+CREATE INDEX IF NOT EXISTS keeperless_activity_unreadable_ts
+  ON keeperless_activity_rows(ts, unreadable_reason, ur_has_location, repo_id, repo_file_path)
+  WHERE unreadable_reason IS NOT NULL;
+CREATE TABLE IF NOT EXISTS index_metadata (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS execution_identities (
   keeper_name TEXT NOT NULL,
   execution_id TEXT NOT NULL,
@@ -119,6 +158,8 @@ type observed =
 
 type store =
   { db : Sqlite3.db
+  ; db_dev : int
+  ; db_ino : int
   ; observations : (string, observed) Hashtbl.t
   ; continuity_names : (string, string) Hashtbl.t
   }
@@ -225,7 +266,45 @@ let apply_tuning_pragmas db =
     tuning_pragmas_sql
 ;;
 
-let configure ~stamp_version db =
+let classifier_version_key = "classifier_version"
+
+let read_classifier_version db =
+  let* has_meta = Sql.table_exists db "index_metadata" in
+  if not has_meta then Ok None
+  else
+    Sql.first
+      db
+      ~operation:"read classifier version"
+      "SELECT value FROM index_metadata WHERE key = ?"
+      [ Sqlite3.Data.TEXT classifier_version_key ]
+      (fun stmt ->
+        match text_cell (Sqlite3.column stmt 0) with
+        | Some value -> Ok value
+        | None -> Error "read classifier version: unexpected column type")
+;;
+
+let stamp_classifier_version db =
+  Sql.run
+    db
+    ~operation:"stamp classifier version"
+    "INSERT OR REPLACE INTO index_metadata (key, value) VALUES (?, ?)"
+    [ Sqlite3.Data.TEXT classifier_version_key
+    ; Sqlite3.Data.TEXT Keeper_tool_call_file_change.classifier_version
+    ]
+;;
+
+let stored_metadata_matches db =
+  let* version = Sql.int64 db ~operation:"read schema version" "PRAGMA user_version" in
+  if Int64.to_int version <> schema_version then Ok false
+  else
+    let+ stored_classifier = read_classifier_version db in
+    Option.equal
+      String.equal
+      stored_classifier
+      (Some Keeper_tool_call_file_change.classifier_version)
+;;
+
+let configure_connection_pragmas db =
   let* () = Sql.exec db ~operation:"set busy timeout" "PRAGMA busy_timeout=5000" in
   let* () =
     Sqlite_file.set_journal db Wal |> Result.map_error Sqlite_file.journal_error_to_string
@@ -235,9 +314,14 @@ let configure ~stamp_version db =
   (* INSERT OR REPLACE deletes a prior indexed row. Its delete trigger must
      run too, so the derived identity witness counts retained rows exactly. *)
   let* () = Sql.exec db ~operation:"enable identity replacement triggers" "PRAGMA recursive_triggers=ON" in
-  let* () = Sql.exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON" in
+  Sql.exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON"
+;;
+
+let configure ~stamp_version db =
+  let* () = configure_connection_pragmas db in
   let* () = Sql.exec db ~operation:"create index schema" schema_sql in
   if stamp_version then
+    let* () = stamp_classifier_version db in
     Sql.exec
       db
       ~operation:"stamp schema version"
@@ -245,7 +329,162 @@ let configure ~stamp_version db =
   else Ok ()
 ;;
 
-let open_database ~path ~initialize =
+type index_failure =
+  | Permanent_corruption of string
+  | Consistency_mismatch of string
+  | Scan_io_failure of string
+  | Transient_failure of string
+
+exception Database_transient of string
+exception Database_corrupt of string
+
+let is_permanent_corruption_rc = function
+  | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTADB | Sqlite3.Rc.FORMAT -> true
+  | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM
+  | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM
+  | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR
+  | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN
+  | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA
+  | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH
+  | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.RANGE
+  | Sqlite3.Rc.ROW | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _ -> false
+;;
+
+let is_transient_sqlite_rc = function
+  | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY
+  | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN
+  | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.AUTH
+  | Sqlite3.Rc.NOFLS | Sqlite3.Rc.SCHEMA -> true
+  | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.CORRUPT
+  | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.EMPTY | Sqlite3.Rc.TOOBIG
+  | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE
+  | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.ROW
+  | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _ -> false
+;;
+
+let classify_db_result ~db = function
+  | Ok _ as ok -> ok
+  | Error detail ->
+    if is_permanent_corruption_rc (Sqlite3.errcode db)
+    then Error (Permanent_corruption detail)
+    else Error (Transient_failure detail)
+;;
+
+let transaction_write_classified db body =
+  match classify_db_result ~db (Sql.exec db ~operation:"begin transaction" "BEGIN IMMEDIATE") with
+  | Error _ as err -> err
+  | Ok () ->
+    let roll_back () =
+      ignore (Sql.exec db ~operation:"roll back transaction" "ROLLBACK" : (unit, string) result)
+    in
+    let run () =
+      let* value = body () in
+      let+ () = classify_db_result ~db (Sql.exec db ~operation:"commit transaction" "COMMIT") in
+      value
+    in
+    (match run () with
+     | Ok _ as ok -> ok
+     | Error _ as err ->
+       roll_back ();
+       err
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       roll_back ();
+       Printexc.raise_with_backtrace exn backtrace)
+;;
+
+let transaction_write_guarded db body =
+  match
+    transaction_write_classified db (fun () ->
+      match body () with
+      | Ok _ as ok -> ok
+      | Error detail ->
+        let rc = Sqlite3.errcode db in
+        if is_permanent_corruption_rc rc then Error (Permanent_corruption detail)
+        else if is_transient_sqlite_rc rc then Error (Transient_failure detail)
+        else Error (Consistency_mismatch detail))
+  with
+  | Ok _ as ok -> ok
+  | Error (Transient_failure detail) -> raise (Database_transient detail)
+  | Error (Permanent_corruption detail) -> raise (Database_corrupt detail)
+  | Error (Consistency_mismatch detail | Scan_io_failure detail) -> Error detail
+;;
+
+let quote_sqlite_ident name =
+  let buf = Buffer.create (String.length name + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun ch ->
+      if ch = '"' then Buffer.add_string buf "\"\""
+      else Buffer.add_char buf ch)
+    name;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+;;
+
+(* Drop every existing user trigger, view, and table and recreate the current
+   schema inside one atomic write transaction on the SAME database inode.
+   Because neither the DB file nor its [-wal]/[-shm] sidecars are unlinked,
+   another live process holding an open connection never writes to an unlinked
+   inode or loses its sidecars. Transient SQLite failures (BUSY, FULL,
+   READONLY, IOERR, etc.) are classified before ROLLBACK/PRAGMA reset so the
+   caller preserves all files. *)
+let reset_schema_in_place db =
+  let check_rc result = classify_db_result ~db result in
+  let* () = check_rc (configure_connection_pragmas db) in
+  (* PRAGMA foreign_keys only takes effect outside a transaction. *)
+  let* () =
+    check_rc (Sql.exec db ~operation:"disable foreign keys for reset" "PRAGMA foreign_keys=OFF")
+  in
+  let rebuilt =
+    transaction_write_classified db (fun () ->
+      let* objects =
+        check_rc
+          (Sql.rows
+             db
+             ~operation:"list existing index objects"
+             "SELECT type, name FROM sqlite_master \
+              WHERE name NOT LIKE 'sqlite_%' AND type IN ('trigger', 'view', 'table')"
+             []
+             (fun stmt ->
+               match text_cell (Sqlite3.column stmt 0), text_cell (Sqlite3.column stmt 1) with
+               | Some kind, Some name -> Ok (kind, name)
+               | _ -> Error "list existing index objects: unexpected column types"))
+      in
+      let drop_kind sql_kind obj_kind =
+        List.fold_left
+          (fun acc (kind, name) ->
+            let* () = acc in
+            if String.equal kind obj_kind then
+              check_rc
+                (Sql.exec
+                   db
+                   ~operation:("drop " ^ obj_kind)
+                   (Printf.sprintf "DROP %s IF EXISTS %s" sql_kind (quote_sqlite_ident name)))
+            else Ok ())
+          (Ok ())
+          objects
+      in
+      let* () = drop_kind "TRIGGER" "trigger" in
+      let* () = drop_kind "VIEW" "view" in
+      let* () = drop_kind "TABLE" "table" in
+      let* () = check_rc (Sql.exec db ~operation:"create index schema" schema_sql) in
+      let* () = check_rc (stamp_classifier_version db) in
+      check_rc
+        (Sql.exec
+           db
+           ~operation:"stamp schema version"
+           (Printf.sprintf "PRAGMA user_version=%d" schema_version)))
+  in
+  let fk_result =
+    check_rc (Sql.exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON")
+  in
+  match rebuilt with
+  | Error _ as err -> err
+  | Ok () -> fk_result
+;;
+
+let open_database_classified ~path ~initialize =
   try
     Fs_compat.mkdir_p (Filename.dirname path);
     let db = Sqlite3.db_open path in
@@ -259,53 +498,152 @@ let open_database ~path ~initialize =
         | Ok () -> keep := true; Ok db
         | Error _ as error -> error)
   with
-  | Sqlite3.Error detail -> Error ("open index: " ^ detail)
-  | Sys_error detail -> Error ("open index: " ^ detail)
+  | Sqlite3.Error detail | Sqlite3.SqliteError detail ->
+    Error (Transient_failure ("open index: " ^ detail))
+  | Sys_error detail -> Error (Transient_failure ("open index: " ^ detail))
+  | Unix.Unix_error (code, operation, target) ->
+    Error
+      (Transient_failure
+         (Printf.sprintf "open index (%s %s): %s" operation target (Unix.error_message code)))
 ;;
 
-(* A file whose version does not match is not migrated. It is removed and
-   made again from the ledger, which is the only authority either way. *)
+let unlink_ignore_enoent path =
+  try Unix.unlink path with
+  | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+;;
+
+let remove_database_files path =
+  unlink_ignore_enoent path;
+  unlink_ignore_enoent (path ^ "-wal");
+  unlink_ignore_enoent (path ^ "-shm")
+;;
+
+type lock_acquire =
+  | Lock_absent
+  | Lock_held of Unix.file_descr
+  | Lock_busy of string
+
+(* Caller MUST hold [.continuity.lock] and MUST already have closed this
+   process's own SQLite handle on [path] (so closing any fd below cannot
+   release POSIX locks of this process's SQLite connection). Because v11 uses
+   its own generation filename ([read-index-v11.sqlite3]) and every v11 reader
+   acquires [.continuity.lock] before opening SQLite, mixed-version v10 readers
+   ([read-index.sqlite3]) never open this path. Acquiring an exclusive
+   non-blocking [Unix.F_TLOCK] on [path], [-shm], and [-wal] and keeping every
+   locked descriptor open until AFTER [Unix.unlink] completes closes the
+   probe-to-unlink TOCTOU window even against external SQLite connections. *)
+let acquire_exclusive_lock path =
+  match Unix.openfile path [ Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Lock_absent
+  | exception Unix.Unix_error (code, _, _) ->
+    Lock_busy
+      (Printf.sprintf "cannot verify exclusive access to %s: %s" path (Unix.error_message code))
+  | fd ->
+    let kept = ref false in
+    Fun.protect
+      ~finally:(fun () -> if not !kept then try Unix.close fd with Unix.Unix_error _ -> ())
+      (fun () ->
+        match Unix.lockf fd Unix.F_TLOCK 0 with
+        | () ->
+          let same_file =
+            match Unix.fstat fd, Unix.lstat path with
+            | fd_stat, path_stat ->
+              fd_stat.st_dev = path_stat.st_dev && fd_stat.st_ino = path_stat.st_ino
+            | exception Unix.Unix_error _ -> false
+          in
+          if same_file then (
+            kept := true;
+            Lock_held fd)
+          else Lock_busy ("database file changed while acquiring exclusive lock on " ^ path)
+        | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EACCES), _, _) ->
+          Lock_busy ("another process still holds an open SQLite handle on " ^ path)
+        | exception Unix.Unix_error (code, _, _) ->
+          Lock_busy
+            (Printf.sprintf "exclusive lock failed on %s: %s" path (Unix.error_message code)))
+;;
+
+let close_fds_noerr fds =
+  List.iter (fun fd -> try Unix.close fd with Unix.Unix_error _ -> ()) fds
+;;
+
+let try_remove_unshared_database_files ~path =
+  let targets = [ path; path ^ "-shm"; path ^ "-wal" ] in
+  let held = ref [] in
+  Fun.protect
+    ~finally:(fun () -> close_fds_noerr !held)
+    (fun () ->
+      let rec lock_all = function
+        | [] -> Ok ()
+        | target :: rest ->
+          (match acquire_exclusive_lock target with
+           | Lock_absent -> lock_all rest
+           | Lock_held fd ->
+             held := fd :: !held;
+             lock_all rest
+           | Lock_busy reason -> Error reason)
+      in
+      let* () = lock_all targets in
+      (* All existing database/sidecar descriptors stay exclusively locked via
+         F_TLOCK across every unlink below and are closed only in [finally]. *)
+      try
+        remove_database_files path;
+        Ok ()
+      with
+      | Unix.Unix_error (code, operation, target) ->
+        Error
+          (Printf.sprintf
+             "remove index (%s %s): %s"
+             operation
+             target
+             (Unix.error_message code)))
+;;
+
+let make_store ~path db =
+  match Unix.lstat path with
+  | stat ->
+    Ok
+      { db
+      ; db_dev = stat.st_dev
+      ; db_ino = stat.st_ino
+      ; observations = Hashtbl.create 8
+      ; continuity_names = Hashtbl.create 8
+      }
+  | exception Unix.Unix_error (code, operation, target) ->
+    (* fire-and-forget: the handle will not be stored or returned. *)
+    ignore (close_db db : bool);
+    Error
+      (Transient_failure
+         (Printf.sprintf "%s %s: %s" operation target (Unix.error_message code)))
+;;
+
+(* Caller MUST hold [.continuity.lock]. A database whose schema version or
+   classifier fingerprint does not match is reset in place inside one atomic
+   write transaction so other live connections sharing this path never lose
+   their inode or [-wal]/[-shm] sidecars. Transient failures (BUSY, FULL,
+   READONLY, IOERR, etc.) preserve all files and return [Transient_failure].
+   Unlinking [path] and its sidecars happens ONLY on permanent SQLite
+   corruption ([CORRUPT]/[NOTADB]/[FORMAT]) AND only while POSIX [F_TLOCK]
+   exclusively locks every existing file in [path]/[-shm]/[-wal] across unlink. *)
 let open_store ~ledger_dir =
   let path = database_path ~ledger_dir in
-  let* db = open_database ~path ~initialize:(fun _ -> Ok ()) in
-  let keep = ref false in
-  let* existing =
-    Fun.protect
-      ~finally:(fun () ->
-        (* fire-and-forget: the open failed or this handle will be replaced. *)
-        if not !keep then ignore (close_db db : bool))
-      (fun () ->
-        let* version = Sql.int64 db ~operation:"read schema version" "PRAGMA user_version" in
-        if Int64.to_int version <> schema_version then Ok None
-        else
-          let* () = configure ~stamp_version:false db in
-          keep := true;
-          Ok (Some db))
+  let open_or_reset () =
+    open_database_classified ~path ~initialize:(fun db ->
+      let* matches = classify_db_result ~db (stored_metadata_matches db) in
+      if matches then classify_db_result ~db (configure ~stamp_version:false db)
+      else reset_schema_in_place db)
   in
-  match existing with
-  | Some db ->
-    Ok
-      { db
-      ; observations = Hashtbl.create 8
-      ; continuity_names = Hashtbl.create 8
-      }
-  | None ->
-    Sys.remove path;
-    let* db = open_database ~path ~initialize:(configure ~stamp_version:true) in
-    Ok
-      { db
-      ; observations = Hashtbl.create 8
-      ; continuity_names = Hashtbl.create 8
-      }
-;;
-
-let get_store ~ledger_dir =
-  match Hashtbl.find_opt stores ledger_dir with
-  | Some store -> Ok store
-  | None ->
-    let* store = open_store ~ledger_dir in
-    Hashtbl.replace stores ledger_dir store;
-    Ok store
+  match open_or_reset () with
+  | Ok db -> make_store ~path db
+  | Error (Transient_failure _ | Consistency_mismatch _ | Scan_io_failure _ as err) -> Error err
+  | Error (Permanent_corruption detail) ->
+    (match try_remove_unshared_database_files ~path with
+     | Error busy -> Error (Transient_failure (detail ^ "; " ^ busy))
+     | Ok () ->
+       let* db =
+         open_database_classified ~path ~initialize:(fun db ->
+           classify_db_result ~db (configure ~stamp_version:true db))
+       in
+       make_store ~path db)
 ;;
 
 let drop_store ~ledger_dir =
@@ -315,6 +653,72 @@ let drop_store ~ledger_dir =
     Hashtbl.remove stores ledger_dir;
     (* fire-and-forget: the handle is already out of the table. *)
     ignore (close_db store.db : bool)
+;;
+
+(* Caller MUST hold [.continuity.lock]. Revalidates both the DB inode and the
+   stored schema/classifier metadata so a cached handle never touches an
+   unlinked file or stale schema generation after another process rebuilt. *)
+let get_store ~ledger_dir =
+  let path = database_path ~ledger_dir in
+  let reusable =
+    match Hashtbl.find_opt stores ledger_dir with
+    | None -> Ok None
+    | Some store ->
+      let same_inode =
+        match Unix.lstat path with
+        | stat -> stat.st_dev = store.db_dev && stat.st_ino = store.db_ino
+        | exception Unix.Unix_error _ -> false
+      in
+      if not same_inode then (
+        drop_store ~ledger_dir;
+        Ok None)
+      else (
+        match classify_db_result ~db:store.db (stored_metadata_matches store.db) with
+        | Ok true -> Ok (Some store)
+        | Ok false ->
+          drop_store ~ledger_dir;
+          Ok None
+        | Error (Permanent_corruption _) ->
+          drop_store ~ledger_dir;
+          Ok None
+        | Error (Transient_failure _ | Consistency_mismatch _ | Scan_io_failure _ as err) ->
+          Error err)
+  in
+  let* reusable = reusable in
+  match reusable with
+  | Some store -> Ok store
+  | None ->
+    let* store = open_store ~ledger_dir in
+    Hashtbl.replace stores ledger_dir store;
+    Ok store
+;;
+
+(* Caller MUST hold [.continuity.lock]. Transient failures never unlink files.
+   Consistency mismatches reset valid SQLite files in place without unlinking;
+   permanent corruption and unrecoverable scan I/O failures unlink DB/WAL/SHM
+   ONLY while POSIX [F_TLOCK] exclusively locks every existing file across
+   unlink. *)
+let discard_store_under_lock ~ledger_dir ~failure =
+  let path = database_path ~ledger_dir in
+  match failure with
+  | Transient_failure detail -> Error detail
+  | Consistency_mismatch _ ->
+    drop_store ~ledger_dir;
+    (match open_database_classified ~path ~initialize:reset_schema_in_place with
+     | Ok db ->
+       ignore (close_db db : bool);
+       Ok ()
+     | Error (Transient_failure detail | Consistency_mismatch detail | Scan_io_failure detail) ->
+       Error detail
+     | Error (Permanent_corruption detail) ->
+       (match try_remove_unshared_database_files ~path with
+        | Ok () -> Ok ()
+        | Error busy -> Error (detail ^ "; " ^ busy)))
+  | Permanent_corruption detail | Scan_io_failure detail ->
+    drop_store ~ledger_dir;
+    (match try_remove_unshared_database_files ~path with
+     | Ok () -> Ok ()
+     | Error busy -> Error (detail ^ "; " ^ busy))
 ;;
 
 let forget_for_ledger ~ledger_dir =
@@ -413,11 +817,35 @@ let ts_of_row json =
   | _ -> None
 ;;
 
-(* A row with no keeper or no timestamp cannot answer either query, so it is
-   not indexed. It stays in the ledger, which is where it is authoritative. *)
+type indexed_row =
+  { keeper : string
+  ; ts : float
+  ; execution_id : string option
+  ; codebase : string option
+  ; file_path : string option
+  ; observation_invalid : bool
+  ; answer_sources : string list option
+  ; turn : (string option * int) option
+  ; file_change_facts : Keeper_tool_call_file_change.index_facts
+  }
+
+type indexable_entry =
+  | Index_skip
+  | Indexed_row of indexed_row
+  | Keeperless_activity of
+      { ts : float
+      ; file_change_facts : Keeper_tool_call_file_change.index_facts
+      }
+
+(* Rows carrying both [keeper] and [ts] enter the general [rows] table. Rows
+   with a valid finite [ts] but no [keeper] (and no [tool_observation]) cannot
+   answer per-keeper queries, yet fleet activity counts them in
+   [calls_in_window] and classifies malformed/over-budget writes into
+   incomplete/unattributed tallies, so they enter [keeperless_activity_rows].
+   Rows without [ts] are skipped by both general and fleet readers. *)
 let indexable line =
   match Yojson.Safe.from_string line with
-  | exception Yojson.Json_error _ -> Ok None
+  | exception Yojson.Json_error _ -> Ok Index_skip
   | json ->
     let observation = Tool_observation.of_row json in
     let observed = match observation with Ok None -> false | Ok (Some _) | Error _ -> true in
@@ -450,14 +878,58 @@ let indexable line =
               Some (Agent_observation.Code_address.codebase addressed.address),
               Some (Agent_observation.Code_address.path addressed.address), invalid)
        in
-       Ok (Some (keeper, ts, execution_id_of_row json, codebase, file_path, observation_invalid, answer_source_ids_of_row json, turn_identity json))
-     | _ -> Ok None)
+       let file_change_facts = Keeper_tool_call_file_change.index_facts_of_row json in
+       Ok
+         (Indexed_row
+            { keeper
+            ; ts
+            ; execution_id = execution_id_of_row json
+            ; codebase
+            ; file_path
+            ; observation_invalid
+            ; answer_sources = answer_source_ids_of_row json
+            ; turn = turn_identity json
+            ; file_change_facts
+            })
+     | None, Some ts when Float.is_finite ts ->
+       Ok
+         (Keeperless_activity
+            { ts
+            ; file_change_facts = Keeper_tool_call_file_change.index_facts_of_row json
+            })
+     | None, Some _ | (Some _ | None), None -> Ok Index_skip)
 ;;
 
 let insert_sql =
   "INSERT OR REPLACE INTO rows (ledger_path, ledger_offset, ledger_length, ts, \
-   keeper_name, execution_id, codebase, file_path, observation_invalid, trace_id, keeper_turn_id) \
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+   keeper_name, execution_id, codebase, file_path, observation_invalid, trace_id, keeper_turn_id, \
+   is_file_change, repo_id, repo_file_path, unreadable_reason, ur_has_location) \
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+;;
+
+let insert_keeperless_activity_sql =
+  "INSERT OR REPLACE INTO keeperless_activity_rows \
+   (ledger_path, ledger_offset, ts, repo_id, repo_file_path, unreadable_reason, ur_has_location) \
+   VALUES (?, ?, ?, ?, ?, ?, ?)"
+;;
+
+let file_change_columns_of_facts (facts : Keeper_tool_call_file_change.index_facts) =
+  match facts with
+  | Keeper_tool_call_file_change.Indexed_not_file_change ->
+    0, None, None, None, 0
+  | Keeper_tool_call_file_change.Indexed_file_change { repo_location } ->
+    let repo_id = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.repo_id) repo_location in
+    let repo_file_path = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.relative_path) repo_location in
+    1, repo_id, repo_file_path, None, 1
+  | Keeper_tool_call_file_change.Indexed_unreadable { reason; has_location; repo_location } ->
+    let reason_text =
+      match reason with
+      | Keeper_tool_call_file_change.Indexed_over_budget -> "over_budget"
+      | Keeper_tool_call_file_change.Indexed_malformed -> "malformed"
+    in
+    let repo_id = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.repo_id) repo_location in
+    let repo_file_path = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.relative_path) repo_location in
+    0, repo_id, repo_file_path, Some reason_text, (if has_location then 1 else 0)
 ;;
 
 let insert_answer_source_sql =
@@ -919,13 +1391,17 @@ let advance_file
       | Some cursor when cursor_continues held -> cursor.boundary, false
       | Some _ -> 0, true
       | None -> 0, false in
-    Sql.transaction store.db Write (fun () ->
+    transaction_write_guarded store.db (fun () ->
       let* () = if invalidate then delete_path store ~table:"rows" ~path else Ok () in
+      let* () =
+        if invalidate then delete_path store ~table:"keeperless_activity_rows" ~path else Ok ()
+      in
       let scan_digest = ref (if from = held.boundary then held.prefix_digest else empty_digest) in
       let captured_prefix = ref (if from = held.boundary then Some held.prefix_digest else None) in
       let last_row = ref proved_last_row in
       let* boundary =
         Sql.with_statement store.db ~operation:"insert row" insert_sql (fun insert ->
+        Sql.with_statement store.db ~operation:"insert keeperless activity row" insert_keeperless_activity_sql (fun insert_keeperless ->
         Sql.with_statement store.db ~operation:"insert answer source" insert_answer_source_sql (fun insert_source ->
           Option.iter (fun act -> act Scan_starts ~path) on_scan;
           let pending, boundary =
@@ -944,9 +1420,36 @@ let advance_file
                     raise (Ledger_unavailable (Printf.sprintf "%s at %s:%d" detail path offset))
                 in
                 match row with
-                | None -> Ok ()
-                | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources, turn) ->
+                | Index_skip -> Ok ()
+                | Keeperless_activity { ts; file_change_facts } ->
                   last_row := here;
+                  let _is_file_change, repo_id, repo_file_path, unreadable_reason, ur_has_location =
+                    file_change_columns_of_facts file_change_facts
+                  in
+                  Sql.run_prepared store.db ~operation:"insert keeperless activity row" insert_keeperless
+                    [ Sqlite3.Data.TEXT path
+                    ; int offset
+                    ; Sqlite3.Data.FLOAT ts
+                    ; Sqlite3.Data.opt_text repo_id
+                    ; Sqlite3.Data.opt_text repo_file_path
+                    ; Sqlite3.Data.opt_text unreadable_reason
+                    ; int ur_has_location
+                    ]
+                | Indexed_row
+                    { keeper
+                    ; ts
+                    ; execution_id
+                    ; codebase
+                    ; file_path
+                    ; observation_invalid
+                    ; answer_sources
+                    ; turn
+                    ; file_change_facts
+                    } ->
+                  last_row := here;
+                  let is_file_change, repo_id, repo_file_path, unreadable_reason, ur_has_location =
+                    file_change_columns_of_facts file_change_facts
+                  in
                   let* () =
                     Sql.run_prepared store.db ~operation:"insert row" insert
                       [ Sqlite3.Data.TEXT path
@@ -960,6 +1463,11 @@ let advance_file
                       ; int (if observation_invalid then 1 else 0)
                       ; Sqlite3.Data.opt_text (Option.bind turn fst)
                       ; (match turn with None -> Sqlite3.Data.NULL | Some (_, n) -> int n)
+                      ; int is_file_change
+                      ; Sqlite3.Data.opt_text repo_id
+                      ; Sqlite3.Data.opt_text repo_file_path
+                      ; Sqlite3.Data.opt_text unreadable_reason
+                      ; int ur_has_location
                       ]
                   in
                   match answer_sources with
@@ -972,7 +1480,7 @@ let advance_file
           in
           Option.iter (fun act -> act Scan_ended ~path) on_scan;
           let* () = pending in
-          Ok boundary))
+          Ok boundary)))
       in
       let prefix_digest = !scan_digest in
       let* () =
@@ -1106,13 +1614,14 @@ let advance store ~on_scan ~paths ~cursors =
     match stale_paths with
     | [] -> Ok ()
     | _ ->
-      Sql.transaction store.db Write (fun () ->
+      transaction_write_guarded store.db (fun () ->
         List.fold_left
           (fun acc path ->
             let* () = acc in
             Hashtbl.remove store.observations path;
             Hashtbl.remove store.continuity_names path;
             let* () = delete_path store ~table:"rows" ~path in
+            let* () = delete_path store ~table:"keeperless_activity_rows" ~path in
             delete_path store ~table:"cursors" ~path)
           (Ok ()) stale_paths)
   in
@@ -1289,7 +1798,7 @@ exception Projection_raised of exn * Printexc.raw_backtrace
 let[@inline] project f =
   match f () with
   | value -> value
-  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _ | Sqlite3.SqliteError _) as exn) ->
     let trace = Printexc.get_raw_backtrace () in
     raise_notrace (Projection_raised (exn, trace))
 ;;
@@ -1347,89 +1856,129 @@ let map_locations ?(wants = Fun.const true) ~files ~f locations =
 
 let rows_of_locations ~files locations = map_locations ~files ~f:(fun json -> Some json) locations
 
-let with_index_opt ~on_scan ~store:ledger ~read =
+let with_index_paths_opt ~on_scan ~store:ledger ~read =
   with_store (fun () ->
     let ledger_dir = Dated_jsonl.base_dir ledger in
-    let attempt () =
-      try
-        let* store = get_store ~ledger_dir in
-        let paths_now () =
-          match
-            Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
-              ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
-          with
-          | Ok paths -> paths
-          | Error (Dated_jsonl.Io_error
-                    { operation = Dated_jsonl.Inspect | Dated_jsonl.List_directory; path; _ } as error) ->
-            (match Unix.lstat path with
-             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> raise Ledger_moved
-             | exception Unix.Unix_error _ -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
-             | (_ : Unix.stats) -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error)))
-          | Error
-              (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file
-                                | Dated_jsonl.Check_selection | Dated_jsonl.Check_terminator; _ }
-               | Dated_jsonl.Invalid_offset _ | Dated_jsonl.Invalid_date_range _
-               | Dated_jsonl.Not_a_directory _ | Dated_jsonl.Invalid_layout_entry _
-               | Dated_jsonl.Non_regular_file _ ) as error) ->
-            raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
-        in
-        File_lock_eio.with_durable_lock
-          ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
-            let advance_snapshot () =
-              let paths = paths_now () in
-              let* cursors = read_cursors store in
-              let expected_names =
-                List.fold_left
-                  (fun acc path -> String_set.add (continuity_filename_cached store path) acc)
-                  String_set.empty
-                  paths
-              in
-              retire_missing_continuities ~ledger_dir ~expected_names;
-              let* files = advance store ~on_scan ~paths ~cursors in
-              let reading = read ~files store in
-              (* A previous read can finish after a rename and before the
-                 writer recreates the current file. Every known inode may
-                 still match, so only another listing can reveal that name. *)
-              let after = paths_now () in
-              if List.equal String.equal paths after then reading else raise Ledger_moved
-            in
-            (* Give a concurrent rotation a fresh snapshot. If that snapshot
-               also moves, yield the shared lock and preserve the index. *)
-            match advance_snapshot () with
-            | result -> result
-            | exception Ledger_moved ->
-              (match advance_snapshot () with
-               | result -> result
-               | exception Ledger_moved ->
-                 raise (Ledger_unavailable "ledger moved again during a fresh read")))
-        |> function
-        | Ok reading -> reading
-        | Error error -> raise (Ledger_unavailable (File_lock_eio.durable_lock_error_to_string error))
+    let paths_now () =
+      match
+        Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
+          ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
       with
-      | Sys_error detail -> Error ("read index: " ^ detail)
-      | Unix.Unix_error (error, operation, path) ->
-        Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
-      | Sqlite3.Error detail -> Error ("read index: " ^ detail)
-    in
-    (* Rebuilding reads the whole ledger again while every other read waits
-       for its turn, so each deletion says why. *)
-    let discard ~because =
-      Log.Keeper.warn "deleting tool-call read index %s to rebuild it from the ledger: %s"
-        (database_path ~ledger_dir) because;
-      drop_store ~ledger_dir;
-      try Sys.remove (database_path ~ledger_dir) with Sys_error _ -> ()
+      | Ok paths -> paths
+      | Error (Dated_jsonl.Io_error
+                { operation = Dated_jsonl.Inspect | Dated_jsonl.List_directory; path; _ } as error) ->
+        (match Unix.lstat path with
+         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> raise Ledger_moved
+         | exception Unix.Unix_error _ -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
+         | (_ : Unix.stats) -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error)))
+      | Error
+          (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file
+                            | Dated_jsonl.Check_selection | Dated_jsonl.Check_terminator; _ }
+           | Dated_jsonl.Invalid_offset _ | Dated_jsonl.Invalid_date_range _
+           | Dated_jsonl.Not_a_directory _ | Dated_jsonl.Invalid_layout_entry _
+           | Dated_jsonl.Non_regular_file _ ) as error) ->
+        raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
     in
     try
-      match attempt () with
-      | Ok _ as result -> result
-      | Error detail ->
-        discard ~because:detail;
-        match attempt () with
-        | Ok _ as result -> result
-        | Error detail as error -> discard ~because:detail; error
+      Fs_compat.mkdir_p ledger_dir;
+      (* Both store open/validation and error-recovery reset/unlink run
+         strictly under [.continuity.lock] so concurrent processes sharing the
+         same ledger coordinate DB lifetime and never unlink live WAL/SHM. *)
+      File_lock_eio.with_durable_lock
+        ~lock_path:(Filename.concat ledger_dir ".continuity.lock")
+        (fun () ->
+          let attempt () =
+            match get_store ~ledger_dir with
+            | Error failure -> Error failure
+            | Ok store ->
+              try
+                let advance_snapshot () =
+                  let paths = paths_now () in
+                  let* cursors = read_cursors store in
+                  let expected_names =
+                    List.fold_left
+                      (fun acc path -> String_set.add (continuity_filename_cached store path) acc)
+                      String_set.empty
+                      paths
+                  in
+                  retire_missing_continuities ~ledger_dir ~expected_names;
+                  let* files = advance store ~on_scan ~paths ~cursors in
+                  let reading = read ~paths ~files store in
+                  (* A previous read can finish after a rename and before the
+                     writer recreates the current file. Every known inode may
+                     still match, so only another listing can reveal that name. *)
+                  let after = paths_now () in
+                  if List.equal String.equal paths after then reading else raise Ledger_moved
+                in
+                (* Give a concurrent rotation a fresh snapshot. If that snapshot
+                   also moves, yield the shared lock and preserve the index. *)
+                let outcome =
+                  match advance_snapshot () with
+                  | result -> result
+                  | exception Ledger_moved ->
+                    (match advance_snapshot () with
+                     | result -> result
+                     | exception Ledger_moved ->
+                       raise (Ledger_unavailable "ledger moved again during a fresh read"))
+                in
+                (match outcome with
+                 | Ok _ as ok -> ok
+                 | Error detail ->
+                   let rc = Sqlite3.errcode store.db in
+                   if is_permanent_corruption_rc rc then Error (Permanent_corruption detail)
+                   else if is_transient_sqlite_rc rc then Error (Transient_failure detail)
+                   else Error (Consistency_mismatch detail))
+              with
+              | Database_transient detail -> Error (Transient_failure detail)
+              | Database_corrupt detail -> Error (Permanent_corruption detail)
+              | Sys_error detail -> Error (Scan_io_failure ("read index: " ^ detail))
+              | Unix.Unix_error (error, operation, path) ->
+                Error
+                  (Scan_io_failure
+                     (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error)))
+              | Sqlite3.Error detail | Sqlite3.SqliteError detail ->
+                Error (Transient_failure ("read index: " ^ detail))
+          in
+          let detail_of_failure = function
+            | Permanent_corruption detail
+            | Consistency_mismatch detail
+            | Scan_io_failure detail
+            | Transient_failure detail -> detail
+          in
+          (* Rebuilding reads the whole ledger again while every other read
+             waits for its turn, so each reset says why. Transient failures
+             never reset or unlink DB/WAL/SHM files. *)
+          let discard ~failure =
+            Log.Keeper.warn "resetting tool-call read index %s to rebuild it from the ledger: %s"
+              (database_path ~ledger_dir) (detail_of_failure failure);
+            discard_store_under_lock ~ledger_dir ~failure
+          in
+          match attempt () with
+          | Ok _ as result -> result
+          | Error (Transient_failure detail) -> Error detail
+          | Error ((Permanent_corruption _ | Consistency_mismatch _ | Scan_io_failure _) as failure) ->
+            (match discard ~failure with
+             | Error err -> Error err
+             | Ok () ->
+               (match attempt () with
+                | Ok _ as result -> result
+                | Error (Transient_failure detail) -> Error detail
+                | Error ((Permanent_corruption _ | Consistency_mismatch _ | Scan_io_failure _) as second) ->
+                  ignore (discard ~failure:second : (unit, string) result);
+                  Error (detail_of_failure second))))
+      |> function
+      | Ok reading -> reading
+      | Error error -> Error (File_lock_eio.durable_lock_error_to_string error)
     with
     | Ledger_unavailable detail -> Error detail
-    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
+    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace
+    | Sys_error detail -> Error ("read index: " ^ detail)
+    | Unix.Unix_error (error, operation, path) ->
+      Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error)))
+;;
+
+let with_index_opt ~on_scan ~store ~read =
+  with_index_paths_opt ~on_scan ~store ~read:(fun ~paths:_ ~files index -> read ~files index)
 ;;
 
 let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
@@ -1801,9 +2350,396 @@ let fold_by_answer_source ~store ~keeper_name ~source_id ~init ~f =
     folded
 ;;
 
+type file_activity =
+  { calls_in_window : int
+  ; changes : Keeper_tool_call_file_change.t list
+  ; incomplete_over_budget : int
+  ; incomplete_malformed : int
+  ; unattributed_over_budget : int
+  ; unattributed_malformed : int
+  }
+
+type repository_activity =
+  { changes : Keeper_tool_call_file_change.t list
+  ; incomplete : int
+  ; unattributed : int
+  }
+
+let calls_in_window_sql =
+  "SELECT COUNT(*) FROM rows WHERE ts >= ? AND ts < ?"
+;;
+
+let keeperless_calls_in_window_sql =
+  "SELECT COUNT(*) FROM keeperless_activity_rows WHERE ts >= ? AND ts < ?"
+;;
+
+let file_activity_changes_sql =
+  "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM rows \
+   WHERE is_file_change = 1 AND codebase IS NOT NULL \
+     AND codebase = ? AND file_path = ? AND ts >= ? AND ts < ? \
+   UNION ALL \
+   SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM rows \
+   WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL \
+     AND repo_id = ? AND repo_file_path = ? AND ts >= ? AND ts < ?"
+;;
+
+let file_activity_unreadable_counters_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'over_budget' \
+                       AND ((codebase = ? AND file_path = ?) \
+                            OR (codebase IS NULL AND repo_id = ? AND repo_file_path = ?)) \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'malformed' \
+                       AND ((codebase = ? AND file_path = ?) \
+                            OR (codebase IS NULL AND repo_id = ? AND repo_file_path = ?)) \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'over_budget' AND ur_has_location = 0 \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'malformed' AND ur_has_location = 0 \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let file_activity_keeperless_unreadable_counters_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'over_budget' \
+                       AND repo_id = ? AND repo_file_path = ? \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'malformed' \
+                       AND repo_id = ? AND repo_file_path = ? \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'over_budget' AND ur_has_location = 0 \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'malformed' AND ur_has_location = 0 \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM keeperless_activity_rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_changes_with_codebase_sql =
+  "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM rows \
+   WHERE is_file_change = 1 AND codebase IS NOT NULL \
+     AND codebase = ? AND ts >= ? AND ts < ? \
+   UNION ALL \
+   SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM rows \
+   WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL \
+     AND repo_id = ? AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_changes_without_codebase_sql =
+  "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM rows \
+   WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL \
+     AND repo_id = ? AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_unreadable_counters_with_codebase_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN codebase = ? OR (codebase IS NULL AND repo_id = ?) \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN ur_has_location = 0 AND codebase IS NULL \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_unreadable_counters_without_codebase_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN codebase IS NULL AND repo_id = ? \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN ur_has_location = 0 AND codebase IS NULL \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_keeperless_unreadable_counters_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN repo_id = ? THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN ur_has_location = 0 THEN 1 ELSE 0 END), 0) \
+   FROM keeperless_activity_rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let validate_time_bounds ~operation ~from ~until =
+  if not (Float.is_finite from && Float.is_finite until) then
+    Error (operation ^ ": the window bounds must be finite")
+  else if until < from then
+    Error (operation ^ ": the window ends before it starts")
+  else Ok ()
+;;
+
+(* Preserve exact Dated_jsonl day/segment append order across clock inversions
+   and rotated-vs-active segment ties by sorting matched locations using the
+   snapshot's authoritative [paths] ordinal and byte offset. *)
+let sort_locations_by_ledger_order ~paths locations =
+  let path_order =
+    let rec loop idx map = function
+      | [] -> map
+      | path :: rest -> loop (idx + 1) (String_map.add path idx map) rest
+    in
+    loop 0 String_map.empty paths
+  in
+  let compare_location (path_a, offset_a, _, _, _, _) (path_b, offset_b, _, _, _, _) =
+    let rank path =
+      match String_map.find_opt path path_order with
+      | Some idx -> idx
+      | None -> max_int
+    in
+    match Int.compare (rank path_a) (rank path_b) with
+    | 0 -> Int.compare offset_a offset_b
+    | order -> order
+  in
+  List.sort compare_location locations
+;;
+
+let select_single_count index ~operation sql ~from ~until =
+  let* found =
+    Sql.first index.db ~operation sql
+      [ Sqlite3.Data.FLOAT from; Sqlite3.Data.FLOAT until ]
+      (fun stmt ->
+        match int_cell (Sqlite3.column stmt 0) with
+        | Some count -> Ok (Int64.to_int count)
+        | None -> Error (operation ^ ": unexpected column type"))
+  in
+  match found with
+  | Some count -> Ok count
+  | None -> Error (operation ^ ": missing aggregate row")
+;;
+
+let select_calls_in_window index ~from ~until =
+  let* keyed =
+    select_single_count index ~operation:"count calls in window"
+      calls_in_window_sql ~from ~until
+  in
+  let+ keeperless =
+    select_single_count index ~operation:"count keeperless calls in window"
+      keeperless_calls_in_window_sql ~from ~until
+  in
+  keyed + keeperless
+;;
+
+let decode_four_counters ~operation stmt =
+  match
+    ( int_cell (Sqlite3.column stmt 0)
+    , int_cell (Sqlite3.column stmt 1)
+    , int_cell (Sqlite3.column stmt 2)
+    , int_cell (Sqlite3.column stmt 3) )
+  with
+  | Some iob, Some im, Some uob, Some um ->
+    Ok (Int64.to_int iob, Int64.to_int im, Int64.to_int uob, Int64.to_int um)
+  | _ -> Error (operation ^ ": unexpected column types")
+;;
+
+let select_file_activity_unreadable_counters index ~codebase ~repo_id ~file_path ~from ~until =
+  let operation = "count file-activity unreadable rows" in
+  let* keyed =
+    Sql.first index.db ~operation file_activity_unreadable_counters_sql
+      [ Sqlite3.Data.TEXT codebase
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT codebase
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.FLOAT from
+      ; Sqlite3.Data.FLOAT until
+      ]
+      (decode_four_counters ~operation)
+  in
+  let* iob1, im1, uob1, um1 =
+    match keyed with
+    | Some counts -> Ok counts
+    | None -> Error (operation ^ ": missing aggregate row")
+  in
+  let keeperless_op = "count file-activity keeperless unreadable rows" in
+  let* keeperless =
+    Sql.first index.db ~operation:keeperless_op
+      file_activity_keeperless_unreadable_counters_sql
+      [ Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.FLOAT from
+      ; Sqlite3.Data.FLOAT until
+      ]
+      (decode_four_counters ~operation:keeperless_op)
+  in
+  match keeperless with
+  | Some (iob2, im2, uob2, um2) -> Ok (iob1 + iob2, im1 + im2, uob1 + uob2, um1 + um2)
+  | None -> Error (keeperless_op ^ ": missing aggregate row")
+;;
+
+let decode_two_counters ~operation stmt =
+  match int_cell (Sqlite3.column stmt 0), int_cell (Sqlite3.column stmt 1) with
+  | Some incomplete, Some unattributed ->
+    Ok (Int64.to_int incomplete, Int64.to_int unattributed)
+  | _ -> Error (operation ^ ": unexpected column types")
+;;
+
+let select_repository_activity_unreadable_counters index ~repo_id ~codebase ~from ~until =
+  let operation = "count repository-activity unreadable rows" in
+  let sql, values =
+    match codebase with
+    | Some codebase ->
+      ( repository_activity_unreadable_counters_with_codebase_sql
+      , [ Sqlite3.Data.TEXT codebase
+        ; Sqlite3.Data.TEXT repo_id
+        ; Sqlite3.Data.FLOAT from
+        ; Sqlite3.Data.FLOAT until
+        ] )
+    | None ->
+      ( repository_activity_unreadable_counters_without_codebase_sql
+      , [ Sqlite3.Data.TEXT repo_id
+        ; Sqlite3.Data.FLOAT from
+        ; Sqlite3.Data.FLOAT until
+        ] )
+  in
+  let* keyed = Sql.first index.db ~operation sql values (decode_two_counters ~operation) in
+  let* inc1, unattr1 =
+    match keyed with
+    | Some counts -> Ok counts
+    | None -> Error (operation ^ ": missing aggregate row")
+  in
+  let keeperless_op = "count repository-activity keeperless unreadable rows" in
+  let* keeperless =
+    Sql.first index.db ~operation:keeperless_op
+      repository_activity_keeperless_unreadable_counters_sql
+      [ Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.FLOAT from
+      ; Sqlite3.Data.FLOAT until
+      ]
+      (decode_two_counters ~operation:keeperless_op)
+  in
+  match keeperless with
+  | Some (inc2, unattr2) -> Ok (inc1 + inc2, unattr1 + unattr2)
+  | None -> Error (keeperless_op ^ ": missing aggregate row")
+;;
+
+let classify_indexed_changes rows =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | row :: rest ->
+      (match Keeper_tool_call_file_change.classify row with
+       | Keeper_tool_call_file_change.File_change change -> loop (change :: acc) rest
+       | Keeper_tool_call_file_change.Not_a_file_change
+       | Keeper_tool_call_file_change.Unreadable _ ->
+         Error "indexed file change no longer classifies as a file change")
+  in
+  loop [] rows
+;;
+
+let file_activity ~store ~codebase ~repo_id ~file_path ~from ~until =
+  let* () = validate_time_bounds ~operation:"file_activity" ~from ~until in
+  if Float.equal until from then
+    Ok
+      { calls_in_window = 0
+      ; changes = []
+      ; incomplete_over_budget = 0
+      ; incomplete_malformed = 0
+      ; unattributed_over_budget = 0
+      ; unattributed_malformed = 0
+      }
+  else
+    with_index_paths_opt ~on_scan:None ~store ~read:(fun ~paths ~files index ->
+      let* calls_in_window = select_calls_in_window index ~from ~until in
+      let* raw_locations =
+        read_locations index ~operation:"select file-activity changes"
+          file_activity_changes_sql
+          [ Sqlite3.Data.TEXT codebase
+          ; Sqlite3.Data.TEXT file_path
+          ; Sqlite3.Data.FLOAT from
+          ; Sqlite3.Data.FLOAT until
+          ; Sqlite3.Data.TEXT repo_id
+          ; Sqlite3.Data.TEXT file_path
+          ; Sqlite3.Data.FLOAT from
+          ; Sqlite3.Data.FLOAT until
+          ]
+      in
+      let locations = sort_locations_by_ledger_order ~paths raw_locations in
+      let* rows = rows_of_locations ~files locations in
+      let* classified = classify_indexed_changes rows in
+      let changes =
+        Keeper_tool_call_file_change.for_repo_file
+          ~repo_id ~codebase:(Some codebase) ~relative_path:file_path classified
+      in
+      let* () =
+        if Int.equal (List.length changes) (List.length locations) then Ok ()
+        else Error "indexed file-activity change no longer matches its target file"
+      in
+      let+ incomplete_over_budget, incomplete_malformed, unattributed_over_budget, unattributed_malformed =
+        select_file_activity_unreadable_counters index ~codebase ~repo_id ~file_path ~from ~until
+      in
+      { calls_in_window
+      ; changes
+      ; incomplete_over_budget
+      ; incomplete_malformed
+      ; unattributed_over_budget
+      ; unattributed_malformed
+      })
+;;
+
+let repository_activity ~store ~repo_id ~codebase ~from ~until =
+  let* () = validate_time_bounds ~operation:"repository_activity" ~from ~until in
+  if Float.equal until from then
+    Ok { changes = []; incomplete = 0; unattributed = 0 }
+  else
+    with_index_paths_opt ~on_scan:None ~store ~read:(fun ~paths ~files index ->
+      let* raw_locations =
+        match codebase with
+        | Some codebase ->
+          read_locations index ~operation:"select repository-activity changes"
+            repository_activity_changes_with_codebase_sql
+            [ Sqlite3.Data.TEXT codebase
+            ; Sqlite3.Data.FLOAT from
+            ; Sqlite3.Data.FLOAT until
+            ; Sqlite3.Data.TEXT repo_id
+            ; Sqlite3.Data.FLOAT from
+            ; Sqlite3.Data.FLOAT until
+            ]
+        | None ->
+          read_locations index ~operation:"select repository-activity changes"
+            repository_activity_changes_without_codebase_sql
+            [ Sqlite3.Data.TEXT repo_id
+            ; Sqlite3.Data.FLOAT from
+            ; Sqlite3.Data.FLOAT until
+            ]
+      in
+      let locations = sort_locations_by_ledger_order ~paths raw_locations in
+      let* rows = rows_of_locations ~files locations in
+      let* classified = classify_indexed_changes rows in
+      let changes =
+        Keeper_tool_call_file_change.in_repository ~repo_id ~codebase classified
+      in
+      let* () =
+        if Int.equal (List.length changes) (List.length locations) then Ok ()
+        else Error "indexed repository-activity change no longer matches its repository"
+      in
+      let+ incomplete, unattributed =
+        select_repository_activity_unreadable_counters index ~repo_id ~codebase ~from ~until
+      in
+      { changes; incomplete; unattributed })
+;;
+
 module For_testing = struct
   let schema_version = schema_version
   let select_execution_sql = select_execution_sql
+  let calls_in_window_sql = calls_in_window_sql
+  let keeperless_calls_in_window_sql = keeperless_calls_in_window_sql
+  let file_activity_changes_sql = file_activity_changes_sql
+  let file_activity_unreadable_counters_sql = file_activity_unreadable_counters_sql
+  let file_activity_keeperless_unreadable_counters_sql = file_activity_keeperless_unreadable_counters_sql
+  let repository_activity_changes_with_codebase_sql = repository_activity_changes_with_codebase_sql
+  let repository_activity_changes_without_codebase_sql = repository_activity_changes_without_codebase_sql
+  let repository_activity_unreadable_counters_with_codebase_sql = repository_activity_unreadable_counters_with_codebase_sql
+  let repository_activity_unreadable_counters_without_codebase_sql = repository_activity_unreadable_counters_without_codebase_sql
+  let repository_activity_keeperless_unreadable_counters_sql = repository_activity_keeperless_unreadable_counters_sql
   let recent_rows ?(after_scan = fun ~path:_ -> ()) ~before_scan ~store ?keeper_name ~n () =
     let on_scan edge ~path =
       match edge with

@@ -1,7 +1,7 @@
 (** Canonical tool-result journal -> the rows of one codebase, with real files. *)
 open Alcotest
 module Calls = Masc.Keeper_tool_call_log
-module Index = Keeper_tool_call_index
+module Index = Masc.Keeper_tool_call_index
 let get = function Ok value -> value | Error _ -> fail "canonical read failed"
 let with_store f =
   let base = Filename.temp_file "canonical-rows-" "" in

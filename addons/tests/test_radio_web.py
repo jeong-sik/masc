@@ -2782,6 +2782,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((ad.kind, ad.mood), ("ad", "funk"))
         before = self.config.spots
         profiles = tomllib.loads((RADIO_DIR / "spot-mix.toml").read_text())
+        profiles.pop("break_plan")
         kinds = {name for name, row in profiles.items() if isinstance(row, dict)}
         choices = {
             "kind": kinds.union(*(profiles[k]["aliases"] for k in kinds)),

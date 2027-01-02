@@ -82,8 +82,41 @@ class Additions(unittest.TestCase):
         self.assertEqual(new, dict(self.new, sha256=hashlib.sha256(b"new").hexdigest(), seconds=3, music_after=None))
         self.synth.synthesize_spot.assert_awaited_once()
         self.assertEqual(self.synth.synthesize_spot.await_args.args, ("station", self.new["notice"]))
+        mix = self.synth.synthesize_spot.await_args.kwargs
+        self.assertEqual((mix["kind"], mix["mood"], mix["language"]), ("promo", "jazz", "ko"))
         self.synth.synthesize.assert_not_awaited()
         self.assertEqual((self.clips / (new["sha256"] + ".mp3")).read_bytes(), b"new")
+
+    def test_a_bad_later_mix_prevents_the_first_recording(self):
+        from spot_mix import SpotFieldError
+
+        wrong = dict(self.new, title="저녁 안내", mood="밝게", notice="Private script")
+        self.plan.write_text(json.dumps([self.new, wrong]))
+        with self.assertRaises(SpotFieldError) as failure:
+            self.stage()
+        self.assertEqual(failure.exception.origin, "'more.json' row 2 title='저녁 안내'")
+        self.assertEqual(failure.exception.field, "mood")
+        self.assertIn("밝게", str(failure.exception))
+        self.assertNotIn(wrong["notice"], str(failure.exception))
+        self.synth.synthesize_spot.assert_not_awaited()
+        self.synth.synthesize.assert_not_awaited()
+        self.assertEqual(self.active.read_bytes(), self.original)
+        self.assertEqual(self.candidate.read_bytes(), b"last review")
+
+    def test_the_calendar_and_the_rendered_mix_are_separate_choices(self):
+        import spot_mix
+
+        plan = {"kinds": {"campaign": "ad"}, "default_mood": "ambient"}
+        with patch.object(spot_mix, "_BREAK_PLAN", plan):
+            self.stage()
+        mix = self.synth.synthesize_spot.await_args.kwargs
+        self.assertEqual((mix["kind"], mix["mood"]), ("ad", "ambient"))
+        self.assertEqual(json.loads(self.candidate.read_bytes())["clips"][-1]["kind"], "campaign")
+        with patch.object(spot_mix, "_BREAK_PLAN", None):
+            with self.assertRaises(ValueError):
+                self.stage()
+            self.assertEqual(spot_mix.spot_settings("cm"), ("ad", "funk"))
+        self.synth.synthesize_spot.assert_awaited_once()
 
     def test_plain_spot_may_omit_the_music_offset(self):
         self.previous[0].pop("music_after")

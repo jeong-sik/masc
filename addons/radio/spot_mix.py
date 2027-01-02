@@ -28,6 +28,7 @@ def _profiles():
     default = rows.pop("default_kind", None)
     warm, bright = rows.pop("warm_moods", None), rows.pop("bright_moods", None)
     fallback = rows.pop("fallback_genres", None)
+    plan = rows.pop("break_plan", None)
     if not isinstance(default, str) or set(rows) != {"ad", "promo", "bumper"} or default not in rows:
         raise ValueError("Invalid spot mix profiles")
     if not isinstance(warm, list) or not isinstance(bright, list) or not all(
@@ -58,10 +59,10 @@ def _profiles():
                 or type(voice["use_speaker_boost"]) is not bool
                 or any(type(voice[key]) not in (int, float) or not 0 <= voice[key] <= 1 for key in scales)):
             raise ValueError(f"Invalid {name} spot voice")
-    return default, rows, kinds, moods, frozenset(warm), frozenset(fallback)
+    return default, rows, kinds, moods, frozenset(warm), frozenset(fallback), plan
 
 
-DEFAULT_KIND, _PROFILES, _KINDS, _MOODS, WARM_MOODS, FALLBACK_GENRES = _profiles()
+DEFAULT_KIND, _PROFILES, _KINDS, _MOODS, WARM_MOODS, FALLBACK_GENRES, _BREAK_PLAN = _profiles()
 
 
 class SpotFieldError(ValueError):
@@ -71,7 +72,7 @@ class SpotFieldError(ValueError):
         self.allowed = tuple(sorted(choices))
         # Do not print other fields or a whole object supplied as a value.
         if isinstance(value, str):
-            shown = ascii(value[:40])
+            shown = repr(value[:40])
         elif value is None or type(value) in (int, float, bool):
             shown = json.dumps(value)[:40]
         else:
@@ -88,6 +89,23 @@ def spot_profile(fields: dict, *, origin: str) -> tuple[str, str]:
     if not isinstance(mood, str) or (chosen := mood.strip().lower()) not in _MOODS:
         raise SpotFieldError(origin, "mood", mood, _MOODS)
     return name, chosen
+
+
+def planned_spot(fields: dict, *, origin: str) -> tuple[str, str]:
+    """Use a plan's explicit scheduling kind, preserving it in the published calendar."""
+    # Only offline preparation needs these settings. The station can
+    # play existing recordings independently of the next plan.
+    if not isinstance(_BREAK_PLAN, dict) or _BREAK_PLAN.keys() != {"kinds", "default_mood"}:
+        raise ValueError("Expected [break_plan] in spot-mix.toml with kinds and default_mood")
+    mixes, default = _BREAK_PLAN["kinds"], _BREAK_PLAN["default_mood"]
+    if (not isinstance(mixes, dict) or not mixes
+            or not all(key and isinstance(value, str) and value in _PROFILES for key, value in mixes.items())
+            or not isinstance(default, str) or default not in _MOODS):
+        raise ValueError("Invalid [break_plan] in spot-mix.toml")
+    kind = fields.get("kind")
+    if not isinstance(kind, str) or kind not in mixes:
+        raise SpotFieldError(origin, "kind", kind, mixes)
+    return spot_profile({"kind": mixes[kind], "mood": fields.get("mood", default)}, origin=origin)
 
 
 def spot_settings(kind: str, mood: str | None = None) -> tuple[str, str]:

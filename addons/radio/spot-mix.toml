@@ -4,6 +4,12 @@ warm_moods = ["jazz", "soul", "folk", "ambient"]
 bright_moods = ["funk"]
 fallback_genres = ["funk", "jazz", "soul", "folk"]
 
+# A break plan has scheduling kinds of its own. Recorded originals use
+# their own audio and never enter the announcement mixer.
+[break_plan]
+kinds = { bumper = "bumper", promo = "promo", campaign = "promo", ad = "ad" }
+default_mood = "jazz"
+
 # If the named speaker is missing, try these keys in voices.json in order.
 
 [ad]

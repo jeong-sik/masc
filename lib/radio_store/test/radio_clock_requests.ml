@@ -49,12 +49,11 @@ let recording name = function
   | _ -> Fields.refused name "a programme and request id"
 
 let front name value : (string Clock.front, string) result =
-  let* row = fields [ "id"; "private_question"; "continues"; "voice_ready" ] name value in
+  let* row = fields [ "id"; "private_question"; "voice_ready" ] name value in
   let* id = Fields.need identifier "id" row in
   let* private_question = Fields.need Fields.as_choice "private_question" row in
-  let* continues = Fields.need Fields.as_choice "continues" row in
   let+ voice_ready = Fields.need Fields.as_choice "voice_ready" row in
-  { Clock.id; private_question; continues; voice_ready; item = id }
+  { Clock.id; private_question; voice_ready; item = id }
 
 let timed_offer name value : (Clock.Laws.occurrence * string, string) result =
   let* row = fields [ "id"; "slot"; "paid" ] name value in

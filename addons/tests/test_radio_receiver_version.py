@@ -123,7 +123,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(current.fields(NOW)["receiver_code"], "same")
 
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
-        for name, inputs in (("store_segments", ("queue-order.sql", "queue-songs.sql")),
+        for name, inputs in (("store_segments", ("queue-order.sql", "queue-songs.sql", "playout-tail.sql")),
                              ("script_desk", ("recording-approval.sql",)),
                              ("receiver_version", ("receiver-inputs.toml",))):
             modules = [*self.modules, module(self.release / f"{name}.py")]
@@ -138,7 +138,7 @@ class ReportTests(unittest.TestCase):
                     path = self.package / table
                     data = path.read_bytes()
                     try:
-                        # An earlier release may lack just one of the two inputs.
+                        # An earlier release may lack just one of these inputs.
                         path.unlink()
                         watch = ReceiverWatch(self.package)
                         watch.observe(original, NOW, page=self.site)

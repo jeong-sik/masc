@@ -494,7 +494,8 @@ class HostNotes(ScriptDeskCase):
         words = "새벽에 도성 문을 열며 종을 서른세 번 쳤대요."
         source = {"publisher": "자료관", "checked_on": "2026-06-15",
                   "url": "https://history.example/bell", "fact": "파루에 서른세 번 쳤습니다."}
-        for invalid in (None, source, [source] * 5, [source, None],
+        references = [dict(source, url=f"https://history.example/bell/{n}") for n in range(5)]
+        for invalid in (None, source, [*references[:-1], {**references[-1], "url": "file:///private"}], [source, None],
                         [source, {**source, "checked_on": "2026-06-16"}], [{**source, "url": "file:///private"}],
                         [{**source, "instructions": "invalid"}]):
             await self.call("host-a", "radio_speak", text=words, channel="main", consent=True,
@@ -506,16 +507,17 @@ class HostNotes(ScriptDeskCase):
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="revise", feedback="횟수의 근거를 붙여 주세요.")
         await self.call("host-a", "radio_script_revise", **ref, text=words, consent=False,
-                        script_sources=[source], rejected=True)
+                        script_sources=references, rejected=True)
         cited = await self.call("host-a", "radio_script_revise", **ref, text=words, consent=True,
-                                script_sources=[source])
+                                script_sources=references)
         ref["revision"] = cited["revision"]
         await self.review(EDITOR, **ref, decision="revise", feedback="파루라는 이름도 들려주세요.")
         fixed = "새벽에 문을 열며 서른세 번 치던 종, 파루예요."
         again = await self.call("host-a", "radio_script_revise", **ref, text=fixed, consent=True)
         ref["revision"] = again["revision"]
         page = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
-        self.assertEqual(page["history"][0]["copy"]["script_sources"], [source])
+        self.assertEqual(page["history"][0]["copy"]["script_sources"], references)
+        self.assertEqual(page["history"][1]["copy"]["script_sources"], references)
         self.assertNotIn("script_sources", page["history"][-1]["copy"])
         await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback="파루의 횟수를 확인했습니다.")

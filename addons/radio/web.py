@@ -2101,8 +2101,12 @@ def build_app(
             stamp = await asyncio.to_thread(_stat_voice_safe, store.audio_dir, name)
             if stamp is None:
                 raise web.HTTPNotFound()
-            loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name)
-        if loaded is None or loaded[0] != stamp:
+            # Share only the disk read. Every listener must still independently
+            # qualify for publication and for their requested range.
+            loaded = await voice_reads.read(
+                name, stamp, lambda: asyncio.to_thread(_read_voice_safe, store.audio_dir, name),
+            )
+        if loaded is None:
             raise web.HTTPNotFound()
         if (await recording(max(first, float(air.clock()))) != original
                 or _stat_voice_safe(store.audio_dir, name) != stamp):

@@ -197,6 +197,40 @@ class FollowRequest(receiver.StationCase):
         self.assertNotIn(RECORDING[1:], await failed.read())
         self.assertEqual(await self.read(SUBMISSION), [{**finished, "replay": None}])
 
+    async def test_two_replays_share_only_the_bytes_and_each_checks_its_permission_again(self) -> None:
+        segment, _ = await self.completed()
+        url = f"/replays/voice/{segment}.mp3"
+        started, joined = asyncio.Event(), asyncio.Event()
+        reads = receiver.web_module.VoiceReads
+        share, lookup = reads.read, StdioLineProcess.request_until
+        questions = []
+
+        async def overlap(group, name, stamp, load):
+            if started.is_set():
+                joined.set()
+
+            async def blocked():
+                started.set()
+                await asyncio.wait_for(joined.wait(), 5)
+                return await load()
+
+            return await share(group, name, stamp, blocked)
+
+        async def capture(reader, line, deadline):
+            questions.append(json.loads(line))
+            return await lookup(reader, line, deadline)
+
+        with (patch.object(reads, "read", overlap),
+              patch.object(StdioLineProcess, "request_until", capture),
+              patch.object(receiver.web_module, "_read_voice_safe", wraps=receiver.web_module._read_voice_safe) as disk):
+            first = asyncio.ensure_future(self.receiver.get(url, headers=ADDRESS))
+            await asyncio.wait_for(started.wait(), 5)
+            whole, part = await asyncio.gather(first, self.receiver.get(url, headers={**ADDRESS, "Range": "bytes=3-"}))
+        self.assertEqual((whole.status, await whole.read()), (200, RECORDING))
+        self.assertEqual((part.status, await part.read()), (206, RECORDING[3:]))
+        self.assertEqual(questions, [["recording", self.at, segment]] * 4)
+        disk.assert_called_once()
+
     async def test_disabling_a_channel_stops_a_replay_in_progress_and_prevents_new_reads(self) -> None:
         segment, _ = await self.completed()
         url = f"/replays/voice/{segment}.mp3"

@@ -250,22 +250,23 @@ let read_turns ~(config : Workspace.config) ~range ~in_window ~reads_keeper ~vis
           Keep_visible ((parent_keeper, name, Delegation), turn.ts)
         else Skip_visible
       | Some (Verification_followup { task_id; verification_id; origin_turn_ref = Some origin }) ->
-        if not (in_window turn.ts) then Skip_visible
+        if not (in_window turn.ts) then Ignore_invisible
         else
           (match submission verification_id with
-           | Some (_, _, worker) when not (reads_keeper worker) ->
-             if is_cited then Skip_visible else Ignore_invisible
            | Some (task, Some recorded, worker)
-             when String.equal task task_id
+             when reads_keeper worker
+                  && String.equal task task_id
                   && Ids.Turn_ref.equal recorded origin
                   && visible (worker, name, Verification) ->
              Keep_visible ((worker, name, Verification), turn.ts)
-           | Some _ | None -> Skip_visible)
+           | Some (_, _, worker) when reads_keeper worker -> Skip_visible
+           | Some _ | None -> if is_cited then Skip_visible else Ignore_invisible)
+      | Some (Verification_followup { origin_turn_ref = None; _ }) ->
+        if is_cited then Skip_visible else Ignore_invisible
       | Some (Delegate_completion { child_keeper; _ }) ->
         if reads_keeper child_keeper || is_cited then Skip_visible else Ignore_invisible
       | None
-      | Some (Verification_followup { origin_turn_ref = None; _ }
-             | Patchbay_passage _ | Direct_message _ | Scheduled _
+      | Some (Patchbay_passage _ | Direct_message _ | Scheduled _
              | Event_wake _ | Autonomous_cadence) ->
         Skip_visible
     in

@@ -646,6 +646,58 @@ let fair_share_no_alphabetical_starvation () =
     (List.mem (("zz-sender", "zz-target"), ("patchbay", 1)) found);
   check (list string) "no degradation under fair-share cap" [] (strings "degraded_sources" json)
 
+let missing_submission_followups_preserve_budget () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 10. in
+  delegate config ~at:(at -. 5.) "beta" "alpha" 1;
+  let missing_origin = Ids.Turn_ref.make ~trace_id:"deleted-origin" ~absolute_turn:1 in
+  let missing_followup_origin =
+    Causal_origin.Verification_followup
+      { task_id = "task-1"; verification_id = "deleted-vrf-id"
+      ; origin_turn_ref = Some missing_origin }
+  in
+  let cited_turn = turn config ~at:(at -. 2.) ~causal_origin:missing_followup_origin "alpha" 2 in
+  passage config ~at:(at -. 1.) ~actor:"alpha" ~origin_turn_ref:cited_turn
+    ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" })
+    (FC.Mod_tool "read") "gamma" "cited-on-deleted-vrf";
+  let alpha_loc =
+    Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
+      ~keeper:"alpha" Dated_jsonl.Store.Keeper.Turn_records
+  in
+  let alpha_path = (Dated_jsonl.Store.dated_path alpha_loc ~ts:at).path in
+  let followup_line =
+    let trace_id = "missing-vrf-followup" in
+    let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:3 in
+    let record : Turn_record.t =
+      { execution_ids = []; keeper = "alpha"; agent_name = "alpha"; turn_kind = Turn_record.Direct
+      ; prompt_link = Prompt_capture_link.Legacy_prompt_link
+      ; trace_id; absolute_turn = 3; turn_ref; blocks = []; input_components = None
+      ; runtime_profile = "test"; selected_model = None; finish_reason = None
+      ; tool_surface_ref = None; context_window = None; provider_context_window = None
+      ; price_input_per_million = None; price_output_per_million = None
+      ; request_latency_ms = None; ttfrc_ms = None; request_wire_observation = None
+      ; model_input_window = None; response_observed_model_input = None
+      ; refused_model_input = None; raw_trace_run_ref = None; request_observations = []
+      ; sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+      ; usage = Turn_record.usage_unavailable; turn_output_tokens = None
+      ; causal_origin = Some missing_followup_origin; ts = at
+      }
+    in
+    Yojson.Safe.to_string (Turn_record.to_json record)
+  in
+  append_repeated_lines alpha_path followup_line 8200;
+  let json = get (Fixture.admin_headers fx) "" |> body in
+  check_wire_keys "missing submission followups" json;
+  check bool "deleted-submission followups past cap do not trigger truncated" false
+    (Json.member "truncated" json |> Json.to_bool);
+  let found = edges json in
+  check bool "older visible edge is not displaced" true
+    (List.mem (("beta", "alpha"), ("delegation", 1)) found);
+  check bool "cited confirmation on deleted-submission followup still succeeds" true
+    (List.mem (("alpha", "gamma"), ("patchbay", 1)) found);
+  check (list string) "missing submission followups cause no degradation" []
+    (strings "degraded_sources" json)
+
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run "Fleet collaboration" [
@@ -666,4 +718,6 @@ let () =
     ; test_case "invisible passages and turns past scan caps preserve body and ETag" `Quick
         invisible_activity_past_scan_budget
     ; test_case "fair-share turn scan budget prevents alphabetical starvation" `Quick
-        fair_share_no_alphabetical_starvation ]]
+        fair_share_no_alphabetical_starvation
+    ; test_case "deleted-submission followups do not consume visible budget and keep cited checks" `Quick
+        missing_submission_followups_preserve_budget ]]

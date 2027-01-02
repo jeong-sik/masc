@@ -49,7 +49,8 @@ AREAS = tuple(tuple(area) for area in BULLETIN["areas"])
 PAGES = 300
 ANSWERS = 300
 SETTINGS = 200
-PAGE_BYTES = 1_048_576
+LIMITS = ("max_page_kib", "max_html_errors", "max_parse_cpu_seconds", "max_parse_allocated_mib")
+PAGE_BYTES = BULLETIN["max_page_kib"] * 1024
 COLUMNS = ("이름", "현재 일기", "시정 km", "운량 1/10", "현재 기온", "이슬점 온도", "습도 %", "풍속")
 # Each draw supplies both the published field and what the listener can hear.
 SKIES = (("맑음", "맑음"), ("구름조금", "구름 조금"), ("구름많음", "구름 많음"), ("흐림", "흐림"),
@@ -459,6 +460,10 @@ class ReportsInOcaml(unittest.TestCase):
         page.first_cell = lambda code: page.name(code, POINTS[code][0], page="other-" + TABLE)
         bad = {
             "excess nesting": frame("observe", stamp, valid + "<div>" * 200_000),
+            "formatting recovery": frame("observe", stamp, valid + "<p><b></p>" * 400),
+            # A formatting element makes the parser buffer the subtree.
+            # This input cannot rely on an early start-element signal.
+            "buffered subtree": frame("observe", stamp, valid + "<b>note</b>" + "<div>" * 16_000),
             "different page with matching suffix": frame("observe", stamp, page.text()),
             "truncated": good[:-1],
             "unexpected field": frame("observe", stamp, valid, True),
@@ -476,6 +481,10 @@ class ReportsInOcaml(unittest.TestCase):
                 self.assertEqual(set(refusal), {"refused"})
         self.assertIn("ok", full)
         self.assertEqual(full, recovered)
+        # The limit counts parser diagnostics. Literal text in a comment
+        # cannot use up that allowance or introduce a second table.
+        harmless = valid + "<!--" + "<p><b></p>" * 400 + "-->"
+        self.assertEqual(self.worker([frame("observe", stamp, harmless)]), [recovered])
         report = recovered["ok"]
         self.assertEqual((report["observed"], report["expires"], report["hour"]), (stamp, stamp + VALID_FOR, "정오"))
         self.assertEqual(report["readings"][0], {"id": 251, "name": "고창군", "lat": None, "lon": None,
@@ -487,14 +496,21 @@ class ReportsInOcaml(unittest.TestCase):
         shipped = RADIO / "weather-bulletin.toml"
         areas = [list(area) for area in AREAS]
 
-        def document(groups, *, url=URL, seconds=VALID_FOR):
-            return f'source = "{url}"\nvalid_seconds = {seconds}\nareas = {json.dumps(groups)}\n'
+        def document(groups, *, url=URL, seconds=VALID_FOR, **limits):
+            return (f'source = "{url}"\nvalid_seconds = {seconds}\nareas = {json.dumps(groups)}\n'
+                    + "".join(f"{key} = {limits.get(key, BULLETIN[key])}\n" for key in LIMITS))
 
         changed = [[189, 184], [119, 108, 112], [251]]
         other = "https://example.org/observations"
-        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas]),
-                 (document(changed, url=other, seconds=900), [other, 900, changed])]
+        valid = [(shipped.read_text(encoding="utf-8"), [URL, VALID_FOR, areas, 1024, 200, 3, 1024]),
+                 (document(changed, url=other, seconds=900, max_page_kib=512, max_html_errors=0,
+                           max_parse_cpu_seconds=2, max_parse_allocated_mib=128),
+                  [other, 900, changed, 512, 0, 2, 128])]
         invalid = {
+            "empty page budget": document(areas, max_page_kib=0),
+            "negative error budget": document(areas, max_html_errors=-1),
+            "missing CPU budget": document(areas, max_parse_cpu_seconds=0),
+            "invalid allocation budget": document(areas, max_parse_allocated_mib="true"),
             "duplicate within area": document([[108, 108]]),
             "duplicate across areas": document([[108, 112], [119, 108]]),
             "no areas": document([]),

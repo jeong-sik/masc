@@ -40,9 +40,11 @@ let feed_named id = Option.to_result (Feeds.find id) ~none:("there is no news fe
 
 let act db = function
   | `List [ `String "weather coverage"; `String text ] ->
-    let+ source, lasts, areas = Weather.coverage text in
+    let+ rule = Weather.coverage text in
     let area stations = `List (List.map (fun number -> `Int number) stations) in
-    `List [ words source; `Int lasts; `List (List.map area areas) ]
+    `List [ words rule.source; `Int rule.lasts; `List (List.map area rule.areas);
+            `Int rule.most_kib; `Int rule.limits.recoveries; `Int rule.limits.cpu_seconds;
+            `Int rule.limits.allocated_mib ]
   | `List [ `String "weather"; `String page; `Float now; `List instants ] ->
     let* report = Weather.parse page ~now in
     let* instants = Masc_result_list.map (function `Int at -> Ok at | _ -> Error "not a whole second") instants in

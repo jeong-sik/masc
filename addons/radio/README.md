@@ -3327,8 +3327,15 @@ Remove the file or a channel to stop future reports after the next refresh.
 
 The native reader embeds the observation URL, lifetime and ordered regional
 candidates from `weather-bulletin.toml`. Each candidate must name one point
-in `weather-points.toml` and can occur only once. Rebuild the companion when
-changing either file. To compare a saved observation offline, give
+in `weather-points.toml` and can occur only once. The same bulletin file sets
+the input size, maximum recovered HTML errors, CPU seconds and cumulative
+allocation budget per page. The isolated reader checks the budgets at each
+KiB consumed and at parser errors and output events, including when markup
+delays the first output. Allocation includes temporary values the collector
+has already reclaimed. The desk also bounds the whole child process in wall
+time. Rebuild the companion when changing either file.
+
+To compare a saved observation offline, give
 `masc-addon-worker radio-weather` one JSON array per line,
 `["observe", receipt_unix_seconds, page_text]`. It returns the reporting
 hour, readings, expiry and exact national and regional scripts in `ok`, or

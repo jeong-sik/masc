@@ -122,6 +122,6 @@ async def fetch_observations() -> bytes:
             body = bytearray()
             async for chunk in response.content.iter_chunked(16384):
                 body.extend(chunk)
-                if len(body) > 1_048_576:
+                if len(body) > _bulletin["max_page_kib"] * 1024:
                     raise ValueError("Observation source response is too large")
             return bytes(body)

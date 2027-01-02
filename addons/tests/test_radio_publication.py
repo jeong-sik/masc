@@ -594,6 +594,21 @@ class PublishTests(PublicationFixture):
                 self.assertTrue(filecmp.cmp(shipped, original, shallow=False))
         self.assertTrue(os.access(shipped, os.X_OK))
 
+    def test_a_patchbay_worker_without_the_daily_protocol_cannot_replace_an_installed_station(self):
+        active = self.install()
+        package = Path(active["manifest_path"]).parent
+        previous = self.declaration.read_bytes(), self.patch.read_bytes()
+        releases = set(package.parent.iterdir())
+        for response in ("exit 2", """echo '{"radio_daily": true}'\nexit 0""",
+                         """echo '{"radio_daily": 1, "radio_daily": 1}'\nexit 0""",
+                         """echo '{"radio_daily": 2}'\nexit 0"""):
+            # Every other command including radio-patchbay is the real companion.
+            with self.subTest(response=response), self.companion_probe(
+                    f'if [ "$1" = radio-daily ] && [ "$2" = --protocol ]; then\n{response}\nfi'):
+                self.assertIn("radio-daily", self.refusal("--dry-run"))
+                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), previous)
+                self.assertEqual(set(package.parent.iterdir()), releases)
+
     def test_a_valid_greeting_cannot_authorize_a_different_worker_command(self):
         source = (self.repo / "addons/radio/lane.toml").read_text()
         plan = station_plan("", program=self.installer, action="publish", source=source,

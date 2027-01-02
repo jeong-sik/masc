@@ -886,6 +886,23 @@ two minutes and at the station's local midnight. This also works with the
 independent station. It needs no second Lane, additional Keeper call or public
 route. The default is off.
 
+The packaged `daily-edition.toml` sets the refresh interval and the separate
+timeout for an export. The worker gives the matching `masc-addon-worker
+radio-daily` a private snapshot over standard input. The native renderer builds
+the page and the ZIP together in memory. Only the local edition can play a
+station recording. Tomorrow's preview is a separate HTML-only request. These
+documents can exceed the limit for an operator reply. Standard input is
+a private temporary file so a full pipe cannot stall the deadline while
+the worker sends a large book. The worker checks the byte counts and rechecks
+withdrawals and programme assignments before replacing files.
+
+Publication checks `radio-daily --protocol` on the copied companion before
+switching packages. Tabs and cards use named fields. Each member of a day's ZIP
+has the edition time in UTC, rounded down to a two-second ZIP timestamp.
+The station logs `DailyEditionRefused` for rejected input, `DailyCommandFailed`
+for a command failure and `DailyRenderTimeout` when the deadline expires.
+Private input and error output stay out of the station log.
+
 Open `daily-studio/index.html` on the station machine. Reload for the latest
 successful edition. Current and upcoming programmes come first. The page
 separates assignments, newsroom leads, review time, completed conversations,

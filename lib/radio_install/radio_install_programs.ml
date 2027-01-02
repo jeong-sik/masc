@@ -119,6 +119,11 @@ let decider ~source ~key ~path ~names run =
     | (WEXITED _ | WSIGNALED _ | WSTOPPED _), (None | Some _) ->
       Error (Printf.sprintf "%s does not report a valid radio source ID. Pass the one built from this commit: %s" key path)
 
+let require ~key ~path run command protocol =
+  let* status, answer = run [ command; "--protocol" ] in
+  if status = Unix.WEXITED 0 && agrees protocol answer then Ok ()
+  else Error (Printf.sprintf "Use a %s with the %s protocol: %s" key command path)
+
 let stage ~source ~staging ~options =
   let* wanted = programs options in
   let carry (program, path) =
@@ -130,16 +135,12 @@ let stage ~source ~staging ~options =
         | Clock -> decider ~source ~key ~path ~names:Radio_clock_wire.names_line run
         | Recording -> decider ~source ~key ~path ~names:Radio_recording_wire.names_line run
         | Companion ->
-          let* status, answer = run [ "radio-patchbay"; "--protocol" ] in
-          if status <> Unix.WEXITED 0 || not (agrees protocol_value answer) then
-            Error (Printf.sprintf "Use a %s with the radio Patchbay protocol: %s" key path)
-          else
-            match options.station_socket with
-            | None -> Ok ()
-            | Some _ ->
-              let* status, answer = run [ "radio-controller"; "--protocol" ] in
-              if status = Unix.WEXITED 0 && agrees Radio_install_link.protocol answer then Ok ()
-              else Error (Printf.sprintf "Use a %s with the separate radio controller protocol: %s" key path) in
+          let need = require ~key ~path run in
+          let* () = need "radio-patchbay" protocol_value in
+          let* () = need "radio-daily" Radio_daily.protocol in
+          match options.station_socket with
+          | None -> Ok ()
+          | Some _ -> need "radio-controller" Radio_install_link.protocol in
       Ok (program, written)) in
   let* files = Masc_result_list.map carry wanted in
   let checked = { package = staging; files } in

@@ -1,0 +1,21 @@
+(include_subdirs no)
+
+;; The production desk is private. These assets are part of the executable,
+;; independent of the files the public receiver can serve.
+(library
+ (name radio_daily)
+ (public_name masc.radio_daily)
+ (libraries masc.addon_records masc.radio_station masc.radio_store masc.result_list
+  masc.string_util ptime yojson zipc))
+
+(rule
+ (target radio_daily_style.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:../radio_data/embed.exe} %{dep:edition.css}))))
+
+(rule
+ (target radio_daily_script.ml)
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:../radio_data/embed.exe} %{dep:edition.js}))))

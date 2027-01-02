@@ -1,0 +1,4 @@
+# The private studio refreshes in its own task. A slow export must end
+# independently of the next scheduled refresh or the next broadcast.
+refresh_seconds = 120
+render_timeout_seconds = 30

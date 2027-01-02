@@ -170,9 +170,9 @@ let probe ~package program written args =
     if not (same written (Unix.lstat path)) then Error (key ^ " changed during its protocol check")
     else Ok (status, answer)
 
-let decider ~source ~key ~path ~names run =
+let decider ~source ~key ~path ~names ~arguments run =
   let* expected = Json.of_string names in
-  let* status, greeting = run [] in
+  let* status, greeting = run arguments in
   if status <> Unix.WEXITED 0 || not (agrees expected greeting) then
     Error (Printf.sprintf "%s names other keys than this package. Pass the one built from this commit: %s" key path)
   else
@@ -199,8 +199,8 @@ let stage ~source ~staging ~options =
       let* written = copy ~package:staging ~key path in
       let run = probe ~package:staging program written in
       let* () = match program with
-        | Clock -> decider ~source ~key ~path ~names:Radio_clock_wire.names_line run
-        | Recording -> decider ~source ~key ~path ~names:Radio_recording_wire.names_line run
+        | Clock -> decider ~source ~key ~path ~names:Radio_clock_wire.song_names_line ~arguments:[ "--songs" ] run
+        | Recording -> decider ~source ~key ~path ~names:Radio_recording_wire.names_line ~arguments:[] run
         | Companion ->
           let need = require ~key ~path ~package:staging ~bulletins run in
           let* () = need "radio-patchbay" protocol_value in

@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 from zoneinfo import ZoneInfo
 
 import reserve_desk
 from editorial import awaiting_refresh, editorial_current
+from fed_program import run_fed
 from models import (
+    HOST_PIPE_TIMEOUT_SECONDS,
     PROGRAMME_ENDED,
     REQUEST_RECEIVED,
     AskState,
@@ -26,6 +29,7 @@ from models import (
     identity,
     playing_at,
 )
+from patchbay_signal import decode_reply
 from standby import Standby
 
 LOG = logging.getLogger("radio.air")
@@ -573,6 +577,22 @@ class AirSignalsMixin:
                 return b
         return "cue"
 
+    def _recover_queue_and_notices(self, at: float) -> None:
+        """Run once before serving requests or starting the outbox."""
+        if self.store.db.in_transaction:
+            raise RuntimeError("Finish the interrupted playout transaction before recovering the queue")
+        frame = {"installation": self.installation, "at": at, "station_outputs": sorted(self.wired_outputs)}
+        try:
+            result = run_fed(
+                [self.companion, "radio-patchbay", "--recover", "--state", str(self.store.state_dir)],
+                json.dumps(frame, allow_nan=False).encode(), timeout=HOST_PIPE_TIMEOUT_SECONDS, check=True,
+            )
+            reply = decode_reply(result.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
+            raise RuntimeError("Station queue recovery was not confirmed") from exc
+        if not isinstance(reply, dict) or reply.keys() != {"recovered"} or reply["recovered"] is not True:
+            raise RuntimeError("Invalid station queue recovery receipt")
+
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now
         # A reading cut off by the restart reads again, even past its deadline.
@@ -584,10 +604,7 @@ class AirSignalsMixin:
                 self.store.finish_segment(item["id"], SegmentStatus.FAILED, ts)
                 recovered += 1
         recovered += self.store.reconcile_orphaned_playing(ts)
-        self.expire_queue(ts)
-        self.store.recover_expired_panel_asks(ts)
-        self.store.recheck_unwired_invitations(ts, self.wired_outputs)
-        self.scripts.recover_notices(ts)
+        self._recover_queue_and_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
         for ch in st.channels:

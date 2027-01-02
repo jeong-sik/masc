@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+import subprocess
 from unittest.mock import patch
 
 from radio_fixture import _kst_ts
@@ -44,6 +45,55 @@ class ReviewDelivery(ScriptDeskCase):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         outcome = await self.call(EDITOR, "radio_script_review", **ref, grant=current, decision="approve")
         self.assertEqual(outcome["state"], "queued")
+
+    async def test_recovery_refuses_an_absent_station_and_invalid_station_inputs(self):
+        from fed_program import run_fed
+
+        empty = self.root / "new"
+        empty.mkdir(mode=0o700)
+        frame = {"at": self.now, "installation": "radio", "station_outputs": ["cue"]}
+
+        async def recover(folder, request):
+            return await asyncio.to_thread(
+                run_fed, [self.air.companion, "radio-patchbay", "--recover", "--state", str(folder)],
+                json.dumps(request).encode(), timeout=10,
+            )
+
+        self.assertNotEqual((await recover(empty, frame)).returncode, 0)
+        self.assertEqual(list(empty.iterdir()), [])
+        ref, _, earlier = await self._before_inbox_reset()
+        for changes in ({"station_outputs": ["cue", "cue"]}, {"at": True}, {"installation": "../other"},
+                        {"caller": "listener"}):
+            with self.subTest(changes=changes):
+                result = await recover(self.store.state_dir, {**frame, **changes})
+                self.assertNotEqual(result.returncode, 0)
+                stored = self.store.db.execute(
+                    "SELECT review_event_id FROM radio_script_versions WHERE script_id=? AND revision=?",
+                    (ref["script_id"], ref["revision"])).fetchone()[0]
+                self.assertEqual(stored, earlier)
+
+    async def test_a_lost_boot_receipt_does_not_run_recovery_again_or_send_the_invitation(self):
+        from fed_program import run_fed
+
+        ref, delivery, earlier = await self._before_inbox_reset()
+        current = event_id("radio", "script_review", delivery)
+
+        def lose_receipt(command, data, **options):
+            result = run_fed(command, data, **options)
+            self.assertEqual(json.loads(result.stdout), {"recovered": True})
+            return subprocess.CompletedProcess(command, 0, b'{"recovered":1}', b'')
+
+        with patch("air_signals.run_fed", side_effect=lose_receipt) as repair:
+            with self.assertRaises(RuntimeError):
+                self.air.reconcile_on_boot()
+            repair.assert_called_once()
+        stored = self.store.db.execute(
+            "SELECT review_event_id FROM radio_script_versions WHERE script_id=? AND revision=?",
+            (ref["script_id"], ref["revision"])).fetchone()[0]
+        self.assertNotEqual(current, earlier)
+        self.assertEqual(stored, current)
+        pending, = self.store.due_signals(self.now)
+        self.assertEqual((pending["id"], pending["attempts"]), (delivery, 0))
 
     async def test_boot_rolls_back_the_queue_and_invitations_if_the_review_event_cannot_be_restored(self):
         ref, delivery, earlier = await self._before_inbox_reset()

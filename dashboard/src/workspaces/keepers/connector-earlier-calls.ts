@@ -1,0 +1,81 @@
+import { currentSessionEpoch } from '../../core/auth'
+import { KEEPER_TOOL_CALL_LIMIT, readKeeperToolCalls } from './keeper-tool-calls-read'
+import { readPersonalCalls } from './connector-personal'
+import type { TimelineSource } from './connector-timeline-model'
+import { readConnectorCalls, TAIL_READ_WIDTH, type KeeperCalls } from './connector-timeline-read'
+import { SAME_INSTANT } from './connector-timeline-unread'
+
+/** A Keeper's connector calls older than its newest page. */
+export interface EarlierCalls {
+  readonly name: string
+  readonly rows: KeeperCalls['rows']
+  /** Every connector call from here to the newest page is read, in Unix seconds. */
+  readonly from: number
+  readonly failed: boolean
+}
+
+type ReadRange = (source: TimelineSource, from: number, until: number, signal: AbortSignal) => Promise<KeeperCalls>
+
+/** The connector calls of a period, through the same decoding as the newest page. */
+export const readCallRange = (personal: boolean): ReadRange => async (source, from, until, signal) => {
+  const range = { kind: 'calls', keeper: source.name, from, until } as const
+  let page: KeeperCalls = { name: source.name, rows: [], failed: true }
+  await readConnectorCalls([source], KEEPER_TOOL_CALL_LIMIT, signal, read => { page = read },
+    (name, limit, ctrl) => readKeeperToolCalls(name, limit, ctrl, range), undefined,
+    personal ? (own, limit, ctrl) => readPersonalCalls(own, limit, ctrl, range) : undefined)
+  return page
+}
+
+/** Extends the newest pages back to the moment the list shows. The newest page
+ *  of a busy Keeper can end within the hour, and most of it is calls of other
+ *  tools. Only the connected services' calls are read here. */
+export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSource[], pages: ReadonlyMap<string, KeeperCalls>,
+  read: ReadRange, publish: (calls: EarlierCalls) => void) {
+  const epoch = currentSessionEpoch()
+  const calls = new Map<string, EarlierCalls>()
+  for (const { name } of sources) {
+    const page = pages.get(name)
+    if (page?.full && !page.failed && page.from !== undefined) calls.set(name, { name, rows: [], from: page.from, failed: false })
+  }
+  const reading = new Set<string>()
+  let wanted = Infinity
+  let chosen: (source: TimelineSource) => boolean = () => true
+  async function extend(source: TimelineSource, held: EarlierCalls) {
+    const from = wanted
+    let page: KeeperCalls
+    try {
+      page = await read(source, from, held.from + SAME_INSTANT, signal)
+    } catch {
+      page = { name: source.name, rows: [], failed: true }
+    }
+    if (signal.aborted || currentSessionEpoch() !== epoch) return
+    const reached = page.full ? page.from ?? held.from : from
+    const known = new Set([...pages.get(source.name)?.rows ?? [], ...held.rows].map(row => row.id))
+    const next: EarlierCalls = {
+      name: source.name, rows: [...held.rows, ...page.rows.filter(row => !known.has(row.id))],
+      // A full page that gets no further would be read for ever.
+      from: page.failed ? held.from : reached, failed: page.failed === true || reached >= held.from,
+    }
+    calls.set(source.name, next)
+    publish(next)
+  }
+  function pump() {
+    for (const source of sources) {
+      if (reading.size >= TAIL_READ_WIDTH || signal.aborted) return
+      const held = calls.get(source.name)
+      if (!held || held.failed || held.from <= wanted || reading.has(source.name) || !chosen(source)) continue
+      reading.add(source.name)
+      void extend(source, held).finally(() => {
+        reading.delete(source.name)
+        pump()
+      })
+    }
+  }
+  return {
+    want(from: number, choose: (source: TimelineSource) => boolean) {
+      wanted = from
+      chosen = choose
+      pump()
+    },
+  }
+}

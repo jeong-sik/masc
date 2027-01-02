@@ -962,14 +962,19 @@ let attached_tools ~(config : Workspace.config) ~keeper_name =
   | [] -> Ok connected
 ;;
 
-let read_failures ~config ~keeper_name ~from ~until ~limit =
+let read_attached ~matches ~config ~keeper_name ~from ~until ~limit =
   let* connected = attached_tools ~config ~keeper_name in
-  select_span ~config ~span:{ keeper_name; from; until } ~limit
+  select_span ~config ~span:{ keeper_name; from; until } ~limit ~matches
     ~wants:(fun tool -> String_map.mem tool connected.tools)
-    ~matches:(fun row ->
-      match row.outcome with
-      | View.Failed -> true
-      | View.Succeeded | Deferred | Malformed | Unsettled -> false)
+;;
+
+let read_attached_calls = read_attached ~matches:(fun (_ : View.row) -> true)
+
+let read_failures =
+  read_attached ~matches:(fun row ->
+    match row.View.outcome with
+    | View.Failed -> true
+    | View.Succeeded | Deferred | Malformed | Unsettled -> false)
 ;;
 
 let find ~config ~keeper_name ~turn_ref =

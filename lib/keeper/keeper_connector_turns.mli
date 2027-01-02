@@ -169,6 +169,15 @@ val tool_entries_for_turn :
     authorize the Keeper and establish turn closure from the turn log.
     The ledger boundary and the calls come from one snapshot. *)
 
+val read_attached_calls :
+  config:Workspace.config ->
+  keeper_name:string ->
+  from:float ->
+  until:float ->
+  limit:int ->
+  (Keeper_tool_call_index.window, string) result
+(** As {!read_failures}, whatever came of the call. *)
+
 val read_failures :
   config:Workspace.config ->
   keeper_name:string ->

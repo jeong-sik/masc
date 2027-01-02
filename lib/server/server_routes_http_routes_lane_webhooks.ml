@@ -93,7 +93,7 @@ let with_activity_scope scope request reqd use =
       | (Personal | Workspace), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
           denied ()
 
-type activity_kind = Traffic | Latest_traffic | Tool_decisions
+type activity_kind = Traffic | Traffic_counts | Latest_traffic | Tool_decisions
 type traffic_selection =
   | Visibility of External_activity.webhook_visibility
   | From_receipt of string
@@ -121,12 +121,18 @@ let with_mention_checks ~base_path ~keepers ~readers page =
   | (_ :: _ as checks), `Assoc fields -> `Assoc (("slack_mention_checks", `List checks) :: fields)
   | _ -> page
 
+let unix_second raw =
+  match float_of_string_opt raw with
+  | Some value when Float.is_finite value && value >= 0. -> Some value
+  | Some _ | None -> None
+
 let activity scope kind state _actor request reqd =
   let module A = External_activity in
   let module Access = Server_auth_context in
   let bad_cursor () = failure request reqd `Bad_request "invalid activity cursor" in
+  let bad_period () = failure request reqd `Bad_request "invalid activity period" in
   with_activity_scope scope request reqd (fun authz caller names ->
-      let read selection before =
+      let read ?period selection before =
         (* Establish the reader set before applying the cursor or page size.
            A shared-pool read grant never adds someone else's Keeper. *)
         let readers = names
@@ -137,9 +143,19 @@ let activity scope kind state _actor request reqd =
         let readers = match scope with Workspace -> A.Installation :: readers | Personal -> readers in
         let config = Mcp_server.workspace_config state in
         let base_path = config.base_path in
-        let page = match kind with
-          | Traffic ->
-              let feed = Result.map (External_activity_message.enrich_page ~base_path) in
+        let respond = function
+          | Ok json -> reply request reqd `OK json
+          | Error A.Invalid_cursor -> bad_cursor ()
+          | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
+        let feed = Result.map (External_activity_message.enrich_page ~base_path) in
+        match kind, selection, period with
+          | Traffic_counts, Visibility webhooks, Some period ->
+              respond (A.counts ~webhooks ~period ~base_path ~readers ~before)
+          | Traffic, Visibility webhooks, Some period ->
+              respond (feed (A.page_in_period ~webhooks ~period ~base_path ~readers ~before))
+          | Traffic_counts, _, _
+          | (Traffic | Latest_traffic | Tool_decisions), _, Some _ -> bad_period ()
+          | Traffic, _, None -> respond
               (match selection with
                | Visibility webhooks ->
                  let page = feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before) in
@@ -149,28 +165,39 @@ let activity scope kind state _actor request reqd =
                   | Personal, _ | Workspace, Some _ -> page)
                | From_receipt id -> feed (A.from_receipt ~id ~base_path ~readers ~before)
                | Full_message id -> External_activity_message.full_message ~id ~base_path ~readers)
-          | Latest_traffic -> A.latest ~base_path ~readers
-          | Tool_decisions -> A.settlements ~base_path ~readers ~before in
-        match page with
-        | Ok json -> reply request reqd `OK json
-        | Error Invalid_cursor -> bad_cursor ()
-        | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
-      let rec parse before selection = function
-        | [] -> read (Option.value selection ~default:(Visibility A.All)) before
+          | Latest_traffic, _, None -> respond (A.latest ~base_path ~readers)
+          | Tool_decisions, _, None -> respond (A.settlements ~base_path ~readers ~before) in
+      let filtered = match kind with
+        | Traffic | Traffic_counts -> true
+        | Latest_traffic | Tool_decisions -> false in
+      let rec parse before selection bounds = function
+        | [] ->
+            let selection = Option.value selection ~default:(Visibility A.All) in
+            (match bounds with
+             | None, None -> read selection before
+             | Some from, None -> read ~period:{ A.from; until = None } selection before
+             | Some from, (Some until as bound) when from < until ->
+                 read ~period:{ A.from; until = bound } selection before
+             | (None | Some _), Some _ -> bad_period ())
         | ("before", [id]) :: rest when kind <> Latest_traffic && id <> "" && Option.is_none before ->
-            parse (Some id) selection rest
+            parse (Some id) selection bounds rest
+        | (("from" | "until") as bound, [raw]) :: rest when filtered ->
+            (match bound, bounds, unix_second raw with
+             | "from", (None, until), (Some _ as from) -> parse before selection (from, until) rest
+             | "until", (from, None), (Some _ as until) -> parse before selection (from, until) rest
+             | _ -> bad_period ())
         | ("from_id", [id]) :: rest when kind = Traffic && id <> "" && Option.is_none selection ->
-            parse before (Some (From_receipt id)) rest
-        | ("webhooks", [mode]) :: rest when kind = Traffic && Option.is_none selection ->
+            parse before (Some (From_receipt id)) bounds rest
+        | ("webhooks", [mode]) :: rest when filtered && Option.is_none selection ->
             (match mode with
-             | "all" -> parse before (Some (Visibility A.All)) rest
-             | "problems" -> parse before (Some (Visibility A.Problems)) rest
-             | "hidden" -> parse before (Some (Visibility A.Hidden)) rest
+             | "all" -> parse before (Some (Visibility A.All)) bounds rest
+             | "problems" -> parse before (Some (Visibility A.Problems)) bounds rest
+             | "hidden" -> parse before (Some (Visibility A.Hidden)) bounds rest
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
       match read_query request with
       | [ "message_for", [id] ] when kind = Traffic && id <> "" -> read (Full_message id) None
-      | query -> parse None None query)
+      | query -> parse None None (None, None) query)
 
 (* Fetch only on explicit expansion. The canonical fold resolves competing
    answers. Never echo free text, a responder's identity or a session id. *)
@@ -853,6 +880,10 @@ let add_routes router =
        "/api/v1/external-activity" (activity Workspace Traffic)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
        "/api/v1/external-activity/mine" (activity Personal Traffic)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/external-activity/counts" (activity Workspace Traffic_counts)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine/counts" (activity Personal Traffic_counts)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/external-activity/latest" (activity Workspace Latest_traffic)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)

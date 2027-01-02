@@ -1241,8 +1241,27 @@ sources=[]
       (fst (filtered "webhooks=hidden" (Masc_test_rbac_fixture.worker_headers fx)));
     List.iter (fun query ->
       check int "bad visibility query" 400 (fst (filtered query admin)))
-      ["webhooks=unknown"; "webhooks=hidden&webhooks=all"];
+      ["webhooks=unknown"; "webhooks=hidden&webhooks=all"; "from=soon"; "until=9"; "from=9&until=9"; "from=1&from=2"];
     let receipt = List.hd rows in
+    let received = Yojson.Safe.Util.(member "ts" receipt |> to_float) in
+    let period from until = Printf.sprintf "from=%.6f&until=%.6f" from until in
+    let status, body = filtered (period (received -. 1.) (received +. 1.)) admin in
+    check int "admin reads one stretch" 200 status;
+    check bool "the stretch holds the arrival" true
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list |> List.mem receipt);
+    let count query headers =
+      send ~meth:"GET" ~path:("/api/v1/external-activity/counts?" ^ query) ~headers ~body:"" in
+    let arrivals query =
+      let status, body = count query admin in
+      check int "admin counts a stretch" 200 status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "counts" |> to_list
+        |> List.filter (fun row -> member "kind" row = `String "webhook_in")
+        |> List.fold_left (fun sum row -> sum + (member "count" row |> to_int)) 0) in
+    check int "the arrival is counted" 1 (arrivals (period (received -. 1.) (received +. 1.)));
+    check int "and not in a later stretch" 0 (arrivals (period (received +. 1.) (received +. 2.)));
+    check int "counting needs a period" 400 (fst (count "webhooks=all" admin));
+    check int "counting does not grant access" 403
+      (fst (count "from=0" (Masc_test_rbac_fixture.worker_headers fx)));
     let anchor = "from_id=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string) in
     let status, linked = filtered anchor admin in
     check int "an activity id opens its delivery history" 200 status;

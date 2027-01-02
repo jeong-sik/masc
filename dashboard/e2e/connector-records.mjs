@@ -109,7 +109,7 @@ async function withRecords(page, origin) {
       default: return route.fallback()
     }
   })
-  return { github, acceptMention: () => { check.received_at = at } }
+  return { github, activity, acceptMention: () => { check.received_at = at } }
 }
 
 async function checkTargetColumns(page) {
@@ -156,7 +156,9 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
   }
   await press(windows.first())
   await list.locator('.ct-turn-head').waitFor()
-  await list.getByRole('region', { name: '스레드 2건' }).waitFor()
+  // The thread's earlier message stands in the earlier stretch.
+  await list.getByText(/배포 후에 모바일 화면도/).waitFor()
+  assert.equal(await list.getByText('새 버전이 올라왔습니다.').count(), 0, 'A stretch holds a message of another one')
   await list.getByRole('list', { name: 'Keeper별로 한 일' }).getByText('dawn', { exact: true }).waitFor()
   assert.equal(await list.getByRole('region', { name: /웹훅 수신/ }).count(), 0, 'Opening one stretch opened the other')
   await capture(page, size + '-connector-window-open')
@@ -165,8 +167,71 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
   if (needsFilters) await press(page.getByRole('button', { name: '필터 접기' }))
 }
 
+// Receipts behind the newest page are only counted, and the calls behind the
+// newest fifty cannot be read. Neither may look like nothing happened.
+async function checkUnreadStretches({ page, origin, activity, list, size, capture, press }) {
+  const { entries } = activity
+  const last = entries.at(-1)
+  const step = Math.floor(last.ts / 300) * 300
+  const earlier = Array.from({ length: 100 }, (_, i) => ({ ...last, id: (i + 5000).toString(16).padStart(64, '0'), ts: step - 1 - i }))
+  const counts = [
+    { at: step, count: 3 }, { at: step - 300, count: 14_000 }, { at: step - 1200, count: 6 },
+    { at: step - 300, count: 2, keeper: 'dawn', service: 'slack', kind: 'message' },
+  ].map(row => ({ keeper: null, service: 'webhook', kind: 'webhook_in', state: 'received', ...row }))
+  const calls = Array.from({ length: 50 }, (_, i) => ({ tool: i < 38 ? 'github_get_pr_info' : 'read',
+    ts: entries[0].ts - 40 - i, turnRef: 'example#42', executionId: 'example-' + (40 + i), durationMs: 80 }))
+  const routes = [
+    [url => url.origin === origin && url.pathname === '/api/v1/external-activity' && !url.searchParams.has('message_for'), route => {
+      const rows = new URL(route.request().url()).searchParams.has('from') ? earlier : entries
+      return route.fulfill({ json: { ...activity, entries: rows, next: rows.at(-1).id } })
+    }],
+    [url => url.origin === origin && url.pathname === '/api/v1/external-activity/counts', route => {
+      const from = Number(new URL(route.request().url()).searchParams.get('from'))
+      return route.fulfill({ json: { schema: 'masc.external_activity.counts.v1', step: 300, from, counts: counts.filter(row => row.at >= from) } })
+    }],
+    [url => url.origin === origin && url.pathname === '/graphql', route => {
+      const read = toolCallsRead(route.request().url(), { body: route.request().postData() })
+      if (read?.keeper !== 'dawn') return route.fallback()
+      if (read.kind === 'calls') return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
+      return read.kind === 'recent' ? route.fulfill({ json: { data: toolCallsData(read, { calls }) } }) : route.fallback()
+    }],
+  ]
+  const choose = async minutes => {
+    const choice = page.getByRole('combobox', { name: '시간 묶음' })
+    const needsFilters = !await choice.isVisible()
+    if (needsFilters) await press(page.getByRole('button', { name: '필터 펼치기' }))
+    await choice.selectOption(minutes)
+    if (needsFilters) await press(page.getByRole('button', { name: '필터 접기' }))
+  }
+  await choose('5')
+  for (const [match, answer] of routes) await page.route(match, answer)
+  await page.reload()
+  const windows = list.locator('.ct-window')
+  const busiest = windows.nth(2)
+  await busiest.getByText(/14,002건/).waitFor()
+  assert.equal(await windows.count(), 4)
+  const github = index => windows.nth(index).locator('.ct-window-count[title^="GitHub"]')
+  assert.equal(await github(0).getAttribute('data-partial'), null, 'A stretch after the oldest read call is complete')
+  assert.equal(await github(1).getAttribute('data-partial'), 'true', 'A stretch read in part looks complete')
+  assert.match(await github(2).getAttribute('title'), /아직 읽지 않음/, 'Unread calls look like no calls')
+  for (const line of await windows.all()) {
+    assert(await line.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'A counted stretch runs off its line')
+  }
+  await capture(page, size + '-connector-unread-stretches')
+  await press(busiest)
+  await list.getByRole('region', { name: /웹훅 수신 100건/ }).waitFor()
+  await busiest.getByText(/14,002건/).waitFor()
+  const more = list.getByRole('button', { name: '더 읽기' })
+  await more.waitFor()
+  if (size === 'phone') assert((await more.boundingBox()).height >= 44, 'Reading on needs a phone touch target')
+  await capture(page, size + '-connector-unread-open')
+  for (const [match, answer] of routes) await page.unroute(match, answer)
+  await choose('')
+  await page.reload()
+}
+
 export async function checkConnectorRecords({ page, origin, size, capture, choose }) {
-  const { github, acceptMention } = await withRecords(page, origin)
+  const { github, activity, acceptMention } = await withRecords(page, origin)
   await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
   const list = page.locator('.ct-list')
   const thread = list.getByRole('region', { name: '스레드 2건' })
@@ -187,6 +252,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
 
   const press = target => size === 'phone' ? target.tap() : target.click()
   await checkTimeWindows({ page, list, size, capture, press })
+  await checkUnreadStretches({ page, origin, activity, list, size, capture, press })
   await hook.waitFor()
   const mention = page.locator('.ct-mention-checks')
   await press(mention.locator('summary'))

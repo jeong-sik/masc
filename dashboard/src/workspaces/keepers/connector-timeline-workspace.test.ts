@@ -3649,4 +3649,136 @@ describe('Keeper workspace connector timeline', () => {
     await waitFor(() => expect(view.queryByText('#1 · studio revision')).toBeNull())
     expect(calls).toHaveLength(before)
   })
+
+  describe('folded by the clock', () => {
+    const at = (hour: number, minute: number, second = 0) => new Date(2026, 11, 19, hour, minute, second).getTime() / 1000
+    const lines = (view: ReturnType<typeof render>) => Array.from(view.container.querySelectorAll<HTMLElement>('.ct-window'))
+    const totals = (view: ReturnType<typeof render>) => Object.fromEntries(lines(view).map(line =>
+      [line.querySelector('.ct-window-range')!.textContent, line.querySelector('.ct-window-state')!.lastElementChild!.textContent]))
+    const fold = (filters: object = {}) => window.localStorage.setItem(timelinePreferenceKey(authSession.value)!,
+      JSON.stringify({ compact: false, webhooks: 'all', window: 15, filters }))
+    let made = 0
+    const arrival = (ts: number) => ({ id: (++made).toString(16).padStart(64, '0'), ts, keeper: null, service: 'webhook', kind: 'webhook_in',
+      state: 'received', label: 'review', installation: 'builds', http_status: null })
+    type Wire = Omit<ReturnType<typeof arrival>, 'keeper' | 'installation'> & { keeper: string | null; installation: string | null }
+
+    /** The receipts of a server: a page, a page of a period, and the counts of one. */
+    function receiptServer(rows: readonly Wire[]) {
+      const asked: URL[] = []
+      const answer = (url: URL) => {
+        const counting = url.pathname === '/api/v1/external-activity/counts'
+        if (!counting && url.pathname !== '/api/v1/external-activity') return
+        asked.push(url)
+        const { searchParams: p } = url
+        const [from, until] = [Number(p.get('from') ?? 0), Number(p.get('until') ?? Infinity)]
+        const before = p.get('before')
+        const rest = rows.slice(before ? rows.findIndex(row => row.id === before) + 1 : 0).filter(row =>
+          row.ts >= from && row.ts < until && (p.get('webhooks') !== 'hidden' || row.service !== 'webhook'))
+        if (!counting) return activityPage(rest.slice(0, 100), rest.length > 100 ? rest[99]!.id : null)
+        const counts = new Map<string, { count: number }>()
+        for (const { ts, keeper, service, kind, state } of rest) {
+          const group = { at: Math.floor(ts / 300) * 300, keeper, service, kind, state }
+          const key = JSON.stringify(group)
+          counts.set(key, { ...group, count: (counts.get(key)?.count ?? 0) + 1 })
+        }
+        return Response.json({ schema: 'masc.external_activity.counts.v1', step: 300, from, counts: [...counts.values()] })
+      }
+      return { asked, answer }
+    }
+    const studio = keepers.filter(keeper => keeper.name === 'studio')
+    const noCalls = (url: URL, init?: RequestInit) => {
+      const read = toolCallsRead(url, init)
+      return read ? toolCallsReply(read) : undefined
+    }
+
+    it('counts the receipts it has not read, and reads an opened stretch without changing the count', async () => {
+      const server = receiptServer([
+        ...Array.from({ length: 103 }, (_, i) => arrival(at(21, 10) - i)),
+        { ...incoming, keeper: 'studio', ts: at(20, 50) },
+        ...Array.from({ length: 150 }, (_, i) => arrival(at(20, 20) - i)),
+      ])
+      fold()
+      network({ roster: studio, extra: (url, init) => server.answer(url) ?? noCalls(url, init) })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      const whole = { '21:00–21:15': '103건', '20:45–21:00': '1건', '20:15–20:30': '150건' }
+      await waitFor(() => expect(totals(view)).toEqual(whole))
+
+      fireEvent.click(lines(view)[2]!)
+      await view.findByRole('region', { name: /웹훅 수신 100건/ })
+      expect(totals(view)).toEqual(whole)
+      fireEvent.click(await view.findByRole('button', { name: '더 읽기' }))
+      await view.findByRole('region', { name: /웹훅 수신 150건/ })
+      expect(totals(view)).toEqual(whole)
+      expect(view.queryByRole('button', { name: '더 읽기' })).toBeNull()
+
+      // A refresh drops what was read. The open stretch reads its records again.
+      fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+      await waitFor(() => expect(view.queryByRole('region', { name: /웹훅 수신 150건/ })).toBeNull())
+      await view.findByRole('region', { name: /웹훅 수신 100건/ })
+      await waitFor(() => expect(totals(view)).toEqual(whole))
+    })
+
+    it('reads past the webhooks of a stretch when the list shows messages only', async () => {
+      const server = receiptServer([
+        ...Array.from({ length: 101 }, (_, i) => arrival(at(21, 10) - i)),
+        ...Array.from({ length: 300 }, (_, i) => arrival(at(20, 29) - i)),
+        ...Array.from({ length: 120 }, (_, i) => ({ ...incoming, id: (++made).toString(16).padStart(64, '0'), keeper: 'studio', ts: at(20, 20) - i })),
+      ])
+      fold({ services: ['slack'], messagesOnly: true })
+      network({ roster: studio, extra: (url, init) => server.answer(url) ?? noCalls(url, init) })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(totals(view)).toEqual({ '20:15–20:30': '120건' }))
+      fireEvent.click(lines(view)[0]!)
+      fireEvent.click(await view.findByRole('button', { name: '더 읽기' }))
+      await waitFor(() => expect(view.queryByRole('button', { name: '더 읽기' })).toBeNull())
+      expect(totals(view)).toEqual({ '20:15–20:30': '120건' })
+      const stretch = server.asked.filter(url => url.searchParams.has('from') && !url.pathname.endsWith('/counts'))
+      expect(stretch.map(url => url.searchParams.get('webhooks'))).toEqual(['hidden', 'hidden'])
+    })
+
+    it.each([500, 403])('marks a stretch whose receipts could not be counted (%s)', async status => {
+      const server = receiptServer([...Array.from({ length: 101 }, (_, i) => arrival(at(21, 10) - i)),
+        { ...incoming, keeper: 'studio', ts: at(20, 50) }])
+      fold()
+      const refused = vi.fn(() => Response.json({}, { status }))
+      network({ roster: studio, extra: (url, init) => url.pathname.endsWith('/counts') ? refused() : server.answer(url) ?? noCalls(url, init) })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(refused).toHaveBeenCalled())
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '100건 이상' }))
+      const asked = refused.mock.calls.length
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(refused).toHaveBeenCalledTimes(asked)
+    })
+
+    it('reads the connected calls behind a busy Keeper’s newest page, as far back as the list shows', async () => {
+      const call = (ts: number) => ({ tool: 'github_get_pr_info', ts, executionId: 'pr-' + ts, turnRef: 'trace#studio#' + Math.floor(ts) })
+      const earlier = [at(20, 50), at(20, 35)]
+      const reads: ToolCallsRead[] = []
+      let broken = true
+      fold()
+      network({ roster: studio, extra: (url, init) => {
+        const read = toolCallsRead(url, init)
+        if (!read) return
+        if (read.kind === 'recent') return toolCallsReply(read, {
+          calls: [call(at(21, 10)), ...Array.from({ length: 49 }, (_, i) => ({ tool: 'read', ts: at(21, 9) - i }))] })
+        reads.push(read)
+        return broken ? Response.json({}, { status: 503 })
+          : toolCallsReply(read, { calls: earlier.filter(ts => ts >= read.from && ts < read.until).map(call) })
+      } })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await waitFor(() => expect(reads).not.toHaveLength(0))
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건 이상' }))
+      broken = false
+      fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+      await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': '1건', '20:45–21:00': '1건', '20:30–20:45': '1건' }))
+      // It asks from the oldest row of any tool, not from the oldest connected call.
+      expect(reads.at(-1)).toMatchObject({ kind: 'calls', keeper: 'studio' })
+      expect(reads.at(-1)!.until).toBeCloseTo(at(21, 9) - 48, 1)
+      expect(reads.at(-1)!.from).toBe(at(21, 15) - 40 * 15 * 60)
+    })
+  })
 })

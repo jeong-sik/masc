@@ -552,7 +552,7 @@ export interface KeeperToolCallsData {
   readonly window?: {
     readonly truncated: boolean
     readonly clockReversed?: boolean
-    readonly scope?: 'connector_failures'
+    readonly scope?: 'connector_failures' | 'connector_calls'
     readonly partial?: boolean
   }
 }

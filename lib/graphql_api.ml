@@ -495,6 +495,10 @@ let keeper_tool_call_window_query_field name read =
 let keeper_tool_calls_between_query_field =
   keeper_tool_call_window_query_field "keeperToolCallsBetween" Keeper_tool_call_window.between
 
+let keeper_connector_calls_query_field =
+  keeper_tool_call_window_query_field "keeperConnectorCalls"
+    Keeper_tool_call_window.connector_calls
+
 let keeper_connector_failures_query_field =
   keeper_tool_call_window_query_field "keeperConnectorFailures"
     Keeper_tool_call_window.connector_failures
@@ -1075,6 +1079,7 @@ let execution =
         ; gate_connector_names_query_field
         ; keeper_tool_calls_query_field
         ; keeper_tool_calls_between_query_field
+        ; keeper_connector_calls_query_field
         ; keeper_connector_failures_query_field
         ; keeper_turn_tool_calls_query_field
         ; presets_query_field
@@ -1277,6 +1282,7 @@ let execution =
     ; keeper_tool_stats_query_field
     ; keeper_tool_calls_query_field
     ; keeper_tool_calls_between_query_field
+    ; keeper_connector_calls_query_field
     ; keeper_connector_failures_query_field
     ; keeper_turn_tool_calls_query_field
     ; keeper_tool_calls_by_execution_ids_query_field

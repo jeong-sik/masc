@@ -1,4 +1,4 @@
-type selection = All | Connector_failures
+type selection = All | Connector_calls | Connector_failures
 type t = Recent | Between of float * float * selection | Turn of Ids.Turn_ref.t
 
 let parse req =
@@ -10,12 +10,13 @@ let parse req =
   match parameters "turn_ref", parameters "from", parameters "until", parameters "selection" with
   | [], [], [], [] -> Ok Recent
   | [], [ [_] ], [ [_] ], [] -> between All
+  | [], [ [_] ], [ [_] ], [ ["connector_calls"] ] -> between Connector_calls
   | [], [ [_] ], [ [_] ], [ ["connector_failures"] ] -> between Connector_failures
   | [ [value] ], [], [], [] ->
     (match Ids.Turn_ref.of_string value with
      | Some turn when String.equal (Ids.Turn_ref.to_string turn) value -> Ok (Turn turn)
      | Some _ | None -> Error "invalid turn_ref")
-  | _ -> Error "expected one turn_ref or a period with an optional connector_failures selection"
+  | _ -> Error "expected one turn_ref or a period with an optional connector selection"
 ;;
 
 type page =
@@ -58,6 +59,11 @@ let read ~config ~keeper_name ~limit selection =
       available (Keeper_tool_call_window.between ~config ~keeper_name ~from ~until ~limit)
     in
     Ok (page found)
+  | Between (from, until, Connector_calls) ->
+    let* found =
+      available (Keeper_tool_call_window.connector_calls ~config ~keeper_name ~from ~until ~limit)
+    in
+    Ok (page ~fields:[ "scope", `String "connector_calls" ] found)
   | Between (from, until, Connector_failures) ->
     let* found =
       available

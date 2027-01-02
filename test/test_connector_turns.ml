@@ -643,7 +643,19 @@ let test_failure_window () =
   check from 1 [ 2 ] true;
   check from 2 [ 1; 2 ] false;
   check (from +. 1.) 1 [] false;
-  check until 1 [] false
+  check until 1 [] false;
+  let calls limit =
+    let page =
+      Turns.read_attached_calls ~config:ws.config ~keeper_name:"alpha" ~from ~until:(from +. 1.) ~limit
+      |> ok "calls in the period"
+    in
+    ( List.map (fun json -> Yojson.Safe.Util.(json |> member "keeper_turn_id" |> to_int)) page.entries
+    , page.truncated )
+  in
+  Alcotest.(check (pair (list int) bool)) "every outcome of its own connected tools"
+    ([ 1; 1; 2 ], false) (calls 3);
+  Alcotest.(check (pair (list int) bool)) "the newest ones, and that more were left out"
+    ([ 1; 2 ], true) (calls 2)
 ;;
 
 let test_a_secret_is_neither_shown_nor_a_name () =

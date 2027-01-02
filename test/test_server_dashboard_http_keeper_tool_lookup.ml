@@ -292,11 +292,16 @@ let test_raw_io_routes_require_admin () =
             ("/api/v1/external-activity/mine/calls?keeper=" ^ keeper ^ "&turn_ref=trace-a%231&limit=1")
         in
         calls_at_closing config store "worker-editor";
-        let failures keeper =
+        let connector selection keeper =
           get ~router:personal ~headers:(Masc_test_rbac_fixture.worker_headers fx) state
-            ("/api/v1/external-activity/mine/calls?keeper=" ^ keeper
-             ^ "&from=1&until=2&selection=connector_failures")
+            ("/api/v1/external-activity/mine/calls?keeper=" ^ keeper ^ "&from=1&until=2&selection=" ^ selection)
         in
+        let failures = connector "connector_failures" in
+        Alcotest.(check int) "calls respect ownership" 403 (fst (connector "connector_calls" "editor"));
+        let status, own = connector "connector_calls" "worker-editor" in
+        Alcotest.(check int) "owner reads calls" 200 status;
+        Alcotest.(check string) "the calls were selected" "connector_calls"
+          (member "window" own |> member "scope" |> to_string);
         Alcotest.(check int) "failures respect ownership" 403 (fst (failures "editor"));
         let status, own = failures "worker-editor" in
         Alcotest.(check int) "owner reads failures" 200 status;

@@ -7,6 +7,7 @@ import type { InputRequest } from './connector-input'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
 import { workScopes, type ActivityScope } from './connector-timeline-scope'
+import type { Gap } from './connector-timeline-unread'
 import { isSettlement, settlementLabels, type Settlement } from './tool-approval-outcome'
 
 export const decisionConnections = {
@@ -128,13 +129,17 @@ export function settlementPage(raw: unknown, readers: ReadonlySet<string>, befor
       entry.keeper, entry.approval_id, entry.ts as number, entry.tool, state, null, [label])
   })
   const page = decisionPage(rows)
-  return { ...page, next: raw.next ?? undefined, coverage: '도구 결정 · 이력 저장을 시작한 시점부터 표시' }
+  const last: unknown = raw.entries.at(-1)?.ts
+  return { ...page, next: raw.next ?? undefined,
+    reached: raw.next === null ? undefined : typeof last === 'number' ? last : Infinity, coverage: '도구 결정 · 이력 저장을 시작한 시점부터 표시' }
 }
 
 export type GateScope = 'all' | 'reject'
 
 export interface DecisionPage {
   readonly rows: readonly TimelineDecision[]
+  /** The list leaves out what was decided before this, in Unix seconds. */
+  readonly reached?: number
   readonly earlierByKeeper?: ReadonlyMap<string, number>
   readonly issue?: string
   readonly temporaryFailure?: boolean
@@ -147,6 +152,30 @@ export interface DecisionPage {
     /** Resolutions retained after checking readers and duplicate IDs, before display filters. */
     readonly returned: number
   }
+}
+
+/** What each list of decisions leaves out. A list that could not be read may
+ *  have left out anything. */
+export function decisionGaps(pages: Readonly<Record<DecisionSource | 'history', DecisionPage | null>>): Gap[] {
+  const gaps: Gap[] = []
+  for (const source of ['inputs', 'asks', 'approvals', 'gate'] as const) {
+    const page = pages[source]
+    const services = new Set<string>([decisionConnections[source].providerId])
+    if (!page || (page.issue && !page.rows.length)) gaps.push({ kind: 'decision', until: Infinity, services })
+    else if (page.reached === undefined) continue
+    else if (source === 'asks') {
+      for (const [keeper, count] of page.earlierByKeeper ?? []) {
+        if (count > 0) gaps.push({ kind: 'decision', until: page.reached, services, keeper })
+      }
+    // A Gate that decided nothing lately has no column to mark. How far back its
+    // list goes stands with the other ranges above the list.
+    } else if (page.rows.some(row => row.decision.kind === 'resolved')) gaps.push({ kind: 'decision', until: page.reached, services })
+  }
+  const { history } = pages
+  // A settled tool call stands under its own service, which the list does not say.
+  if (!history || (history.issue && !history.rows.length)) gaps.push({ kind: 'decision', until: Infinity })
+  else if (history.reached !== undefined) gaps.push({ kind: 'decision', until: history.reached })
+  return gaps
 }
 
 // Ambiguous addresses cannot accept a decision, even on the first occurrence.

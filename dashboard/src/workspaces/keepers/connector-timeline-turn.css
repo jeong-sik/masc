@@ -74,6 +74,7 @@
 .ct-window-count { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); min-width: 0; font-variant-numeric: tabular-nums; }
 .ct-window-count b { font-weight: 650; }
 .ct-window-count[data-empty="true"] { color: var(--ct-muted); opacity: .6; }
+.ct-window-count[data-partial] { gap: 0; color: var(--ct-muted); }
 .ct-window .ct-window-count > :is(svg, .identity-mark, .ct-window-others) { display: none; }
 :is(.ct-window, .ct-window-head, .ct-window-did) { --identity-mark-size: 16px; }
 :is(.ct-window, .ct-window-head, .ct-window-did) svg { flex: none; }
@@ -111,6 +112,8 @@
 .ct-window-did bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-window-did li > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); color: var(--ct-muted); font-variant-numeric: tabular-nums; }
 .ct-window-did li > span > span { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.ct-window-left { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3) var(--sp-5); color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-window-left .ct-next { margin: 0; }
 .ct-list > [data-nested] {
   margin-inline-start: var(--sp-3);
   padding-inline-start: var(--sp-3);

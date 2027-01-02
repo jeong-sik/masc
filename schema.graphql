@@ -7311,6 +7311,7 @@ type Query {
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   keeperToolCalls(keeper: String!, limit: Int): KeeperToolCalls!
   keeperToolCallsBetween(from: Float!, keeper: String!, limit: Int, until: Float!): KeeperToolCallWindow!
+  keeperConnectorCalls(from: Float!, keeper: String!, limit: Int, until: Float!): KeeperToolCallWindow!
   keeperConnectorFailures(from: Float!, keeper: String!, limit: Int, until: Float!): KeeperToolCallWindow!
   keeperTurnToolCalls(keeper: String!, limit: Int, turnRef: String!): KeeperTurnToolCalls
   keeperToolCallsByExecutionIds(executionIds: [String!]!, keeper: String!): [KeeperToolCall!]!

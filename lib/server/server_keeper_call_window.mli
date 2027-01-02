@@ -5,9 +5,10 @@ type t
 
 val parse : Httpun.Request.t -> (t, string) result
 (** With no bounds, the newest calls. A pair of Unix timestamps selects a
-    period, optionally with [selection=connector_failures] to limit only
-    failed calls of currently attached tools. A single [turn_ref] selects a finished turn whose bounds come
-    from the Keeper's own log. These selectors cannot be combined. *)
+    period, optionally with [selection=connector_calls] to keep only calls of
+    currently attached tools, or [selection=connector_failures] to keep only
+    those that failed. A single [turn_ref] selects a finished turn whose bounds
+    come from the Keeper's own log. These selectors cannot be combined. *)
 
 type page =
   { rows : Keeper_tool_call_view.row list

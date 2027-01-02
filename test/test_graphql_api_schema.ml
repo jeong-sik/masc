@@ -184,6 +184,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperToolCalls(keeper: \"alpha\") { count } }" )
     ; ( "keeperToolCallsBetween"
       , "{ keeperToolCallsBetween(keeper: \"alpha\", from: 1.0, until: 2.0) { truncated } }" )
+    ; ( "keeperConnectorCalls"
+      , "{ keeperConnectorCalls(keeper: \"alpha\", from: 1.0, until: 2.0) { truncated } }" )
     ; ( "keeperConnectorFailures"
       , "{ keeperConnectorFailures(keeper: \"alpha\", from: 1.0, until: 2.0) { truncated } }" )
     ; ( "keeperTurnToolCalls"

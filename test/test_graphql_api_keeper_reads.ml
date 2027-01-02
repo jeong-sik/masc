@@ -883,6 +883,8 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
       , Printf.sprintf "{ keeperToolCalls(keeper: \"%s\") { count } }" keeper )
     ; ( "keeperToolCallsBetween"
       , Printf.sprintf "{ keeperToolCallsBetween(keeper: \"%s\", from: 1.0, until: 2.0) { truncated } }" keeper )
+    ; ( "keeperConnectorCalls"
+      , Printf.sprintf "{ keeperConnectorCalls(keeper: \"%s\", from: 1.0, until: 2.0) { truncated } }" keeper )
     ; ( "keeperConnectorFailures"
       , Printf.sprintf "{ keeperConnectorFailures(keeper: \"%s\", from: 1.0, until: 2.0) { truncated } }" keeper )
     ; ( "keeperTurnToolCalls"

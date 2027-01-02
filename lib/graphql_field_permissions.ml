@@ -59,6 +59,7 @@ let field_permissions : (string * string * field_gate) list =
      record. *)
   ; ("Query", "keeperToolCalls", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolCallsBetween", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperConnectorCalls", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperConnectorFailures", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperTurnToolCalls", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanReadState)

@@ -124,6 +124,16 @@ export function useReceiptHistory(fromId: string, personal: boolean) {
   return useActivityPages({ fromId }, personal)
 }
 
+/** The newest receipts on the list, whichever older ones were read besides. */
+export interface ReceiptHead {
+  readonly first?: Receipt
+  /** The last of them, when the server holds older ones. Null when it holds
+   *  none, undefined while no page is read. */
+  readonly tail?: Receipt | null
+  /** The first page could not be read. */
+  readonly failed: boolean
+}
+
 export type ChannelSelection = 'none' | 'only' | 'mixed'
 
 // Keep the original mixed cursor while seeking older messages. Adding
@@ -145,12 +155,16 @@ export function useTimelineActivity(visibility: WebhookVisibility, personal: boo
     invalidate: mixed.invalidate,
   }), [initial, mixed.invalidate])
   const older = useActivityPages(boundary ? 'hidden' : null, personal, boundary)
+  const head: ReceiptHead = {
+    first: mixed.entries[0], failed: !!mixed.failed && !mixed.entries.length,
+    tail: mixed.next !== null ? mixed.entries.at(-1) : mixed.entries.length || (!mixed.pending && !mixed.failed) ? null : undefined,
+  }
   const entries = useMemo(() => {
     if (!boundary || !older.entries.length) return mixed.entries
     const loaded = new Set(mixed.entries.map(row => row.id))
     return [...mixed.entries, ...older.entries.filter(row => !loaded.has(row.id))]
   }, [boundary, mixed.entries, older.entries])
-  if (!boundary) return mixed
+  if (!boundary) return { ...mixed, head }
   // A second burst of messages can itself span pages above the mixed
   // cursor. After the mixed history ends, only this gap needs paging.
   const channelTail = older.entries.at(-1)
@@ -159,5 +173,5 @@ export function useTimelineActivity(visibility: WebhookVisibility, personal: boo
   const followMixed = mixed.next ? selection === 'mixed' : !gap
   const nextPage = mixed.failed || (followMixed && !older.failed) ? mixed : older
   return { ...nextPage, entries, pending: mixed.pending ?? older.pending, refresh: mixed.refresh,
-    slackMentionChecks: mixed.slackMentionChecks }
+    slackMentionChecks: mixed.slackMentionChecks, head }
 }

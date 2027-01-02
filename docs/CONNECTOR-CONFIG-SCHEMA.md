@@ -972,6 +972,20 @@ conflicting coordinates cannot borrow another conversation's content.
 Media is exposed only through verified references. Stored action payloads
 are never rendered as live controls.
 
+#### Receipts of one period
+
+`GET /api/v1/external-activity` and `GET /api/v1/external-activity/mine`
+accept `from` and `until` in Unix seconds, `from` inclusive and `until`
+exclusive. Pages inside the period continue with `before` as usual. A
+cursor from a later page is valid here. `until` needs `from`, and neither
+goes with `from_id`.
+
+`/api/v1/external-activity/counts` and `/api/v1/external-activity/mine/counts`
+take the same parameters, with `from` required. They answer how many
+receipts older than `before` arrived in each five minutes, by Keeper,
+service, kind and state, without the receipts. The folded timeline adds
+these to the receipts it already holds.
+
 #### File delivery on replies and approved posts
 
 Within the reader's workspace or personal scope, `GET /api/v1/external-activity/latest`

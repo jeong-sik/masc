@@ -241,7 +241,10 @@ let test_connector_failures_leave_out_other_failures () =
     (ids (calls window));
   Alcotest.(check (pair (float 0.) (float 0.))) "the period it read" (5., 10.)
     Json.(member "from" window |> to_number, member "until" window |> to_number);
-  Alcotest.(check bool) "a period that ends before it starts" true (refused (read 10. 5.))
+  Alcotest.(check bool) "a period that ends before it starts" true (refused (read 10. 5.));
+  let all = ask ~config (window_query "keeperConnectorCalls" ~from:5. ~until:10. ()) in
+  Alcotest.(check string_list) "every call of the service, and no other"
+    [ "service-failed"; "service-answered" ] (ids (calls (data "keeperConnectorCalls" all)))
 
 let finished_turn config =
   Masc_test_deps.write_closed_turn_log ~keepers_dir:(Workspace.keepers_runtime_dir config)
@@ -350,6 +353,7 @@ let test_an_unreadable_ledger_is_an_error () =
       Alcotest.(check bool) (field ^ " is not an empty success") true (refused (ask ~config query)))
     [ "keeperToolCalls", "{ keeperToolCalls(keeper: \"editor\") { count } }"
     ; "keeperToolCallsBetween", window_query "keeperToolCallsBetween" ~from:0. ~until:5. ()
+    ; "keeperConnectorCalls", window_query "keeperConnectorCalls" ~from:0. ~until:5. ()
     ; ( "keeperConnectorFailures"
       , window_query "keeperConnectorFailures" ~from:0. ~until:5. () )
     ; "keeperTurnToolCalls", turn_query "trace-a#1"

@@ -18,6 +18,9 @@ import { ConnectorTimeline } from './connector-timeline'
 import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelinePeriod, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { useReceiptHistory, useTimelineActivity, type ChannelSelection } from './connector-activity-read'
+import { earlierCalls, readCallRange, type EarlierCalls } from './connector-earlier-calls'
+import { useUnreadReceipts, type ListReach } from './connector-stretch-read'
+import { canShow, type Gap, type Unread } from './connector-timeline-unread'
 import { isActivityId } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
@@ -175,6 +178,13 @@ interface HistoryRead {
   readonly reader: TimelineReader
 }
 
+interface EarlierRead {
+  readonly of: HistoryRead['pages']
+  readonly calls: ReadonlyMap<string, EarlierCalls>
+}
+
+const noCalls: EarlierRead['calls'] = new Map()
+
 /** The records with nothing picked, where a link to some of them is left. */
 const RECORDS: ConnectorTimelineTarget = { kind: 'records' }
 
@@ -319,7 +329,11 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const preferences = useTimelinePreferences(props.preferenceKey)
   const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')
   const [channelSelection, setChannelSelection] = useState<ChannelSelection>('none')
-  const external = useTimelineActivity(direct ? 'all' : preferences.view.webhooks, personal, channelSelection)
+  const visibility = direct ? 'all' : preferences.view.webhooks
+  const external = useTimelineActivity(visibility, personal, channelSelection)
+  // Only the folded list counts what it has not read. It says how far back.
+  const [reach, setReach] = useState<ListReach>()
+  const receiptRead = useUnreadReceipts(external.head, external.entries, visibility, personal, reach)
   const slackMentionChecks = useMemo(() => personal ? undefined
     : external.slackMentionChecks?.filter(check => props.accounts.operators.has(check.keeper)),
   [personal, external.slackMentionChecks, props.accounts.operators])
@@ -330,9 +344,9 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
     : patchRead.kind === 'ready' ? patchRead.value.issue : null
-  const receipts = useMemo(() => external.entries
-    .filter(entry => entry.keeper === null ? !personal : readers.has(entry.keeper))
-    .map(receiptRow), [readers, personal, external.entries])
+  const readable = useCallback(({ keeper }: { readonly keeper: string | null }) =>
+    keeper === null ? !personal : readers.has(keeper), [readers, personal])
+  const receipts = useMemo(() => receiptRead.entries.filter(readable).map(receiptRow), [readable, receiptRead.entries])
   const [read, setRead] = useState<Request>(() => ({
     scope: props.toolScope, sources: props.sources, limit: 50,
     period: target?.kind === 'turn' ? target : undefined,
@@ -384,16 +398,54 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     const page = pages?.get(source.name)
     return page ? [page] : []
   }), [sources, pages])
+  const busy = all.length < sources.length
+  // The newest page of a Keeper is read in any layout. Older calls are read for
+  // the folded list alone, once the receipts have settled how far back it goes.
+  const complete = !busy && !read.period ? pages : undefined
+  const [earlierRead, setEarlierRead] = useState<EarlierRead | null>(null)
+  const earlier = reach && earlierRead && earlierRead.of === complete ? earlierRead.calls : noCalls
+  const extender = useRef<ReturnType<typeof earlierCalls> | null>(null)
+  useEffect(() => {
+    if (!complete) return
+    const ctrl = new AbortController()
+    extender.current = earlierCalls(ctrl.signal, sources, complete, readCallRange(summaries), calls => {
+      setEarlierRead(old => ({ of: complete, calls: new Map(old?.of === complete ? old.calls : undefined).set(calls.name, calls) }))
+    })
+    return () => { ctrl.abort(); extender.current = null }
+  }, [complete, sources, summaries])
+  const settledReach = receiptRead.settled ? reach : undefined
+  useEffect(() => {
+    const filters = settledReach?.filters
+    extender.current?.want(settledReach?.from ?? Infinity, source => !!filters && canShow('tool', filters)
+      && (!filters.keepers?.length || filters.keepers.includes(source.name))
+      && (!filters.services?.length || source.connections.some(c => filters.services!.includes(c.providerId))))
+  }, [complete, sources, summaries, settledReach])
+  // The server keeps few decisions beside calls and receipts, so their pages
+  // are read on until they reach as far back as the list does.
+  const { page: settled, pending: settling, older: olderDecisions } = decisions.history
+  const moreDecisions = !!settledReach && canShow('decision', settledReach.filters) && !settling && !!settled?.next && !settled.issue
+    && (settled.reached ?? Infinity) > (settledReach.from ?? Infinity)
+  useEffect(() => { if (moreDecisions) olderDecisions.current() }, [moreDecisions, settled, olderDecisions])
+  const unread = useMemo<Unread>(() => {
+    const gaps: Gap[] = [...decisions.gaps]
+    // Whose calls are missing is not known until the connections are.
+    if (props.resolving || props.unavailable) gaps.push({ kind: 'tool', until: Infinity })
+    for (const { name, connections } of sources) {
+      const page = pages?.get(name)
+      const until = !page || page.failed ? Infinity : page.full ? earlier.get(name)?.from ?? page.from ?? Infinity : -Infinity
+      if (until > -Infinity) gaps.push({ kind: 'tool', until, keeper: name, services: new Set(connections.map(c => c.providerId)) })
+    }
+    return { receipts: { ...receiptRead.unread, counts: receiptRead.unread.counts.filter(readable) }, gaps }
+  }, [decisions.gaps, props.resolving, props.unavailable, sources, pages, earlier, receiptRead.unread, readable])
   const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
-    ...all.flatMap(page => page.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),
+    ...all.flatMap(page => page.rows), ...[...earlier.values()].flatMap(calls => calls.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : patchRead.kind === 'loading' ? patchRead.previous?.rows ?? [] : []),
-  ], [all, receipts, patchRead, decisionRows, changes?.rows])
+  ], [all, earlier, receipts, patchRead, decisionRows, changes?.rows])
   const issues = all.filter(page => page.failed || page.warning)
   const failureLookup = read.period?.kind === 'failures' || read.period?.kind === 'failure-turn'
   const partialCalls = issues.length > 0 || sources.length === 0 || all.some(page => page.full)
   const clockReversed = all.some(page => page.clockReversed)
-  const busy = all.length < sources.length
   const refresh = (limit: number) => {
     setHistory(null)
     setRead({ ...read, limit })
@@ -484,7 +536,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     </details>`}
   `
   return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
-    sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
+    sources=${props.sources} rows=${rows} unread=${unread} onReach=${setReach} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     slackMentionChecks=${slackMentionChecks} refreshReceipts=${external.pending ? undefined : external.refresh}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || clockReversed || props.unavailable || (failureLookup ? partialCalls

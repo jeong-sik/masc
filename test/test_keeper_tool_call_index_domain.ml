@@ -1412,37 +1412,43 @@ let test_transient_reset_failure_preserves_db_and_sidecars () =
     Alcotest.(check int) "inode preserved across recovery" ino_before (Unix.stat db_path).st_ino;
     Alcotest.(check int) "peer observes v11 after recovery" 11
       (read_single_int ~db:peer "PRAGMA user_version");
-    (* 2. Warm cached handle encountering classifier drift on a read-only DB:
-       must also preserve DB/WAL/SHM and return Error. *)
+    (* 2. Warm cached handle encountering classifier drift while a peer holds an
+       exclusive write transaction (SQLITE_BUSY): must also preserve DB/WAL/SHM
+       and return Error, then rebuild in place once the peer rolls back. *)
     let rc =
       Sqlite3.exec peer
         "UPDATE index_metadata SET value = 'stale-classifier-v0' WHERE key = 'classifier_version'"
     in
     Alcotest.(check bool) "peer stamped stale classifier" true (Sqlite3.Rc.is_success rc);
-    with_readonly_db (fun () ->
-      let res =
-        Keeper_tool_call_index.file_activity ~store
-          ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
-          ~from:0.0 ~until:200.0
-      in
-      Alcotest.(check bool) "readonly classifier reset returns Error" true (Result.is_error res);
-      Alcotest.(check int) "DB inode preserved on classifier readonly error"
-        ino_before (Unix.stat db_path).st_ino;
-      Alcotest.(check bool) "WAL preserved on classifier readonly error" true
-        (Sys.file_exists (db_path ^ "-wal"));
-      Alcotest.(check bool) "SHM preserved on classifier readonly error" true
-        (Sys.file_exists (db_path ^ "-shm"));
-      Alcotest.(check string) "peer still observes rolled-back stale classifier"
-        "stale-classifier-v0"
-        (read_single_text ~db:peer
-           "SELECT value FROM index_metadata WHERE key = 'classifier_version'"));
+    let rc = Sqlite3.exec peer "BEGIN EXCLUSIVE" in
+    Alcotest.(check bool) "peer acquired exclusive write lock" true (Sqlite3.Rc.is_success rc);
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.exec peer "ROLLBACK" : Sqlite3.Rc.t))
+      (fun () ->
+        let res =
+          Keeper_tool_call_index.file_activity ~store
+            ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+            ~from:0.0 ~until:200.0
+        in
+        Alcotest.(check bool) "busy classifier reset returns Error" true (Result.is_error res);
+        Alcotest.(check int) "DB inode preserved on classifier busy error"
+          ino_before (Unix.stat db_path).st_ino;
+        Alcotest.(check bool) "WAL preserved on classifier busy error" true
+          (Sys.file_exists (db_path ^ "-wal"));
+        Alcotest.(check bool) "SHM preserved on classifier busy error" true
+          (Sys.file_exists (db_path ^ "-shm"));
+        Alcotest.(check string) "peer still observes rolled-back stale classifier"
+          "stale-classifier-v0"
+          (read_single_text ~db:peer
+             "SELECT value FROM index_metadata WHERE key = 'classifier_version'"));
     let reclassified =
-      require_ok "classifier rebuild after chmod restored"
+      require_ok "classifier rebuild after peer lock released"
         (Keeper_tool_call_index.file_activity ~store
            ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
            ~from:0.0 ~until:200.0)
     in
     Alcotest.(check int) "reclassified change count" 1 (List.length reclassified.changes);
+    Alcotest.(check int) "inode preserved across busy recovery" ino_before (Unix.stat db_path).st_ino;
     Alcotest.(check string) "peer sees refreshed classifier_version"
       Keeper_tool_call_file_change.classifier_version
       (read_single_text ~db:peer

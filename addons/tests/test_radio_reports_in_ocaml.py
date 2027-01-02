@@ -274,12 +274,13 @@ class ReportsInOcaml(unittest.TestCase):
         self.assertEqual(len(lines), len(frames))
         replies = []
         for index, line in enumerate(lines):
-            reply = json.loads(line)
+            reply = json.loads(line.decode("utf-8"))
             if private is not None:
                 self.assertFalse(private in json.dumps(reply, ensure_ascii=False), "A reply exposed source text")
             match reply:
-                case {"ok": dict()} if len(reply) == 1:
-                    pass
+                case {"ok": dict() as report} if len(reply) == 1:
+                    for key in ("observed", "expires", "batch_size"):
+                        self.assertIs(type(report[key]), int, key)
                 case {"refused": str() as reason} if len(reply) == 1 and reason.strip():
                     pass
                 case _:
@@ -311,9 +312,10 @@ class ReportsInOcaml(unittest.TestCase):
         at = datetime(2026, 12, 15, 12, tzinfo=weather_kma.KST)
         stamp = int(at.timestamp())
         page = Page(random.Random(64_001), at)
-        page.columns = ["이름", "현재 기온", "습도 %", "현재 일기"]
+        cells = {"현재 기온": "-0.3", "습도 %": "51", "현재 일기": "구름조금"}
+        page.columns = ["이름", *cells]
         page.stations = [251, 184, 159, 156, 133, 105, 108]
-        page.cell = {"현재 기온": "-0.3", "습도 %": "51", "현재 일기": "구름조금"}.__getitem__
+        page.cell = cells.__getitem__
         private = "resident-note-must-stay-private"
         prefix = page.text() + "<!--" + private
         valid = prefix + "-->"
@@ -331,19 +333,21 @@ class ReportsInOcaml(unittest.TestCase):
             "infinite clock": b'["observe",1e999,' + json.dumps(valid).encode() + b']',
             "invalid UTF-8": good.replace(private.encode(), b"\xff" + private.encode()),
             "missing table": frame("observe", stamp, f"<p>{private}</p>"),
-            "one byte over": frame("observe", stamp, padded + "!-->"),
+            "one byte over": frame("observe", stamp, padded + "x-->"),
         }
         exact = frame("observe", stamp + 0.25, padded + "-->")
         *refusals, full, recovered = self.worker([*bad.values(), exact, good], private=private)
         for name, refusal in zip(bad, refusals, strict=True):
             with self.subTest(frame=name):
                 self.assertEqual(set(refusal), {"refused"})
+        self.assertIn("ok", full)
         self.assertEqual(full, recovered)
         report = recovered["ok"]
         self.assertEqual((report["observed"], report["expires"], report["hour"]), (stamp, stamp + 4500, "정오"))
         self.assertEqual(report["readings"][0], {"id": 251, "name": "고창군", "lat": None, "lon": None,
                                                 "celsius": -0.3, "humidity": 51, "sky": "구름 조금"})
         self.assertEqual([code for code, _ in report["local"]], [108, 105, 133, 156, 159, 184, 251])
+        self.assertEqual(report["local"][-1], [251, "고창군 관측소입니다. 구름 조금, 기온 영하 영 점 삼 도, 습도 오십일 퍼센트입니다."])
 
     def test_bulletin_coverage_keeps_area_and_station_preference_order(self) -> None:
         shipped = Path(__file__).resolve().parents[1] / "radio" / "weather-bulletin.toml"

@@ -163,7 +163,7 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   const meant = ({ mark = '', called, means }: Node): Means => {
     const made = means.label === undefined ? undefined : madeOf(pieces.get(means)), by = means.done === undefined ? undefined : shareOf(mark)
     // One that nobody can press waits for nothing.
-    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? 'action', { is: 'action', mark }) : undefined
+    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? (means.link === undefined ? 'button' : 'link'), { is: 'action', mark }) : undefined
     if (does !== undefined) names.set(mark, does)
     return { ...means, ...(means.link === undefined ? {} : { link: '' }), ...(made ? { made } : {}), ...(by ? { by } : {}), ...(does === undefined ? {} : { does }) }
   }

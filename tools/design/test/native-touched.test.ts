@@ -183,12 +183,12 @@ test('a touch that goes through something of a page reaches the same in an app, 
 test('a link among words can be pressed in every kind of code, and one that is off or is no link cannot', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-linked-'))
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
-  // Two stand in a sentence, which goes on in another line within one of them. Some are all that stands on their line, two of them beside each other, and one leads back to the top. One is in a component that has no other words than lines which end between two of them, and that stands in another one as well. Another component has two, of which one has two looks. One takes a touch in words that let it through. One line is no link, and has a colour behind all of it.
-  const parts = [{ name: 'day-note', html: '<p style="word-break: keep-all">{day}은 쉬어요. <a href="{to}">다른 날 보기</a></p>' }, { name: 'week-card', html: '<section><p>이번 주</p><day-note day="{day}" to="{to}"></day-note></section>' }, { name: 'shop-rules', html: '<p>{shop}의 <a class="terms" href="/terms">이용<b>약관</b></a>과 <a href="/privacy">개인정보</a></p>' }]
+  // Two stand in a sentence, which goes on in another line within one of them. Some are all that stands on their line, two of them beside each other, and one leads back to the top. One is in a component that has no other words than lines which end between two of them, and that stands in another one as well. Another component has two, of which one has two looks, and the last one has a button as well. One takes a touch in words that let it through. One line is no link, and has a colour behind all of it.
+  const parts = [{ name: 'day-note', html: '<p style="word-break: keep-all">{day}은 쉬어요. <a href="{to}">다른 날 보기</a></p>' }, { name: 'week-card', html: '<section><p>이번 주</p><day-note day="{day}" to="{to}"></day-note></section>' }, { name: 'shop-rules', html: '<p>{shop}의 <a class="terms" href="/terms">이용<b>약관</b></a>과 <a href="/privacy">개인정보</a></p>' }, { name: 'ask-first', html: '<div><button>닫기</button><p>자세한 것은 <a href="/help">도움말</a>에 있어요.</p></div>' }]
   const html = `<style>* { margin: 0 } body { font: 16px/24px sans-serif } .pale { pointer-events: none } .pale a { pointer-events: auto }</style>
     <p>담기를 누르면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보를 어떻게 모으고 쓰고 지우는지 적은 글</a>에 동의해요.</p>
     <ul><li><a href="#today">오늘의 빵</a></li><li><a href="#week">이번 주의 빵</a><a href="#week">모두</a></li></ul><p><a href="">맨 위로</a></p><p><mark>오늘은 일찍 닫아요</mark></p>
-    <day-note day="월요일" to="/tuesday"></day-note><day-note day="수요일" to="/thursday"></day-note><week-card day="금요일" to="/saturday"></week-card><shop-rules shop="가게"></shop-rules><div class="pale">저녁에는 <a href="/back">뒷문</a>으로 오세요.</div>
+    <day-note day="월요일" to="/tuesday"></day-note><day-note day="수요일" to="/thursday"></day-note><week-card day="금요일" to="/saturday"></week-card><shop-rules shop="가게"></shop-rules><ask-first></ask-first><div class="pale">저녁에는 <a href="/back">뒷문</a>으로 오세요.</div>
     <p>자세한 것은 <a href="#more" aria-disabled="true">여기</a>에 있고, <a href="#soon" style="pointer-events: none">곧 열 곳</a>과 <a>이름</a>은 그냥 글이에요.</p>`
   const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame), { files } = await codeOf(html, parts, layout)
   const page = await draw(eyes, compose({ ...job, css: '' }).leaving('')), all = (await runningFrom(folder, files))(), links = all.filter(({ role }) => role === 'link')
@@ -200,10 +200,14 @@ test('a link among words can be pressed in every kind of code, and one that is o
   assert.deepEqual(texts.filter(({ style }) => (style as Props | undefined)?.['backgroundColor'] !== undefined).map(({ children }) => wordsIn(children)), ['오늘은 일찍 닫아요'])
   // What one in a component does is for each of its places to say, as it is for a button.
   const heard: string[] = [], hears = (what: string) => () => { heard.push(what) }
-  for (const [name, given] of Object.entries({ DayNote: { onPress: hears('다른 날') }, WeekCard: { onPress: hears('이번 주') }, ShopRules: { onTerms: hears('약관'), onLink: hears('개인정보') } })) {
-    for (const { role, onPress } of (await running(join(folder, `react-native/${name}.tsx`), name, given))()) if (role === 'link') (onPress as () => void)()
+  for (const [name, given] of Object.entries({ DayNote: { onPress: hears('다른 날') }, WeekCard: { onPress: hears('이번 주') }, ShopRules: { onTerms: hears('약관'), onLink: hears('개인정보') }, AskFirst: { onButton: hears('닫기'), onLink: hears('도움말') } })) {
+    for (const { role, onPress } of (await running(join(folder, `react-native/${name}.tsx`), name, given))()) if (role === 'link' || role === 'button') (onPress as () => void)()
   }
-  assert.deepEqual(heard, ['다른 날', '이번 주', '약관', '약관', '개인정보'])
+  assert.deepEqual(heard, ['다른 날', '이번 주', '약관', '약관', '개인정보', '닫기', '도움말'])
+  // The other kinds of code do not run here. What a place gives has to go on there to what is touched.
+  for (const [file, touched, given] of [['swift/AskFirst.swift', /(?:\(action|"link"): (\w+)/g, ['button', 'link']], ['compose/AskFirst.kt', /\bonClick = (\w+)/g, ['onButton', 'onLink']], ['lib/src/slow_bread_ask_first.dart', /\bonTap: (\w+)/g, ['onButton', 'onLink']]] as const) {
+    assert.deepEqual([...String(files.get(file)).matchAll(touched)].map(([, name]) => name), given)
+  }
   // The code of every toolkit is another one where one of them leads nowhere.
   const nowhere = (box: LayoutBox, one: LayoutBox): LayoutBox => { const { href, ...others } = box.attributes; return { ...box, attributes: box === one ? others : box.attributes, kids: box.kids.map(kid => (isWords(kid) ? kid : nowhere(kid, one))) } }
   const ofKit = (all: typeof files, kit: string) => [...all].filter(([file]) => file.startsWith(kit) && /\.(?:swift|kt|tsx|dart)$/.test(file)), leading = boxesIn(layout).filter(box => box.attributes['href'] !== undefined && box.attributes['disabled'] === undefined && box.style['pointer-events'] !== 'none')

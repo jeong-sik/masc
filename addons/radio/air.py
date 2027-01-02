@@ -44,6 +44,7 @@ from media_vault import MediaVault
 from models import (
     AIR_TICK_SECONDS,
     HANDOVER_SECONDS,
+    STANDALONE_ROSTER,
     ChannelConfig,
     LiveConfig,
     PlaybackMode,
@@ -53,6 +54,7 @@ from models import (
 )
 from news_wire import PublisherPreviews
 from panel_mix import PanelMix
+from patchbay_signal import Audience
 from programme_briefs import ProgrammeBriefs
 from programme_music import ProgrammeMusic
 from quiet_air import QuietAir
@@ -129,6 +131,8 @@ class AirEngine(
         self._on_track_queued = on_track_queued
         self._incarnation = ContextVar("radio_controller", default=secrets.token_hex())
         self.clock = clock or time.time
+        self.audience = Audience(companion, store.state_dir, config.station_path or STANDALONE_ROSTER,
+                                 lambda: self.clock())
         self.installation = installation
         self.briefs = ProgrammeBriefs(self)
         self.show_songs = ShowSongs(self)

@@ -34,7 +34,6 @@ from audio_files import (
 )
 from hub import BroadcastHub
 from media_vault import HEX64_RE
-from listener_tally import Admission, parse_report, reports_per_address_minute
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
 import live_voice
 from models import (
@@ -2008,17 +2007,25 @@ def build_app(
         if limits is None:
             raise web.HTTPNotFound()
         check_write_origin(request)
-        if listening_limiter.limit != (per_minute := reports_per_address_minute(limits)):
+        # Reports and stops can share a single address behind a proxy.
+        if listening_limiter.limit != (per_minute := 2 * limits.tabs):
             listening_limiter = RateLimiter(limit=per_minute, window_seconds=60.0)
         if not listening_limiter.allow(client_ip(request)):
             return web.json_response({"error": "Slow down"}, status=429)
         body = await read_json_body(request)
-        report = parse_report(body, lambda raw: resolve_channel_id(raw, require_enabled=True))
-        match store.listeners.report(report, now=float(air.clock()), limits=limits):
-            case Admission.COUNTED:
+        try:
+            result = await air.audience.report(body)
+        except OSError:
+            return web.json_response({"error": "Listener count is unavailable"}, status=503)
+        match result:
+            case "recorded":
                 return web.Response(status=204)
-            case Admission.FULL:
+            case "full":
                 return web.json_response({"error": "Listener count is full"}, status=503)
+            case "off":
+                raise web.HTTPNotFound()
+            case "invalid":
+                return web.json_response({"error": "Invalid listener report"}, status=400)
 
     async def handle_voice_buffer(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)

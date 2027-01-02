@@ -195,6 +195,29 @@ class ArchivePlaybackTests(unittest.IsolatedAsyncioTestCase):
                                                        "segment": segment, "stage_audio": False, "queue": [],
                                                        "regime": Regime.LIVE.value, "slot": Slot.HOSTLESS.value}})
 
+    async def test_a_different_channels_ledger_cannot_authorize_a_decision(self):
+        from test_radio_store_in_ocaml import archive_files, ask_archive
+
+        at = 1_800_000_000.25
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "archive"
+            with archive_files(archive) as (store, _):
+                cases = self.seed(store, at)
+                source = "".join(f'[[channels]]\nid = "{key}"\nname = "{key}"\n' for key in cases)
+                # Some earlier clients looked up these links only by ID.
+                # A native decision must also verify the channel.
+                for table, channel in (("station_plays", "opening"), ("reading_plays", "book"),
+                                       ("newsroom_items", "desk")):
+                    changed = store.db.execute(f"UPDATE {table} SET channel='main' WHERE channel=?", (channel,))
+                    self.assertGreater(changed.rowcount, 0)
+            requests = [["decide", source, channel, at, ArchiveDecisionTests.devices()]
+                        for channel in ("opening", "book", "desk", "song")]
+            *errors, valid = await asyncio.to_thread(ask_archive, archive, requests)
+            self.assertEqual(len(errors), 3)
+            for refusal in errors:
+                self.assertEqual(set(refusal), {"refused"})
+            self.assertEqual(valid["ok"]["action"], "continue")
+
     def seed_queues(self, store, at):
         from models import AskState, SegmentKind
 

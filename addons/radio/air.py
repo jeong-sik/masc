@@ -173,7 +173,7 @@ class AirEngine(
         self.breaks_error = store.station_reel_required()
         self.calendar_preview: Preview | None = None
         self.calendar_mode: PlaybackMode | None = None
-        self.publisher_previews = PublisherPreviews()
+        self.publisher_previews = PublisherPreviews(companion)
         self.news_updates: dict[str, dict] = {}
         self.news_refresh_generation = 0
         self.news_feeds: dict[str, tuple[str, ...]] | None = None

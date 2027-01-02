@@ -3787,6 +3787,15 @@ metadata is returned. The summary is untrusted and can be incomplete or
 out of date. Check publication and event dates separately. Leave out claims
 that the publisher has not confirmed and skip a story when in doubt.
 
+The bundled `preview_concurrency` limits simultaneous article requests.
+Two channels checking the same edition share a request. The companion
+accepts a single JSON line `[url, title]` for `radio-news --preview <feed-id>`.
+It checks the publisher and exact path before opening a connection. To
+inspect a saved page offline, use `radio-news --observe-article <feed-id>`
+and append the original page bytes after that line. Both modes read only
+direct article metadata in the document head. The publication instant
+comes from `article:published_time` with an explicit, known offset.
+
 The first call returns `state="checking"` immediately. Continue the live
 programme and call again in a few seconds. `state="ready"` includes the
 publisher summary and edition. The private `publication` field shows the

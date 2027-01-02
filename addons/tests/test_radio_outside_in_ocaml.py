@@ -324,11 +324,16 @@ def said_by_python(server: Everybody, number: int, step: Step) -> object:
             return None
 
 
-def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[object]:
+def replies_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[dict]:
     [answer] = records.ask(folder, [["ask others", [
         [server.here("ocaml", number), step.patience, step.question] for number, step in enumerate(made)]]])
     said = answer["ok"]
     assert isinstance(said, list)
+    return said
+
+
+def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[object]:
+    said = replies_by_ocaml(folder, server, made)
     return [usable(step, reply.get("ok")) for step, reply in zip(made, said, strict=True)]
 
 
@@ -390,13 +395,14 @@ class OutsideInOcaml(unittest.TestCase):
                 expected.append(said_by_python(server, len(made), step))
                 made.append(step)
                 self.assertEqual(expected[-1] is not None, still, step.question)
-        said = said_by_ocaml(self.folder(), server, made)
+        said = replies_by_ocaml(self.folder(), server, made)
         done: Counter[str] = Counter()
-        for number, (step, wanted, answer) in enumerate(zip(made, expected, said, strict=True)):
+        for number, (step, wanted, reply) in enumerate(zip(made, expected, said, strict=True)):
+            answer = usable(step, reply.get("ok"))
             done[f"{step.question[0]}: {'nothing' if wanted is None else 'taken'}"] += 1
             with self.subTest(step=number, question=step.question, status=step.page.status, manner=step.page.manner,
                               size=len(step.page.body)):
-                self.assertEqual(answer, wanted)
+                self.assertEqual(answer, wanted, reply.get("refused"))
                 if step.patience < 1:
                     # The time may be over before anything was sent.
                     continue

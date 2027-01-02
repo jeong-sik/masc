@@ -457,6 +457,10 @@ class ReportsInOcaml(unittest.TestCase):
         count, tail = divmod(PAGE_BYTES - len(valid.encode()), len("가".encode()))
         padded = prefix + "가" * count + "." * tail
         good = frame("observe", stamp, valid)
+        gap = PAGE_BYTES - len(valid.encode())
+        left = "\r\n\t\f "
+        spaced = left + valid + " " * (gap - len(left))
+        self.assertEqual(len(spaced.encode()), PAGE_BYTES)
         page.first_cell = lambda code: page.name(code, POINTS[code][0], page="other-" + TABLE)
         bad = {
             "excess nesting": frame("observe", stamp, valid + "<div>" * 200_000),
@@ -473,14 +477,19 @@ class ReportsInOcaml(unittest.TestCase):
             "invalid UTF-8": good.replace(private.encode(), b"\xff" + private.encode()),
             "missing table": frame("observe", stamp, f"<p>{private}</p>"),
             "one byte over": frame("observe", stamp, padded + "x-->"),
+            "one space over": frame("observe", stamp, spaced + " "),
+            "second table past whitespace": frame("observe", stamp, valid + " " * 4096 +
+                                                  '<table id="weather_table"></table>'),
         }
         exact = frame("observe", stamp + 0.25, padded + "-->")
-        *refusals, full, recovered = self.worker([*bad.values(), exact, good], private=private)
+        *refusals, full, boundary, recovered = self.worker(
+            [*bad.values(), exact, frame("observe", stamp, spaced), good], private=private)
         for name, refusal in zip(bad, refusals, strict=True):
             with self.subTest(frame=name):
                 self.assertEqual(set(refusal), {"refused"})
         self.assertIn("ok", full)
         self.assertEqual(full, recovered)
+        self.assertEqual(boundary, recovered)
         # The limit counts parser diagnostics. Literal text in a comment
         # cannot use up that allowance or introduce a second table.
         harmless = valid + "<!--" + "<p><b></p>" * 400 + "-->"

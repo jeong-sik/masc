@@ -252,7 +252,10 @@ let parse page ~now =
   if String.length page > most_kib * 1024 then Error "The observation page is too large"
   else if not (String.is_valid_utf_8 page) then Error "The observation page is not UTF-8"
   else if Float.is_finite now && now >= 0. && Option.is_some (Ptime.of_float_s now)
-  then table_at page ~now
+  (* The transport limit applies to the whole response. HTML space at
+     its edges supplies neither a heading nor a reading. Keep all text
+     between elements so a second table or hour still disqualifies it. *)
+  then table_at (String.trim page) ~now
   else Error "The observation clock is outside its calendar"
 
 (* -- Words. -- *)

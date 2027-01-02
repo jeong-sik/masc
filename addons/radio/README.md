@@ -3329,7 +3329,10 @@ The native reader embeds the observation URL, lifetime and ordered regional
 candidates from `weather-bulletin.toml`. Each candidate must name one point
 in `weather-points.toml` and can occur only once. The same bulletin file sets
 the input size, maximum recovered HTML errors, CPU seconds and cumulative
-allocation budget per page. The isolated reader checks the budgets at each
+allocation budget per page. The reader checks the size and UTF-8 of the
+complete HTTP body before trimming HTML whitespace at its outer edges.
+It parses the entire remaining document, including any additional tables.
+The isolated reader checks the budgets at each
 KiB consumed and at parser errors and output events, including when markup
 delays the first output. Allocation includes temporary values the collector
 has already reclaimed. The desk also bounds the whole child process in wall

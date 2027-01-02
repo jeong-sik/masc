@@ -1,4 +1,5 @@
 module Address = Radio_outside_address
+module Bulletin = Radio_outside_bulletin
 module Music = Radio_outside_music
 module Pages = Radio_outside_pages
 module Player = Radio_outside_player

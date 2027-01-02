@@ -11,4 +11,4 @@
  (public_name masc.radio_outside)
  (libraries unix eio eio.unix mtime uri masc.addon_records masc.http_client masc.masc_eio_context masc.masc_random_id
   masc.outbound_address masc.page_text masc.radio_player_laws masc.radio_reports masc.radio_search
-  masc.radio_station masc.url_text))
+  masc.radio_station masc.url_text yojson))

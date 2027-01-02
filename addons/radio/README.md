@@ -4161,7 +4161,10 @@ that manifest even in invitation mode.
 
 For continuous playout, run the published station under a separate OS
 service manager. It owns the clock, database, local audio and HTTP listeners.
-MASC owns only a short-lived stdio controller. Stopping MASC disconnects that
+MASC starts the package's native `masc-addon-worker radio-controller`
+from `lane.toml`. Only the service started from `radio-service.toml` runs
+the Python station. Both files and the controller executable belong to the
+same immutable release. Stopping MASC disconnects that
 controller. The station keeps the current segment, queue and listener
 connections. Keeper decisions and operations that need MASC, including
 workspace TTS, may be unavailable until MASC returns. Prepare eligible
@@ -4195,7 +4198,7 @@ The station does not replay controller commands or change the on-air item.
 4. Set `PACKAGE` to the directory containing the receipt's `manifest_path`
    and `STATE` to the existing state directory. Run the following command as
    the workspace owner under the separate service manager. Use the same
-   interpreter as the installed worker.
+   interpreter as the installed station in `radio-service.toml`.
 
 ```sh
 "$PYTHON" -B "$PACKAGE/station_service.py" --state-dir "$STATE"
@@ -4207,9 +4210,13 @@ The station does not replay controller commands or change the on-air item.
    the next scheduled segment actually starts. Read a fresh queue revision
    after reattachment. Reconcile an interrupted send before retrying it.
 
-The controller allows up to five seconds in total for the socket to become
-available and the greeting to arrive. It retries a missing or refused socket
+The defaults in `station-link.toml` give the controller five seconds in total
+for the socket to become available and the greeting to arrive. The greeting
+binds the package, state directory, reply limit, socket and exact service
+invocation. It retries a missing or refused socket at 50 ms intervals
 until it connects. From the first connection onward it never retries a send.
+Closing stdin lets the station finish its outstanding replies. A controller
+never launches a replacement station if its connection fails.
 The service can answer the greeting while scanning music or starting HTTP.
 The first MCP request waits until the station finishes starting.
 

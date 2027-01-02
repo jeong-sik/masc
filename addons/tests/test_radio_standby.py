@@ -268,9 +268,8 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         source.write_bytes(b"ID3existing")
         vault = MediaVault(self.store.db, self.root / "vault", clock=lambda: self.now)
         self.air.vault = vault
-        asset = vault.register_existing("operator", {
-            "title": "Station", "file_path": str(source), "duration": 30,
-        }, allow_any_path=True)
+        request = {"title": "Station", "file_path": str(source), "duration": 30}
+        asset = await vault.register_existing_async("operator", request, allow_any_path=True)
         self.store.upsert_track(
             track_id="vault:" + asset["asset_id"], source=TrackSource.VAULT,
             artist="Station", title="Song", seconds=30,
@@ -279,10 +278,18 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         await self.tick()
         await self.air._standby["main"].track_task
         self.assertTrue(vault.audio_ready(asset["asset_id"]))
-        file = vault.file_path(asset["asset_id"])
+        file = await vault.file_path_async(asset["asset_id"])
+        assert file is not None
         file.write_bytes(b"ID3modified")
         self.assertFalse(vault.audio_ready(asset["asset_id"]))
         self.assertIsNone(await self.tick(10))
+        self.assertFalse(self.store.next_queued())
+
+        # Restoring the original makes it playable again. The missed slot stays empty.
+        restored = await vault.register_existing_async("operator", request, allow_any_path=True)
+        self.assertEqual(restored["asset_id"], asset["asset_id"])
+        self.assertEqual(await vault.file_path_async(restored["asset_id"]), file)
+        self.assertTrue(vault.audio_ready(restored["asset_id"]))
         self.assertFalse(self.store.next_queued())
 
     async def test_closing_stage_and_expired_panel_cover_immediately(self):

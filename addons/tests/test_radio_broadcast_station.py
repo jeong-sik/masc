@@ -355,18 +355,24 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tracks[0]["url"], "https://music.apple.com/us/song/1440857781")
 
     async def test_media_vault_confinement_existing_and_generated_media(self):
-        # 1. Allowed local PNG inside --media-dir succeeds for Keeper
+        # A failed read leaves the registration available for a clean retry.
         allowed_img = self.media_dir / "cover.png"
-        allowed_img.write_bytes(TINY_PNG)
-        os.chmod(allowed_img, 0o600)
-
-        reg = await self._keeper("host-a", "radio_media", {
+        registration = {
             "action": "register",
             "title": "Studio Cover",
             "file_path": str(allowed_img),
             "channel": "main",
             "tags": ["cover"],
-        })
+        }
+        missing = await self._keeper("host-a", "radio_media", registration)
+        self.assertTrue(missing["isError"])
+        self.assertEqual(missing["structuredContent"]["code"], "unreadable_media")
+        self.assertEqual(missing["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+        self.assertEqual(self.hub.vault.search(), [])
+
+        allowed_img.write_bytes(TINY_PNG)
+        os.chmod(allowed_img, 0o600)
+        reg = await self._keeper("host-a", "radio_media", registration)
         self.assertFalse(reg.get("isError"))
         asset = reg["structuredContent"]["asset"]
         self.assertEqual(asset["kind"], "image")
@@ -4012,7 +4018,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         big_file = self.root / "big.png"
         big_file.write_bytes(big_bytes)
         os.chmod(big_file, 0o600)
-        big_asset = self.hub.vault.register_existing("operator", {
+        big_asset = await self.hub.vault.register_existing_async("operator", {
             "title": "Big Frame", "file_path": str(big_file), "channel": "main",
         }, allow_any_path=True)
         aid = big_asset["asset_id"]
@@ -4099,12 +4105,9 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         local_file.write_bytes(mp3_bytes)
         os.chmod(local_file, 0o600)
         self.search.music_dir = music_dir.resolve()
-        # The files here are no real audio, so ffprobe cannot read their length.
-        probe = patch("search._probe_duration_sync", return_value=120)
-        probe.start()
-        self.addCleanup(probe.stop)
-        self.assertEqual(self.search.scan_local_music(), 1)
-        loc_track = self.store.list_tracks(source=TrackSource.LOCAL)[0]
+        with patch("search._probe_duration_sync", return_value=120):
+            self.assertEqual(await self.search.scan_local_music_async(), 1)
+        loc_track, = self.store.list_tracks(source=TrackSource.LOCAL)
 
         # Not playing yet -> /track/{id} MUST return 404!
         self.assertEqual((await self.pub_client.get(f"/track/{loc_track['id']}", headers=hdrs)).status, 404)
@@ -4126,7 +4129,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await r_range.read(), mp3_bytes[:20])
 
         # Vault audio track playing on cinema -> /media/{asset_id} serves even without a stage cue!
-        v_asset = self.hub.vault.register_existing("operator", {
+        v_asset = await self.hub.vault.register_existing_async("operator", {
             "title": "Vault Track", "file_path": str(local_file), "duration": 30,
         }, allow_any_path=True)
         v_track = self.store.upsert_track(
@@ -4148,7 +4151,14 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         big_file = music_dir / "Artist - Big Track.mp3"
         big_file.write_bytes(big_bytes)
         os.chmod(big_file, 0o600)
-        self.search.scan_local_music()
+        # A failed probe cannot admit the new recording or displace the one on air.
+        with patch("search._probe_duration_sync", return_value=None) as probe:
+            self.assertEqual(await self.search.scan_local_music_async(), 0)
+            self.assertEqual([t["id"] for t in self.store.list_tracks(source=TrackSource.LOCAL)], [loc_track["id"]])
+            probe.return_value = 120
+            await self.search.scan_local_music_async()
+        self.assertEqual(self.store.current_segment("main")["id"], seg["id"])
+        self.assertEqual(self.store.current_segment("cinema")["id"], v_seg["id"])
         big_track = next(t for t in self.store.list_tracks(source=TrackSource.LOCAL) if t["title"] == "Big Track")
         self.store.finish_segment(seg["id"], SegmentStatus.FINISHED, self.now)
         big_seg = self.store.enqueue_segment(
@@ -4192,7 +4202,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         big_file = self.root / "head-test.png"
         big_file.write_bytes(big_png)
         os.chmod(big_file, 0o600)
-        asset = self.hub.vault.register_existing("operator", {
+        asset = await self.hub.vault.register_existing_async("operator", {
             "title": "Head Visual", "file_path": str(big_file),
         }, allow_any_path=True)
         aid = asset["asset_id"]

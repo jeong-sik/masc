@@ -138,6 +138,10 @@ participating Keepers through Patchbay cables.
   operator observation and history for the station. Only the host supplies
   the time and caller identity. It checks membership on every history read.
   Restarting the counter drops the live tabs and starts a new warm-up period.
+  If the station settings cannot be loaded for a report or sample, the
+  next successful sample starts a fresh three-period wait. Reports that
+  are still current keep their listening time. An observation or history
+  read cannot restart that wait.
   Hourly totals survive. A report with a lost receipt gets a 503 response.
   The host waits for the tab's next report instead of resending the old one.
   If the counter is unavailable, the operator card still shows playout,

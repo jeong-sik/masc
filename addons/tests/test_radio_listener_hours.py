@@ -96,6 +96,68 @@ class SampleTests(ListenerStation):
         await sample(again + ready, period)
         self.assertEqual(self.station_samples(), [(HOUR, 2, 0, 0, 0)])
 
+    async def test_recovery_cannot_commit_a_false_zero_or_a_partial_return(self):
+        audience = self.open_audience()
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.now += 3 * PERIOD
+        for tab in TABS[:2]:
+            self.assertEqual(await audience.report(body(receiver=tab)), "recorded")
+        self.assertEqual(await audience.sample(), PERIOD)
+        before = [(HOUR, 1, 2, 2, 2)]
+        self.assertEqual(self.station_samples(), before)
+
+        self.station_path.unlink()
+        self.now += PERIOD
+        with self.assertRaises(OSError):
+            await audience.report(body())
+        self.now += 3 * PERIOD + 1
+        self.configure()
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.assertEqual(self.station_samples(), before)
+        self.assertEqual(await audience.report(body()), "recorded")
+        self.now += 3 * PERIOD - 1
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.assertEqual(self.station_samples(), before)
+        self.now += 1
+        for tab in TABS[:2]:
+            self.assertEqual(await audience.report(body(receiver=tab)), "recorded")
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.assertEqual(self.station_samples(), [(HOUR, 2, 2, 2, 4)])
+        self.assertEqual(self.store.db.execute(
+            "SELECT samples, low, high, total FROM listener_channel_samples WHERE channel='main'"
+        ).fetchone()[:], (2, 2, 2, 4))
+
+    async def test_short_sample_interruption_keeps_tabs_and_already_open_listening_time(self):
+        audience = self.open_audience()
+        await audience.sample()
+        self.now += 3 * PERIOD
+        self.assertEqual(await audience.report(body()), "recorded")
+        self.station_path.write_text("[broken")
+        with self.assertRaises(OSError):
+            await audience.sample()
+        self.configure()
+        self.now += 15
+        self.assertEqual((await audience.observe())["listeners"], 1)
+        self.assertEqual(await audience.report(body(listening=False)), "recorded")
+        self.assertEqual(self.store.db.execute("SELECT SUM(seconds) FROM listener_hours").fetchone()[0], 15)
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.assertEqual(self.station_samples(), [])
+        self.now += 3 * PERIOD
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.assertEqual(self.station_samples(), [(HOUR, 1, 0, 0, 0)])
+
+    async def test_an_unavailable_read_does_not_interrupt_sampling(self):
+        audience = self.open_audience()
+        await audience.sample()
+        self.now += 3 * PERIOD
+        self.assertEqual(await audience.report(body()), "recorded")
+        self.station_path.unlink()
+        with self.assertRaises(OSError):
+            await audience.observe()
+        self.configure()
+        self.assertEqual(await audience.sample(), PERIOD)
+        self.assertEqual(self.station_samples(), [(HOUR, 1, 1, 1, 1)])
+
     async def test_restart_keeps_saved_hours_but_neither_current_tabs_nor_sampler_readiness(self):
         first = self.open_audience()
         self.assertEqual(await first.sample(), PERIOD)

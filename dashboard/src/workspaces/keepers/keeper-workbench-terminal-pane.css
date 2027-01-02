@@ -334,6 +334,12 @@
 }
 
 :where(:root[data-mobile="true"]) {
+  .kp-wb-pty-host {
+    flex: 0 1 auto;
+    min-height: 8rem;
+    height: clamp(100px, min(48dvh, calc(var(--kp-wb-pty-vh, 100dvh) - 240px)), 480px);
+  }
+
   .kp-wb-term-bar-actions > button,
   .kp-wb-term-banner > button,
   .kp-wb-term-review-buttons > button,

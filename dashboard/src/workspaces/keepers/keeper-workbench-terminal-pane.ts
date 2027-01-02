@@ -420,11 +420,19 @@ export function evaluateDockedPtyAvailability(
   return { kind: 'ready', target, guestId: guest.id }
 }
 
+/**
+ * Loss of a measurement (`worker === null`, `worker.state === 'unavailable'`,
+ * or an omitted guest row during `verify` / `probe`) cannot establish that a
+ * pinned VM ended. Disconnect ONLY on explicit contradicting facts matching
+ * `infra/workspace-terminal.ts` (`revision` mismatch, non-running/stopped
+ * worker state, worker name mismatch, explicit stopped row for the pinned
+ * generation, newer running generation, or `operator_console: false`).
+ */
 export function hasTerminalTargetDrifted(target: Target, snapshot: DockedPoolSnapshot): boolean {
   const revision = snapshot.terminalRevision ?? snapshot.revision
   if (revision !== target.revision) return true
   const worker = snapshot.worker
-  if (worker === null) return true
+  if (worker === null) return false
   if (DRIFTED_WORKER_STATES.has(worker.state)) return true
   if (worker.state === 'running') {
     if (!worker.managed || worker.name !== target.worker) return true
@@ -433,9 +441,10 @@ export function hasTerminalTargetDrifted(target: Target, snapshot: DockedPoolSna
         return true
       }
       const current = worker.guests.find((g) => g.keeper === target.keeper && g.state === 'running')
-      if (!current) return true
-      if (current.generation !== target.generation) return true
-      if (!current.operatorConsole) return true
+      if (current) {
+        if (current.generation !== null && current.generation !== target.generation) return true
+        if (!current.operatorConsole) return true
+      }
     }
   }
   return false
@@ -469,6 +478,7 @@ function DockedPtyShell({
   onLeave,
   onTeardown,
 }: DockedPtyShellProps) {
+  const shellRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const finishRef = useRef<HTMLButtonElement>(null)
   const channelRef = useRef<Connection | null>(null)
@@ -478,6 +488,25 @@ function DockedPtyShell({
   onTeardownRef.current = onTeardown
 
   const [status, setStatus] = useState<TerminalStatus>({ kind: 'connecting' })
+
+  // Mirror `infra/workspace-terminal.ts`: on phone browsers the software keyboard
+  // can cover the layout viewport, so expose visualViewport height for PTY sizing.
+  useLayoutEffect(() => {
+    const visible = typeof window !== 'undefined' ? window.visualViewport : null
+    const root = shellRef.current
+    if (!visible || !root) return undefined
+    const fit = () => {
+      if (visible.scale !== 1) return
+      root.style.setProperty('--kp-wb-pty-vh', `${visible.height}px`)
+    }
+    fit()
+    visible.addEventListener('resize', fit)
+    visible.addEventListener('scroll', fit)
+    return () => {
+      visible.removeEventListener('resize', fit)
+      visible.removeEventListener('scroll', fit)
+    }
+  }, [])
 
   useLayoutEffect(() => {
     const startEpoch = currentSessionEpoch()
@@ -564,7 +593,7 @@ function DockedPtyShell({
   const ready = status.kind === 'ready'
 
   return html`
-    <div className="kp-wb-term-shell" data-testid="workbench-pty-shell">
+    <div ref=${shellRef} className="kp-wb-term-shell" data-testid="workbench-pty-shell">
       <div className="kp-wb-term-bar">
         <div className="kp-wb-term-bar-left">
           <span

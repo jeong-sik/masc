@@ -613,8 +613,9 @@ describe('KeeperWorkbenchTerminalPane (dual-mode read-only SSE + confirmed lazy 
     expect(viewE2.getByTestId('workbench-terminal-pane').getAttribute('data-screen')).toBe('watch')
     viewE2.unmount()
 
-    // Scenario F: Drift poll preserves own active session (`guestTerminal: true`),
-    // then IMMEDIATELY disposes Connection when `terminal_revision` / `generation` drifts!
+    // Scenario F: Drift poll preserves own active session (`guestTerminal: true`) AND
+    // absent measurement (`{ worker: null, refreshing: true }` during verify/probe or
+    // omitted guest row), then IMMEDIATELY disposes Connection when `terminal_revision` drifts!
     authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin' })
     poolOverrides = {}
     const viewF = render(html`
@@ -628,6 +629,13 @@ describe('KeeperWorkbenchTerminalPane (dual-mode read-only SSE + confirmed lazy 
     await openConfirmedShell(viewF)
     // Next poll shows our own terminal active (`guestTerminal: true`) -> must NOT tear down!
     poolOverrides = { guestTerminal: true }
+    await act(async () => { await new Promise((r) => setTimeout(r, 70)) })
+    expect(pty.dispose).toHaveBeenCalledTimes(6)
+    expect(viewF.getByTestId('workbench-terminal-pane').getAttribute('data-screen')).toBe('shell')
+
+    // Subsequent poll during worker `verify` / `probe` returns `{ worker: null, refreshing: true }`
+    // -> absent measurement cannot establish that the VM ended, so shell MUST stay connected!
+    poolOverrides = { workerNull: true, refreshing: true, observed_at: null }
     await act(async () => { await new Promise((r) => setTimeout(r, 70)) })
     expect(pty.dispose).toHaveBeenCalledTimes(6)
     expect(viewF.getByTestId('workbench-terminal-pane').getAttribute('data-screen')).toBe('shell')
@@ -713,7 +721,26 @@ describe('KeeperWorkbenchTerminalPane (dual-mode read-only SSE + confirmed lazy 
         guests: [{ ...snap.worker!.guests![0]!, operatorConsole: false }],
       },
     })).toBe(true)
-    // Transient unavailable gap with unchanged revision does NOT falsely tear down
+    // Explicit stopped row for the pinned generation -> drifts immediately
+    expect(hasTerminalTargetDrifted(avail.target, {
+      ...snap,
+      worker: {
+        ...snap.worker!,
+        guests: [{ ...snap.worker!.guests![0]!, state: 'stopped' }],
+      },
+    })).toBe(true)
+    // Absent measurement (`worker: null` during verify/probe, `unavailable`, or omitted guest row)
+    // does NOT falsely tear down a healthy open shell!
+    expect(hasTerminalTargetDrifted(avail.target, {
+      ...snap,
+      refreshing: true,
+      observedAt: null,
+      worker: null,
+    })).toBe(false)
+    expect(hasTerminalTargetDrifted(avail.target, {
+      ...snap,
+      worker: { ...snap.worker!, guests: [] },
+    })).toBe(false)
     expect(hasTerminalTargetDrifted(avail.target, {
       ...snap,
       worker: { ...snap.worker!, state: 'unavailable', guests: null },

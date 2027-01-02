@@ -475,6 +475,17 @@ const CODE_FOLD_BYTES = 1024
 const DOC_CODE_FOLD_LINES = 48
 const DOC_CODE_FOLD_BYTES = 4096
 const codeEncoder = new TextEncoder()
+const EMPTY_LINE_SET: ReadonlySet<number> = new Set()
+
+export interface CodeLineSelection {
+  readonly line: number
+  readonly text: string
+}
+
+function summarizeSelectedLineLabels(labels: readonly string[]): string {
+  if (labels.length <= 4) return labels.join(', ')
+  return `${labels.slice(0, 4).join(', ')} 외 ${labels.length - 4}`
+}
 
 /**
  * Syntax-highlighted code with a line-number gutter, copy, wrap, and a fold
@@ -491,6 +502,9 @@ export function HighlightedCodeBlock({
   document = false,
   ideMemos,
   onMemoSteer,
+  onLineSteer,
+  onBatchLinesSteer,
+  steerReadOnlyNotice = null,
 }: {
   readonly source: string
   readonly rawLang: string
@@ -506,6 +520,12 @@ export function HighlightedCodeBlock({
   readonly ideMemos?: ReadonlyMap<number, IdeMemo>
   /** Optional one-click steer callback for a highlighted `Ide_memo` row. */
   readonly onMemoSteer?: (line: number, memo: IdeMemo) => void
+  /** Optional `(C-1)` one-click steer callback for any numbered code line. */
+  readonly onLineSteer?: (line: number, text: string) => void
+  /** Optional `(C-1)` multi-line batch steer callback for selected code lines. */
+  readonly onBatchLinesSteer?: (lines: readonly CodeLineSelection[]) => void
+  /** Honest notice shown when steer actions are unavailable (e.g. read-only). */
+  readonly steerReadOnlyNotice?: string | null
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
@@ -514,6 +534,72 @@ export function HighlightedCodeBlock({
   const foldByteLimit = document ? DOC_CODE_FOLD_BYTES : CODE_FOLD_BYTES
   const foldable = fold && (plainLines.length > foldLineLimit || bytes > foldByteLimit)
   const [expanded, setExpanded] = useState(false)
+  const canLineSteer = firstLine !== null && (onLineSteer !== undefined || onBatchLinesSteer !== undefined)
+  const [recentAddedLine, setRecentAddedLine] = useState<{
+    readonly source: string
+    readonly line: number
+  } | null>(null)
+  const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (addedTimerRef.current !== null) {
+        clearTimeout(addedTimerRef.current)
+        addedTimerRef.current = null
+      }
+    }
+  }, [])
+  const activeAddedLine = recentAddedLine !== null && recentAddedLine.source === normalized ? recentAddedLine.line : null
+  const markLineAdded = (lineNumber: number) => {
+    setRecentAddedLine({ source: normalized, line: lineNumber })
+    if (addedTimerRef.current !== null) clearTimeout(addedTimerRef.current)
+    addedTimerRef.current = setTimeout(() => {
+      addedTimerRef.current = null
+      if (mountedRef.current) setRecentAddedLine(null)
+    }, 1400)
+  }
+  const [lineSelection, setLineSelection] = useState<{
+    readonly source: string
+    readonly firstLine: number | null
+    readonly lines: ReadonlySet<number>
+    readonly anchorLine: number | null
+  } | null>(null)
+  const selectedLines: ReadonlySet<number> =
+    lineSelection !== null && lineSelection.source === normalized && lineSelection.firstLine === firstLine
+      ? lineSelection.lines
+      : EMPTY_LINE_SET
+  const toggleLineSelection = (lineNumber: number, shiftKey: boolean) => {
+    if (firstLine === null) return
+    setLineSelection((cur) => {
+      const sameScope = cur !== null && cur.source === normalized && cur.firstLine === firstLine
+      const next = new Set<number>(sameScope ? cur.lines : [])
+      const anchor = sameScope ? cur.anchorLine : null
+      if (shiftKey && anchor !== null) {
+        const lo = Math.max(firstLine, Math.min(anchor, lineNumber))
+        const hi = Math.min(firstLine + plainLines.length - 1, Math.max(anchor, lineNumber))
+        for (let ln = lo; ln <= hi; ln += 1) next.add(ln)
+      } else if (next.has(lineNumber)) {
+        next.delete(lineNumber)
+      } else {
+        next.add(lineNumber)
+      }
+      return { source: normalized, firstLine, lines: next, anchorLine: lineNumber }
+    })
+  }
+  const orderedSelectedLines = useMemo<readonly CodeLineSelection[]>(() => {
+    if (selectedLines.size === 0 || firstLine === null) return []
+    const nums = [...selectedLines].sort((a, b) => a - b)
+    const list: CodeLineSelection[] = []
+    for (const ln of nums) {
+      const idx = ln - firstLine
+      if (idx >= 0 && idx < plainLines.length) {
+        list.push({ line: ln, text: plainLines[idx]! })
+      }
+    }
+    return list
+  }, [selectedLines, firstLine, plainLines])
   const targetRow =
     highlightLine !== null && firstLine !== null
     && highlightLine >= firstLine && highlightLine - firstLine < plainLines.length
@@ -614,6 +700,35 @@ export function HighlightedCodeBlock({
           </button>
         </div>
       </div>
+      ${!canLineSteer && steerReadOnlyNotice && html`
+        <div className="ide-steer-readonly-notice" role="status" data-testid="ide-steer-readonly-notice">
+          ${steerReadOnlyNotice}
+        </div>
+      `}
+      ${onBatchLinesSteer && orderedSelectedLines.length > 0 && html`
+        <div className="ide-line-batch-bar" role="region" aria-label="선택한 코드 줄" data-testid="code-line-batch-bar">
+          <span className="ide-line-batch-summary mono">
+            선택 ${orderedSelectedLines.length}줄 (${summarizeSelectedLineLabels(orderedSelectedLines.map((s) => `L${s.line}`))})
+          </span>
+          <div className="ide-line-batch-actions">
+            <button
+              type="button"
+              className="ide-memo-steer-btn"
+              data-testid="code-line-batch-steer-btn"
+              onClick=${() => {
+                onBatchLinesSteer(orderedSelectedLines)
+                setLineSelection(null)
+              }}
+            >선택한 ${orderedSelectedLines.length}줄 초안에 담기</button>
+            <button
+              type="button"
+              className="rich-code-btn"
+              data-testid="code-line-batch-clear-btn"
+              onClick=${() => setLineSelection(null)}
+            >선택 해제</button>
+          </div>
+        </div>
+      `}
       ${memoEntries.length > 0 && html`
         <div className="ide-memo-bar" role="region" aria-label="코드 메모" data-testid="ide-memo-bar">
           <span className="ide-memo-bar-label">메모 ${memoEntries.length}</span>
@@ -634,12 +749,48 @@ export function HighlightedCodeBlock({
         const diffKind = classifyDiffLineRow(line, isDiff)
         const lineNumber = firstLine === null ? null : idx + firstLine
         const memo = lineNumber !== null ? ideMemos?.get(lineNumber) : undefined
+        const isLineSelected = lineNumber !== null && selectedLines.has(lineNumber)
         const base = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
         const isMemoJumped = activeMemoJump !== null && idx === activeMemoJump.row
-        const cls = `${base}${idx === targetRow ? ' is-marked' : ''}${memo !== undefined ? ' is-ide-memo' : ''}${isMemoJumped ? ' is-memo-jumped' : ''}`
+        const cls = `${base}${idx === targetRow ? ' is-marked' : ''}${memo !== undefined ? ' is-ide-memo' : ''}${isMemoJumped ? ' is-memo-jumped' : ''}${canLineSteer ? ' has-line-steer' : ''}${isLineSelected ? ' is-line-selected' : ''}`
         return html`
           <span key=${idx} className=${cls} data-row=${idx} data-ide-memo-kind=${memo?.kind}>
             <span className="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
+            ${canLineSteer && lineNumber !== null && html`
+              <span className="ide-line-actions">
+                ${onBatchLinesSteer && html`
+                  <button
+                    type="button"
+                    className=${`ide-line-select-btn${isLineSelected ? ' is-selected' : ''}`}
+                    aria-pressed=${isLineSelected ? 'true' : 'false'}
+                    aria-label=${`${lineNumber}줄 일괄 선택`}
+                    title=${`${lineNumber}줄 선택 (Shift+클릭 범위 선택)`}
+                    data-testid="code-line-select-btn"
+                    data-line=${lineNumber}
+                    onClick=${(event: ReactMouseEvent) => {
+                      event.stopPropagation()
+                      toggleLineSelection(lineNumber, event.shiftKey)
+                    }}
+                  >${isLineSelected ? '✓' : '·'}</button>
+                `}
+                ${onLineSteer && html`
+                  <button
+                    type="button"
+                    className=${`ide-line-steer-btn${activeAddedLine === lineNumber ? ' is-added' : ''}`}
+                    data-added=${activeAddedLine === lineNumber ? 'true' : undefined}
+                    aria-label=${`${lineNumber}줄 채팅 초안에 담기`}
+                    title=${activeAddedLine === lineNumber ? `${lineNumber}줄을 채팅 초안에 담았습니다` : `${lineNumber}줄을 채팅 초안에 담기`}
+                    data-testid="code-line-steer-btn"
+                    data-line=${lineNumber}
+                    onClick=${(event: ReactMouseEvent) => {
+                      event.stopPropagation()
+                      onLineSteer(lineNumber, line)
+                      markLineAdded(lineNumber)
+                    }}
+                  >${activeAddedLine === lineNumber ? '✓' : '+'}</button>
+                `}
+              </span>
+            `}
             <span className="rich-code-line">${tokens === null ? (line || ' ') : codeLineContent(tokens, idx, line)}</span>
             ${memo !== undefined && html`
               <span className="ide-memo-inline" data-testid="ide-memo-inline" data-ide-memo-kind=${memo.kind}>

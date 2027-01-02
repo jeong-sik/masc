@@ -7,7 +7,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useState } from 'react'
+import { useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { Observed } from '../../core'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { classifyUnifiedDiffLine } from '../../components/common/unified-diff'
@@ -15,7 +15,10 @@ import { codeLineContent, useCodeTokens } from '../../components/common/use-code
 import '../../components/common/rich-code-preview.css'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatTimestampKo } from '../../lib/format-time'
+import { keeperCausalWaterfallPath } from '../../routes/paths'
+import { navigate } from '../../routes/router'
 import { formatCount, splitDir, type FileWrites } from './repos-model'
+import { repoActivityFailureText } from './repos-reads'
 import { Ago, Chip, FailLine, WaitLine } from './repos-sections'
 import type { RepoActivityChange, RepoActivityData } from './types'
 
@@ -51,10 +54,31 @@ export function DiffLines(props: {
   `
 }
 
+export function CausalWaterfallLink(props: {
+  readonly keeper: string
+  readonly turnRef: string
+}) {
+  const path = keeperCausalWaterfallPath(props.keeper, props.turnRef)
+  const onClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    event.preventDefault()
+    navigate(path)
+  }
+  return html`
+    <a
+      className="rp-link rp-textbtn"
+      href=${`#${path}`}
+      data-testid="repo-write-causal-link"
+      onClick=${onClick}
+    >인과 흐름 ↗</a>
+  `
+}
+
 function FileRow(props: {
   readonly file: KeeperFile
   readonly patchOf: (write: RepoActivityChange) => string
   readonly onInspect: (write: RepoActivityChange) => void
+  readonly canOpenCausalWaterfall: (keeper: string) => boolean
 }) {
   const { file } = props
   const [open, setOpen] = useState(false)
@@ -94,6 +118,9 @@ function FileRow(props: {
                 <${KeeperBadge} id=${write.keeper} />
                 ${write.task_id !== null && html`<span className="rp-section-note mono">${write.task_id}</span>`}
                 ${!write.succeeded && html`<${Chip} tone="bad">실패<//>`}
+                ${write.turn_ref !== null && props.canOpenCausalWaterfall(write.keeper) && html`
+                  <${CausalWaterfallLink} keeper=${write.keeper} turnRef=${write.turn_ref} />
+                `}
                 <button type="button" className="rp-textbtn" onClick=${() => props.onInspect(write)}>전체 Diff</button>
               </div>
               <${DiffLines} patch=${props.patchOf(write)} path=${file.path} maxLines=${DIFF_PREVIEW_LINES} fromFirstHunk />
@@ -112,6 +139,8 @@ function FileRow(props: {
   `
 }
 
+const DENY_ALL_KEEPERS = () => false
+
 export function KeeperFilesSection(props: {
   readonly activity: Observed<RepoActivityData>
   /** The activity's writes grouped by file; empty until the activity is read. */
@@ -119,12 +148,14 @@ export function KeeperFilesSection(props: {
   readonly patchOf: (write: RepoActivityChange) => string
   readonly onInspect: (write: RepoActivityChange) => void
   readonly onRetry: () => void
+  readonly canOpenCausalWaterfall?: (keeper: string) => boolean
 }) {
   const [shown, setShown] = useState(FILES_STEP)
   const { activity, files } = props
+  const canOpenCausalWaterfall = props.canOpenCausalWaterfall ?? DENY_ALL_KEEPERS
   if (activity.kind === 'loading') return html`<${WaitLine} what="Keeper가 쓴 파일" />`
   if (activity.kind === 'failed') {
-    return html`<${FailLine} what="Keeper가 쓴 파일" message=${activity.error.message} onRetry=${props.onRetry} />`
+    return html`<${FailLine} what="Keeper가 쓴 파일" message=${repoActivityFailureText(activity.error)} onRetry=${props.onRetry} />`
   }
   if (activity.kind !== 'value') {
     return html`<div className="rp-empty">서버가 Keeper 파일 기록을 보내지 않았습니다.</div>`
@@ -138,7 +169,13 @@ export function KeeperFilesSection(props: {
       : html`
           <ul className="rp-filelist">
             ${visible.map((file) => html`
-              <${FileRow} key=${file.path} file=${file} patchOf=${props.patchOf} onInspect=${props.onInspect} />
+              <${FileRow}
+                key=${file.path}
+                file=${file}
+                patchOf=${props.patchOf}
+                onInspect=${props.onInspect}
+                canOpenCausalWaterfall=${canOpenCausalWaterfall}
+              />
             `)}
           </ul>
         `}

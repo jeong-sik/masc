@@ -119,4 +119,68 @@ describe('UnifiedDiffView', () => {
     expect(tokenizeSpy).toHaveBeenCalledTimes(1)
     tokenizeSpy.mockRestore()
   })
+
+  it('supports single-line steer, Shift+click range batch steer across unified/split views, and read-only notices', () => {
+    const diff = [
+      '@@ -10,3 +10,3 @@',
+      ' let a = 1',
+      '-let b = 2',
+      '+let b = 3',
+      ' let c = 4',
+    ].join('\n')
+    const onLineSteer = vi.fn()
+    const onBatchLinesSteer = vi.fn()
+
+    const view = render(html`
+      <${UnifiedDiffView}
+        diffText=${diff}
+        allowSplit
+        onLineSteer=${onLineSteer}
+        onBatchLinesSteer=${onBatchLinesSteer}
+      />
+    `)
+
+    // Single-line quick steer on added row gives immediate inline ✓ feedback
+    const quickBtns = view.getAllByTestId('diff-line-steer-btn')
+    expect(quickBtns).toHaveLength(4)
+    fireEvent.click(quickBtns[2]!)
+    expect(quickBtns[2]!.getAttribute('data-added')).toBe('true')
+    expect(quickBtns[2]!.textContent).toBe('✓')
+    expect(onLineSteer).toHaveBeenCalledWith({
+      rowIndex: 3,
+      diffKind: 'add',
+      oldLine: null,
+      newLine: 11,
+      text: '+let b = 3',
+    })
+
+    // Shift+click selects contiguous range of diff rows 1..3 (indices 1, 2, 3)
+    const selectBtns = view.getAllByTestId('diff-line-select-btn')
+    fireEvent.click(selectBtns[0]!)
+    fireEvent.click(selectBtns[2]!, { shiftKey: true })
+    expect(view.getByTestId('diff-line-batch-bar').textContent).toContain('선택 3줄')
+    fireEvent.click(view.getByTestId('diff-line-batch-steer-btn'))
+    expect(onBatchLinesSteer).toHaveBeenCalledWith([
+      { rowIndex: 1, diffKind: 'ctx', oldLine: 10, newLine: 10, text: ' let a = 1' },
+      { rowIndex: 2, diffKind: 'del', oldLine: 11, newLine: null, text: '-let b = 2' },
+      { rowIndex: 3, diffKind: 'add', oldLine: null, newLine: 11, text: '+let b = 3' },
+    ])
+    expect(view.queryByTestId('diff-line-batch-bar')).toBeNull()
+
+    // Split view places ctx controls on the oldLine side only (no duplicates)
+    fireEvent.click(view.getByRole('button', { name: '나란히 보기' }))
+    expect(view.getAllByTestId('diff-line-steer-btn')).toHaveLength(4)
+    view.unmount()
+
+    // Read-only notice renders cleanly without dead buttons
+    const roView = render(html`
+      <${UnifiedDiffView}
+        diffText=${diff}
+        steerReadOnlyNotice="채팅 입력 권한이 없어 읽기 전용입니다."
+      />
+    `)
+    expect(roView.getByTestId('ide-steer-readonly-notice').textContent).toContain('읽기 전용')
+    expect(roView.queryByTestId('diff-line-steer-btn')).toBeNull()
+    expect(roView.queryByTestId('diff-line-select-btn')).toBeNull()
+  })
 })

@@ -38,6 +38,29 @@ export interface DiffIdeMemo {
   readonly memo: IdeMemo
 }
 
+export type DiffAnchorKind = 'uncommitted' | 'since_fork' | 'commit'
+
+export type DiffAnchor =
+  | { readonly kind: 'uncommitted'; readonly file_revision?: string }
+  | { readonly kind: 'since_fork'; readonly base_ref: string; readonly file_revision?: string }
+  | { readonly kind: 'commit'; readonly commit: string; readonly file_revision?: string }
+
+export interface CodeLineSteerTarget {
+  readonly path: string
+  readonly line: number
+  readonly text: string
+  readonly revision?: string | null
+}
+
+export interface DiffLineSteerTarget {
+  readonly path: string
+  readonly diffKind: UnifiedDiffLineKind
+  readonly oldLine: number | null
+  readonly newLine: number | null
+  readonly text: string
+  readonly anchor?: DiffAnchor | null
+}
+
 const LINE_MARKERS = ['//', '#', '--'] as const
 
 const BLOCK_MARKERS: readonly { readonly opens: string; readonly closes: string }[] = [
@@ -185,6 +208,117 @@ export function indexDiffIdeMemos(memos: readonly DiffIdeMemo[]): ReadonlyMap<nu
   return map
 }
 
+const LINE_SNIPPET_MAX_CHARS = 140
+const REVISION_DISPLAY_CHARS = 12
+const HEX_SHA_RE = /^[0-9a-f]{16,}$/i
+
+function sanitizeSingleLine(raw: string): string {
+  let out = ''
+  let prevSpace = false
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i)
+    if (
+      code === 0x0a
+      || code === 0x0d
+      || code === 0x85
+      || code === 0x2028
+      || code === 0x2029
+    ) {
+      if (!prevSpace) {
+        out += ' '
+        prevSpace = true
+      }
+      continue
+    }
+    if (code === 0x09) {
+      out += '  '
+      prevSpace = false
+      continue
+    }
+    if (code < 0x20 || code === 0x7f) continue
+    out += raw[i]!
+    prevSpace = code === 0x20
+  }
+  return out.trim()
+}
+
+function clipLineSnippet(raw: string): string {
+  const single = sanitizeSingleLine(raw)
+  if (single.length <= LINE_SNIPPET_MAX_CHARS) return single
+  return `${single.slice(0, LINE_SNIPPET_MAX_CHARS - 1).trimEnd()}…`
+}
+
+function formatShortRevision(revision: string | null | undefined): string | null {
+  if (!revision) return null
+  const clean = sanitizeSingleLine(revision)
+  if (clean.length === 0) return null
+  return clean.length > REVISION_DISPLAY_CHARS ? clean.slice(0, REVISION_DISPLAY_CHARS) : clean
+}
+
+function formatShortRef(ref: string): string {
+  const clean = sanitizeSingleLine(ref)
+  if (HEX_SHA_RE.test(clean) && clean.length > REVISION_DISPLAY_CHARS) {
+    return clean.slice(0, REVISION_DISPLAY_CHARS)
+  }
+  if (clean.length > 48) return `${clean.slice(0, 47)}…`
+  return clean
+}
+
+function stripDiffPrefix(diffKind: UnifiedDiffLineKind, text: string): string {
+  if (diffKind === 'add' && text.startsWith('+')) return text.slice(1)
+  if (diffKind === 'del' && text.startsWith('-')) return text.slice(1)
+  if (diffKind === 'ctx' && text.startsWith(' ')) return text.slice(1)
+  return text
+}
+
+function formatAnchorTag(anchor: DiffAnchor | null | undefined): string {
+  if (!anchor) return 'diff'
+  const parts: string[] = []
+  switch (anchor.kind) {
+    case 'uncommitted':
+      parts.push('diff:uncommitted')
+      break
+    case 'since_fork': {
+      const ref = formatShortRef(anchor.base_ref)
+      parts.push(ref ? `diff:since_fork:${ref}` : 'diff:since_fork')
+      break
+    }
+    case 'commit': {
+      const sha = formatShortRef(anchor.commit)
+      parts.push(sha ? `diff:commit:${sha}` : 'diff:commit')
+      break
+    }
+  }
+  const rev = formatShortRevision(anchor.file_revision)
+  if (rev !== null) parts.push(`rev:${rev}`)
+  return parts.join(' ')
+}
+
+function formatCodeLineEntry(target: CodeLineSteerTarget): string {
+  const path = sanitizeSingleLine(target.path)
+  const loc = Number.isInteger(target.line) && target.line > 0 ? `${path}:${target.line}` : path
+  const rev = formatShortRevision(target.revision)
+  const header = rev !== null ? `[${loc} rev:${rev}]` : `[${loc}]`
+  const snippet = clipLineSnippet(target.text)
+  return snippet.length > 0 ? `${header} ${snippet}` : header
+}
+
+function formatDiffLineEntry(target: DiffLineSteerTarget): string {
+  const path = sanitizeSingleLine(target.path)
+  const primaryLine = target.newLine ?? target.oldLine
+  const loc = primaryLine !== null && primaryLine > 0 ? `${path}:${primaryLine}` : path
+  const meta: string[] = [loc, formatAnchorTag(target.anchor)]
+  if (target.oldLine !== null && target.oldLine > 0) meta.push(`old:${target.oldLine}`)
+  if (target.newLine !== null && target.newLine > 0) meta.push(`new:${target.newLine}`)
+  const header = `[${meta.join(' ')}]`
+  const snippet = clipLineSnippet(stripDiffPrefix(target.diffKind, target.text))
+  const marker = target.diffKind === 'add' ? '+' : target.diffKind === 'del' ? '-' : ''
+  if (marker !== '') {
+    return snippet.length > 0 ? `${header} ${marker} ${snippet}` : `${header} ${marker}`
+  }
+  return snippet.length > 0 ? `${header} ${snippet}` : header
+}
+
 /**
  * Format a one-click steer/question draft snippet referencing an `Ide_memo`.
  * Starts with `[` and ends with `→ ` so it never triggers `/` or `@` menus.
@@ -194,11 +328,51 @@ export function formatMemoSteerDraft(input: {
   readonly line?: number | null
   readonly memo: IdeMemo
 }): string {
-  const loc = input.line != null && input.line > 0 ? `${input.path}:${input.line}` : input.path
+  const path = sanitizeSingleLine(input.path)
+  const loc = input.line != null && input.line > 0 ? `${path}:${input.line}` : path
   return `[${loc}] (${input.memo.kind} · ${input.memo.author}): ${input.memo.text}\n→ `
 }
 
-/** Append a formatted memo steer snippet while preserving any unsent draft. */
+/**
+ * Format one or more arbitrary source lines into a `(C-1)` steer draft snippet.
+ * Includes `file:line`, optional file `revision`, and clipped line text; always
+ * starts with `[` (never `/` or `@`) and ends with `\n→ `.
+ */
+export function formatCodeLineSteerDraft(
+  targets: CodeLineSteerTarget | readonly CodeLineSteerTarget[],
+): string {
+  const list = Array.isArray(targets) ? targets : [targets]
+  if (list.length === 0) return ''
+  const ordered = [...list].sort((a, b) => a.line - b.line || a.path.localeCompare(b.path))
+  return `${ordered.map(formatCodeLineEntry).join('\n')}\n→ `
+}
+
+/**
+ * Format one or more unified diff lines into a `(C-1)` steer draft snippet.
+ * Includes `file:line`, diff `anchor` (`uncommitted` | `since_fork` | `commit`,
+ * `base_ref`, `commit`, `file_revision`), `oldLine`/`newLine`, and clipped line
+ * text; always starts with `[` (never `/` or `@`) and ends with `\n→ `.
+ */
+export function formatDiffLineSteerDraft(
+  targets: DiffLineSteerTarget | readonly DiffLineSteerTarget[],
+): string {
+  const list = Array.isArray(targets) ? targets : [targets]
+  if (list.length === 0) return ''
+  return `${list.map(formatDiffLineEntry).join('\n')}\n→ `
+}
+
+/**
+ * Append a formatted memo/line steer snippet while preserving any unsent draft.
+ * Guarantees an empty draft never starts with `/` or `@` (slash/mention menus).
+ */
 export function appendMemoSteerDraft(existing: string, snippet: string): string {
-  return existing.trim().length === 0 ? snippet : `${existing.replace(/\s+$/, '')}\n\n${snippet}`
+  if (snippet.trim().length === 0) return existing
+  if (existing.trim().length === 0) {
+    const trimmedStart = snippet.trimStart()
+    if (trimmedStart.startsWith('/') || trimmedStart.startsWith('@')) {
+      return `> ${trimmedStart}`
+    }
+    return snippet
+  }
+  return `${existing.replace(/\s+$/, '')}\n\n${snippet}`
 }

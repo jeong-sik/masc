@@ -4,10 +4,15 @@ import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
+  keeperRosterSources,
   resetAuthStateForTests,
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import { ok } from '../../lib/result'
+import type { WorkspaceInspectPayload } from '../types'
+import type { KeeperListing } from '../keepers/keeper-roster-read'
+import { makeRosterKeeper } from '../keepers/keeper-screens.test-fixture'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
@@ -1079,5 +1084,101 @@ describe('settings: Git repositories', () => {
       expect(fallbackCallout?.textContent).toContain('masc-workspace')
       expect(fallbackCallout?.textContent).toContain('등록된 저장소 목록에 없는 작업 공간 체크아웃')
     })
+  })
+
+  it('deep-links accessible Keepers from repository-activity turn_ref (list + inspect drawer) and surfaces 503 tool_call_store_unavailable honestly', async () => {
+    const operatorKeeper = makeRosterKeeper({ name: 'scout', ownership: { kind: 'operator' } })
+    const otherPersonKeeper = makeRosterKeeper({
+      name: 'someone-personal',
+      ownership: { kind: 'person', ownerAccountId: 'other-account' },
+    })
+    const listing: KeeperListing = {
+      rows: [operatorKeeper, otherPersonKeeper],
+      observerInstance: null,
+      hasCandleProjection: false,
+      readOrder: 1,
+    }
+    await resourceCache.fetch<KeeperListing>(
+      keeperRosterSources.listing,
+      async () => ok(listing),
+      { ttlMs: 60_000, reason: 'manual' },
+    )
+
+    let activityMode: 'ok' | '503' = 'ok'
+    stubServer((url) => {
+      if (url.pathname === '/api/v1/ide/repository-activity') {
+        if (activityMode === '503') {
+          return jsonResponse(
+            { ok: false, code: 'tool_call_store_unavailable', error: 'index unavailable' },
+            503,
+          )
+        }
+        return jsonResponse({
+          ok: true,
+          data: {
+            repo_id: 'alpha',
+            window_hours: 24,
+            incomplete: 0,
+            unattributed: 0,
+            changes: [
+              {
+                at: NOW_SEC - 30,
+                keeper: 'scout',
+                turn: 4,
+                turn_ref: 'tr-1#4',
+                task_id: null,
+                location: { kind: 'repo', repo_id: 'alpha', path: 'lib/a.ml' },
+                change: { kind: 'edit', before: 'old', after: 'new' },
+                succeeded: true,
+              },
+              {
+                at: NOW_SEC - 60,
+                keeper: 'someone-personal',
+                turn: 9,
+                turn_ref: 'tr-secret#9',
+                task_id: null,
+                location: { kind: 'repo', repo_id: 'alpha', path: 'lib/a.ml' },
+                change: { kind: 'edit', before: 'x', after: 'y' },
+                succeeded: true,
+              },
+            ],
+          },
+        })
+      }
+      return undefined
+    })
+
+    const inspected: WorkspaceInspectPayload[] = []
+    mount(vi.fn((payload: WorkspaceInspectPayload) => inspected.push(payload)))
+    await settled()
+
+    const fileToggle = container.querySelector<HTMLButtonElement>('.rp-file-toggle')!
+    act(() => { fileToggle.click() })
+
+    // Only Operator Keeper `scout` gets the Causal Waterfall deep-link; `someone-personal` is suppressed
+    const links = Array.from(container.querySelectorAll<HTMLAnchorElement>('[data-testid="repo-write-causal-link"]'))
+    expect(links).toHaveLength(1)
+    expect(links[0]!.getAttribute('href')).toBe('#/keepers/scout/chat?panel=debug&debugTab=causal&turnRef=tr-1%234')
+
+    // Inspect drawer for `scout` also carries the deep-link
+    const inspectBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('.rp-write .rp-textbtn'))
+      .filter((btn) => btn.textContent?.trim() === '전체 Diff')
+    act(() => { inspectBtns[0]!.click() })
+    expect(inspected).toHaveLength(1)
+    const drawerHost = document.createElement('div')
+    render(inspected[0]!.render!(), { container: drawerHost })
+    const drawerLink = drawerHost.querySelector<HTMLAnchorElement>('[data-testid="repo-write-causal-link"]')
+    expect(drawerLink?.getAttribute('href')).toBe('#/keepers/scout/chat?panel=debug&debugTab=causal&turnRef=tr-1%234')
+    render(null, { container: drawerHost })
+
+    // HTTP 503 tool_call_store_unavailable surfaces honestly instead of showing an empty list
+    activityMode = '503'
+    resourceCache.invalidateTopic('repository_activity')
+    await vi.waitFor(() => {
+      const alertText = container.querySelector('[role="alert"]')?.textContent ?? ''
+      expect(alertText).toContain('도구 호출 색인 저장소')
+    })
+    expect(container.textContent).toContain('저장소 일시 불가')
+    expect(container.textContent).not.toContain('최근 24시간 동안 Keeper가 이 저장소에 쓴 파일이 없습니다.')
   })
 })

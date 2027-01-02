@@ -11,6 +11,7 @@
  */
 
 import { apiRequest, resourceCache, type ApiError, type Observed } from '../../core'
+import type { DiffAnchor } from '../../lib/ide-memo'
 import {
   describeWireType,
   expectRequiredNumberField,
@@ -47,10 +48,10 @@ export type GitComparison =
 export type FileComparison = GitComparison | { readonly kind: 'new_file' }
 
 export type FileChange =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'lines'; readonly diffText: string }
+  | { readonly kind: 'none'; readonly anchor?: DiffAnchor }
+  | { readonly kind: 'lines'; readonly diffText: string; readonly anchor?: DiffAnchor }
   /** A change without a line to show. */
-  | { readonly kind: 'whole'; readonly what: WholeFileChange }
+  | { readonly kind: 'whole'; readonly what: WholeFileChange; readonly anchor?: DiffAnchor }
 
 export type WholeFileChange =
   | { readonly kind: 'file_added' | 'file_deleted' | 'binary' | 'unnamed' }
@@ -127,6 +128,39 @@ function decodeWholeFileChange(raw: unknown): WholeFileChange {
   }
 }
 
+function decodeOptionalFileRevision(rec: Record<string, unknown>): string | undefined {
+  const raw = rec['file_revision']
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error(`${DIFF_CONTEXT}: "anchor.file_revision" 필드는 비어 있지 않은 문자열이어야 합니다 (${describeWireType(raw)} 수신).`)
+  }
+  return raw.trim()
+}
+
+function decodeOptionalDiffAnchor(raw: unknown): DiffAnchor | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const rec = expectWireRecord(raw, DIFF_CONTEXT)
+  const kind = expectRequiredStringField(rec, 'kind', DIFF_CONTEXT)
+  const fileRevision = decodeOptionalFileRevision(rec)
+  const rev = fileRevision !== undefined ? { file_revision: fileRevision } : {}
+  switch (kind) {
+    case 'uncommitted':
+      return { kind: 'uncommitted', ...rev }
+    case 'since_fork': {
+      const baseRef = expectRequiredStringField(rec, 'base_ref', DIFF_CONTEXT).trim()
+      if (!baseRef) throw new Error(`${DIFF_CONTEXT}: "anchor.base_ref" 필드가 비었습니다.`)
+      return { kind: 'since_fork', base_ref: baseRef, ...rev }
+    }
+    case 'commit': {
+      const commit = expectRequiredStringField(rec, 'commit', DIFF_CONTEXT).trim()
+      if (!commit) throw new Error(`${DIFF_CONTEXT}: "anchor.commit" 필드가 비었습니다.`)
+      return { kind: 'commit', commit, ...rev }
+    }
+    default:
+      throw new Error(`${DIFF_CONTEXT}: 모르는 diff anchor 종류입니다 (anchor.kind=${kind}).`)
+  }
+}
+
 export function decodeFileChange(raw: unknown): FileChange {
   const rec = expectWireRecord(raw, DIFF_CONTEXT)
   const changed = rec['has_changes']
@@ -134,18 +168,38 @@ export function decodeFileChange(raw: unknown): FileChange {
     throw new Error(`${DIFF_CONTEXT}: "has_changes" 필드는 필수 참/거짓입니다 (${describeWireType(changed)} 수신).`)
   }
   const rows = expectList(rec['unified'], 'unified', DIFF_CONTEXT)
-  if (!changed) return { kind: 'none' }
-  if (rows.length === 0) return { kind: 'whole', what: decodeWholeFileChange(rec['no_hunk_change']) }
-  return { kind: 'lines', diffText: rows.map(diffLine).join('\n') }
+  const anchor = decodeOptionalDiffAnchor(rec['anchor'])
+  const withAnchor = anchor !== undefined ? { anchor } : {}
+  if (!changed) return { kind: 'none', ...withAnchor }
+  if (rows.length === 0) return { kind: 'whole', what: decodeWholeFileChange(rec['no_hunk_change']), ...withAnchor }
+  return { kind: 'lines', diffText: rows.map(diffLine).join('\n'), ...withAnchor }
+}
+
+/** Derive a baseline diff anchor from the requested comparison when the server
+ *  omits `anchor` (e.g. a brand-new untracked file rendered client-side). */
+export function fallbackDiffAnchor(comparison: FileComparison): DiffAnchor {
+  switch (comparison.kind) {
+    case 'commit':
+      return { kind: 'commit', commit: comparison.hash }
+    case 'since_fork':
+      return { kind: 'since_fork', base_ref: comparison.fork }
+    case 'uncommitted':
+    case 'new_file':
+      return { kind: 'uncommitted' }
+  }
 }
 
 /** A new file, as the change that adds it. */
-export function newFileChange(content: string): FileChange {
-  if (content === '') return { kind: 'whole', what: { kind: 'file_added' } }
+export function newFileChange(content: string, fileRevision?: string): FileChange {
+  const trimmedRev = fileRevision?.trim()
+  const withAnchor = trimmedRev
+    ? { anchor: { kind: 'uncommitted' as const, file_revision: trimmedRev } }
+    : {}
+  if (content === '') return { kind: 'whole', what: { kind: 'file_added' }, ...withAnchor }
   const ended = content.endsWith('\n')
   const lines = (ended ? content.slice(0, -1) : content).split('\n')
   const added = [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)]
-  return { kind: 'lines', diffText: (ended ? added : [...added, '\\ No newline at end of file']).join('\n') }
+  return { kind: 'lines', diffText: (ended ? added : [...added, '\\ No newline at end of file']).join('\n'), ...withAnchor }
 }
 
 export const historyKey = (keeper: string, path: string): string => `keepers:files:history:${keeper}:${path}`

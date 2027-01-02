@@ -10,21 +10,23 @@
 import { html } from '../../lib/html'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { graphql, useFragment } from 'react-relay'
 import { createTwoFilesPatch } from 'diff'
 import type { ReposDetail_repository$key } from '../../__generated__/ReposDetail_repository.graphql'
 import type { ReposPulls_reading$key } from '../../__generated__/ReposPulls_reading.graphql'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { resourceCache } from '../../core'
+import { authSession, resourceCache } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
+import { canAccessKeeperPrivateContent } from '../keepers/keeper-access'
+import { loadKeeperRoster, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import { RepoStateWord } from './repos-list'
 import type { RepoGitState } from './repos-git-model'
 import { formatCount, groupWritesByFile, type Fact } from './repos-model'
 import { PullsSection } from './repos-pulls'
 import { activityKey, gitKey, loadActivity, loadGit, useRefetchWhenStale } from './repos-reads'
 import { Ago, Chip, SummaryRow } from './repos-sections'
-import { DiffLines, KeeperFilesSection } from './repos-writes'
+import { CausalWaterfallLink, DiffLines, KeeperFilesSection } from './repos-writes'
 import type { RepoActivityChange, RepoActivityData, WorkspaceViewProps } from './types'
 
 const repositoryFragment = graphql`
@@ -176,8 +178,35 @@ export function RepoDetail(props: {
     [activityObs],
   )
 
+  const { roster } = readKeeperRosterSources()
+  const session = authSession.value
+  const hasTurnRefs = activityObs.kind === 'value'
+    && activityObs.data.changes.some((write) => write.turn_ref !== null)
+
+  useEffect(() => {
+    if (!props.canAdmin || !hasTurnRefs || roster.kind !== 'unreported') return
+    void loadKeeperRoster('mount')
+  }, [props.canAdmin, hasTurnRefs, roster.kind])
+
+  const accessibleCausalKeepers = useMemo(() => {
+    const allowed = new Set<string>()
+    if (roster.kind !== 'value') return allowed
+    for (const row of roster.data.rows) {
+      if (canAccessKeeperPrivateContent(row.ownership, session)) {
+        allowed.add(row.name)
+      }
+    }
+    return allowed
+  }, [roster, session])
+
+  const canOpenCausalWaterfall = useCallback(
+    (keeperName: string) => accessibleCausalKeepers.has(keeperName),
+    [accessibleCausalKeepers],
+  )
+
   const handleInspectDiff = (change: RepoActivityChange) => {
     const patch = buildUnifiedChangeDiff(change)
+    const canLinkWaterfall = change.turn_ref !== null && canOpenCausalWaterfall(change.keeper)
     props.onInspect({
       title: change.path,
       subtitle: `${change.keeper} · ${formatTimestampKo(change.at)}${change.task_id ? ` · ${change.task_id}` : ''}`,
@@ -189,6 +218,9 @@ export function RepoDetail(props: {
             <${KeeperBadge} id=${change.keeper} />
             <${Chip} tone=${change.succeeded ? 'ok' : 'bad'}>${change.succeeded ? '적용 성공' : '실패'}<//>
             ${change.turn !== null && html`<span className="rp-section-note">turn #${change.turn}</span>`}
+            ${canLinkWaterfall && change.turn_ref !== null && html`
+              <${CausalWaterfallLink} keeper=${change.keeper} turnRef=${change.turn_ref} />
+            `}
           </div>
           <${DiffLines} patch=${patch} path=${change.path} maxLines=${INSPECT_DIFF_MAX_LINES} />
         </div>
@@ -300,6 +332,7 @@ export function RepoDetail(props: {
                   patchOf=${buildUnifiedChangeDiff}
                   onInspect=${handleInspectDiff}
                   onRetry=${() => void loadActivity(repoId, 'manual')}
+                  canOpenCausalWaterfall=${canOpenCausalWaterfall}
                 />
               `
             : html`

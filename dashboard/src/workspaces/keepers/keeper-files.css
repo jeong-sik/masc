@@ -20,6 +20,60 @@
   padding: var(--sp-2);
 }
 
+/* Sticky top bar and Symbol/Grep drawer sit outside the scrolling .kp-files-pane
+   and ahead of .kp-files-left so they stay visible while scrolled deep in a file
+   and render immediately at the top on narrow/mobile single-column layouts. */
+.kp-files-sticky-bar {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+}
+
+.kp-files-drawer-slot {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.kp-files-left-tools {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--sp-2);
+}
+
+.kp-files-search-toggle {
+  width: 100%;
+  justify-content: center;
+}
+
+.kp-files-draft-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--ok-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--ok-soft) 92%, var(--bg-1));
+  box-shadow: var(--shadow-1);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.kp-files-draft-confirm-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+@media (forced-colors: active) {
+  .kp-files-draft-confirm {
+    border-color: CanvasText;
+  }
+}
+
 .kp-files-side {
   display: grid;
   gap: var(--sp-2);

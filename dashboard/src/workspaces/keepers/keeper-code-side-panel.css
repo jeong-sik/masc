@@ -143,6 +143,17 @@
   white-space: nowrap;
 }
 
+.kp-code-panel-drawer-slot {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: 50%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+}
+
 .kp-code-panel-body {
   gap: var(--sp-2);
   padding: var(--sp-2);
@@ -302,6 +313,7 @@
 
   .kp-code-live-pill,
   .kp-code-retained-banner,
+  .kp-code-panel-drawer-slot,
   .kp-code-panel-changes,
   .kp-code-panel-viewer,
   .kp-code-viewer-toggle {

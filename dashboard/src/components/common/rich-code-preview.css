@@ -16,7 +16,8 @@
   border-radius: var(--radius-lg);
   background: var(--bg-2);
   padding: var(--sp-3);
-  overflow: hidden;
+  /* Use clip instead of hidden so position:sticky batch bars stick inside outer scroll panes. */
+  overflow: clip;
 }
 
 .rich-code-card.is-error {
@@ -898,7 +899,7 @@
 
 /* Enhanced Syntax-Highlighted Code Blocks & Unified Diff View */
 .rich-code-block {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .rich-code-line-count {
@@ -1058,7 +1059,8 @@
   border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-0);
-  overflow: hidden;
+  /* Use clip instead of hidden so position:sticky batch bars stick inside outer scroll panes. */
+  overflow: clip;
 }
 
 .udiff-toolbar {
@@ -1468,12 +1470,148 @@
   grid-column: 2;
 }
 
+.rich-code-row.has-line-steer {
+  grid-template-columns: 3.25rem auto minmax(0, 1fr);
+}
+
+.rich-code-row.has-line-steer > .ide-memo-inline {
+  grid-column: 3;
+}
+
 .udiff-row > .ide-memo-inline {
   grid-column: 3;
 }
 
+.udiff-row.has-line-steer {
+  grid-template-columns: 2.75rem 2.75rem auto minmax(0, 1fr);
+}
+
+.udiff-row.has-line-steer > .ide-memo-inline {
+  grid-column: 4;
+}
+
 .udiff-pair .udiff-row > .ide-memo-inline {
   grid-column: 2;
+}
+
+.udiff-pair .udiff-row.has-line-steer {
+  grid-template-columns: 2.75rem auto minmax(0, 1fr);
+}
+
+.udiff-pair .udiff-row.has-line-steer > .ide-memo-inline {
+  grid-column: 3;
+}
+
+.rich-code-row.is-line-selected,
+.udiff-row.is-line-selected {
+  background: color-mix(in oklch, var(--brass-1) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--brass-1);
+}
+
+.ide-line-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+  padding-inline-end: var(--sp-2);
+  user-select: none;
+  opacity: 0.48;
+  transition: opacity var(--t-fast) var(--ease);
+}
+
+.rich-code-row:hover > .ide-line-actions,
+.udiff-row:hover > .ide-line-actions,
+.rich-code-row.is-line-selected > .ide-line-actions,
+.udiff-row.is-line-selected > .ide-line-actions,
+.ide-line-actions:focus-within {
+  opacity: 1;
+}
+
+.ide-line-select-btn,
+.ide-line-steer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 var(--sp-0);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ide-line-select-btn:hover,
+.ide-line-steer-btn:hover {
+  border-color: var(--brass-1);
+  background: color-mix(in oklch, var(--brass-1) 18%, var(--bg-1));
+  color: var(--fg-1);
+}
+
+.ide-line-select-btn.is-selected {
+  border-color: var(--brass-1);
+  background: var(--brass-1);
+  color: var(--bg-0);
+}
+
+.ide-line-steer-btn.is-added {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.rich-code-row:has(.ide-line-steer-btn.is-added) > .ide-line-actions,
+.udiff-row:has(.ide-line-steer-btn.is-added) > .ide-line-actions {
+  opacity: 1;
+}
+
+.ide-line-select-btn:focus-visible,
+.ide-line-steer-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ide-line-batch-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--brass-border);
+  background: color-mix(in oklch, var(--brass-1) 14%, var(--bg-1));
+  box-shadow: var(--shadow-1);
+  font-family: var(--font-sans);
+}
+
+.ide-line-batch-summary {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.ide-line-batch-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.ide-steer-readonly-notice {
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-11);
 }
 
 .ide-memo-badge {
@@ -1523,9 +1661,23 @@
   touch-action: manipulation;
 }
 
+:where(:root[data-mobile="true"]) .ide-line-actions {
+  opacity: 1;
+}
+
+:where(:root[data-mobile="true"]) .ide-line-select-btn,
+:where(:root[data-mobile="true"]) .ide-line-steer-btn {
+  min-height: var(--mobile-touch-target-min, 44px);
+  min-width: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ide-memo-chip,
-  .ide-memo-steer-btn {
+  .ide-memo-steer-btn,
+  .ide-line-actions,
+  .ide-line-select-btn,
+  .ide-line-steer-btn {
     transition: none;
   }
   .ide-memo-chip:active {
@@ -1533,7 +1685,7 @@
   }
 }
 
-:root[data-reduce-motion="on"] :is(.ide-memo-chip, .ide-memo-steer-btn) {
+:root[data-reduce-motion="on"] :is(.ide-memo-chip, .ide-memo-steer-btn, .ide-line-actions, .ide-line-select-btn, .ide-line-steer-btn) {
   transition: none;
 }
 
@@ -1548,7 +1700,11 @@
   .udiff-shell,
   .ide-memo-chip,
   .ide-memo-badge,
-  .ide-memo-steer-btn {
+  .ide-memo-steer-btn,
+  .ide-line-select-btn,
+  .ide-line-steer-btn,
+  .ide-line-batch-bar,
+  .ide-steer-readonly-notice {
     border-color: CanvasText;
   }
   .rich-code-card.is-error {

@@ -85,13 +85,30 @@ type progress =
   | Interrupted of answer * float * float
   | Unknown
 
-type receipt = { requested : string; received_at : float; progress : progress }
+type replay = { programme_id : string; segment_id : string }
+
+type receipt = {
+  requested : string;
+  received_at : float;
+  progress : progress;
+  replay : replay option;
+}
 
 val follow :
   Radio_store_database.t -> channel:string -> submission list -> (receipt option list, string) result
 (** One read in submission order. Only the linked piece gives airtime.
     A submission on another channel and a missing one both give [None].
-    Does not read listener names, notes, script text or audio file names. *)
+    Does not read listener names, notes, script text or audio file names.
+    [replay] is always [None]. *)
+
+val follow_with_replay :
+  Radio_store_database.t -> now:float -> available:(string -> bool) -> channel:string ->
+  submission list -> (receipt option list, string) result
+(** Like {!follow}, with a replay address for a completed, public voice
+    still in the archive. The same query checks for words without
+    returning the script. After that query closes, [available] checks
+    the recording's file name against the station's audio directory.
+    A missing or unsafe file leaves [replay] at [None]. *)
 
 (** {1 Changes} *)
 

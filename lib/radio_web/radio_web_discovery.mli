@@ -6,7 +6,7 @@ val searches_a_minute : int
 val most_searching : int
 val request_bytes : int
 
-type answer = Items of Yojson.Safe.t list | No_answer | Bad_request of string
+type answer = Items of Yojson.Safe.t list | No_answer | Invalid_limit | Invalid_encoding
 
 val find :
   Radio_store.Database.t -> Radio_search.Public.access -> country:string -> text:string -> limit:string option ->

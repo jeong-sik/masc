@@ -33,10 +33,10 @@ let usually_found, most_found, searches_a_minute, most_searching, request_bytes 
 let longest_words = 160
 let longest_link_text = 1024
 
-type answer = Items of Yojson.Safe.t list | No_answer | Bad_request of string
+type answer = Items of Yojson.Safe.t list | No_answer | Invalid_limit | Invalid_encoding
 
 let find db access ~country ~text ~limit =
-  if not (String.is_valid_utf_8 text) then Ok (Bad_request "q is not UTF-8 text")
+  if not (String.is_valid_utf_8 text) then Ok Invalid_encoding
   else
     (* Strip before either limit. Only a link needs more than the words limit. *)
     let text = Text.beginning ~most:longest_link_text (Json.stripped text) in
@@ -45,7 +45,7 @@ let find db access ~country ~text ~limit =
       | None -> Text.beginning ~most:longest_words text in
     match Laws.discover usually_found most_found (String.equal text "") (Radio_web_query.count limit) with
     | No_search -> Ok (Items [])
-    | Bad_limit -> Ok (Bad_request "Invalid limit")
+    | Bad_limit -> Ok Invalid_limit
     | Search_for most ->
       let+ { Public.offers; unanswered } = Public.offers db access ~country ~most text in
       match offers, unanswered with
@@ -66,5 +66,6 @@ let exchange db services line =
   match Result.bind (Json.of_string line) request with
   | Ok (Items items) -> `Assoc [ "items", `List items ]
   | Ok No_answer -> `Assoc [ "unavailable", `String "service" ]
-  | Ok (Bad_request reason) -> `Assoc [ "invalid", `String reason ]
+  | Ok Invalid_limit -> `Assoc [ "invalid", `String "limit" ]
+  | Ok Invalid_encoding -> `Assoc [ "invalid", `String "encoding" ]
   | Error _ -> `Assoc [ "unavailable", `String "reader" ]

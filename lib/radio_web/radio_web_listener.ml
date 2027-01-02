@@ -68,7 +68,8 @@ let discover t (asked : Server.asked) =
         match Discovery.find records (Online services) ~country:(config ()).country ~text ~limit with
         | Ok (Items items) -> Reply.json (`Assoc [ "items", `List items ])
         | Ok No_answer -> Reply.problem 503 "A music service did not answer"
-        | Ok (Bad_request reason) -> Reply.problem 400 reason
+        | Ok Invalid_encoding -> Reply.problem 400 "q is not UTF-8 text"
+        | Ok Invalid_limit -> Reply.problem 400 "Invalid limit"
         | Error why -> t.station.warn why; Reply.trouble)
 
 let longest_words = Discovery.longest_words

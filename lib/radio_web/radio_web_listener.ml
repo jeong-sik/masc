@@ -53,6 +53,18 @@ let own t result = Reply.own ~warn:t.station.warn result
 
 (* -- Looking for a song. -- *)
 
+let search_reply t = function
+  | Ok (Discovery.Items items) -> Reply.json (`Assoc [ "items", `List items ])
+  | Ok (Tracks songs) -> Reply.json (`Assoc [ "tracks", `List songs ])
+  | Ok No_answer -> Reply.problem 503 "A music service did not answer"
+  | Ok Invalid_encoding -> Reply.problem 400 "q is not UTF-8 text"
+  | Ok Invalid_limit -> Reply.problem 400 "Invalid limit"
+  | Error why -> t.station.warn why; Reply.problem 503 "Song search unavailable"
+
+let songs t (asked : Server.asked) =
+  let text = Option.value (asked.query "q") ~default:"" and limit = asked.query "limit" in
+  search_reply t (Discovery.catalogue t.station.records ~text ~limit)
+
 let discover t (asked : Server.asked) =
   if not (allows t t.searches ~most:Discovery.searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
   else
@@ -60,12 +72,7 @@ let discover t (asked : Server.asked) =
     let text = Option.value (asked.query "q") ~default:"" and limit = asked.query "limit" in
     Eio.Semaphore.acquire t.searching;
     Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
-        match Discovery.find records (Online services) ~country:(config ()).country ~text ~limit with
-        | Ok (Items items) -> Reply.json (`Assoc [ "items", `List items ])
-        | Ok No_answer -> Reply.problem 503 "A music service did not answer"
-        | Ok Invalid_encoding -> Reply.problem 400 "q is not UTF-8 text"
-        | Ok Invalid_limit -> Reply.problem 400 "Invalid limit"
-        | Error why -> t.station.warn why; Reply.trouble)
+        search_reply t (Discovery.find records (Online services) ~country:(config ()).country ~text ~limit))
 
 (* -- Asking for one. -- *)
 
@@ -125,6 +132,7 @@ let page t path : Server.page =
   | "notes" :: "pictures" :: _ -> Radio_web_pictures.page t.pictures path
   | [ "scripts" ] ->
     Shown (fun asked -> Radio_web_history.scripts t.station.records (t.station.config ()) ~warn:t.station.warn asked)
+  | [ "songs" ] -> Shown (songs t)
   | [ "discover" ] -> Shown (discover t)
   | [ "request" ] -> Changed { allows = allows t t.requests ~most:requests_a_minute; take = ask t }
   | [ "request"; "status" ] ->

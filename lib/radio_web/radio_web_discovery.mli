@@ -7,7 +7,11 @@ val searches_a_minute : int
 val most_searching : int
 val request_bytes : int
 
-type answer = Items of Yojson.Safe.t list | No_answer | Invalid_limit | Invalid_encoding
+type answer = Items of Yojson.Safe.t list | Tracks of Yojson.Safe.t list | No_answer | Invalid_limit | Invalid_encoding
+
+val catalogue : Radio_store.Database.t -> text:string -> limit:string option -> (answer, string) result
+(** [Tracks] lists individual recordings, newest first on a blank query.
+    No lookup by URL, recording registration, service access or name deduplication. *)
 
 val find :
   Radio_store.Database.t -> Radio_search.Public.access -> country:string -> text:string -> limit:string option ->

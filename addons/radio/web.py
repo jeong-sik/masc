@@ -370,7 +370,8 @@ def _search_limits():
         limits = tomllib.load(source)
     if not all(type(value) is int and value > 0 for value in limits.values()):
         raise ValueError("Public search limits must be positive integers")
-    if limits["default_results"] > limits["maximum_results"]:
+    if (limits["default_results"] > limits["maximum_results"] or
+            limits["catalogue_default_results"] > limits["catalogue_maximum_results"]):
         raise ValueError("Public search defaults exceed the page size")
     return MappingProxyType(limits)
 
@@ -381,36 +382,44 @@ SEARCH_LIMITS = _search_limits()
 def _discovery_reader(program, state):
     return StdioLineProcess(
         program, name="radio-discover", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
-        same_names=lambda line: has_protocol(line, "radio_discover", 1),
+        same_names=lambda line: has_protocol(line, "radio_discover", 2),
         not_runnable="unavailable", other_names="incompatible",
         arguments=("radio-discover", "--state", str(state)),
         stream_limit=SEARCH_LIMITS["reply_bytes"], retry_incomplete_greeting=True,
     )
 
 
-def _discovery_response(reply):
+def _public_search_item(item, *, catalogue_only):
+    if (not isinstance(item, dict)
+            or not all(isinstance(item.get(key), str) for key in ("id", "title", "artist", "source"))
+            or not all(value is None or type(value) in (int, str) for value in item.values())
+            or public_track(item) != item):
+        return False
+    offer = ("provider", "store", "ref")
+    if catalogue_only:
+        return type(item.get("seconds")) is int and not any(key in item for key in offer)
+    return all(isinstance(item.get(key), str) for key in offer)
+
+
+def _discovery_response(reply, *, catalogue_only):
     if isinstance(reply, bytes):
         try:
             body = decode_reply(reply)
         except (ValueError, RecursionError):
             body = None
+        key = "tracks" if catalogue_only else "items"
+        maximum = SEARCH_LIMITS["catalogue_maximum_results" if catalogue_only else "maximum_results"]
+        if isinstance(body, dict) and body.keys() == {key}:
+            items = body[key]
+            if isinstance(items, list) and len(items) <= maximum and all(
+                    _public_search_item(item, catalogue_only=catalogue_only) for item in items):
+                return web.json_response(body)
         match body:
-            case {"items": list(items)} if len(body) == 1 and len(items) <= SEARCH_LIMITS["maximum_results"]:
-                # A malformed or private catalogue row cannot become a public offer.
-                for item in items:
-                    if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
-                            or not all(value is None or type(value) in (int, str) for value in item.values())
-                            or not all(isinstance(item.get(key), str) for key in
-                                       ("title", "artist", "provider", "source", "store", "ref"))
-                            or public_track(item) != item):
-                        break
-                else:
-                    return web.json_response(body)
             case {"invalid": "limit"} if len(body) == 1:
                 return web.json_response({"error": "Invalid limit"}, status=400)
             case {"invalid": "encoding"} if len(body) == 1:
                 return web.json_response({"error": "q is not UTF-8 text"}, status=400)
-            case {"unavailable": "service"} if len(body) == 1:
+            case {"unavailable": "service"} if not catalogue_only and len(body) == 1:
                 return web.json_response({"error": "A music service did not answer"}, status=503)
     return web.json_response({"error": "Song search unavailable"}, status=503)
 
@@ -669,8 +678,11 @@ def build_app(
 
     app.on_shutdown.append(_shutdown_sse)
 
+    # Browsing the station catalogue never waits behind an online lookup.
+    catalogue = _discovery_reader(companion, store.state_dir)
+
     async def close_searches(_app):
-        await asyncio.gather(*(child.close() for child in search_readers))
+        await asyncio.gather(catalogue.close(), *(child.close() for child in search_readers))
 
     app.on_cleanup.append(close_searches)
     # Keep the two permission checks of a voice request out of the
@@ -1819,13 +1831,11 @@ def build_app(
         return web.json_response(page)
 
     async def handle_songs(request: web.Request) -> web.Response:
-        q = request.query.get("q", "").strip()[:160]
-        try:
-            limit = max(1, min(int(request.query.get("limit", "30")), 60))
-        except ValueError:
-            raise ValueError("Invalid limit")
-        tracks = store.list_tracks(query=q, limit=limit)
-        return web.json_response({"tracks": [public_track(t) for t in tracks]})
+        line = json.dumps(["songs", request.query.get("q", ""), request.query.get("limit")], separators=(",", ":"))
+        if len(line) + 1 > SEARCH_LIMITS["request_bytes"]:
+            return web.json_response({"error": "Search request too long"}, status=400)
+        deadline = asyncio.get_running_loop().time() + SEARCH_LIMITS["timeout_seconds"]
+        return _discovery_response(await catalogue.request_until(line, deadline), catalogue_only=True)
 
     async def handle_discover(request: web.Request) -> web.Response:
         ip = client_ip(request)
@@ -1846,7 +1856,7 @@ def build_app(
                                       separators=(",", ":"))
                     if len(line) + 1 > SEARCH_LIMITS["request_bytes"]:
                         return web.json_response({"error": "Search request too long"}, status=400)
-                    return _discovery_response(await child.request_until(line, deadline))
+                    return _discovery_response(await child.request_until(line, deadline), catalogue_only=False)
                 finally:
                     idle_searches.append(child)
         except TimeoutError:

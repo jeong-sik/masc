@@ -15,6 +15,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import importlib.util
@@ -23,6 +24,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -4552,6 +4554,14 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("local_path", song)
         self.assertNotIn("added_by", song)
 
+    def damage_catalogue_text(self, field, track_id):
+        # A damaged on-disk row bypassed the station writer. Its temporary
+        # credit trigger cannot decode malformed UTF-8 in a new title.
+        with closing(sqlite3.connect(self.store.db_path, isolation_level=None)) as db:
+            db.execute(f"UPDATE tracks SET {field}=CAST(? AS TEXT) WHERE id=?", (b"\xff", track_id))
+            saved, = db.execute(f"SELECT CAST({field} AS BLOB) FROM tracks WHERE id=?", (track_id,)).fetchone()
+            self.assertEqual(saved, b"\xff")
+
     async def test_discovery_skips_an_unreadable_record_before_ranking_and_limiting(self):
         for track_id in ("validSong01", "wrongSong01", "wrongSong02"):
             self.store.upsert_track(track_id=track_id, source=TrackSource.YOUTUBE, seconds=123,
@@ -4573,7 +4583,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), ["wrongSong02"])
         for field in ("artist", "title", "channel", "album", "url"):
             with self.subTest(field=field):
-                self.store.db.execute(f"UPDATE tracks SET {field} = CAST(X'FF' AS TEXT) WHERE id = 'wrongSong02'")
+                self.damage_catalogue_text(field, "wrongSong02")
                 self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), [])
                 self.assertEqual(await found("Morning Quartet"), ["validSong01"])
                 self.store.db.execute(f"UPDATE tracks SET {field} = 'fixed' WHERE id = 'wrongSong02'")
@@ -4607,7 +4617,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
                 for name in ("wrongSong01", "wrongSong02"):
                     self.store.upsert_track(track_id=name, source=TrackSource.YOUTUBE, seconds=125,
                                             artist="Private artist", title="Private title", added_by="host-a")
-                self.store.db.execute("UPDATE tracks SET title = CAST(X'FF' AS TEXT) WHERE id = 'wrongSong01'")
+                self.damage_catalogue_text("title", "wrongSong01")
                 self.store.db.execute("UPDATE tracks SET seconds = 2.5 WHERE id = 'wrongSong02'")
                 self.assertEqual(await frame(listing), {"tracks": []})
                 # An unknown link has no row to reject. A broken link has exactly one.

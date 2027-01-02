@@ -49,30 +49,41 @@ let cached ~warn ~fallback = function
   | Ok value -> value
   | Error why -> warn why; fallback
 
+type song_selection = { most : int; before : float option }
+
+let song_selection query =
+  let* most = page_size query 30 in
+  let+ before = Query.before (query "before") in
+  { most; before }
+
+let song_list ?artwork db ~channel ~now ~warn { most; before } =
+  let read db =
+    let+ rows = History.playlist db ~channel ~now ~before ~most in
+    let ids = List.filter_map (fun (item : History.song) ->
+      Option.map (fun _ -> item.piece.piece.pc_id) item.recording) rows in
+    let broadcasts = match artwork, ids with
+      | None, _ | Some _, [] -> Ok []
+      | Some _, _ :: _ -> Cards.airings db ids in
+    rows, broadcasts in
+  let+ rows, broadcasts = Database.snapshot db read in
+  let covers = match artwork with
+    | None -> []
+    | Some lookup ->
+      let images = Result.bind broadcasts (function
+        | [] -> Ok []
+        | items -> lookup items) in
+      cached ~warn ~fallback:[] images in
+  let next = List.fold_left (fun _ (item : History.song) -> seconds item.started) `Null rows in
+  `Assoc [ "channel", text channel; "items", `List (List.map (song covers) rows); "next_before", next ]
+
 let playlist ?notes db config ~now ~warn (asked : Server.asked) =
   let query = asked.query in
+  let artwork = Option.map (fun shelf -> Song_page.covers shelf ~now ~path:Pictures.path) notes in
   Reply.either
     (let* ch = theirs (Pages.channel ~playlist:true config (query "ch")) in
-     let* most = theirs (page_size query 30) in
-     let* before = theirs (Query.before (query "before")) in
-     let read db =
-       let+ rows = History.playlist db ~channel:ch.id ~now ~before ~most in
-       let ids = List.filter_map (fun (item : History.song) ->
-         Option.map (fun _ -> item.piece.piece.pc_id) item.recording) rows in
-       let broadcasts = match notes, ids with
-         | None, _ | Some _, [] -> Ok []
-         | Some _, _ :: _ -> Cards.airings db ids in
-       rows, broadcasts in
-     let+ rows, broadcasts = Reply.own ~warn (Database.snapshot db read) in
-     let covers = match notes with
-       | None -> []
-       | Some shelf ->
-         let images = Result.bind broadcasts (function
-           | [] -> Ok []
-           | items -> Song_page.covers shelf ~now ~path:Pictures.path items) in
-         cached ~warn ~fallback:[] images in
-     let next = List.fold_left (fun _ (item : History.song) -> seconds item.started) `Null rows in
-     Reply.json (`Assoc [ "channel", text ch.id; "items", `List (List.map (song covers) rows); "next_before", next ]))
+     let* selection = theirs (song_selection query) in
+     let+ page = Reply.own ~warn (song_list ?artwork db ~channel:ch.id ~now ~warn selection) in
+     Reply.json page)
 
 let public_page (page : Song_page.t) ~cover ~artist : Yojson.Safe.t =
   let show (intro : Song_page.introduction) =
@@ -92,10 +103,6 @@ let videos aired =
   let entry (item : Cards.airing) =
     Option.map (fun id -> item.segment, text id) (video item) in
   `Assoc (List.filter_map entry aired)
-
-let identifiers db segments =
-  let+ aired = Cards.airings db (List.sort_uniq String.compare segments) in
-  videos aired
 
 let song_page db ~now ~enabled segment =
   let+ found = Song_page.read db ~now ~enabled segment in
@@ -154,15 +161,15 @@ let source (item : Story.source) =
       "published_at", seconds item.published_at; "expires_at", seconds (Instant.instant item.credit.cr_until);
       "verified_at", optional seconds item.verified_at ]
 
-let speaker (config : Config.t) (spoken : Piece.kept) =
+let speaker ~station ~credit (spoken : Piece.kept) =
   match spoken.speaker_name with
   | Some name when name <> "" -> name
   | Some _ | None ->
     match spoken.piece.pc_speaker with
-    | None | Some "" -> config.name
-    | Some handle -> Config.credit config handle
+    | None | Some "" -> station
+    | Some handle -> credit handle
 
-let script config (item : History.script) =
+let script ~station ~credit (item : History.script) =
   let segment = item.spoken and piece = item.spoken.piece in
   let newsroom, standby = match item.role with
     | Regular -> false, false
@@ -171,7 +178,7 @@ let script config (item : History.script) =
   `Assoc
     [ "id", text piece.pc_id; "channel", text piece.pc_channel; "kind", text (Piece.sort_to_string piece.pc_sort);
       "is_panel", `Bool piece.pc_panel; "is_newsroom", `Bool newsroom; "is_standby", `Bool standby;
-      "speaker", text (speaker config segment); "title", optional text segment.title;
+      "speaker", text (speaker ~station ~credit segment); "title", optional text segment.title;
       "text", optional text piece.pc_words; "started_at", seconds item.at; "duration", seconds segment.duration;
       "thread_id", optional text piece.pc_thread; "source", optional source item.source ]
 
@@ -191,19 +198,29 @@ let cursor query =
   | None, Some _ | Some _, Some "" -> Error "before_id requires a timestamp and a non-empty segment ID"
   | Some at, Some id -> Ok (History.Before_piece (at, id))
 
+type script_selection = { size : int; name : string; kind : History.kind; cursor : History.cursor }
+
+let script_selection query =
+  let* size = page_size query 25 in
+  let* name, kind = kind (query "kind") in
+  let+ cursor = cursor query in
+  { size; name; kind; cursor }
+
+let script_list db ~channel ~station ~credit { size; name; kind; cursor } =
+  let+ rows = History.scripts db ~channel ~kind ~cursor ~most:(size + 1) in
+  let next = Option.bind (Laws.next_script size (List.length rows)) (List.nth_opt rows) in
+  let at, id = match next with
+    | None -> `Null, `Null
+    | Some item -> seconds item.at, text item.spoken.piece.pc_id in
+  let items = List.map (script ~station ~credit) (List.filteri (fun index _ -> index < size) rows) in
+  `Assoc [ "channel", text channel; "kind", text name; "items", `List items;
+           "next_before", at; "next_before_id", id ]
+
 let scripts db config ~warn (asked : Server.asked) =
   let query = asked.query in
   Reply.either
     (let* ch = theirs (Pages.channel config (query "ch")) in
-     let* size = theirs (page_size query 25) in
-     let* name, kind = theirs (kind (query "kind")) in
-     let* cursor = theirs (cursor query) in
-     let+ rows = Reply.own ~warn (History.scripts db ~channel:ch.id ~kind ~cursor ~most:(size + 1)) in
-     let next = Option.bind (Laws.next_script size (List.length rows)) (List.nth_opt rows) in
-     let at, id = match next with
-       | None -> `Null, `Null
-       | Some item -> seconds item.at, text item.spoken.piece.pc_id in
-     let items = List.map (script config) (List.filteri (fun index _ -> index < size) rows) in
-     Reply.json
-       (`Assoc [ "channel", text ch.id; "kind", text name; "items", `List items;
-                 "next_before", at; "next_before_id", id ]))
+     let* selection = theirs (script_selection query) in
+     let+ page = Reply.own ~warn
+         (script_list db ~channel:ch.id ~station:config.name ~credit:(Config.credit config) selection) in
+     Reply.json page)

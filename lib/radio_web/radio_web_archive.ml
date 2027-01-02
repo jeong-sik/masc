@@ -9,7 +9,7 @@ module Song_page = Radio_store.Song_page
 module Text = Radio_station.Text
 open Result.Syntax
 
-let protocol = `Assoc [ "radio_archive", `Int 2 ]
+let protocol = `Assoc [ "radio_archive", `Int 3 ]
 
 type query =
   | Follow of float * string * Radio_store.Requests.submission list
@@ -17,7 +17,9 @@ type query =
   | Transcript of float * string * string
   | Recording of float * string
   | Song of float * string * string list
-  | Identifiers of string list
+  | Bad_query of string
+  | Playlist of float * string * History.song_selection
+  | Scripts of string * string * (string * string) list * History.script_selection
   | Artwork of float * string list * Radio_recording.isrc option
   | Picture of float * string
 
@@ -42,6 +44,23 @@ let recording = function
      | Some code when String.equal (Radio_recording.isrc_to_string code) value -> Ok (Some code)
      | Some _ | None -> Error "Invalid recording number")
   | _ -> Error "Expected a recording number or null"
+
+let fields read entries =
+  match Addon_records.Json.repeated (List.map fst entries) with
+  | Some _ -> Error "Repeated history field"
+  | None -> Masc_result_list.map read entries
+
+let parameters allowed entries =
+  let read = function
+    | name, `String value when List.mem name allowed -> Ok (name, value)
+    | _ -> Error "Unknown or non-text history parameter" in
+  let+ values = fields read entries in
+  fun name -> List.assoc_opt name values
+
+let credit (key, value) =
+  let* name = Text.handle key in
+  let+ display = check (Text.plain ~most:40) value in
+  name, display
 
 let query line =
   let* request = Addon_records.Json.of_string line in
@@ -68,9 +87,21 @@ let query line =
     let* segment = check Text.sha256 segment in
     let+ channels = Masc_result_list.map (check Text.slug) enabled in
     Song (now, segment, channels)
-  | `List [ `String "identifiers"; `List segments ] ->
-    let+ ids = Masc_result_list.map (check Text.sha256) segments in
-    Identifiers ids
+  | `List [ `String "playlist"; time; channel; `Assoc args ] ->
+    let* now = clock time in
+    let* channel = check Text.slug channel in
+    let+ get = parameters [ "limit"; "before" ] args in
+    (match History.song_selection get with
+     | Error reason -> Bad_query reason
+     | Ok selection -> Playlist (now, channel, selection))
+  | `List [ `String "scripts"; channel; `Assoc args; station; `Assoc roster ] ->
+    let* channel = check Text.slug channel in
+    let* station = check (Text.plain ~most:80) station in
+    let* credits = fields credit roster in
+    let+ get = parameters [ "limit"; "kind"; "before"; "before_id" ] args in
+    (match History.script_selection get with
+     | Error reason -> Bad_query reason
+     | Ok selection -> Scripts (channel, station, credits, selection))
   | `List [ `String "artwork"; time; `List videos; code ] ->
     let* now = notes_clock time in
     let* videos = Masc_result_list.map (check Text.video_id) videos in
@@ -107,6 +138,14 @@ let with_notes notes stage ~empty read =
 
 let present value = Option.value value ~default:`Null
 
+let covers ~now directory items =
+  let* shelf = Notes.archive ~directory in
+  match shelf with
+  | None -> Ok []
+  | Some shelf ->
+    Fun.protect ~finally:(fun () -> Notes.close shelf)
+      (fun () -> Song_page.covers shelf ~now ~path:Pictures.path items)
+
 let artwork (covers, artist) =
   let entry (video, url) = video, `String url in
   `Assoc [ "covers", `Assoc (List.map entry covers); "artist", present artist ]
@@ -136,8 +175,19 @@ let answer ?notes ~state line =
   | Ok (Song (now, segment, channels)) ->
     let enabled channel = List.exists (String.equal channel) channels in
     database "song_read" (fun db -> Result.map present (History.song_page db ~now ~enabled segment))
-  | Ok (Identifiers segments) ->
-    database "identifiers_read" (fun db -> History.identifiers db segments)
+  | Ok (Bad_query reason) -> `Assoc [ "bad_query", `String reason ]
+  | Ok (Playlist (now, channel, selection)) ->
+    let artwork = Option.map (covers ~now) notes in
+    let missing = ref false in
+    let warn _ = missing := true in
+    let page = database "playlist_read" (fun db ->
+      History.song_list ?artwork db ~channel ~now ~warn selection) in
+    (match page with
+     | `Assoc fields when !missing -> `Assoc (("artwork", `String "unavailable") :: fields)
+     | _ -> page)
+  | Ok (Scripts (channel, station, credits, selection)) ->
+    let credit handle = Option.value ~default:handle (List.assoc_opt handle credits) in
+    database "scripts_read" (fun db -> History.script_list db ~channel ~station ~credit selection)
   | Ok (Artwork (now, videos, code)) ->
     with_notes notes "artwork_read" ~empty:(artwork ([], None)) (fun shelf ->
       Result.map artwork (Song_page.artwork shelf ~now ~path:Pictures.path ~videos ~code))

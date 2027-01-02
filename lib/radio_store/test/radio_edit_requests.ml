@@ -110,7 +110,8 @@ let act db = function
     let* speech = speech text profile in
     Result.map words (Edit.speaker text name speech)
   | `List [ `String "save settings"; `String path; `String was; `String text ] ->
-    Result.map (fun () -> `Null) (Edit.save None path ~was text)
+    let+ () = Result.map_error Radio_station.Desk.diagnostic (Edit.save None path ~was text) in
+    `Null
   | `List [ `String "observe save"; `String path; `String was; `String text; event ] ->
     observed path ~was text event
   | `List [ `String "observe profile"; `String path; equipment; args; `String phase; `String mapping ] ->

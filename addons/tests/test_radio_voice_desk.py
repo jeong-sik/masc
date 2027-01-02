@@ -2,7 +2,9 @@
 
 import asyncio
 import base64
+import fcntl
 import json
+import os
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from pathlib import Path
@@ -417,6 +419,16 @@ sys.exit(2 if code == b"provider_http_402" else 1)
     async def test_only_a_published_profile_notifies_the_station(self):
         revision = (await self.invoke("status"))["revision"]
         with patch.object(self.air, "notify_change") as notify:
+            directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                refusal = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE,
+                                            expected="failed_before_effect")
+                self.assertEqual(refusal, {"code": "refused", "message": "Another station edit is in progress"})
+                notify.assert_not_called()
+                self.assertEqual(self.path.read_text(), SOURCE)
+            finally:
+                os.close(directory)
             result = await self.invoke("save", revision=revision, speaker="radio.dj", profile=PROFILE)
             await self.invoke("save", revision=result["revision"], speaker="radio.dj", profile=PROFILE)
             notify.assert_called_once_with(None, "channel_config", category="config")

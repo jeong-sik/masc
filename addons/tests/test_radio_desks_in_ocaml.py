@@ -558,7 +558,8 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         try:
             fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with mock.patch.object(self.air, "notify_change") as changed:
-                await self.invoke("save", revision=revision, values=values, expected="failed_before_effect")
+                refusal = await self.invoke("save", revision=revision, values=values, expected="failed_before_effect")
+                self.assertEqual(refusal, {"code": "refused", "message": "Another station edit is in progress"})
                 changed.assert_not_called()
             self.assertEqual(self.path.read_text(), SOURCE)
         finally:

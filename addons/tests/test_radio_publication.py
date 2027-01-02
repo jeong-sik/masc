@@ -472,8 +472,14 @@ class PublishTests(PublicationFixture):
         res = self.install(*args)
         installed = Path(res["manifest_path"])
         self.assertTrue((installed.parent / "script_desk.py").is_file())
+        from radio_mcp import read_tool_guidance
+        from radio_tools import tool_specs
+
+        _, descriptions = read_tool_guidance(installed.parent / "tool-guidance.toml")
+        published = tool_specs(descriptions)
         manifest = tomllib.loads(installed.read_text())
         self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
+        self.assertLessEqual(set(manifest["world"]["tools"]["export"]), published.keys())
         self.assertIn("script_review", manifest["world"]["outputs"])
         patch_path = Path(res["patch_path"])
         cables = tomllib.loads(patch_path.read_text(encoding="utf-8"))["cables"]
@@ -493,7 +499,7 @@ class PublishTests(PublicationFixture):
         result = self.install("--data-dir", str(cfg.parent))
         installed = Path(result["manifest_path"]).parent
         self.assertEqual(installed.name, result["digest"])
-        for name in ("listening.py", "site/listening.js", "site/mixer.js", "spot-mix.toml"):
+        for name in ("listening.py", "site/listening.js", "site/mixer.js", "spot-mix.toml", "tool-guidance.toml"):
             with self.subTest(file=name):
                 asset = installed / name
                 self.assertTrue(asset.is_file())
@@ -787,7 +793,7 @@ fi"""):
                    "public-search.toml",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",
                    "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml",
-                   "station-reader.toml", "spot-mix.toml")
+                   "station-reader.toml", "spot-mix.toml", "tool-guidance.toml")
         moved = self.earlier_package(self.declaration, first, omitted)
         original = tomllib.loads(self.declaration.read_text())
         self.assertEqual(original["manifest_path"], str(moved))

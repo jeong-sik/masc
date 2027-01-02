@@ -2,6 +2,12 @@
 # channel in news-feeds.json. A listener cannot supply a fetch address.
 refresh_seconds = 900
 
+# One publisher gets less time than the whole edition. The host also
+# allows time to start the reader and receive the collected articles.
+request_timeout_seconds = 10
+edition_timeout_seconds = 15
+reader_timeout_seconds = 30
+
 # A publisher's literal HTTPS prefix includes the host and the start of
 # the path. The tail must match the entire remaining path. Query strings
 # are removed only when the feed declares that exact RSS suffix.

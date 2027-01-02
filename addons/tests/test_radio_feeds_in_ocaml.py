@@ -318,13 +318,15 @@ class FeedsInOcaml(unittest.TestCase):
                        section="culture", lifetime_seconds=91, rss_suffix=campaign)
         morning = dict(id="morning", publisher="harbour", credit="항구 아침", url="https://feeds.example.org/morning.xml",
                        section="local", lifetime_seconds=123, rss_suffix="")
+        limits = dict(request_timeout_seconds=2, edition_timeout_seconds=5, reader_timeout_seconds=9)
 
         def source(*, publishers: tuple[Mapping[str, object], ...] = (publisher,),
-                   feeds: tuple[Mapping[str, object], ...] = (weekend, morning), **root: object) -> str:
+                   feeds: tuple[Mapping[str, object], ...] = (weekend, morning),
+                   timeouts: Mapping[str, object] = limits, **root: object) -> str:
             def fields(table: Mapping[str, object]) -> list[str]:
                 return [f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in table.items()]
 
-            lines = fields({"refresh_seconds": 127, **root})
+            lines = fields({"refresh_seconds": 127, **timeouts, **root})
             for name, rows in (("publishers", publishers), ("feeds", feeds)):
                 for row in rows:
                     lines += [f"[[{name}]]", *fields(row)]
@@ -363,12 +365,22 @@ class FeedsInOcaml(unittest.TestCase):
         invalid = {
             "refresh": source(refresh_seconds=0),
             "not seconds": source(refresh_seconds=True),
+            "zero request": source(request_timeout_seconds=0),
+            "negative request": source(request_timeout_seconds=-1),
+            "boolean request": source(request_timeout_seconds=True),
+            "request equals edition": source(request_timeout_seconds=limits["edition_timeout_seconds"]),
+            "request exceeds edition": source(request_timeout_seconds=limits["edition_timeout_seconds"] + 1),
+            "reader equals edition": source(reader_timeout_seconds=limits["edition_timeout_seconds"]),
+            "reader ends before edition": source(reader_timeout_seconds=limits["edition_timeout_seconds"] - 1),
             "unknown root key": source(hours=1),
             "repeated publisher": source(publishers=(publisher, alternate | {"id": "harbour"})),
             "repeated article prefix": source(publishers=(publisher, alternate | {"article_prefix": prefix})),
             "absent feed": source(feeds=()),
             "missing RSS suffix": source(feeds=(weekend, {k: v for k, v in morning.items() if k != "rss_suffix"})),
         }
+        for key, value in limits.items():
+            invalid[f"missing {key}"] = source(timeouts={k: v for k, v in limits.items() if k != key})
+            invalid[f"float {key}"] = source(**{key: float(value)})
         for reason, change in (
             ("bad prefix", {"article_prefix": "http://inland.example.org/news/"}),
             ("bad expression", {"article_tail": "["}), ("empty match", {"article_tail": "[0-9]*"}),

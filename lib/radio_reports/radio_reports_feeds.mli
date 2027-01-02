@@ -27,10 +27,19 @@ type t = private {
 
 val catalog : string -> (t list * int, string) result
 (** Read a package document in declaration order and return its refresh
-    interval in seconds. This does not register feeds with the station. *)
+    interval in seconds. Validate that the request, edition and host
+    reader timeouts are strictly increasing positive whole seconds.
+    This does not register feeds with the station. *)
 
 val all : t list
 val refresh_seconds : int
+
+val request_timeout_seconds : int
+(** Time allowed for one feed request. *)
+
+val edition_timeout_seconds : int
+(** Time allowed to collect an edition across its selected feeds. *)
+
 val find : string -> t option
 (** [None] for an id outside the bundled catalogue. *)
 

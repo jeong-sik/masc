@@ -51,7 +51,7 @@ let read_date_field = function
 
 let date_field publisher = publisher.date
 
-(* A refresh or lifetime must fit in the span of the publication calendar. *)
+(* Durations must fit in the span of the publication calendar. *)
 let calendar = Ptime.diff Ptime.max Ptime.min
 
 let seconds table key =
@@ -126,20 +126,41 @@ let unique field values =
   | Some _ -> Table.error "%s occurs twice" field
   | None -> Ok ()
 
-let catalog text =
+type settings = {
+  feeds : t list;
+  refresh_seconds : int;
+  request_timeout_seconds : int;
+  edition_timeout_seconds : int;
+}
+
+let settings text =
   let* document = Otoml_strings.parse text in
   let* root = Table.table "news-sources.toml" document in
-  let* () = Table.only [ "refresh_seconds"; "publishers"; "feeds" ] root in
-  let* refresh = seconds root "refresh_seconds" in
+  let* () = Table.only [ "refresh_seconds"; "request_timeout_seconds"; "edition_timeout_seconds";
+                         "reader_timeout_seconds"; "publishers"; "feeds" ] root in
+  let* refresh_seconds = seconds root "refresh_seconds" in
+  let* request_timeout_seconds = seconds root "request_timeout_seconds" in
+  let* edition_timeout_seconds = seconds root "edition_timeout_seconds" in
+  let* reader_timeout_seconds = seconds root "reader_timeout_seconds" in
+  let* () =
+    if request_timeout_seconds < edition_timeout_seconds && edition_timeout_seconds < reader_timeout_seconds
+    then Ok ()
+    else Table.error "%s requires request_timeout_seconds < edition_timeout_seconds < reader_timeout_seconds"
+        root.place in
   let* publishers = rows root "publishers" publisher in
   let* () = unique "Publisher id" (List.map fst publishers) in
   let* () = unique "Article prefix" (List.map (fun (_, p) -> p.prefix) publishers) in
   let* feeds = rows root "feeds" (feed publishers) in
   let* () = unique "Feed id" (List.map (fun f -> f.id) feeds) in
   let+ () = unique "Feed URL" (List.map (fun f -> f.address) feeds) in
-  feeds, refresh
+  { feeds; refresh_seconds; request_timeout_seconds; edition_timeout_seconds }
 
-let all, refresh_seconds = match catalog Radio_data.News_sources.text with
+let catalog text =
+  let+ parsed = settings text in
+  parsed.feeds, parsed.refresh_seconds
+
+let { feeds = all; refresh_seconds; request_timeout_seconds; edition_timeout_seconds } =
+  match settings Radio_data.News_sources.text with
   | Ok bundled -> bundled
   | Error reason -> invalid_arg ("news-sources.toml: " ^ reason)
 

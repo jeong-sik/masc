@@ -191,7 +191,10 @@ let render_compact_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
               Glyph.to_utf8 Glyph.Warning_triangle
               ^ " "
               ^ say ~ko:"안전위반 " ~en:"Safety "
-            else Glyph.to_utf8 Glyph.Warning_triangle ^ " "
+            else
+              Glyph.to_utf8 Glyph.Warning_triangle
+              ^ " "
+              ^ say ~ko:"위반 " ~en:"saf "
           in
           (Theme.Status_critical, prefix ^ summary)
         else

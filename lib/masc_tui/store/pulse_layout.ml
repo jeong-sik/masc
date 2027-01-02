@@ -160,8 +160,8 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
         | _ -> (Rect.empty, Rect.empty, Rect.empty, Rect.empty, Rect.empty))
     | Layout.Compact | Layout.Micro -> (
         let attn_h = attention_height m ~max_rows:4 in
-        let split_stack area =
-          Layout.split_v ~gap:0 area
+        let rows_r =
+          Layout.split_v ~gap:0 main_r
             [
               Layout.Fixed attn_h;
               Layout.Min_max { min = 6; max = comp_h; weight = 2 };
@@ -169,30 +169,18 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
               Layout.Flex 2;
             ]
         in
-        match split_stack main_r with
+        match rows_r with
         | [ a_r; c_r; g_r; w_r ] ->
-            if w_r.h >= 9 then
-              let rel_h = Int.min 6 (w_r.h / 2) in
-              let top_h = Int.max 0 (w_r.h - rel_h) in
-              let world_r, reliability_r = Rect.split_v w_r ~top_h in
-              (a_r, c_r, g_r, world_r, reliability_r)
-            else if w_r.h >= 4 then
-              let world_r, reliability_r =
+            let world_r, reliability_r =
+              if w_r.h >= 9 then
+                let rel_h = Int.min 6 (w_r.h / 2) in
+                let top_h = Int.max 0 (w_r.h - rel_h) in
+                Rect.split_v w_r ~top_h
+              else if w_r.h >= 4 then
                 Rect.split_v w_r ~top_h:(w_r.h - 1)
-              in
-              (a_r, c_r, g_r, world_r, reliability_r)
-            else if main_r.h >= 2 then (
-              (* Micro / tight Compact fallback: reserve 1 dedicated bottom row
-                 for the tier-separated Reliability Scorecard strip so measured
-                 pass rates, unmeasured (—), UNAVAILABLE, failed state, and
-                 safety violations remain visible even at 40x12. *)
-              let main_cards_r, rel_r =
-                Rect.split_v main_r ~top_h:(main_r.h - 1)
-              in
-              match split_stack main_cards_r with
-              | [ a2; c2; g2; w2 ] -> (a2, c2, g2, w2, rel_r)
-              | _ -> (a_r, c_r, g_r, w_r, rel_r))
-            else (a_r, c_r, g_r, w_r, Rect.empty)
+              else (w_r, Rect.empty)
+            in
+            (a_r, c_r, g_r, world_r, reliability_r)
         | _ -> (Rect.empty, Rect.empty, Rect.empty, Rect.empty, Rect.empty))
   in
   { hero; runtime_strip; attention; companies; goals; world; reliability }

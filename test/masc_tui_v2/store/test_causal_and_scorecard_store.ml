@@ -84,11 +84,11 @@ let has_context_turn_records_cmd ~keeper cmds =
     [@warning "-4"])
     cmds
 
-let sample_keeper name : Wire_keepers_roster.keeper_summary =
+let sample_keeper ?(company = "core") name : Wire_keepers_roster.keeper_summary =
   {
     name;
-    group = Some "core";
-    company = "core";
+    group = Some company;
+    company;
     health = Wire_keepers_roster.Keeper_healthy;
     paused = false;
     keepalive_running = true;
@@ -452,35 +452,174 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
   Alcotest.(check bool) "80x24 Compact renders Internal Smoke tier" true
     (contains_substring ~needle:"내부 스모크" compact_txt);
   Alcotest.(check bool) "80x24 Compact renders safety violation signal" true
-    (contains_substring ~needle:"안전위반 2" compact_txt
-    || contains_substring ~needle:"safety 2/20" compact_txt);
+    (contains_substring ~needle:"safety 2/20" compact_txt);
 
-  (* 40x12 Micro end-to-end Pulse layout + render:
-     Pulse_layout.card_rects reserves a dedicated 1-row bottom reliability strip
-     so 40x12 distinguishes (1) measured violation-free tiers, (2) unmeasured (—),
-     (3) UNAVAILABLE, (4) single & dual-tier safety violations, and (5) failed
-     reads without blending tiers or regressing 140x40 / 80x24 geometry. *)
+  (* Geometry preservation on tight Micro/Compact heights: never steal vertical
+     rows from Attention, Companies, or Goals when World has < 4 rows. *)
+  let sample_ask : Wire_approvals.ask_row =
+    {
+      ask_id = "ask-pulse-tight";
+      keeper = "alpha";
+      asked_at = 1_700_000_000.0;
+      context = None;
+      questions =
+        [
+          {
+            question_id = "q-1";
+            header = "Confirm";
+            prompt = "Proceed?";
+            mode = Wire_approvals.Ask_single;
+            allow_free_text = false;
+            free_text_hint = None;
+            choices =
+              [
+                { choice_id = "c1"; label = "Yes"; description = None };
+              ];
+          };
+        ];
+      resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
+    }
+  in
+  let m_populated_empty_attn =
+    let fleet =
+      Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
+        m_avail.fleet
+    in
+    { m_avail with fleet }
+  in
+  let groups_single =
+    Pulse_companies_view.company_groups_for_pulse m_populated_empty_attn
+  in
+  (* (a) 40x12 Pulse area (empty Attention): Goals keeps >= 2 rows (title border intact) *)
   let micro_rect = Rect.make ~x:0 ~y:0 ~w:40 ~h:12 in
   let micro_cards =
-    Pulse_layout.card_rects ~bp:Layout.Micro ~groups:[] m_avail micro_rect
+    Pulse_layout.card_rects ~bp:Layout.Micro ~groups:groups_single
+      m_populated_empty_attn micro_rect
   in
-  Alcotest.(check int) "40x12 Micro layout reserves 1-row reliability strip" 1
-    micro_cards.reliability.h;
-  Alcotest.(check int) "40x12 Micro reliability strip spans full width" 40
-    micro_cards.reliability.w;
-  let render_micro model =
-    let g = Cell_grid.create ~cols:40 ~rows:12 in
-    Screen_pulse.render ~model ~cache ~rect:micro_rect g;
-    (grid_all_text g, grid_row_text g micro_cards.reliability.y)
+  Alcotest.(check bool) "40x12 empty Attention keeps Goals >= 2 rows" true
+    (micro_cards.goals.h >= 2);
+  Alcotest.(check int) "40x12 empty Attention leaves reliability slot empty (uses Hero strip)"
+    0 micro_cards.reliability.h;
+  Alcotest.(check int) "40x12 Hero band has 3 rows (row 2 hosts reliability strip)"
+    3 micro_cards.hero.h;
+
+  (* (b) App-chrome-subtracted 10-row Pulse area (40x10) with Attention items:
+     Companies keeps >= 3 rows (>= 1 interior content row) *)
+  let m_with_attn =
+    {
+      m_populated_empty_attn with
+      work =
+        Work_store.apply_asks ~observed_at:t0 [ sample_ask ]
+          m_populated_empty_attn.work;
+    }
+    |> Model.rebuild_attention
   in
-  (* (4a) Single-tier safety violation at 40x12: both hero alert and strip visible *)
-  let micro_txt, micro_rel_row = render_micro m_avail in
+  let chrome_micro_rect = Rect.make ~x:0 ~y:1 ~w:40 ~h:10 in
+  let chrome_micro_cards =
+    Pulse_layout.card_rects ~bp:Layout.Micro ~groups:groups_single m_with_attn
+      chrome_micro_rect
+  in
+  Alcotest.(check int) "40x10 with Attention keeps Attention at 4 rows" 4
+    chrome_micro_cards.attention.h;
+  Alcotest.(check bool) "40x10 with Attention keeps Companies >= 3 rows (>= 1 interior row)"
+    true (chrome_micro_cards.companies.h >= 3);
+  Alcotest.(check int) "40x10 with Attention leaves reliability slot empty" 0
+    chrome_micro_cards.reliability.h;
+
+  (* (c) 80x24 grid (20-row Pulse area, 4-row Attention, Companies cap >= 7):
+     Goals stays 5 rows (not shrunk to 4) *)
+  let m_crowded_compact =
+    let five_keepers =
+      [
+        sample_keeper ~company:"co-1" "k1";
+        sample_keeper ~company:"co-2" "k2";
+        sample_keeper ~company:"co-3" "k3";
+        sample_keeper ~company:"co-4" "k4";
+        sample_keeper ~company:"co-5" "k5";
+      ]
+    in
+    let fleet =
+      Fleet_roster.apply_keepers ~observed_at:t0 five_keepers m_avail.fleet
+    in
+    let work =
+      Work_store.apply_asks ~observed_at:t0 [ sample_ask ] m_avail.work
+    in
+    { m_avail with fleet; work } |> Model.rebuild_attention
+  in
+  let groups_five =
+    Pulse_companies_view.company_groups_for_pulse m_crowded_compact
+  in
+  let compact_20_rect = Rect.make ~x:0 ~y:2 ~w:80 ~h:20 in
+  let compact_20_cards =
+    Pulse_layout.card_rects ~bp:Layout.Compact ~groups:groups_five
+      m_crowded_compact compact_20_rect
+  in
+  Alcotest.(check int) "80x20 crowded Compact keeps Attention at 4 rows" 4
+    compact_20_cards.attention.h;
+  Alcotest.(check bool) "80x20 crowded Compact keeps Companies >= 7 rows" true
+    (compact_20_cards.companies.h >= 7);
+  Alcotest.(check int) "80x20 crowded Compact keeps Goals at 5 rows (never shrunk to 4)"
+    5 compact_20_cards.goals.h;
+  Alcotest.(check int) "80x20 crowded Compact leaves reliability slot empty (uses Hero strip)"
+    0 compact_20_cards.reliability.h;
+  let compact_20_grid = Cell_grid.create ~cols:80 ~rows:24 in
+  Screen_pulse.render ~model:m_crowded_compact ~cache ~rect:compact_20_rect
+    compact_20_grid;
+  let compact_20_strip_row =
+    grid_row_text compact_20_grid (Rect.bottom compact_20_cards.hero - 1)
+  in
   Alcotest.(check bool)
-    "40x12 Micro renders warning glyph, hero safety alert, and tier strip" true
-    (contains_substring ~needle:(Glyph.to_utf8 Glyph.Warning_triangle) micro_txt
-    && contains_substring ~needle:"안전위반 2" micro_txt
-    && contains_substring ~needle:"ext:85.0%" micro_rel_row
-    && contains_substring ~needle:"smk:—" micro_rel_row);
+    "80x20 crowded Compact renders reliability strip on Hero divider row" true
+    (contains_substring ~needle:"안전위반" compact_20_strip_row
+    && contains_substring ~needle:"ext:85.0%" compact_20_strip_row
+    && contains_substring ~needle:"smk:—" compact_20_strip_row);
+
+  (* End-to-end 40x12 AND app-chrome-subtracted 40x10 Screen_pulse.render with
+     populated Attention + Companies + Hero band: rows 0..1 preserve existing
+     Hero data and row 2 renders the tier-separated Reliability Scorecard strip
+     for all states without stealing vertical rows. *)
+  let warn = Glyph.to_utf8 Glyph.Warning_triangle in
+  let render_micro_at ~rect model =
+    let g = Cell_grid.create ~cols:40 ~rows:12 in
+    Screen_pulse.render ~model ~cache ~rect g;
+    let strip_y = rect.Rect.y + 2 in
+    let hero_rows_01 =
+      grid_row_text g rect.Rect.y ^ "\n" ^ grid_row_text g (rect.Rect.y + 1)
+    in
+    (grid_all_text g, hero_rows_01, grid_row_text g strip_y)
+  in
+  let with_scorecard_on base sc =
+    {
+      base with
+      runtime =
+        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0 sc
+          base.runtime;
+    }
+  in
+  (* (4a) Single-tier safety violation at 40x12 AND chrome-subtracted 40x10 *)
+  let micro_txt, micro_hero01, micro_rel_row =
+    render_micro_at ~rect:micro_rect m_populated_empty_attn
+  in
+  Alcotest.(check bool) "40x12 Hero rows 0..1 preserve existing Fleet data" true
+    (contains_substring ~needle:"플릿" micro_hero01
+    && contains_substring ~needle:"1/1" micro_hero01);
+  Alcotest.(check bool)
+    "40x12 Micro renders single-tier safety violation strip cleanly" true
+    (contains_substring ~needle:warn micro_rel_row
+    && contains_substring ~needle:"위반" micro_rel_row
+    && contains_substring ~needle:("ext:85.0% " ^ warn ^ "2") micro_rel_row
+    && contains_substring ~needle:"smk:—" micro_rel_row
+    && contains_substring ~needle:"ext:85.0%" micro_txt);
+  let _chrome_txt, chrome_hero01, chrome_rel_row =
+    render_micro_at ~rect:chrome_micro_rect m_with_attn
+  in
+  Alcotest.(check bool)
+    "40x10 chrome-subtracted Micro preserves Hero rows 0..1 and renders strip"
+    true
+    (contains_substring ~needle:"플릿" chrome_hero01
+    && contains_substring ~needle:("ext:85.0% " ^ warn ^ "2") chrome_rel_row
+    && contains_substring ~needle:"smk:—" chrome_rel_row);
 
   (* (4b) Dual-tier safety violations at 40x12 keep official vs smoke separate (never summed to 3) *)
   let dual_violation_scorecard =
@@ -496,20 +635,16 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
           { av with internal_smoke = smoke_with_violation }
     | Wire_reliability_scorecard.Unavailable -> sample_available_scorecard
   in
-  let m_dual =
-    {
-      m0 with
-      lang = Say.Lang_ko;
-      runtime =
-        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
-          dual_violation_scorecard m0.runtime;
-    }
+  let m_dual = with_scorecard_on m_with_attn dual_violation_scorecard in
+  let _dual_txt, _dual_hero01, dual_rel_row =
+    render_micro_at ~rect:micro_rect m_dual
   in
-  let dual_micro_txt, dual_rel_row = render_micro m_dual in
-  Alcotest.(check bool) "40x12 dual-tier safety alert keeps tiers separate" true
-    (contains_substring ~needle:"ext:2 smk:1" dual_micro_txt
-    && contains_substring ~needle:"ext:85.0%" dual_rel_row
-    && contains_substring ~needle:"smk:—" dual_rel_row);
+  Alcotest.(check bool)
+    "40x12 dual-tier safety violations stay separate per tier (never summed to 3)"
+    true
+    (contains_substring ~needle:("ext:85.0% " ^ warn ^ "2") dual_rel_row
+    && contains_substring ~needle:("smk:— " ^ warn ^ "1") dual_rel_row
+    && not (contains_substring ~needle:(warn ^ "3") dual_rel_row));
 
   (* (1) Violation-free measured tiers at 40x12 render distinct ext vs smk pass rates *)
   let clean_measured_scorecard =
@@ -545,24 +680,15 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
             };
       }
   in
-  let m_clean_micro =
-    {
-      m0 with
-      lang = Say.Lang_ko;
-      runtime =
-        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
-          clean_measured_scorecard m0.runtime;
-    }
+  let m_clean_micro = with_scorecard_on m_with_attn clean_measured_scorecard in
+  let clean_micro_txt, _clean_hero01, clean_rel_row =
+    render_micro_at ~rect:micro_rect m_clean_micro
   in
-  let clean_micro_txt, clean_rel_row = render_micro m_clean_micro in
   Alcotest.(check bool)
     "40x12 Micro renders violation-free tier-separated pass rates" true
     (contains_substring ~needle:"ext:90.0%" clean_micro_txt
     && contains_substring ~needle:"smk:50.0%" clean_micro_txt
-    && not
-         (contains_substring
-            ~needle:(Glyph.to_utf8 Glyph.Warning_triangle)
-            clean_rel_row));
+    && not (contains_substring ~needle:warn clean_rel_row));
 
   (* (2) Unmeasured (None / absent) tiers at 40x12 render explicit — and never 0% *)
   let unmeasured_scorecard =
@@ -586,16 +712,10 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
             };
       }
   in
-  let m_unmeas_micro =
-    {
-      m0 with
-      lang = Say.Lang_ko;
-      runtime =
-        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
-          unmeasured_scorecard m0.runtime;
-    }
+  let m_unmeas_micro = with_scorecard_on m_with_attn unmeasured_scorecard in
+  let unmeas_micro_txt, _unmeas_hero01, unmeas_rel_row =
+    render_micro_at ~rect:micro_rect m_unmeas_micro
   in
-  let unmeas_micro_txt, unmeas_rel_row = render_micro m_unmeas_micro in
   Alcotest.(check bool)
     "40x12 Micro renders explicit — for unmeasured tiers without 0%" true
     (contains_substring ~needle:"ext:—" unmeas_micro_txt
@@ -604,35 +724,33 @@ let test_scorecard_tier_separation_honesty_and_rendering () =
 
   (* (3) UNAVAILABLE scorecard at 40x12 renders UNAVAILABLE explicitly and never 0% *)
   let m_unavail_micro =
-    {
-      m0 with
-      lang = Say.Lang_ko;
-      runtime =
-        Pulse_scorecard.apply_reliability_scorecard ~observed_at:t0
-          Wire_reliability_scorecard.Unavailable m0.runtime;
-    }
+    with_scorecard_on m_with_attn Wire_reliability_scorecard.Unavailable
   in
-  let unavail_micro_txt, unavail_rel_row = render_micro m_unavail_micro in
+  let unavail_micro_txt, _unavail_hero01, unavail_rel_row =
+    render_micro_at ~rect:micro_rect m_unavail_micro
+  in
   Alcotest.(check bool)
     "40x12 Micro renders UNAVAILABLE explicitly without 0%" true
     (contains_substring ~needle:"UNAVAILABLE" unavail_micro_txt
     && not (contains_substring ~needle:"0%" unavail_rel_row));
 
-  (* (5) Failed scorecard read at 40x12 surfaces error text in strip *)
+  (* (5) Failed scorecard read at 40x12 surfaces sanitized failure in strip *)
   let m_failed_micro =
     {
-      m0 with
+      m_with_attn with
       lang = Say.Lang_en;
       runtime =
         {
-          m0.runtime with
+          m_with_attn.runtime with
           reliability_scorecard =
             Observed.failed ~reason:"scorecard unavailable" ~retryable:true
               ~at:t0;
         };
     }
   in
-  let failed_micro_txt, _failed_rel_row = render_micro m_failed_micro in
+  let failed_micro_txt, _failed_hero01, _failed_rel_row =
+    render_micro_at ~rect:micro_rect m_failed_micro
+  in
   Alcotest.(check bool) "40x12 Micro renders failed scorecard reason" true
     (contains_substring ~needle:"scorecard unavailable" failed_micro_txt);
 

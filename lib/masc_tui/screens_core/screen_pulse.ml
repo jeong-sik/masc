@@ -30,5 +30,24 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     Pulse_goals_view.render_goals_and_scorecard_panel grid ~cache ~rect:cards.goals ~theme ~model
       ~bp;
     Pulse_board_view.render_world_pulse_panel grid ~cache ~rect:cards.world ~theme ~model ~bp;
-    Pulse_reliability_view.render_reliability_panel grid ~cache ~rect:cards.reliability ~theme
-      ~model ~bp
+    if not (Rect.is_empty cards.reliability) then
+      Pulse_reliability_view.render_reliability_panel grid ~cache ~rect:cards.reliability ~theme
+        ~model ~bp
+    else if cards.hero.h >= 3 then
+      (* On tight Micro/Compact heights where World cannot spare rows for a
+         dedicated card, draw the 1-row tier-separated reliability strip on the
+         bottom divider row of the Hero band so Attention/Companies/Goals keep
+         100% of their vertical space and rows 0..1 of the Hero band remain
+         untouched. *)
+      match Pulse_scorecard.reliability_scorecard_view model with
+      | Pulse_scorecard.Reliability_unreported -> ()
+      | Pulse_scorecard.Reliability_loading
+      | Pulse_scorecard.Reliability_available _
+      | Pulse_scorecard.Reliability_unavailable
+      | Pulse_scorecard.Reliability_failed _ ->
+          let strip_rect =
+            Rect.make ~x:cards.hero.x ~y:(Rect.bottom cards.hero - 1)
+              ~w:cards.hero.w ~h:1
+          in
+          Pulse_reliability_view.render_reliability_panel grid ~cache
+            ~rect:strip_rect ~theme ~model ~bp

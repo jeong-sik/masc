@@ -893,7 +893,14 @@ let test_model_retry_requires_same_endpoint () =
   Alcotest.(check bool) "different request path" false
     (matches { current with request_path = "/v1/responses" })
 
-let test_model_retry_uses_eligible_runtime ~refuse_retry () =
+(* What the model that takes over inside the attempt does with its first
+   request. *)
+type takeover =
+  | Calls_a_tool
+  | Refuses
+  | Is_cut_short  (** Its answer stops at the output limit with nothing usable. *)
+
+let test_model_retry_uses_eligible_runtime takeover () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -919,18 +926,30 @@ data: [DONE]
 
 |} index
   in
+  let cut_short = {|data: {"id":"cut-short","model":"test-next","choices":[{"index":0,"delta":{"role":"assistant","content":"the output limit stopped"},"finish_reason":null}]}
+
+data: {"id":"cut-short","model":"test-next","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
+
+data: [DONE]
+
+|}
+  in
   let handler _connection _request body =
     let body = Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) in
     requests := body :: !requests;
-    if refuse_retry && List.length !requests = 4 then
+    match takeover, List.length !requests with
+    | Refuses, 4 ->
       Cohttp_eio.Server.respond_string ~status:`Too_many_requests
         ~headers:(Cohttp.Header.of_list ["content-type", "application/json"; "retry-after", "137"])
         ~body:{|{"error":{"type":"rate_limit_error","message":"throttled"}}|} ()
-    else
+    | (Calls_a_tool | Refuses | Is_cut_short), sent ->
     let response =
-      match List.length !requests with
-      | (1 | 4) as index -> tool_round index
-      | 2 | 3 ->
+      match takeover, sent with
+      | Is_cut_short, 4 -> cut_short
+      | (Calls_a_tool | Refuses | Is_cut_short), 1
+      | Calls_a_tool, 4
+      | Is_cut_short, 5 -> tool_round sent
+      | (Calls_a_tool | Refuses | Is_cut_short), (2 | 3) ->
         Eio.Time.sleep env#clock 1.;
         ""
       | _ ->
@@ -1112,6 +1131,7 @@ recommended_temperature = 1.0
             ~keeper_name:session_id ~keeper_turn_ref:turn_ref ~runtime_id:"retry_lane"
             ~base_path:root ~media_store:(Core.History.Memory_store.create ())
             ~goal:"Read a value" ~system_prompt:"Use lookup to read values."
+            ~accept:Keeper_tooling.Response.accepts_response
             ~agent_core_tools:[tool] ~on_event:(fun _ -> ()) ~on_model:(fun asked -> model := asked)
             ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
               failed_owners := runtime_id :: !failed_owners)
@@ -1138,9 +1158,10 @@ recommended_temperature = 1.0
       !requests;
     let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
     let owners = [primary.id; primary.id; primary.id; next.id] in
-    Alcotest.(check (list string)) "invocation journal retains the original owner"
-      [primary.id] !journal_owners;
-    if refuse_retry then (
+    Alcotest.(check (list string)) "every invocation journal retains the original owner"
+      [primary.id] (List.sort_uniq String.compare !journal_owners);
+    match takeover with
+    | Refuses ->
       Alcotest.(check bool) "the final model refused the request" true (Result.is_error result);
       Alcotest.(check (list string)) "no other replay after the saved tool" sent models;
       Alcotest.(check (list (option string))) "the saved tool ran once, for the first model"
@@ -1154,8 +1175,13 @@ recommended_temperature = 1.0
               retry_after))
       in
       Alcotest.(check (option (float 0.))) "primary did not issue the 429" None (wait primary.id);
-      Alcotest.(check (option (float 0.))) "retry owns its stated wait" (Some 137.) (wait next.id))
-    else (
+      Alcotest.(check (option (float 0.))) "retry owns its stated wait" (Some 137.) (wait next.id)
+    | Calls_a_tool | Is_cut_short ->
+      (* The cut answer costs one request more; its continuation is still the
+         model that took over. *)
+      let later = match takeover with
+        | Is_cut_short -> 2
+        | Calls_a_tool | Refuses -> 1 in
       (match result with
        | Error error -> Alcotest.fail (Core.Error.to_string error)
        | Ok selected ->
@@ -1166,9 +1192,9 @@ recommended_temperature = 1.0
       Alcotest.(check (option string)) "last response belongs to the alternate"
         (Some next.id) (List.nth_opt !response_owners 0);
       Alcotest.(check (list string)) "retry, eligible candidate, and next round"
-        (sent @ ["test-next"]) models;
+        (sent @ List.init later (fun _ -> "test-next")) models;
       Alcotest.(check (list string)) "subsequent round stays on the selected model"
-        (owners @ [next.id]) (List.rev !wire_owners))))))
+        (owners @ List.init later (fun _ -> next.id)) (List.rev !wire_owners)))))
 ;;
 
 (* #58097: both lanes with a continuation (heartbeat [Restart_cycle] and
@@ -1714,9 +1740,11 @@ let suites =
       ] )
   ; ( "model_retry"
     , [ Alcotest.test_case "eligible runtime serves the replay and next round" `Quick
-            (test_model_retry_uses_eligible_runtime ~refuse_retry:false)
+            (test_model_retry_uses_eligible_runtime Calls_a_tool)
       ; Alcotest.test_case "refusing model retry owns the wait without replaying the tool" `Quick
-            (test_model_retry_uses_eligible_runtime ~refuse_retry:true)
+            (test_model_retry_uses_eligible_runtime Refuses)
+      ; Alcotest.test_case "an answer cut short goes on with the model that gave it" `Quick
+            (test_model_retry_uses_eligible_runtime Is_cut_short)
       ; Alcotest.test_case "requires the same endpoint and protocol" `Quick
             test_model_retry_requires_same_endpoint
       ] )

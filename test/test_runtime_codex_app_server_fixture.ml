@@ -784,7 +784,8 @@ let direct_history = Keeper_types_support.Direct_user, Keeper_types_support.Dire
 (* Where the fixture's turns keep their sessions, one directory for a trace. *)
 let production_fixture_session_base ~base_path = Filename.concat base_path "keeper-sessions"
 
-let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run -> run ()) ~keeper_turn_id
+let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run -> run ())
+    ?(turn_ctx_cell = Keeper_tool_call_log.create_turn_ctx_cell ()) ~keeper_turn_id
     ~history:(history_user_source, history_assistant_source)
     ~after_turn
     ~dynamic_context_for_tools
@@ -900,8 +901,7 @@ steps = [%s]
                                 ~publication_recovery
                                 ~profile_defaults:
                                   Keeper_types_profile_defaults.empty_keeper_profile_defaults
-                                ~turn_ctx_cell:
-                                  (Keeper_tool_call_log.create_turn_ctx_cell ())
+                                ~turn_ctx_cell
                                 ~base_dir:(production_fixture_session_base ~base_path)
                                 ~max_context:400_000
                                 ~build_turn_prompt:

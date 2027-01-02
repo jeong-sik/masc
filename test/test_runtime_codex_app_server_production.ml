@@ -314,12 +314,16 @@ let test_production_runtime_walk_receipt ~recover () =
             (Yojson.Safe.to_string Yojson.Safe.Util.(trust |> member "execution" |> member "runtime_lane_observation"));
           Printf.printf "RUNTIME_WALK_PRODUCER_RECEIPT %s\n%!" (Yojson.Safe.to_string raw)
         in
-        let result=run_production_keeper_turn_as ~keeper_turn_id:1 ~history:direct_history
+        let turn_ctx_cell=Keeper_tool_call_log.create_turn_ctx_cell () in
+        let result=run_production_keeper_turn_as ~turn_ctx_cell ~keeper_turn_id:1 ~history:direct_history
           ~after_turn
           ~dynamic_context_for_tools:None ~http_fixture:(Some http_fixture)
           ~base_path ~trace_id ~user_message:"Reply without tools."
           ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
         check bool "production result matches scenario" recover (Result.is_ok result);
+        check (option string) "the turn's tools are told the model that took over"
+          (Some (snd (if recover then codex_step else last_http)))
+          (Keeper_tool_call_log_context.get_turn_context_record ~cell:turn_ctx_cell ()).model;
         check bool "the actual stored receipt was inspected" true !receipt_seen;
         match List.rev !requests with
         | "projection-http-fixture"::rest ->

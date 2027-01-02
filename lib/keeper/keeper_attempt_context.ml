@@ -116,15 +116,17 @@ let ledger_session (ctx : try_provider_ctx) =
   | None -> "-"
 ;;
 
+let went_on_with (ctx : try_provider_ctx) =
+  Option.bind ctx.model_retry_failover
+    (fun (failover : Agent_core.Agent.Advanced.model_retry_failover) ->
+       failover.active_provider ())
+;;
+
 let active_input_limit_of_ctx
       ~(fallback : Llm_provider.Input_budget.t option Lazy.t)
       (ctx : try_provider_ctx)
   =
-  match
-    Option.bind ctx.model_retry_failover
-      (fun (failover : Agent_core.Agent.Advanced.model_retry_failover) ->
-         failover.active_provider ())
-  with
+  match went_on_with ctx with
   | Some active_provider -> Keeper_turn_input_limit.input_limit_of_provider_config active_provider
   | None -> Lazy.force fallback
 ;;

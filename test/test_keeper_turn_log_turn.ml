@@ -698,7 +698,7 @@ let test_final_receipt_evidence =
     handoff (Whole_input_transmitted [ { carrier with content = [ Text "" ] } ]);
     measured "an observed empty carrier is distinguishable" (Some 0);
     Requests.begin_attempt requests
-      { routing_run_id = "route"; runtime_id = "test-runtime"; model = None; lane_attempt_index = 1
+      { routing_run_id = "route"; runtime_id = "test-runtime"; lane_attempt_index = 1
       ; checkpoint_owner = Masc_agent_core; supports_request_only_context = true
       ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
       ; tool_surface_enabled = false; usage_report = Each_agent_core_response };

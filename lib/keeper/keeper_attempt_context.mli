@@ -203,4 +203,8 @@ val emit_carried_range_retry_manifest : try_provider_ctx -> retry:int -> (string
 
 val ledger_session : try_provider_ctx -> string
 
+val went_on_with : try_provider_ctx -> Llm_provider.Provider_config.t option
+(** The settings of the model that took over inside the attempt
+    ({!Keeper_model_retry}), or [None] while the candidate itself answers. *)
+
 val active_input_limit_of_ctx : fallback:Llm_provider.Input_budget.t option Lazy.t -> try_provider_ctx -> Llm_provider.Input_budget.t option

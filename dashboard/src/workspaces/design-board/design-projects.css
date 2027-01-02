@@ -1,0 +1,456 @@
+/* Projects: folders and single designs on the table, what one project has in it, and where somebody puts designs together. */
+
+/* ── Below the questions ── */
+
+.db-heads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  margin-top: 72px;
+}
+
+.db-heads > h2 {
+  font-size: var(--fs-28);
+  font-weight: 700;
+}
+
+.db-heads > .db-key {
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  font-size: var(--fs-14);
+}
+
+.db-designs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(44%, 220px), 1fr));
+  gap: var(--sp-6) var(--sp-4);
+  margin-top: var(--sp-4);
+}
+
+.db-designs .db-leaf {
+  max-height: 200px;
+}
+
+.db-designs .db-bundle > strong {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-16);
+  overflow-wrap: anywhere;
+}
+
+/* The project of a design that lies outside of it here. */
+.db-bundle > .db-quiet > b {
+  color: var(--db-on-mat);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* ── A folder ── */
+
+.db-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--sp-6);
+  margin-top: var(--sp-4);
+}
+
+.db-folder {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+}
+
+/* They stand in the folder: long or short, all of them end behind its front. */
+.db-sheets {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: flex-end;
+  height: 148px;
+  padding-inline: var(--sp-4);
+}
+
+.db-sheets > .db-leaf {
+  flex: 0 1 30%;
+  min-height: 60%;
+  max-height: 100%;
+  transition: translate var(--t-med) var(--ease-out);
+}
+
+.db-pocket {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-1);
+  align-items: flex-start;
+  margin-top: -24px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border-radius: 0 var(--radius-lg) var(--radius-lg);
+  color: var(--db-ink);
+  background: var(--db-beam);
+  box-shadow: 0 -3px 10px var(--db-drop), 0 8px 20px var(--db-drop);
+}
+
+/* Its tab. */
+.db-pocket::before {
+  content: "";
+  position: absolute;
+  bottom: calc(100% - 1px);
+  left: 0;
+  width: 40%;
+  height: 14px;
+  border-radius: var(--radius-lg) 0 0;
+  background: inherit;
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 100%, 0 100%);
+}
+
+.db-pocket > strong {
+  font-size: var(--fs-20);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.db-table .db-pocket > .db-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  color: var(--db-quiet);
+}
+
+/* Something in it waits for the person. */
+.db-due {
+  margin-top: var(--sp-2);
+  padding: var(--sp-0) var(--sp-3);
+  border-radius: var(--radius-pill);
+  color: #ffffff;
+  background: var(--db-tied);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+@media (hover: hover) {
+  .db-folder:hover .db-leaf {
+    translate: 0 -8px;
+  }
+}
+
+.db-folder:active .db-leaf {
+  translate: 0 3px;
+}
+
+/* ── One project ── */
+
+/* A long name stays beside the way back. What can be done goes below it where there is no room. */
+.db-named {
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+}
+
+.db-named > h1 {
+  flex: 1 1 min(320px, 100% - 60px);
+  overflow-wrap: anywhere;
+}
+
+.db-named > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+.db-jumps > .db-key {
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  font-size: var(--fs-14);
+}
+
+.db-within {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 44px var(--sp-6);
+  align-items: start;
+  margin-top: var(--sp-6);
+}
+
+.db-within h2 {
+  font-size: var(--fs-20);
+  font-weight: 700;
+  scroll-margin-top: var(--sp-4);
+}
+
+.db-within h2 > small {
+  font-size: var(--fs-16);
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.db-within .db-bundles {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  margin-bottom: 44px;
+}
+
+/* What its designs have in common. */
+.db-shared {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-6);
+  padding: var(--sp-4);
+  border-radius: var(--radius-lg);
+  color: var(--db-ink);
+  background: var(--db-beam);
+  box-shadow: var(--shadow-2);
+}
+
+.db-shared ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: var(--sp-5);
+  margin-top: var(--sp-3);
+  list-style: none;
+}
+
+.db-shared li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  align-content: start;
+  justify-items: start;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.db-shared li > .db-leaves {
+  width: 100%;
+  margin-bottom: var(--sp-2);
+}
+
+.db-shared li > .db-leaves:not([data-whole]) > .db-leaf {
+  max-height: 260px;
+}
+
+.db-shared li > .db-leaves[data-whole] > .db-leaf {
+  max-height: none;
+}
+
+.db-shared .db-key {
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  font-size: var(--fs-14);
+}
+
+.db-shared li > .db-key {
+  margin-bottom: var(--sp-2);
+}
+
+.db-shared section > .db-key {
+  width: 100%;
+  margin-top: var(--sp-4);
+}
+
+.db-shared li > a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  width: 100%;
+  color: inherit;
+}
+
+.db-table .db-shared .db-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  color: var(--db-quiet);
+}
+
+.db-shared .db-quiet > a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* As large as on its page, or as there is room for. */
+.db-cutting {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--db-paper);
+  outline: 1px solid color-mix(in oklch, var(--db-ink) 20%, transparent);
+  transition: outline-color var(--t-fast) var(--ease);
+}
+
+.db-cutting > img {
+  position: absolute;
+  max-width: none;
+  height: auto;
+}
+
+@media (hover: hover) {
+  .db-shared li > a:hover > .db-cutting {
+    outline: 2px solid var(--db-ink);
+  }
+}
+
+@container db-room (width >= 960px) {
+  .db-within:has(> .db-shared) {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+
+  .db-jumps {
+    display: none;
+  }
+}
+
+/* What a design belongs to, above what it is for. */
+.db-in {
+  display: inline-flex;
+  gap: var(--sp-2);
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.db-in > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+/* ── Putting designs together ── */
+
+/* It stays in sight while somebody goes through the designs, at the very top: the table has a space there, and a row
+   that sticks would stop below it. */
+.db-gather {
+  position: sticky;
+  z-index: 3;
+  top: calc(-1 * var(--sp-5));
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: flex-end;
+  margin: var(--sp-4) calc(-1 * var(--db-side)) 0;
+  padding: var(--sp-3) var(--db-side);
+  color: var(--db-ink);
+  background: var(--db-beam);
+  box-shadow: 0 6px 16px var(--db-drop);
+}
+
+.db-gather > label {
+  display: grid;
+  flex: 0 1 24rem;
+  gap: var(--sp-1);
+  min-width: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.db-gather > label > input {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 var(--sp-3);
+  border: 1px solid color-mix(in oklch, var(--db-ink) 24%, transparent);
+  border-radius: 4px;
+  color: var(--db-ink);
+  background: var(--db-soft);
+  font: inherit;
+  font-size: var(--fs-16);
+  font-weight: 400;
+}
+
+.db-gather > label > input::placeholder {
+  color: var(--db-quiet);
+  opacity: 1;
+}
+
+.db-gather > .db-key {
+  flex: none;
+  padding-inline: var(--sp-4);
+}
+
+.db-gather > :is(.db-quiet, [role="alert"]) {
+  flex-basis: 100%;
+}
+
+.db-table .db-gather > .db-quiet {
+  color: var(--db-quiet);
+}
+
+.db-gather > .db-quiet:empty {
+  display: none;
+}
+
+.db-gather + .db-designs {
+  margin-top: var(--sp-5);
+}
+
+.db-pick {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* The mat is to be seen between a page and its line, or a light page would hide that. */
+.db-pick .db-leaf {
+  transition: outline-color var(--t-fast) var(--ease), scale var(--t-fast) var(--ease-out);
+  outline: 3px solid transparent;
+  outline-offset: 3px;
+}
+
+.db-pick:has(:checked) .db-leaf {
+  outline-color: var(--db-on-mat);
+}
+
+.db-pick:active .db-leaf {
+  scale: 0.97;
+}
+
+/* Away from the corner where a page has its title. One that gets the focus comes clear of the row above. */
+.db-pick input {
+  position: absolute;
+  z-index: 2;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  scroll-margin-top: 200px;
+  appearance: none;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.5) center / 20px no-repeat;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), scale var(--t-med) var(--ease-out);
+}
+
+.db-pick input:checked {
+  background-color: var(--db-tied);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 5 5L19.5 7'/%3E%3C/svg%3E");
+  scale: 1.1;
+}
+
+@media (forced-colors: active) {
+  .db-pick input {
+    appearance: auto;
+  }
+
+  .db-pick:has(:checked) .db-leaf {
+    outline-color: Highlight;
+  }
+
+  .db-pocket,
+  .db-shared,
+  .db-gather {
+    border: 1px solid CanvasText;
+  }
+}

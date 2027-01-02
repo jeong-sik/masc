@@ -3,8 +3,8 @@
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { err } from '../../lib/result'
-import type { Card, Draft, Pin, Release, Round } from './design-answers'
-import type { Line, Reply } from './design-line'
+import type { Card, Draft, Drawing, Pin, ProjectPage, Release, Round } from './design-answers'
+import type { Acts, Line, Reply } from './design-line'
 
 /** `whole` says that this is all there is, as far as the studio has told. `trouble` is why the latest reading failed
  *  while an earlier one still stands. */
@@ -25,6 +25,7 @@ export interface Front {
 
 export interface Design {
   readonly design: string
+  readonly project?: string
   readonly brief: string
   readonly owner: string
   readonly readers: readonly string[]
@@ -131,19 +132,24 @@ function watched<T>(known: Signal<Known<T>>, read: Read, goesOn: (value: T) => b
   return one
 }
 
-const isDrawing = ({ state }: Draft): boolean => state === 'drawing'
+const isDrawing = ({ state }: Pick<Drawing, 'state'>): boolean => state === 'drawing'
 
 export interface DesignStore {
   readonly front: ReadonlySignal<Known<Front>>
   design(name: string): ReadonlySignal<Known<Design>>
+  /** One that no design belongs to has nothing in it. */
+  project(name: string): ReadonlySignal<Known<ProjectPage>>
   /** Reads now, and again after every `refresh` until the returned function is called. */
   watchFront(): () => void
   watchDesign(name: string): () => void
+  watchProject(name: string): () => void
   refresh(): void
   /** Reads a design now, whether somebody watches it or not. */
   readDesign(name: string): Promise<void>
   /** Shows what a person just did there, before the next reading says it too. */
   amend(name: string, change: (design: Design) => Design): void
+  /** The same after a person put designs into a project, or took some out. */
+  arranged(change: Acts['arrange']): void
 }
 
 export function openStore(line: Line): DesignStore {
@@ -166,6 +172,7 @@ export function openStore(line: Line): DesignStore {
     }
     const one = watched(known, holds => readPages(known, holds, readPage, (before, page) => ({
       design: page.design,
+      project: page.project,
       brief: page.brief,
       owner: page.owner,
       readers: page.readers,
@@ -175,6 +182,24 @@ export function openStore(line: Line): DesignStore {
       releases: added(before?.releases, page.releases, release => release.version),
     })), ({ drafts }) => drafts.some(isDrawing))
     designs.set(name, one)
+    return one
+  }
+
+  const projects = new Map<string, Watched<ProjectPage>>()
+  function projectOf(name: string): Watched<ProjectPage> {
+    const had = projects.get(name)
+    if (had !== undefined) return had
+    const known = signal<Known<ProjectPage>>({ kind: 'unread' })
+    const readPage = async () => {
+      const page = await line.read('project', { project: name })
+      if (page.ok && page.value.project !== name) return err('요청한 프로젝트와 다른 기록을 받았습니다.')
+      return page
+    }
+    // The studio tells it in one page.
+    const one = watched(known,
+      holds => readPages<ProjectPage & { readonly next_offset?: number }, ProjectPage>(known, holds, readPage, (_, page) => page),
+      page => [...page.designs, ...page.foundations].some(isDrawing))
+    projects.set(name, one)
     return one
   }
 
@@ -190,11 +215,12 @@ export function openStore(line: Line): DesignStore {
   return {
     front,
     design: name => designOf(name).known,
+    project: name => projectOf(name).known,
     watchFront: () => watch(frontRead),
     watchDesign: name => watch(designOf(name)),
+    watchProject: name => watch(projectOf(name)),
     refresh() {
-      if (frontRead.watchers > 0) void frontRead.read.now()
-      for (const one of designs.values()) if (one.watchers > 0) void one.read.now()
+      for (const one of [frontRead, ...designs.values(), ...projects.values()]) if (one.watchers > 0) void one.read.now()
     },
     readDesign: name => designOf(name).read.now(),
     amend(name, change) {
@@ -202,6 +228,34 @@ export function openStore(line: Line): DesignStore {
       const had = known.peek()
       if (had.kind === 'known') known.value = { ...had, value: change(had.value) }
       read.outdate()
+    },
+    arranged({ project, was = project, into, out }) {
+      const moved = <T extends { readonly design: string; readonly project?: string }>(one: T): T => ({
+        ...one,
+        project: into.includes(one.design) ? project
+          : one.project !== was ? one.project
+          : out.includes(one.design) ? undefined : project,
+      })
+      const had = front.peek()
+      if (had.kind === 'known') {
+        const { cards, designs } = had.value
+        front.value = { ...had, value: {
+          ...had.value, designs: designs.map(moved),
+          cards: Object.fromEntries(Object.entries(cards).map(([name, card]) => [name, moved(card)])),
+        } }
+      }
+      frontRead.read.outdate()
+      for (const { known, read } of designs.values()) {
+        const had = known.peek()
+        if (had.kind === 'known') known.value = { ...had, value: moved(had.value) }
+        read.outdate()
+      }
+      // What the designs of a project share is for the studio to say, also of one that a design has left.
+      for (const { known, read, watchers } of projects.values()) {
+        known.value = { kind: 'unread' }
+        read.outdate()
+        if (watchers > 0) void read.now()
+      }
     },
   }
 }

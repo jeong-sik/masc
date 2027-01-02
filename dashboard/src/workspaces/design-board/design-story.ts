@@ -4,7 +4,9 @@ import { memo, useEffect, useMemo } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { designBoardPath, designDraftLink, designQuestionLink, type DesignDraftLinkOptions } from '../../routes/paths'
+import {
+  designBoardPath, designDraftLink, designProjectLink, designQuestionLink, type DesignDraftLinkOptions,
+} from '../../routes/paths'
 import { formatBytes } from '../settings/settings-number-format'
 import type { Draft, Facet, Release, Round, Shot } from './design-answers'
 import type { Board } from './design-board'
@@ -255,6 +257,8 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
   const story = (shown ? rows?.all : rows?.cards) ?? []
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
+  const project = design?.project
+  const above = project === undefined ? designBoardPath(installationId) : designProjectLink(installationId, project)
 
   useEffect(() => shown ? store.watchDesign(name) : undefined, [store, name, shown])
   useNear(table, shelf, shown)
@@ -284,11 +288,19 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
   return html`
     <div ref=${table} className="db-table" hidden=${!shown} onScroll=${onScroll}>
       <header className="db-title">
-        <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
+        <a
+          className="db-sign db-back" href=${`#${above}`}
+          aria-label=${project === undefined ? '볼 것으로 돌아가기' : `${project} 프로젝트로 돌아가기`} title=${project ?? '볼 것'}
+        >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
         <h1>${name}</h1>
       </header>
+      ${shown && project !== undefined && html`
+        <a className="db-in" href=${`#${above}`}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+          ${project}
+        </a>`}
       ${shown && design !== undefined && html`<p>${design.brief}</p><${DesignReaders} board=${board} design=${design} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>

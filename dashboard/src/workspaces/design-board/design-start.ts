@@ -64,11 +64,14 @@ function opening() {
     change: signal<Original>({ design: '', draft: null }),
   }
 }
-const briefs = new WeakMap<Board, ReturnType<typeof opening>>()
+const briefs = new WeakMap<Board, Map<string | undefined, ReturnType<typeof opening>>>()
 
-function briefOn(board: Board) {
-  const request = briefs.get(board) ?? opening()
-  briefs.set(board, request)
+/** What somebody writes for one project stays there. */
+function briefOn(board: Board, project: string | undefined) {
+  const here = briefs.get(board) ?? new Map<string | undefined, ReturnType<typeof opening>>()
+  briefs.set(board, here)
+  const request = here.get(project) ?? opening()
+  here.set(project, request)
   return request
 }
 
@@ -77,11 +80,14 @@ export function messageOf(
   goal: { readonly goalId: string; readonly title: string } | undefined,
   reference: Reference | null = null,
   kind: NewKind = 'screen',
+  project?: string,
 ): string {
   const parts = kind === 'parts'
   return [
     parts ? 'Design Studio에서 재사용할 기본 컴포넌트 견본을 새 디자인으로 만들어 주세요.'
       : 'Design Studio에서 새 디자인을 시작해 주세요.',
+    project && `「${project}」 프로젝트의 디자인입니다. 먼저 design_read ${JSON.stringify({ project })}로 바탕과 부품을 읽고, 있는 것을 이어서 써 주세요.`,
+    project && '새 디자인은 design_draw에 같은 project를 적어 이 프로젝트에 넣어 주세요.',
     goal && `관련 Goal — ${goal.title} (${goal.goalId})`,
     text.trim(),
     reference?.link ? `참고할 원본 — ${reference.link.href}` : '',
@@ -95,7 +101,13 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
-interface StartProps { readonly board: Board; readonly designs: readonly Card[] }
+interface StartProps {
+  readonly board: Board
+  /** Those that somebody can go on from, and whose Keepers stand first. */
+  readonly designs: readonly Card[]
+  /** What the new design belongs to. */
+  readonly project?: string
+}
 
 // An option is one line.
 const NOTE_IN_A_LIST = 40
@@ -139,8 +151,8 @@ function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<O
   `
 }
 
-export function DesignStart({ board, designs }: StartProps) {
-  const opened = briefOn(board)
+export function DesignStart({ board, designs, project }: StartProps) {
+  const opened = briefOn(board, project)
   const kind = opened.kind.value
   return html`
     <section className="db-start" aria-label="새 디자인 요청">
@@ -151,11 +163,13 @@ export function DesignStart({ board, designs }: StartProps) {
       </div>
       ${kind === 'change'
         ? html`<${ChangeDraft} board=${board} designs=${designs} choice=${opened.change} />`
-        : html`<${NewDesign} key=${kind} kind=${kind} request=${opened[kind]} owners=${designs.map(row => row.owner)} />`}
+        : html`<${NewDesign} key=${kind} kind=${kind} request=${opened[kind]} owners=${designs.map(row => row.owner)} project=${project} />`}
     </section>`
 }
 
-function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<State>; owners: readonly string[] }) {
+function NewDesign({ kind, request, owners, project }: {
+  kind: NewKind; request: Signal<State>; owners: readonly string[]; project: string | undefined
+}) {
   const state = request.value
   const recipients = useRecipients()
   const { people } = recipients
@@ -212,7 +226,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
             onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => write({ keeper: currentTarget.value })}>
             <option value="">Keeper 선택</option>
             ${options('Goal에 연결된 작업 담당', everyone.filter(k => linked.has(k.name)))}
-            ${options('이 보드에서 시안을 만든 Keeper', everyone.filter(k => !linked.has(k.name) && drawn.has(k.name)))}
+            ${options(`이 ${project === undefined ? '보드' : '프로젝트'}에서 시안을 만든 Keeper`, everyone.filter(k => !linked.has(k.name) && drawn.has(k.name)))}
             ${options(unknown ? '선택 가능한 Keeper' : '다른 Keeper', everyone.filter(k => !linked.has(k.name) && !drawn.has(k.name)))}
           </select>
         </label>
@@ -257,7 +271,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
         <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
           if (ready) {
             setEditingReference(false)
-            void send(request, state, keeper.name, messageOf(state.text, goal, state.reference, kind), state.reference?.image?.file)
+            void send(request, state, keeper.name, messageOf(state.text, goal, state.reference, kind, project), state.reference?.image?.file)
           }
         }}>요청 보내기</button>
       </div>

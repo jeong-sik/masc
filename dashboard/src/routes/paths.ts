@@ -286,6 +286,18 @@ export function designStoryLink(installationId: string, design: string): string 
   return `${designBoardPath(installationId)}?${new URLSearchParams({ design })}`
 }
 
+/** What the designs of one project share, and the designs. */
+export function designProjectLink(installationId: string, project: string): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ project })}`
+}
+
+/** Where a person puts designs together, or changes a project that is there. */
+export function designGatherLink(installationId: string, project?: string): string {
+  const params = new URLSearchParams({ gather: '1' })
+  if (project !== undefined) params.set('project', project)
+  return `${designBoardPath(installationId)}?${params}`
+}
+
 export interface DesignDraftLinkOptions {
   readonly frame?: string
   readonly compare?: number

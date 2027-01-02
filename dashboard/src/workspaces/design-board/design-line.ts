@@ -42,6 +42,7 @@ export interface Readings {
   readonly flows: { readonly design: string; readonly draft: number; readonly before?: number }
   readonly flow: { readonly design: string; readonly draft: number } & FlowEntry
   readonly board: { readonly offset?: number }
+  readonly project: { readonly project: string }
   readonly design: { readonly design: string; readonly offset?: number }
   readonly release_files: { readonly design: string; readonly tar: string }
   /** The files of a draft for a site or an app. Nothing goes out, and there are none yet while the studio packs them. */
@@ -77,6 +78,9 @@ export interface Acts {
   }
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
+  /** Puts these designs into a project and takes those out, all of them or none. Under another name than it `was`, the
+   *  project keeps the designs that it has. */
+  readonly arrange: { readonly project: string; readonly was?: string; readonly into: readonly string[]; readonly out: readonly string[] }
   readonly mix_apply: MixFields
   /** Makes a new draft with these changes. */
   readonly hand_apply: HandFields & { readonly note: string }

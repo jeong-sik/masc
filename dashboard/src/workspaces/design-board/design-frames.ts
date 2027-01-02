@@ -1,6 +1,6 @@
 /** The frames in which drafts were drawn. */
 
-import type { Draft, Round, Shot } from './design-answers'
+import type { Drawing, Round, Shot } from './design-answers'
 
 export interface Frame { readonly name: string; readonly width: number }
 
@@ -35,11 +35,15 @@ export const frameLike = <T extends { readonly width: number }>(frames: readonly
   frames.filter(({ width }) => width <= window * WIDER).at(-1) ?? frames[0]
 
 /** The page of a draft that stands for it where it is small. */
-export const faceOf = ({ shots }: Draft, width = window.innerWidth): Shot | undefined =>
+export const faceOf = ({ shots }: Pick<Drawing, 'shots'>, width = window.innerWidth): Shot | undefined =>
   frameLike([...shots].sort((one, other) => one.width - other.width), width)
 
+/** Its letters are the largest where it is very small. */
+export const narrowestOf = ({ shots }: Pick<Drawing, 'shots'>): Shot | undefined =>
+  [...shots].sort((one, other) => one.width - other.width)[0]
+
 /** `null` when the draft has one. */
-export function whyNoPicture({ state, why = '' }: Draft): string | null {
+export function whyNoPicture({ state, why = '' }: Drawing): string | null {
   switch (state) {
     case 'drawn': return null
     case 'drawing': return '그리는 중입니다.'

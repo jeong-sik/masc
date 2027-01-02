@@ -29,6 +29,7 @@ import { takeReadmePictures } from './readme-pictures.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignByHand } from './theme-design-by-hand.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
+import { checkDesignProjects, drawProjectSheets } from './theme-design-projects.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
@@ -248,6 +249,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'patchbay-recipes') return await checkRecipeExample({ page, example, size, capture })
     if (journey === 'patchbay-comparison') return await checkPatchbayComparison({ page, example, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
+    if (journey === 'design-projects') return await checkDesignProjects({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
@@ -543,6 +545,7 @@ try {
     'design-flow',
     'design-example',
     'design-question',
+    'design-projects',
     'design-near',
     'design-near-twice',
     'choices',
@@ -608,9 +611,10 @@ try {
         continue
       }
     }
-    if (journey === 'design-question') {
+    const drawSheets = { 'design-question': drawQuestionSheets, 'design-projects': drawProjectSheets }[journey]
+    if (drawSheets) {
       try {
-        sheets = await drawQuestionSheets(browser)
+        sheets = await drawSheets(browser)
       } catch (error) {
         recordFailure(journey, 'drawing', error)
         continue

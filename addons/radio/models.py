@@ -1189,14 +1189,6 @@ class StationConfig:
                 return ch
         raise ValueError(f"Unknown channel: {cid}")
 
-    def default_channel_for(self, actor: str | None, now: float) -> ChannelConfig:
-        if actor is not None:
-            tz = self.tz()
-            for ch in self.channels:
-                if ch.enabled and ch.active_host(now, tz) == actor:
-                    return ch
-        return self.channels[0]
-
     def busy_hosts(self, now: float, *, exclude_channel: str | None = None) -> set[str]:
         tz = self.tz()
         busy: set[str] = set()

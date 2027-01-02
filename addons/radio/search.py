@@ -663,9 +663,6 @@ class TrackSearcher:
                     LOG.debug("Skipping local track %s: %s", e["local_path"], exc)
         return count
 
-    def scan_local_music(self) -> int:
-        return self._commit_local_entries(self._scan_local_files_sync())
-
     async def scan_local_music_async(self) -> int:
         entries = await asyncio.to_thread(self._scan_local_files_sync)
         return self._commit_local_entries(entries)
@@ -1082,11 +1079,6 @@ class TrackSearcher:
             if out:
                 return out
         return [] if answered else None
-
-    def _lookup_apple_by_isrc_sync(
-        self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
-    ) -> list[dict]:
-        return self._lookup_apple_by_isrc_checked_sync(isrc, country, exact_storefront=exact_storefront) or []
 
     def _search_apple_music_sync(
         self, query: str, limit: int, country: str, unanswered: set[TrackSource]

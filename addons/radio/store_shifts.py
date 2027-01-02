@@ -290,26 +290,6 @@ class ShiftsStoreMixin(StoreSession):
         ).fetchone()
         return self._row_to_shift(row)
 
-    def active_shift_hosts(self, now: float, *, exclude_channel: str | None = None) -> set[str]:
-        if exclude_channel is not None:
-            cid = slug(exclude_channel, "channel")
-            rows = self.db.execute(
-                """
-                SELECT DISTINCT host FROM shifts
-                WHERE channel != ? AND status IN (?, ?) AND slot_start <= ? AND slot_end > ?
-                """,
-                (cid, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, now),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                """
-                SELECT DISTINCT host FROM shifts
-                WHERE status IN (?, ?) AND slot_start <= ? AND slot_end > ?
-                """,
-                (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, now),
-            ).fetchall()
-        return {str(r["host"]) for r in rows if r["host"]}
-
     def list_shifts(
         self,
         *,

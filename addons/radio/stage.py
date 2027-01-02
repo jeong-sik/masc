@@ -218,14 +218,6 @@ class StageDirector:
         meta = self._lookup_file_meta(asset_id)
         return meta is not None and meta[1].startswith("video/")
 
-    def count_active(self, now: float | None = None) -> int:
-        ts = float(self.clock()) if now is None else float(now)
-        row = self.db.execute(
-            "SELECT count(DISTINCT channel_id) FROM stage_cues WHERE started<=? AND until>?",
-            (ts, ts),
-        ).fetchone()
-        return int(row[0]) if row else 0
-
     def active_asset_ids(self, enabled_channels: set[str], now: float | None = None) -> set[str]:
         if not enabled_channels:
             return set()

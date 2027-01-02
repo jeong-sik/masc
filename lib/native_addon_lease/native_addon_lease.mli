@@ -58,8 +58,17 @@ val retire : t -> (unit, error) result
     exact claim; cannot retire a replacement's claim. *)
 val status : t -> (status, error) result
 (** [Settled] requires retirement, no lease holder, an exited original process
-    and no live foreground group. Missing process-start observations never
-    establish absence by themselves. *)
+    and no live foreground group from its kernel boot. A group number from
+    another boot identifies no survivor. Without both boot identities a
+    populated group keeps the claim pending. Missing process-start
+    observations never establish absence by themselves. *)
+val confirm_previous_boot :
+  directory:string -> expected:process -> previous_boot:string -> (unit, error) result
+(** Local operator attestation for a Darwin receipt with no recorded boot.
+    The operator must independently verify the original kernel boot UUID.
+    Only an exact retired, consumed receipt with no lease holder, no leader
+    and a start before this boot can be annotated. No process is signalled,
+    no resource is released and no new execution is admitted here. *)
 val request_termination : t -> (unit, error) result
 (** Retire first, then request TERM through kernel-observed lease identities.
     No numeric-PID or group signaling fallback. Success is a request, not release;

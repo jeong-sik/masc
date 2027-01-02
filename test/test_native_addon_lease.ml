@@ -135,6 +135,33 @@ let test_partial_slot_replacement () = with_fixture (fun fixture ->
   stop fixture c pid_c;
   let pid_b = start fixture b "b-started" in
   stop fixture b pid_b)
+let previous_boot = "7b650bef-b361-4d94-b447-02e38214c170"
+(* The surviving child owns the group in this boot. Reuse that exact
+   number in the receipt of a different, already retired installation. *)
+let recover_previous_boot fixture ~group ~birth =
+  let directory = path fixture "previous" in
+  let old = prepare [directory] "previous" in
+  stop fixture old (start fixture old "previous-started");
+  let write_birth started =
+    write (Filename.concat directory "owner.json") (Yojson.Safe.to_string
+      (`Assoc ["instance_id",`String "previous";"pid",`Int group;"started",`String started])) in
+  let started = "darwin:1.000000" in
+  write_birth started;
+  let expected : Lease.process = {instance_id="previous";pid=group;started} in
+  let current = match Kernel_boot.id () with Some id -> id | None -> Alcotest.fail "boot ID unavailable" in
+  rejected (Lease.confirm_previous_boot ~directory ~expected ~previous_boot:current);
+  rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"replacement");
+  (match String.split_on_char ':' birth with
+   | ["darwin";_] ->
+       let args = [|!launcher;"confirm-previous-boot";"--instance";"previous";"--slot";directory;
+         "--pid";string_of_int group;"--started";started;"--boot-id";previous_boot|] in
+       let child = Unix.create_process !launcher args Unix.stdin Unix.stdout Unix.stderr in
+       check "operator confirms this retired launch" true (snd (Unix.waitpid [] child)=Unix.WEXITED 0)
+   | ["proc";_;_] -> write_birth ("proc:" ^ previous_boot ^ ":1")
+   | _ -> Alcotest.fail "unrecognized launcher identity");
+  ok (Lease.request_termination old);settled old;
+  let replacement = prepare [directory] "replacement" in
+  stop fixture replacement (start fixture replacement "restarted")
 let test_leftover_group () = with_fixture (fun fixture ->
   let directories = [path fixture "slot"] in
   let a = prepare directories "a" in
@@ -142,11 +169,12 @@ let test_leftover_group () = with_fixture (fun fixture ->
   fixture.releases := [release];
   let script = "import os,pathlib,signal,sys,time\npid=os.fork()\nif pid:\n while True: time.sleep(.01)\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\nwhile not pathlib.Path(sys.argv[2]).exists(): time.sleep(.01)\nos._exit(0)" in
   let pid = spawn fixture a [script;marker;release] in
-  ignore (live a : Lease.process);
+  let birth = (live a).started in
   wait_for "descendant ready" (fun () -> Sys.file_exists marker);
   ok (Lease.request_termination a);
   ignore (reap fixture pid : Unix.process_status);
-  check "live group prevents release" true
+  recover_previous_boot fixture ~group:pid ~birth;
+  check "the same group still protects its actual child" true
     (match ok (Lease.status a) with Lease.Cleanup_pending _ -> true
      | Lease.Awaiting_exec | Lease.Live _ | Lease.Settled -> false);
   rejected (Lease.prepare ~cleanup_context:None ~directories ~instance_id:"b");
@@ -156,13 +184,18 @@ let test_receipt_not_signal_authority () = with_fixture (fun fixture ->
   let directory = path fixture "slot" in
   let a = prepare [directory] "a" in
   let pid = start fixture a "a-started" in
-  let process = live a in
-  let receipt started = Yojson.Safe.to_string (`Assoc ["instance_id",`String "a";
-    "pid",`Int pid;"started",`String started]) in
-  write (Filename.concat directory "owner.json") (receipt "different incarnation");
+  let owner = Filename.concat directory "owner.json" in
+  let original = In_channel.with_open_bin owner In_channel.input_all in
+  let started = (live a).started in
+  let conflicting = match String.split_on_char ':' started with
+    | ["darwin";_] -> ["started",`String started;"kernel_boot",`String previous_boot]
+    | ["proc";_;tick] -> ["started",`String ("proc:" ^ previous_boot ^ ":" ^ tick)]
+    | _ -> Alcotest.fail "unrecognized launcher identity" in
+  write owner (Yojson.Safe.to_string (`Assoc (("instance_id",`String "a")::("pid",`Int pid)::conflicting)));
   rejected (Lease.request_termination a);
+  rejected (Lease.prepare ~cleanup_context:None ~directories:[directory] ~instance_id:"replacement");
   Unix.kill pid 0;
-  write (Filename.concat directory "owner.json") (receipt process.started);
+  write owner original;
   stop fixture a pid)
 let test_private_inodes () = with_fixture (fun fixture ->
   let directory = path fixture "real" in Unix.mkdir directory 0o700;
@@ -299,7 +332,7 @@ let () =
        "retired pending replay",test_retired_pending_replay;
        "interrupted history cannot resurrect",test_interrupted_history;
        "partial slot replacement",test_partial_slot_replacement;
-       "live descendant blocks release",test_leftover_group;
+       "a surviving child blocks only its own boot's release",test_leftover_group;
        "receipt is not signaling authority",test_receipt_not_signal_authority;
        "private inode enforcement",test_private_inodes;
        "reopen exact ownership after lost handles",test_reopen_after_handle_loss;

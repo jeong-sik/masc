@@ -61,6 +61,8 @@ class PublicationUpgradeTests(publication.PublicationFixture):
         self.assertEqual(self.patch.read_text(encoding="utf-8"), kept)
         commands = [tomllib.loads(path.read_text(encoding="utf-8"))["command"] for path in (old, new)]
         self.assertEqual(commands[0], commands[1])
+        self.assertEqual(commands[1].count("--presenter-review"), 1)
+        self.assertEqual(commands[1][commands[1].index("--presenter-review") + 1], "script_review")
         self.assertIn("# A newer worker", (new.parent / "worker.py").read_text(encoding="utf-8"))
         self.assertIn("already", self.upgrade(*programs))
 

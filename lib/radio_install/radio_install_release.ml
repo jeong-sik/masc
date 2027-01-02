@@ -45,7 +45,7 @@ let published_message result =
 let report ~(options : Options.t) ~(plan : Plan.t) ~manifest_path ~digest ~source_commit
     ~(receipt : Publish.receipt) ~preserved ~routes ~gc =
   let home = options.location in
-  let review = Options.review_name options.presenter_review in
+  let review = Options.review_name (Options.presenter_review options) in
   let strings values = `List (List.map (fun value -> `String value) values) in
   let report = `Assoc ([
     "installation", `String home.installation; "digest", `String digest;
@@ -115,7 +115,7 @@ let promote ~staging ~releases ~digest =
    return. Invitation review runs no subprocess. *)
 let review_routes ~programs ~(options : Options.t) ~package ~digest ~replacing =
   let* routes = Programs.with_checked programs (fun () -> Plan.review_routes ~options ~package ~replacing) in
-  let* () = match options.presenter_review with
+  let* () = match Options.presenter_review options with
     | Invitation -> Ok ()
     | Patch ->
       let* actual = Source.digest package in

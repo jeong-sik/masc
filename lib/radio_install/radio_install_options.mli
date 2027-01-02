@@ -32,7 +32,6 @@ type t = {
   station_socket : string option;
   embedded_clock : bool;
   local_channel : string option;
-  presenter_review : presenter_review;
   steer : bool;
   review_to : string list;
   connect_guest : string list;
@@ -59,6 +58,10 @@ val for_upgrade : upgrade -> installed:string list -> (t, string) result
 (** Recover this installation's worker settings from the installed command.
     The first pass is always [Dry_run]. Reuse its options with the returned
     publication ID for the commit pass. *)
+
+val presenter_review : t -> presenter_review
+(** The output selected for new scripts. Older packages may have left the
+    invitation default implicit. An upgrade preserves their exact command. *)
 
 val station_text : t -> (string, string) result
 (** Read station.toml again under the original file policy. *)

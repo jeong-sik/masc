@@ -15,6 +15,9 @@ val scripts : string list
 (** Repository paths of the entry point and source id helper. *)
 
 val object_id : string -> bool
+val short : string -> string
+(** Display prefix of a validated Git object id. *)
+
 val matches : t -> path:string -> string -> bool
 (** Compare the raw bytes as a Git blob, independent of clean filters
     and edits to the working tree after the copy. *)

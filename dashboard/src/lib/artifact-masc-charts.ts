@@ -1137,7 +1137,8 @@ function neighbours(values: readonly (number | null)[], index: number, higher: b
 
 /**
  * The values of the noted categories. With three lines or more, they would stand
- * on each other. Of two, the greater one always stands higher, as its point does.
+ * on each other. Each stands beside its own point, and of two, the greater one
+ * stands higher, as its point does.
  */
 function appendNotedValues(
   doc: Document,
@@ -1190,26 +1191,32 @@ function appendNotedValues(
     points.sort((one, other) => other.value - one.value)
     const [upper, lower] = points
     if (upper === undefined) return
-    const overPoint =
-      lower === undefined
-        ? [upper.above]
-        : [
-            { ...upper.above, y: upper.above.y - NOTED_VALUE_LINE },
-            { ...lower.above, x: upper.above.x, y: upper.above.y },
-          ]
-    const beside =
-      lower === undefined
-        ? [[upper.below]]
-        : [
-            [upper.above, lower.below],
-            ...(lower.above.y - NOTED_VALUE_SIZE > upper.y ? [[upper.above, lower.above]] : []),
-          ]
-    // Where the values of the rows around it stand, a row moves up by a line or two.
-    const raised = [1, 2].map((lines) => overPoint.map((at) => ({ ...at, y: at.y - lines * NOTED_VALUE_LINE })))
-    const overFirst = lower === undefined && !upper.inValley
-    const ways = [...(overFirst ? [overPoint, ...beside] : [...beside, overPoint]), ...raised]
-    const possible = ways.filter((way) => way.every((at) => at.y <= place.lowest && at.y >= place.highest))
-    const chosen = possible.find((way) => way.every(isFree)) ?? possible[0] ?? []
+    const moved = (at: NotedValue, lines: number): NotedValue => ({ ...at, y: at.y + lines * NOTED_VALUE_LINE })
+    const fits = (at: NotedValue) => at.y <= place.lowest && at.y >= place.highest
+    // Where the values of the rows around it stand, a value moves away by a line or two.
+    const over = [0, 1, 2].map((lines) => moved(upper.above, -lines)).filter(fits)
+    let ways: NotedValue[][]
+    if (lower === undefined) {
+      const near = over.slice(0, 1)
+      const under = [upper.below].filter(fits)
+      const sides = upper.inValley ? [...under, ...near] : [...near, ...under]
+      ways = [...sides, ...over.slice(1)].map((at) => [at])
+    } else {
+      const own = [lower.below, lower.above, moved(lower.below, 1)].filter(
+        (at) => fits(at) && at.y - NOTED_VALUE_SIZE > upper.y,
+      )
+      ways =
+        own.length > 0
+          ? over.flatMap((high) => own.map((low) => [high, low]))
+          : // Two points closer than a letter, on the floor: both values stand over them.
+            [0, 1, 2].map((lines) => {
+              const low = { ...lower.above, x: upper.above.x, y: upper.above.y - lines * NOTED_VALUE_LINE }
+              return [{ ...upper.above, y: low.y - NOTED_VALUE_LINE }, low]
+            })
+    }
+    const taken = (way: readonly NotedValue[]) => way.filter((at) => !isFree(at)).length
+    const fewest = Math.min(...ways.map(taken))
+    const chosen = ways.find((way) => taken(way) === fewest) ?? []
     for (const { text, x, y } of chosen) {
       svg.appendChild(
         createSvgEl(

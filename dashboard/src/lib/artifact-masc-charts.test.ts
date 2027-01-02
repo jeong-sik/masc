@@ -157,6 +157,31 @@ describe('notes on a line', () => {
     expect(lower!.top).toBeGreaterThan(point('2월 · 올해: 90'))
   })
 
+  it.each(['preview', 'narrow'] as const)('keeps each value beside its own point where the next row of the %s drawing is noted too', (width) => {
+    const before = Array.from({ length: 5 }, (_, i): Noted => [`${i + 1}월`, [1150 + i * 10, 470 + i * 10]])
+    const after = Array.from({ length: 5 }, (_, i): Noted => [`${i + 8}월`, [1200 + i * 5, 0]])
+    for (const failures of [0, 300]) {
+      const svg = noted(
+        [...before, ['6월', [1200, 480], ''], ['7월', [1180, failures], '재시도 추가'], ...after],
+        width,
+        ['요청', '실패'],
+      )
+      const values = boxes(svg, 'noted-value')
+      expect(values.map((value) => value.text)).toEqual(['1,200', '480', '1,180', String(failures)])
+      const titles = ['6월 · 요청: 1200', '6월 · 실패: 480', '7월 · 요청: 1180', `7월 · 실패: ${failures}`]
+      const points = titles.map((title) =>
+        Number(Array.from(svg.querySelectorAll('circle')).find((el) => el.textContent === title)!.getAttribute('cy')),
+      )
+      values.forEach((value, i) => {
+        const middle = (value.top + value.bottom) / 2
+        const other = i % 2 === 0 ? i + 1 : i - 1
+        expect(Math.abs(middle - points[i]!), `${titles[i]} reads as a value of the other line`).toBeLessThan(
+          Math.abs(middle - points[other]!),
+        )
+      })
+    }
+  })
+
   it.each(['preview', 'narrow'] as const)('keeps two values near the floor of the %s drawing in the order of their lines', (width) => {
     for (const rows of [
       [['1주', [40, 60]], ['2주', [0, 3], '고침'], ['3주', [30, 50]]],

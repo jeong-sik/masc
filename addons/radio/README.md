@@ -507,7 +507,9 @@ participating Keepers through Patchbay cables.
   File paths, contributor information and tags stay off the page.
 
   `public-search.toml` sets the page sizes, request rate, concurrency, transport
-  timeout and message limits. Publish the reader and that document together.
+  timeout and message limits. The search and request forms share its length
+  limits for words and links. A selected video's caption leaves room for its
+  ID in the request. Publish the reader and that document together.
   The installer checks the packaged document against the compiled reader.
 - **Broadcast script history**: For an enabled channel, `GET /scripts?ch=main&kind=all&limit=20` lists aired
   speech and spots, newest first. Use `kind=voice` or `kind=spot` to filter.

@@ -6,10 +6,16 @@ module Text = Radio_station.Text
 
 open Result.Syntax
 
-let limits document =
+type limits = {
+  usually : int; most : int; rate : int; simultaneous : int; request : int;
+  words : int; link : int; caption : int;
+}
+
+let read_limits document =
   let* document = Otoml.Parser.from_string_result document in
   let* fields = Table.table "public-search.toml" document in
   let* () = Table.only [ "default_results"; "maximum_results"; "requests_per_minute";
+                         "query_characters"; "link_characters"; "video_caption_characters";
                          "concurrent_searches"; "request_bytes"; "reply_bytes"; "timeout_seconds" ] fields in
   let positive name =
     match Option.bind (Table.find fields name) Table.whole_of with
@@ -19,19 +25,28 @@ let limits document =
   let* most = positive "maximum_results" in
   let* rate = positive "requests_per_minute" in
   let* simultaneous = positive "concurrent_searches" in
+  let* words = positive "query_characters" in
+  let* link = positive "link_characters" in
+  let* caption = positive "video_caption_characters" in
   let* request = positive "request_bytes" in
   let* _ = positive "reply_bytes" in
   let* _ = positive "timeout_seconds" in
   if usually > most then Error "default_results cannot exceed maximum_results"
-  else Ok (usually, most, rate, simultaneous, request)
+  else if words > link then Error "query_characters cannot exceed link_characters"
+  else if caption >= words then Error "A video caption must leave room for the video ID"
+  else Ok { usually; most; rate; simultaneous; request; words; link; caption }
 
-let usually_found, most_found, searches_a_minute, most_searching, request_bytes =
-  match limits Radio_data.Public_search.text with
+let limits =
+  match read_limits Radio_data.Public_search.text with
   | Ok values -> values
   | Error reason -> invalid_arg ("public-search.toml: " ^ reason)
 
-let longest_words = 160
-let longest_link_text = 1024
+let searches_a_minute = limits.rate
+let most_searching = limits.simultaneous
+let request_bytes = limits.request
+let longest_words = limits.words
+let longest_link_text = limits.link
+let longest_caption = limits.caption
 
 type answer = Items of Yojson.Safe.t list | No_answer | Invalid_limit | Invalid_encoding
 
@@ -43,7 +58,7 @@ let find db access ~country ~text ~limit =
     let text = match Radio_station.Track.of_link text with
       | Some _ -> text
       | None -> Text.beginning ~most:longest_words text in
-    match Laws.discover usually_found most_found (String.equal text "") (Radio_web_query.count limit) with
+    match Laws.discover limits.usually limits.most (String.equal text "") (Radio_web_query.count limit) with
     | No_search -> Ok (Items [])
     | Bad_limit -> Ok Invalid_limit
     | Search_for most ->

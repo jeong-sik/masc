@@ -102,8 +102,6 @@ type wanted = { song : string option; query : string }
 
 type address = Pasted of Track.place | Selected of Track.place
 
-let longest_caption = 144
-
 (* Keep the identifying video id in the recorded request even when a page
    also sent a display title. Only a parsed address for the selected
    video can replace that title. A title may contain the same characters. *)
@@ -115,8 +113,12 @@ let selected_video (place : Track.place) text =
     match Track.of_link caption with
     | Some source when String.equal (Track.to_string source.id) id -> Ok id
     | Some _ | None ->
-      let title = Json.stripped (Text.beginning ~most:longest_caption caption) in
-      one_line "query" ~most:longest_words (title ^ " (" ^ id ^ ")")
+      let suffix = " (" ^ id ^ ")" in
+      let most = min Radio_web_discovery.longest_caption (longest_words - String.length suffix) in
+      if most <= 0 then Ok id
+      else
+        let title = Json.stripped (Text.beginning ~most caption) in
+        one_line "query" ~most:longest_words (title ^ suffix)
 
 let wanted db sent =
   let* known = picked db sent in

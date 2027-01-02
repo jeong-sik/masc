@@ -2,6 +2,7 @@
 
 val longest_words : int
 val longest_link_text : int
+val longest_caption : int
 val searches_a_minute : int
 val most_searching : int
 val request_bytes : int

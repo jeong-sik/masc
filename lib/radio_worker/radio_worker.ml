@@ -127,22 +127,34 @@ let edit ~settings_changed ~desk change run =
   | Package_outcome_unknown, (Ok _ | Error _) | Package_confirmed, Error _ | Package_failed_before_effect, Ok _ ->
     Error (Command.Failed "incomplete radio operation")
 
-(* A rejection must precede the attempt. Do not describe an error
-   returned after that boundary as proof that nothing was changed. *)
+type failure = Desk_error of Command.trouble | Unavailable_before_effect
+
+let from_desk result = Result.map_error (fun cause -> Desk_error cause) result
+
+(* Each transactional desk explicitly marks the first possible durable
+   effect. A staged shift cannot commit until its receipt fits. Record
+   failures before this boundary separately from caller refusals.
+   Uncaught exceptions and a lost response remain unknown. *)
 let changing ?(on_commit = ignore) run =
   let started = ref false in
   let mark_effect () = started := true in
   match run ~mark_effect with
-  | Error (Command.Refused _) when !started -> Error (Command.Failed "radio operation already started")
-  | Ok page -> on_commit !started; Ok page
-  | Error (Refused _ | Failed _) as result -> result
+  | Ok value -> on_commit !started; Ok value
+  | Error (Command.Refused _ as cause) ->
+    if !started then Error (Desk_error (Command.Failed "radio operation already started"))
+    else Error (Desk_error cause)
+  | Error (Command.Failed _ as cause) ->
+    if !started then Error (Desk_error cause)
+    else Error Unavailable_before_effect
 
 let send ~max_reply_bytes ?id port target what run =
   let change = Laws.after_call target what in
   let confirmed = Reply.confirmed port target change in
   let fits value = Lane_worker_reply.bytes ?id (confirmed value) <= max_reply_bytes in
-  let+ answer = run change ~fits in
-  confirmed answer
+  match run change ~fits with
+  | Ok value -> Ok (confirmed value)
+  | Error Unavailable_before_effect -> Ok (Reply.unavailable_before_effect port)
+  | Error (Desk_error cause) -> Error cause
 
 let records ~connect ~station =
   match station with
@@ -162,7 +174,7 @@ let settings ~connect ~station ~settings_changed send fields =
   let* path, on_air = editor ~connect ~station in
   send (Settings.edit request) (fun change ~fits ->
     edit ~settings_changed ~desk:"settings" change (fun writes ->
-      Settings.perform ~fits ~on_air (Some writes) path request))
+      Settings.perform ~fits ~on_air (Some writes) path request) |> from_desk)
 
 let profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields =
   let* page = invalid (Voices.page ~equipment fields) in
@@ -171,7 +183,7 @@ let profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes sen
   let most_bytes = Reply.voice_room ~max_reply_bytes in
   send (Voices.page_edit page) (fun change ~fits ->
     edit ~settings_changed ~desk:"voices" change (fun writes ->
-      Voices.perform_page ~station ~on_air ~numbers ~most_bytes ~fits writes page))
+      Voices.perform_page ~station ~on_air ~numbers ~most_bytes ~fits writes page) |> from_desk)
 
 let request_reply ~connect ~roster ~by ~now send fields =
   let* request = Requests.reply fields in
@@ -191,13 +203,13 @@ let respond worker ?id port target ~by fields =
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->
       edit ~settings_changed:worker.settings_changed ~desk:"voices" change (fun writes ->
-        Voices.perform ~fits worker.voices writes request))
+        Voices.perform ~fits worker.voices writes request) |> from_desk)
   | Configure ->
     let* request = Programmes.request fields in
     (match request with
      | Status ->
        send No_edit (fun _ ~fits ->
-         Configure.status worker.configuration worker.db ~load:(load worker) ~now:worker.now ~fits)
+         Configure.status worker.configuration worker.db ~load:(load worker) ~now:worker.now ~fits |> from_desk)
      | Reload ->
        send Save (fun change ~fits ->
          let on_commit attempted =
@@ -211,8 +223,8 @@ let respond worker ?id port target ~by fields =
          let on_commit attempted = if Laws.refresh change attempted then worker.settings_changed () in
          changing ~on_commit (fun ~mark_effect ->
            Programmes.invoke worker.db ~load:(load worker) ~now:worker.now ~fits ~mark_effect programme)))
-  | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
-  | Newsroom -> send No_edit (fun _ ~fits -> news worker ~by ~fits fields)
+  | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields |> from_desk)
+  | Newsroom -> send No_edit (fun _ ~fits -> news worker ~by ~fits fields |> from_desk)
   | Shifts ->
     let* request = Rota.request fields in
     send No_edit (fun _ ~fits ->

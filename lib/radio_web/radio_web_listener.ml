@@ -94,7 +94,7 @@ let discover t (asked : Server.asked) =
          let country = (config ()).country in
          Eio.Semaphore.acquire t.searching;
          Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
-           Result.map shown (own t (Public.offers records services ~country ~most text))))
+           Result.map shown (own t (Public.offers records (Online services) ~country ~most text))))
 
 (* -- Asking for one. -- *)
 

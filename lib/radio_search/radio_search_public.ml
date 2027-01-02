@@ -9,6 +9,8 @@ module Tracks = Radio_store.Tracks
 
 open Result.Syntax
 
+type access = Catalog | Online of Services.t
+
 type offer =
   | Known of Tracks.kept
   | Sold of Answers.t
@@ -31,9 +33,10 @@ let by_words db services ~country ~most ~unanswered text =
   let+ known = Search.songs db text in
   let known = List.map (fun song -> Known song) (List.take most known) in
   let is_full = List.compare_length_with (Laws.distinct same_name known) most >= 0 in
-  let sold, unanswered =
-    if is_full then [], unanswered
-    else
+  let sold, unanswered = match services with
+    | Catalog -> [], unanswered
+    | Online _ when is_full -> [], unanswered
+    | Online services ->
       let { Links.songs; silent } = Services.named_on_itunes services ~country ~most text in
       List.map (fun song -> Sold song) songs,
       unanswered @ Option.to_list (Option.map (fun reason -> Radio_catalog_laws.Apple_music, reason) silent) in
@@ -41,9 +44,12 @@ let by_words db services ~country ~most ~unanswered text =
 
 let by_link db services ~country ~most text (place : Track.place) =
   let* known = Tracks.find db place.id in
-  match known with
-  | Some song -> Ok { offers = [ Known song ]; unanswered = [] }
-  | None ->
+  match known, services with
+  | Some song, _ -> Ok { offers = [ Known song ]; unanswered = [] }
+  | None, Catalog when Track.is_a_bare_video place.id text ->
+    by_words db Catalog ~country ~most ~unanswered:[] text
+  | None, Catalog -> Ok { offers = []; unanswered = [] }
+  | None, Online services ->
     match Services.described services ~country place with
     | Ok song -> Ok { offers = [ Sold song ]; unanswered = [] }
     | Error { page; trouble } ->
@@ -51,7 +57,7 @@ let by_link db services ~country ~most text (place : Track.place) =
         Option.to_list (Option.map (fun reason -> Track.source place.id, reason) trouble) in
       match page with
       | Some page -> Ok { offers = [ Described page ]; unanswered }
-      | None when Track.is_a_bare_video place.id text -> by_words db services ~country ~most ~unanswered text
+      | None when Track.is_a_bare_video place.id text -> by_words db (Online services) ~country ~most ~unanswered text
       | None -> Ok { offers = []; unanswered }
 
 let offers db services ~country ~most text =

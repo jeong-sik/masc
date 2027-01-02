@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 import html
@@ -34,6 +35,7 @@ from radio_fixture import parse_feed  # noqa: E402
 CATALOG = (Path(__file__).resolve().parents[1] / "radio" / "news-sources.toml").read_text(encoding="utf-8")
 SOURCES = tomllib.loads(CATALOG)
 PREFIX = {row["id"]: row["article_prefix"] for row in SOURCES["publishers"]}
+PUBLISHER_BYTES = 2 * 1024 * 1024
 FEED_TEXTS = 300
 PAGES = 400
 SETTINGS = 200
@@ -169,7 +171,37 @@ def feed_text(rng: random.Random) -> Request:
     return ["articles", key, text]
 
 
-def page(rng: random.Random) -> Request:
+@dataclass(frozen=True, slots=True)
+class ArticlePage:
+    key: str
+    address: str
+    headline: str
+    text: str
+    # Original direct child properties before the generator ended the head.
+    properties: tuple[tuple[str, str], ...]
+
+    def request(self) -> Request:
+        return ["article summary", self.key, self.address, self.headline, self.text]
+
+    def summary(self, requested: str) -> str | None:
+        """Use the source fields, independently of quoting, markup and tag order."""
+        pairs = {(name, " ".join(value.split())) for name, value in self.properties}
+        fields = dict(pairs)
+        if fields.keys() != {"og:title", "og:url", "og:description"} or len(pairs) != len(fields):
+            return None
+        try:
+            title = plain(fields["og:title"].removesuffix(FEEDS[self.key].page_title_suffix), 140)
+            body = plain(fields["og:description"], 1200)
+        except ValueError:
+            return None
+        if fields["og:url"] != requested or title != " ".join(self.headline.split()):
+            return None
+        if body == title or "<" in body or ">" in body or not any(map(str.isalnum, body)):
+            return None
+        return body
+
+
+def page(rng: random.Random) -> ArticlePage:
     key = rng.choice(sorted(FEEDS))
     where = address(rng, FEEDS[key].publisher)
     headline = rng.choice(HEADLINES)
@@ -195,44 +227,50 @@ def page(rng: random.Random) -> Request:
             case _:
                 pass
 
-    def meta(name: str, content: str) -> str:
+    def meta(name: str, content: str) -> tuple[str, tuple[str, str] | None]:
         quote = rng.choice("\"'")
         kept = html.escape(content, quote=False).replace('"', "&quot;").replace("'", "&#39;")
-        return f"<meta property={quote}{name}{quote} content={quote}{kept}{quote}{rng.choice(('', '/', ' /'))}>"
+        tag = f"<meta property={quote}{name}{quote} content={quote}{kept}{quote}{rng.choice(('', '/', ' /'))}>"
+        return tag, (name, content)
 
     tags = [meta(name, content) for name, content in said.items()]
     if rng.random() < 0.3:
         name = rng.choice(sorted(said or {"og:url": ""}))
         tags.append(meta(name, rng.choice((said.get(name, ""), said.get(name, ""), "다른 말"))))
-    tags += rng.sample(['<meta charset="utf-8">', '<meta name="description" content="다른 요약">', "<title>기사</title>",
+    noise = rng.sample(['<meta charset="utf-8">', '<meta name="description" content="다른 요약">', "<title>기사</title>",
                         "<script>var a = '<meta property=\"og:url\" content=\"x\">';</script>", "<style>a{}</style>",
                         "<link rel=canonical href=/>", "<!-- 광고 -->", "<base href=/>",
                         '<meta property="og:image" content="a.jpg">', '<meta name="a" content="&#x7FFFFFFFFFFFFFFF;">',
                         '<template><meta property="og:description" content="속의 말"></template>'], k=rng.randint(0, 8))
+    tags.extend((tag, None) for tag in noise)
     rng.shuffle(tags)
+    cut = len(tags)
     if rng.random() < 0.15:
         # From here on it is not the head of the page any more.
         end = rng.choice(("<main>", "본문", "</head><body><head>", "<body>", "<template>"))
-        tags.insert(rng.randint(0, len(tags)), end)
+        cut = rng.randint(0, len(tags))
+        tags.insert(cut, (end, None))
     start = rng.choice(("<!DOCTYPE html>", "", "\ufeff<!doctype html>"))
-    text = (f"{start}\n<html lang=ko><head>\n" + "\n".join(tags) + '</head>\n<body><p>본문</p><meta property="og:title" content="몸의 제목"></body></html>')
-    return ["article summary", key, where, asked, text]
+    text = (f"{start}\n<html lang=ko><head>\n" + "\n".join(tag for tag, _ in tags)
+            + '</head>\n<body><p>본문</p><meta property="og:title" content="몸의 제목"></body></html>')
+    return ArticlePage(key, where, asked, text, tuple(pair for _, pair in tags[:cut] if pair is not None))
 
 
-def numbers(rng: random.Random) -> list[Request]:
+def numbers(rng: random.Random) -> list[Request | ArticlePage]:
     """Feeds and pages with every number in the text, in an attribute and where it is no number."""
     where = address(rng, "seoul")
     date = "<pubDate>Thu, 24 Dec 2026 09:00:00 +0900</pubDate>"
     feeds = [(f"값 {number}", "2.0") for number in NUMBERS + NOT_IN_XML]
     feeds += [("값", number) for number in NUMBERS + NOT_IN_XML]
     feeds += [(f"<![CDATA[{number}]]>", "2.0") for number in NUMBERS + NOT_IN_XML]
-    found: list[Request] = [["articles", "seoul", (
+    found: list[Request | ArticlePage] = [["articles", "seoul", (
         f'<rss version="{version}"><channel><item><title>{title}</title><link>{where}</link>{date}</item></channel></rss>')]
         for title, version in feeds]
     for number in NUMBERS:
         said = {"og:title": "값" + FEEDS["seoul"].page_title_suffix, "og:url": where, "og:description": f"말 {number}"}
         tags = "".join(f'<meta property="{name}" content="{content}">' for name, content in said.items())
-        found.append(["article summary", "seoul", where, "값", f"<html><head>{tags}</head></html>"])
+        properties = tuple((name, html.unescape(value)) for name, value in said.items())
+        found.append(ArticlePage("seoul", where, "값", f"<html><head>{tags}</head></html>", properties))
     return found
 
 
@@ -261,7 +299,7 @@ def settings(rng: random.Random, folder: Path, index: int) -> Request:
 
 def expected_articles(key: str, raw: bytes) -> list[list[object]]:
     """All dated editions in a supplied document, before the desk applies its clock."""
-    if len(raw) > news_wire.MAX_FEED_BYTES or any(token in raw for token in (b"\0", b"<!DOCTYPE", b"<!ENTITY")):
+    if len(raw) > PUBLISHER_BYTES or any(token in raw for token in (b"\0", b"<!DOCTYPE", b"<!ENTITY")):
         raise ValueError("Not a plain feed within the byte limit")
     root = ElementTree.fromstring(raw.decode("utf-8-sig"))
     if root.tag != "rss" or root.find("channel") is None:
@@ -288,7 +326,7 @@ def expected_articles(key: str, raw: bytes) -> list[list[object]]:
     return [editions[edition] for edition in newest]
 
 
-def answer(request: Request) -> dict[str, object]:
+def answer(request: Request | ArticlePage) -> dict[str, object]:
     """Expected public content or refusal for one input."""
     try:
         match request:
@@ -296,8 +334,9 @@ def answer(request: Request) -> dict[str, object]:
                 return {"ok": [[key, feed.label, feed.url, feed.section, feed.lifetime] for key, feed in FEEDS.items()]}
             case ["articles", str() as key, str() as text]:
                 return {"ok": expected_articles(key, text.encode())}
-            case ["article summary", str() as key, str() as where, str() as headline, str() as text]:
-                return {"ok": news_wire.article_summary(text.encode(), headline, where, FEEDS[key].page_title_suffix)}
+            case ArticlePage():
+                summary = request.summary(request.address)
+                return {"ok": summary} if summary is not None else {"refused": True}
             case ["channel feeds", str() as path]:
                 sources = news_wire.load_sources(Path(path).parent)
                 return {"ok": [[channel, list(keys)] for channel, keys in sources.items()]}
@@ -318,15 +357,16 @@ class FeedsInOcaml(unittest.TestCase):
                        section="culture", lifetime_seconds=91, rss_suffix=campaign)
         morning = dict(id="morning", publisher="harbour", credit="항구 아침", url="https://feeds.example.org/morning.xml",
                        section="local", lifetime_seconds=123, rss_suffix="")
-        limits = dict(request_timeout_seconds=2, edition_timeout_seconds=5, reader_timeout_seconds=9)
+        limits = dict(request_timeout_seconds=2, edition_timeout_seconds=5, reader_timeout_seconds=9,
+                      preview_concurrency=3)
 
         def source(*, publishers: tuple[Mapping[str, object], ...] = (publisher,),
                    feeds: tuple[Mapping[str, object], ...] = (weekend, morning),
-                   timeouts: Mapping[str, object] = limits, **root: object) -> str:
+                   settings: Mapping[str, object] = limits, **root: object) -> str:
             def fields(table: Mapping[str, object]) -> list[str]:
                 return [f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in table.items()]
 
-            lines = fields({"refresh_seconds": 127, **timeouts, **root})
+            lines = fields({"refresh_seconds": 127, **settings, **root})
             for name, rows in (("publishers", publishers), ("feeds", feeds)):
                 for row in rows:
                     lines += [f"[[{name}]]", *fields(row)]
@@ -365,6 +405,9 @@ class FeedsInOcaml(unittest.TestCase):
         invalid = {
             "refresh": source(refresh_seconds=0),
             "not seconds": source(refresh_seconds=True),
+            "zero preview concurrency": source(preview_concurrency=0),
+            "negative preview concurrency": source(preview_concurrency=-1),
+            "boolean preview concurrency": source(preview_concurrency=True),
             "zero request": source(request_timeout_seconds=0),
             "negative request": source(request_timeout_seconds=-1),
             "boolean request": source(request_timeout_seconds=True),
@@ -379,7 +422,7 @@ class FeedsInOcaml(unittest.TestCase):
             "missing RSS suffix": source(feeds=(weekend, {k: v for k, v in morning.items() if k != "rss_suffix"})),
         }
         for key, value in limits.items():
-            invalid[f"missing {key}"] = source(timeouts={k: v for k, v in limits.items() if k != key})
+            invalid[f"missing {key}"] = source(settings={k: v for k, v in limits.items() if k != key})
             invalid[f"float {key}"] = source(**{key: float(value)})
         for reason, change in (
             ("bad prefix", {"article_prefix": "http://inland.example.org/news/"}),
@@ -461,7 +504,7 @@ class FeedsInOcaml(unittest.TestCase):
         items += entry(repeated, address + feed.rss_suffix) + entry(titles[-1])
         items += entry(repeated, other) + entry(repeated, at="2026-12-24T00:00:00.25Z")
         raw = (f'<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>{items}</channel></rss>').encode()
-        self.assertLessEqual(len(raw), news_wire.MAX_FEED_BYTES)
+        self.assertLessEqual(len(raw), PUBLISHER_BYTES)
 
         articles = parse_feed(key, raw, stamp + 0.25)
         self.assertEqual(len(articles), len(titles) + 2)
@@ -477,17 +520,21 @@ class FeedsInOcaml(unittest.TestCase):
         done: Counter[str] = Counter()
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder).resolve()
-            requests: list[Request] = [["news feeds"]]
-            requests += [feed_text(rng) for _ in range(FEED_TEXTS)] + [page(rng) for _ in range(PAGES)]
-            requests += [settings(rng, home, index) for index in range(SETTINGS)]
-            requests += [["articles", "seoul", "<rss><channel/></rss>".ljust(news_wire.MAX_FEED_BYTES + more)] for more in (0, 1)]
-            requests += numbers(rng)
-            for request, said in zip(requests, records.ask(home, requests), strict=True):
-                wanted = answer(request)
+            cases: list[Request | ArticlePage] = [["news feeds"]]
+            cases.extend(feed_text(rng) for _ in range(FEED_TEXTS))
+            cases.extend(page(rng) for _ in range(PAGES))
+            cases.extend(settings(rng, home, index) for index in range(SETTINGS))
+            cases += [["articles", "seoul", "<rss><channel/></rss>".ljust(PUBLISHER_BYTES + more)] for more in (0, 1)]
+            cases += numbers(rng)
+            requests = [case.request() if isinstance(case, ArticlePage) else case for case in cases]
+            for case, request, said in zip(cases, requests, records.ask(home, requests), strict=True):
+                wanted = answer(case)
                 done[f"{request[0]}: {'refused' if 'refused' in wanted else 'taken'}"] += 1
                 with self.subTest(request=request, wanted=wanted):
                     self.assertEqual(records.comparable(said), records.comparable(wanted))
         del done["news feeds: taken"]
+        self.assertEqual(set(done), {f"{kind}: {outcome}" for kind in ("articles", "article summary", "channel feeds")
+                                     for outcome in ("taken", "refused")})
         self.assertGreater(min(done.values()), 40, done)
 
 

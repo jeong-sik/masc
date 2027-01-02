@@ -147,14 +147,22 @@
   flex: 0 1 auto;
   min-width: 0;
   min-height: 0;
-  max-height: 55%;
+  max-height: 50%;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--sp-2);
   border-bottom: 1px solid var(--line-quiet);
 }
 
-.kp-code-panel-body {
+/* Override .kp-companion-body's flex-basis:auto (0,2,0 > 0,1,0) so long
+   unfolded file content never competes in flex-shrink against the drawer slot. */
+.kp-companion-body.kp-code-panel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   gap: var(--sp-2);
   padding: var(--sp-2);
 }

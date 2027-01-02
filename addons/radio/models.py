@@ -1710,7 +1710,7 @@ class LiveConfig:
     def __init__(self, data_dir: Path | None, *, dynamic_provider=None, schedule_provider=None,
                  program: str = "masc-addon-worker", monotonic=monotonic_time):
         self.data_dir = Path(data_dir) if data_dir else None
-        self._settings_reader = program
+        self.program = program
         self._monotonic = monotonic
         self._failed_stamp: tuple[int, ...] | None = None
         self._retry_at = 0.0
@@ -1725,11 +1725,11 @@ class LiveConfig:
         self._validation_error: str | None = None
         self._warned_orphan_channels: set[str] = set()
         if self.data_dir is None or self._has_station_file:
-            self._active = StationConfig.read(self.station_path, program=self._settings_reader)
+            self._active = StationConfig.read(self.station_path, program=self.program)
         else:
             # Give the writer the same closed roster as playout, even before
             # the first station file arrives. Never use the open standalone roster.
-            self._active = StationConfig.read(UNCONFIGURED_ROSTER, program=self._settings_reader)
+            self._active = StationConfig.read(UNCONFIGURED_ROSTER, program=self.program)
             closed = self._active.station
             if closed.allow_open_hosting or any(closed.all_participants()) or closed.standby_hosts or closed.newsroom:
                 raise ValueError("An unconfigured station cannot grant presenter access")
@@ -1839,7 +1839,7 @@ class LiveConfig:
     def _read_candidate(self) -> StationFile | RejectedStation:
         # No database access here. The on-air reader runs this off the loop.
         try:
-            return StationConfig.read(self.station_path, program=self._settings_reader)
+            return StationConfig.read(self.station_path, program=self.program)
         except OSError as exc:
             reason = str(exc) if isinstance(exc, StationReaderError) else (exc.strerror or type(exc).__name__)
             return RejectedStation(reason)
@@ -1961,7 +1961,7 @@ class LiveConfig:
         stamp = self._stamp(self.station_path)
         if self.data_dir is not None and stamp is None:
             raise ValueError("station.toml is missing")
-        loaded = StationConfig.read(self.station_path, program=self._settings_reader)
+        loaded = StationConfig.read(self.station_path, program=self.program)
         return stamp, loaded
 
     async def reload(self) -> dict:

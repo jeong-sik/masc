@@ -3795,6 +3795,10 @@ inspect a saved page offline, use `radio-news --observe-article <feed-id>`
 and append the original page bytes after that line. Both modes read only
 direct article metadata in the document head. The publication instant
 comes from `article:published_time` with an explicit, known offset.
+The catalogue limits HTML recovery errors, CPU time and cumulative OCaml
+allocation per article. The reader discards partial metadata if parsing
+exceeds a limit. A blocked DNS lookup is subject to the same request
+deadline as the HTTP response.
 
 The first call returns `state="checking"` immediately. Continue the live
 programme and call again in a few seconds. `state="ready"` includes the

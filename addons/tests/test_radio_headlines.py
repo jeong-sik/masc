@@ -92,7 +92,13 @@ class NewspaperTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(desk.cached(item, STAMP).summary, "Meeting")
             self.assertIsNone(desk.cached(crossed, STAMP))
             self.assertEqual(desk.lookup(crossed, STAMP), (True, None))
+            expired = dict(item, source=dict(source, expires_at=STAMP))
+            self.assertEqual(desk.lookup(expired, STAMP), (True, None))
+            self.assertIsNone(desk.cached(expired, STAMP))
+            self.assertEqual(desk.cached(item, STAMP).summary, "Meeting")
             read.assert_awaited_once()
+            self.assertEqual(desk.lookup(crossed, STAMP + 60), (True, None))
+            self.assertFalse(desk.jobs)
             await desk.close()
 
     def test_no_guessed_dates_from_malformed_reader_replies(self):

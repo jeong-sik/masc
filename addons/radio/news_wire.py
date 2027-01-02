@@ -285,10 +285,10 @@ class PublisherPreviews:
 
     def lookup(self, item: dict, now: float) -> tuple[bool, PublisherPreview | None]:
         """Return (finished, preview). Failures are cached only until the next refresh."""
-        if self.closed or not _publisher(item["source"]):
-            return True, None
         self.retire(now)
         source = item["source"]
+        if self.closed or now >= source["expires_at"] or not _publisher(source):
+            return True, None
         key = self._key(item)
         if key not in self.jobs:
             # A busy desk returns checking without accumulating more jobs.

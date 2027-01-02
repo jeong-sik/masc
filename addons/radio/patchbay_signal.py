@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import math
 from pathlib import Path
 
 from inputs import Refusal
@@ -93,8 +94,16 @@ class Audience(StdioLineProcess[str]):
 
     async def observe(self) -> dict:
         values = await self._ask(["observe"])
-        if not isinstance(values, dict):
+        current = {"listeners", "listeners_hidden", "listeners_apple", "listeners_station"}
+        last = {"listeners_last_hour_low", "listeners_last_hour_high", "listeners_last_hour_average"}
+        if not isinstance(values, dict) or values.keys() not in (set(), current, current | last):
             raise OSError("Invalid audience observation")
+        for name, value in values.items():
+            if name == "listeners_last_hour_average":
+                if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
+                    raise OSError("Invalid audience average")
+            elif type(value) is not int or value < 0:
+                raise OSError("Invalid listener count")
         return values
 
     async def hours(self, actor: str | None, args: dict) -> dict:

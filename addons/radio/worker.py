@@ -271,7 +271,11 @@ class RadioWorker:
             reading["last_unvoiced_line_at"] = int(voices.last_unvoiced_at)
         # Without a report period no tab reports, so the count is unknown, not zero.
         if st.listener_counts is not None:
-            reading.update(await self.air.audience.observe())
+            try:
+                reading.update(await self.air.audience.observe())
+            except OSError:
+                # A failed count must leave the rest of the station visible.
+                reading["listeners_state"] = "unavailable"
         reading.update(self.build)
         if self.receiver is not None:
             reading.update(self.receiver.fields(now))

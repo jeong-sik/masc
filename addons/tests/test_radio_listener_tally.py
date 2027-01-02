@@ -279,6 +279,41 @@ class ReceiverRouteTests(ListenerStation):
         self.assertEqual((await self.post(client, body())).status, 404)
         self.assertNotIn("listeners", await self.reading(worker))
 
+    async def test_a_failed_count_preserves_the_rest_of_the_station_card(self):
+        client, worker = await self.serve(tabs=8)
+
+        async def observe():
+            frame = await worker.call("lane_observe", {"binding": {"sources": []}, "sources": []})
+            self.assertFalse(frame["isError"], frame)
+            return frame["structuredContent"]["rows"][0]["fields"]
+
+        empty = await observe()
+        self.assertEqual(empty["listeners"], 0)
+        self.assertNotIn("listeners_state", empty)
+        self.assertEqual((await self.post(client, body())).status, 204)
+        before = await observe()
+        self.assertEqual(before["listeners"], 1)
+        self.station_path.write_text("[station", encoding="utf-8")
+        for error in ("damaged", "missing", "wrong reply"):
+            with self.subTest(error=error):
+                if error == "missing":
+                    self.station_path.unlink()
+                if error == "wrong reply":
+                    with patch.object(worker.air.audience, "_ask", return_value={"mode": "off", "listeners": 0}):
+                        failed = await observe()
+                else:
+                    failed = await observe()
+                    self.assertEqual((await self.post(client, body())).status, 503)
+                self.assertEqual(failed.pop("listeners_state"), "unavailable")
+                for name in ("listeners", "listeners_hidden", "listeners_apple", "listeners_station"):
+                    self.assertNotIn(name, failed)
+                for name in ("mode", "channels_active", "playing_segments", "queued_segments", "pending_requests"):
+                    self.assertEqual(failed[name], before[name])
+        self.configure()
+        restored = await observe()
+        self.assertEqual(restored["listeners"], 1)
+        self.assertNotIn("listeners_state", restored)
+
     async def test_reports_reach_the_operator_reading_and_hourly_totals(self):
         client, worker = await self.serve(tabs=8)
         station = await (await client.get("/station")).json()

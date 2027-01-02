@@ -140,6 +140,9 @@ participating Keepers through Patchbay cables.
   Restarting the counter drops the live tabs and starts a new warm-up period.
   Hourly totals survive. A report with a lost receipt gets a 503 response.
   The host waits for the tab's next report instead of resending the old one.
+  If the counter is unavailable, the operator card still shows playout,
+  queue and request counts. It shows `listeners_state` as `unavailable`
+  and omits the listener numbers until a fresh reading succeeds.
 - **What an operator is warned of**: a channel with a programme and nothing on
   the air for a minute logs a warning, and its return logs how long the gap was.
   A line that no configured voice could read logs an error. The `radio/air`

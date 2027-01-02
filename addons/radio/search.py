@@ -2042,8 +2042,9 @@ class TrackSearcher:
         # further down the catalog must not suppress a provider lookup.
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
+        rows = self.store.catalogue_rows(source=src_filter)
+        matches = await asyncio.to_thread(self.store.rank_tracks, q, rows)
         if mixed:
-            matches = self.store.matching_tracks(q)
             # Only the first sort excludes these rows. A pinned file can
             # become available before the recording grants are checked again.
             first_missing = await check_files(matches, []) if check_files else set()
@@ -2055,11 +2056,10 @@ class TrackSearcher:
                 available, norm_q, shortlist, vault, recently if preferred is not None else daily, preferred,
             )
         elif daily is not None:
-            matches = self.store.matching_tracks(q, source=src_filter)
             matches.sort(key=lambda row: row["id"] in recently)
             catalog = matches[:shortlist]
         else:
-            catalog = self.store.list_tracks(query=q, source=src_filter, limit=shortlist)
+            catalog = matches[:shortlist]
         full_query = mixed and (
             any(sep in norm_q for sep in _SEPARATORS) or any(_matches_label(norm_q, t) for t in catalog)
         )

@@ -104,6 +104,7 @@ let () =
   | [ "radio-archive"; "--state"; state; "--notes"; directory ] ->
     exit (Masc_radio_archive.main ~notes:directory state)
   | [ "radio-discover"; "--protocol" ] -> print_endline Radio_install.Programs.discovery_protocol
+  | [ "radio-discover"; "--rank" ] -> exit (Masc_radio_discover.rank ())
   | [ "radio-discover"; "--state"; state ] -> exit (Masc_radio_discover.main ~state)
   | [ "radio-research"; "--protocol" ] -> print_endline (Yojson.Safe.to_string Radio_search.Desk.protocol)
   | [ "radio-research"; "--state"; state; "--data"; directory; "--language"; language ] ->

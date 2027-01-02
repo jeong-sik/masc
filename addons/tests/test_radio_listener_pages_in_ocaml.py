@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from models import REQUEST_RECEIVED, RequestStatus, SegmentKind, SegmentStatus, SignalKind, TrackSource  # noqa: E402
+from models import public_track  # noqa: E402
 from radio_fixture import discovery_replies, seed_request  # noqa: E402
 from store import RadioStore  # noqa: E402
 import test_radio_searches_in_ocaml as searches  # noqa: E402
@@ -176,9 +177,9 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ours, rows(both.store.db))
         return ours
 
-    async def look(self, both: pages.Stations, client: int, **query: object) -> pages.Page:
+    async def look(self, both: pages.Stations, client: int, path: str = "/discover", **query: object) -> pages.Page:
         """The offers of both are compared, and whatever else they answer."""
-        raw = pages.written("GET", f"/discover?{urlencode(query, errors='surrogateescape')}",
+        raw = pages.written("GET", f"{path}?{urlencode(query, errors='surrogateescape')}",
                             [("Host", both.host), ("CF-Connecting-IP", f"10.4.0.{client}")])
         theirs, ours = [await pages.ask(port, raw) for port in (both.python, both.ocaml)]
         self.assertEqual(ours.status, theirs.status, (query, ours.body, theirs.body))
@@ -335,6 +336,64 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             # Python reads bytes that are no text as question marks and searches for them.
             raw = pages.written("GET", "/discover?q=%ff%fe", [("Host", both.host), ("CF-Connecting-IP", "10.4.9.9")])
             self.assertEqual((await pages.ask(both.ocaml, raw)).status, 400)
+
+    async def test_catalogue_browses_recordings_without_contacting_music_services(self) -> None:
+        def prepare(store: RadioStore) -> None:
+            catalog(store)
+            for number in range(64):
+                store.upsert_track(track_id=f"record{number:05d}", source=TrackSource.YOUTUBE, artist="Genius",
+                                   title=f"Set {number}", seconds=199, added_by="staff", now=pages.NOW + number)
+            store.db.execute("UPDATE tracks SET tags_json = ? WHERE id = ?", (json.dumps(["숨은노래"]), VIDEO))
+
+        async with self.stations(prepare=prepare) as both:
+            async def tracks(*, page_size=None, **query):
+                reply = await self.look(both, 70, "/songs", **query)
+                self.assertEqual(reply.status, 200, query)
+                songs = json.loads(reply.body)["tracks"]
+                rows = both.store.catalogue_rows()
+                ranked = await asyncio.to_thread(both.store.rank_tracks, query.get("q", "").strip(), rows)
+                self.assertEqual(songs, [public_track(row) for row in ranked[:page_size]])
+                return [song["id"] for song in songs]
+
+            # Expected sizes are part of these cases. Do not repeat the page's limit calculation.
+            for size, params in ((30, {}), (60, {"q": "!!!", "limit": "１００"}), (1, {"limit": "-1"})):
+                with self.subTest(size=size):
+                    self.assertEqual(len(await tracks(page_size=size, **params)), size)
+            self.assertEqual(set(await tracks(q="Palette")), {VIDEO, OTHER_VIDEO})
+            # The channel's "IU" can match an individual short word. "Genius" cannot.
+            self.assertEqual(set(await tracks(q="IU")), {VIDEO, OTHER_VIDEO, f"apple:{APPLE}"})
+            self.assertEqual(set(await tracks(q="IU missing")), {VIDEO, OTHER_VIDEO, f"apple:{APPLE}"})
+            self.assertEqual(set(await tracks(q="live Palette missing")), {VIDEO, OTHER_VIDEO})
+            self.assertEqual(await tracks(q="숨은노래"), [VIDEO])
+            self.assertEqual(await tracks(q="첫차"), [pages.LOCAL])
+            self.assertEqual(await tracks(q=" " * 170 + "밤편지"), [SPOTIFY])
+            bad = await self.look(both, 70, "/songs", limit="1__0")
+            self.assertEqual((bad.status, json.loads(bad.body)), (400, {"error": "Invalid limit"}))
+            self.assertEqual(self.discovery_requests, [])
+
+    async def test_short_artist_names_match_across_punctuation_and_scripts(self) -> None:
+        artists = ("IU(아이유)", "방탄소년단(BTS)", "EXO-K", "SG워너비", "S.E.S.", "Mon", "Genius", "IU9", "XSG",
+                   "Pokémon", "Poke\u0301mon")
+
+        def prepare(store: RadioStore) -> None:
+            for number, artist in enumerate(artists):
+                store.upsert_track(track_id=f"record{number:05d}", source=TrackSource.YOUTUBE, artist=artist,
+                                   title="Concert", seconds=199, added_by="staff", now=pages.NOW + number)
+
+        async with self.stations(prepare=prepare) as both:
+            for number, term in enumerate(("iu", "BTS", "EXO", "sg", "SES", "mon")):
+                with self.subTest(term=term):
+                    expected = [artists[number]]
+                    for query in (term, f"{term} missing"):
+                        rows = await asyncio.to_thread(both.store.rank_tracks, query, both.store.catalogue_rows())
+                        self.assertEqual([row["artist"] for row in rows], expected)
+                        result = await self.look(both, 80 + number, "/songs", q=query)
+                        self.assertEqual(result.status, 200)
+                        self.assertEqual([row["artist"] for row in json.loads(result.body)["tracks"]], expected)
+                    found = await self.look(both, 80 + number, q=term, limit=1)
+                    self.assertEqual(found.status, 200)
+                    self.assertEqual([row["artist"] for row in json.loads(found.body)["items"]], expected)
+            self.assertEqual(self.discovery_requests, [])
 
     async def test_discovery_strips_before_clipping_and_reads_decimal_limits(self) -> None:
         async with self.stations() as both:

@@ -1,6 +1,9 @@
 # Public receiver only. A full catalogue page needs no music service call.
 default_results = 8
 maximum_results = 12
+# /songs is a local listing. An empty query shows the newest additions.
+catalogue_default_results = 30
+catalogue_maximum_results = 60
 requests_per_minute = 20
 concurrent_searches = 2
 

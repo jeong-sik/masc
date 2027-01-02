@@ -181,7 +181,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
       [ `String "for a listener"; `List [ `String apple; `String spotify ]; `String country; `Float at; `Int most;
         `String text; `List replies ] ->
     let* scene = scene replies `Null in
-    let+ { offers; unanswered } =
+    let+ { offers; unanswered; _ } =
       Eio_main.run (fun _ -> Public.offers db (Online (services scene ~apple ~spotify ~at)) ~country ~most text) in
     `List [ `List (List.map offer offers); missed unanswered; asked scene ]
   | `List

@@ -15,6 +15,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import importlib.util
@@ -23,6 +24,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -220,8 +222,8 @@ class StationProgramTests(PublicationFixture):
                             documents=("traffic-bulletin.toml",))
         self.check_bulletin(package, "radio-news", field="radio_news", version=2,
                             documents=("news-sources.toml",))
-        self.check_bulletin(package, "radio-discover", field="radio_discover", version=1,
-                            documents=("public-search.toml",))
+        self.check_bulletin(package, "radio-discover", field="radio_discover", version=2,
+                            documents=("public-search.toml", "catalogue-search.toml"))
         self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
 
     def test_a_published_change_to_news_sources_requires_a_matching_reader_on_upgrade(self):
@@ -274,7 +276,7 @@ class StationProgramTests(PublicationFixture):
                 "printf '\\n# another edition\\n' >> news-sources.toml",
             ),
             "radio-discover": (
-                answer({"radio_discover": 1, "sha256": {}}),
+                answer({"radio_discover": 2, "sha256": {}}),
                 "printf '\\n# another edition\\n' >> public-search.toml",
             ),
         }
@@ -309,7 +311,7 @@ fi"""):
         self.assertTrue(has_protocol(greeting, "radio_audience", 2))
         self.git("fetch", "-q", "origin")
         files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker",
-                 package / "public-search.toml"]
+                 package / "public-search.toml", package / "catalogue-search.toml"]
 
         def installed():
             for path in files:
@@ -347,10 +349,10 @@ fi"""):
                                                        cwd=self.base, env=self.env, timeout=10))
             yield command, "exit 2"
             # A pipe greeting alone cannot attest to the packaged search settings.
-            for invalid in ({"radio_discover": 1}, {"sha256": reply["sha256"]},
-                            *({**reply, "radio_discover": version} for version in (0, 2, True))):
+            for invalid in ({"radio_discover": 2}, {"sha256": reply["sha256"]},
+                            *({**reply, "radio_discover": version} for version in (0, 1, 3, True))):
                 yield command, f"echo {shlex.quote(json.dumps(invalid))}\nexit 0"
-            duplicate = '{"radio_discover":1,"radio_discover":1,"sha256":' + json.dumps(reply["sha256"]) + "}"
+            duplicate = '{"radio_discover":2,"radio_discover":2,"sha256":' + json.dumps(reply["sha256"]) + "}"
             yield command, f"echo {shlex.quote(duplicate)}\nexit 0"
 
         for command, response in (*probes(), *audience_probes(), *discovery_probes()):
@@ -4552,6 +4554,14 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("local_path", song)
         self.assertNotIn("added_by", song)
 
+    def damage_catalogue_text(self, field, track_id):
+        # A damaged on-disk row bypassed the station writer. Its temporary
+        # credit trigger cannot decode malformed UTF-8 in a new title.
+        with closing(sqlite3.connect(self.store.db_path, isolation_level=None)) as db:
+            db.execute(f"UPDATE tracks SET {field}=CAST(? AS TEXT) WHERE id=?", (b"\xff", track_id))
+            saved, = db.execute(f"SELECT CAST({field} AS BLOB) FROM tracks WHERE id=?", (track_id,)).fetchone()
+            self.assertEqual(saved, b"\xff")
+
     async def test_discovery_skips_an_unreadable_record_before_ranking_and_limiting(self):
         for track_id in ("validSong01", "wrongSong01", "wrongSong02"):
             self.store.upsert_track(track_id=track_id, source=TrackSource.YOUTUBE, seconds=123,
@@ -4571,6 +4581,12 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await found("https://www.youtube.com/watch?v=validSong01"), ["validSong01"])
         self.store.db.execute("UPDATE tracks SET release_year = 2024 WHERE id = 'wrongSong02'")
         self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), ["wrongSong02"])
+        for field in ("artist", "title", "channel", "album", "url"):
+            with self.subTest(field=field):
+                self.damage_catalogue_text(field, "wrongSong02")
+                self.assertEqual(await found("https://www.youtube.com/watch?v=wrongSong02"), [])
+                self.assertEqual(await found("Morning Quartet"), ["validSong01"])
+                self.store.db.execute(f"UPDATE tracks SET {field} = 'fixed' WHERE id = 'wrongSong02'")
 
     async def test_discovery_distinguishes_protocol_and_query_failures_without_echoing_private_data(self):
         child = await asyncio.create_subprocess_exec(
@@ -4584,26 +4600,41 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
 
         try:
             async with asyncio.timeout(15):
-                self.assertEqual(json.loads(await child.stdout.readline()), {"radio_discover": 1})
+                self.assertEqual(json.loads(await child.stdout.readline()), {"radio_discover": 2})
                 unavailable = {"unavailable": "reader"}
                 self.assertEqual(await frame(["private draft"]), unavailable)
                 self.assertEqual(await frame(["private country", False, "private draft", None]), unavailable)
                 query = ["KR", False, "private draft", None]
+                listing = ["songs", "private draft", None]
                 self.store.db.execute("ALTER TABLE tracks RENAME COLUMN seconds TO missing_seconds")
                 try:
                     self.assertEqual(await frame(query), unavailable)
+                    self.assertEqual(await frame(listing), unavailable)
                 finally:
                     self.store.db.execute("ALTER TABLE tracks RENAME COLUMN missing_seconds TO seconds")
                 self.assertEqual(await frame(query), {"items": []})
+                self.assertEqual(await frame(listing), {"tracks": []})
+                for name in ("wrongSong01", "wrongSong02"):
+                    self.store.upsert_track(track_id=name, source=TrackSource.YOUTUBE, seconds=125,
+                                            artist="Private artist", title="Private title", added_by="host-a")
+                self.damage_catalogue_text("title", "wrongSong01")
+                self.store.db.execute("UPDATE tracks SET seconds = 2.5 WHERE id = 'wrongSong02'")
+                self.assertEqual(await frame(listing), {"tracks": []})
+                # An unknown link has no row to reject. A broken link has exactly one.
+                for name in ("validSong01", "wrongSong01"):
+                    url = "https://www.youtube.com/watch?v=" + name
+                    self.assertEqual(await frame(["KR", False, url, None]), {"items": []})
+                self.assertEqual(await frame(["KR", False, "wrongSong01", None]), {"items": []})
                 child.stdin.close()
                 stdout, stderr = await child.communicate()
                 self.assertEqual((child.returncode, stdout), (0, b""))
-                notices = []
-                for line in stderr.splitlines():
-                    self.assertEqual(line[:3], b"<3>")
-                    notices.append(json.loads(line[3:]))
-                self.assertEqual(notices, [{"radio_discover": stage} for stage in
-                                           ("invalid_request", "invalid_country", "catalogue_read")])
+                notices = [(line[:3], json.loads(line[3:])) for line in stderr.splitlines()]
+                failures = ("invalid_request", "invalid_country", "catalogue_read", "catalogue_read")
+                expected = [(b"<3>", {"radio_discover": stage}) for stage in failures]
+                # A bare video ID may fall through to words. Count the final
+                # catalogue read once, even if the link also found an unreadable row.
+                expected.extend((b"<4>", {"radio_discover": "unreadable_tracks", "count": n}) for n in (2, 1, 2))
+                self.assertEqual(notices, expected)
         finally:
             if child.returncode is None:
                 child.kill()

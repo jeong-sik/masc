@@ -324,7 +324,8 @@ async def offered_by_python(station: asks.Station, step: Step, services: Service
             for song in rows:
                 names.setdefault(normalize_text(song["artist"] + " " + song["title"]), song)
 
-        add_names(station.store.list_tracks(query=text, limit=most))
+        rows = station.store.catalogue_rows()
+        add_names((await asyncio.to_thread(station.store.rank_tracks, text, rows))[:most])
         if len(names) < most:
             add_names(station._discover_itunes_sync(text, most, step.country, missed))
         found = list(names.values())[:most]

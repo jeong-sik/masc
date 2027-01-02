@@ -807,7 +807,7 @@ fi"""):
         self.assertEqual(tomllib.loads(first.read_text()), previous)
         # Rebuild the former package digest without today's wiring policy and roster.
         omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
-                   "public-search.toml",
+                   "public-search.toml", "catalogue-search.toml",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",
                    "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml",
                    "station-reader.toml", "spot-mix.toml", "script-guidance.toml", "tool-guidance.toml")

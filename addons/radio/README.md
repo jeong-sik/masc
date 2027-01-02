@@ -508,11 +508,35 @@ participating Keepers through Patchbay cables.
   no matches returns 200 with an empty list. A failed listing is not cached.
   File paths, contributor information and tags stay off the page.
 
+  A recording with unreadable public fields is left out before the page is
+  filled. A private warning reports the number of unreadable rows in the
+  final catalogue read, without names or search text. A database query
+  failure still makes the page unavailable.
+
+  `GET /songs` browses the local catalogue. A blank query lists the newest
+  recordings. Two recordings with the same title and artist keep both IDs.
+  It has its own read-only connection and never looks a link up online.
+
+  `catalogue-search.toml` sets the word rules for presenters and listeners.
+  The complete normalized phrase ranks first. For individual terms,
+  `ignore_with_other_terms` and `minimum_ascii_length` remove common or very
+  short words only when other terms remain. Use folded letters and digits in
+  the list. ASCII terms up to `whole_ascii_through` match whole words,
+  even when searching for a single term. A whole word includes both a folded
+  name like `S.E.S.` and an uninterrupted run of Latin letters, combining
+  marks and decimal digits. For example, `IU` finds `IU(아이유)` and skips
+  `Genius` and `IU9`. Accents do not split a name. The presenter sends
+  the names and tags of one catalogue snapshot to `radio-discover --rank`.
+  It returns their positions in search order, without contacting a provider.
+  A failed ranking logs the timeout, process status or error category without
+  the query, station paths or child output. It returns an unavailable response.
+  Only catalogue text uses these rules. Recording IDs and grants stay exact.
+
   `public-search.toml` sets the page sizes, request rate, concurrency, transport
   timeout and message limits. The search and request forms share its length
   limits for words and links. A selected video's caption leaves room for its
-  ID in the request. Publish the reader and that document together.
-  The installer checks the packaged document against the compiled reader.
+  ID in the request. Publish both documents with the version 2 reader.
+  The installer checks both against the compiled reader.
 - **Broadcast script history**: For an enabled channel, `GET /scripts?ch=main&kind=all&limit=20` lists aired
   speech and spots, newest first. Use `kind=voice` or `kind=spot` to filter.
   For the next page, pass `next_before` as `before` and `next_before_id` as

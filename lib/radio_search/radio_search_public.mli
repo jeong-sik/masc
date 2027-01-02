@@ -12,6 +12,7 @@ type offer =
 type offers = {
   offers : offer list;
   unanswered : (Radio_station.Track.source * string) list;  (** Services that did not answer, and why. *)
+  unreadable : int;  (** Unreadable records in the final catalogue read. Never shown to the listener. *)
 }
 
 val offers :

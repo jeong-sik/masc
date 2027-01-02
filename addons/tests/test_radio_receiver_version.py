@@ -297,6 +297,7 @@ print(json.dumps(sorted(public_receiver.loaded_code(root, list(sys.modules.value
         for name, inputs in (("models", ("station-reader.toml",)),
                              ("traffic", ("traffic-bulletin.toml",)),
                              ("web", ("site-routes.toml", "public-search.toml")),
+                             ("store_tracks", ("catalogue-search.toml",)),
                              ("news_wire", ("news-sources.toml",)),
                              ("radio_tools", ("tool-guidance.toml",)),
                              ("spot_mix", ("spot-mix.toml",)),

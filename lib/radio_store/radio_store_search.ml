@@ -30,24 +30,79 @@ let words text =
 
 let is_ascii = String.for_all (fun c -> Char.code c < 128)
 
-(* What many titles have and nobody looks for. *)
-let fillers =
-  [ "the"; "and"; "for"; "with"; "from"; "of"; "in"; "on"; "to"; "at"; "by"; "ost"; "mv"; "official"; "audio";
-    "video"; "lyrics"; "live"; "version" ]
+module Terms = Set.Make (String)
 
-let says word = not (List.mem word fillers) && not (is_ascii word && String.length word < 2)
+type matching = {
+  ignore_with_other_terms : Terms.t;
+  minimum_ascii_length : int;
+  whole_ascii_through : int;
+  rank_line_bytes : int;
+}
 
-(* -- Songs. A short Latin word is looked for alone: many others hold it. -- *)
+let read_matching document =
+  let module Table = Radio_station.Table in
+  let* document = Otoml.Parser.from_string_result document in
+  let* fields = Table.table "catalogue-search.toml" document in
+  let* () = Table.only [ "minimum_ascii_length"; "whole_ascii_through"; "ignore_with_other_terms";
+                         "rank_timeout_seconds"; "rank_line_bytes" ] fields in
+  let count name =
+    match Option.bind (Table.find fields name) Table.whole_of with
+    | Some n when n >= 0 -> Ok n
+    | None | Some _ -> Table.error "%s must be a nonnegative integer" name in
+  let* minimum_ascii_length = count "minimum_ascii_length" in
+  let* whole_ascii_through = count "whole_ascii_through" in
+  let* seconds = count "rank_timeout_seconds" in
+  let* rank_line_bytes = count "rank_line_bytes" in
+  let* () = if seconds > 0 && rank_line_bytes > 0 then Ok () else Error "Expected positive ranking limits" in
+  let term word =
+    if word <> "" && String.equal (normal word) word then Ok word
+    else Error "expected a nonempty, folded word of letters and digits" in
+  let* () = match Table.find fields "ignore_with_other_terms" with
+    | Some _ -> Ok ()
+    | None -> Error "missing ignore_with_other_terms" in
+  let+ ignored = Table.texts term fields "ignore_with_other_terms" in
+  { ignore_with_other_terms = Terms.of_list ignored; minimum_ascii_length; whole_ascii_through; rank_line_bytes }
 
-let short = 3
+let matching =
+  match read_matching Radio_data.Catalogue_search.text with
+  | Ok rules -> rules
+  | Error why -> invalid_arg ("catalogue-search.toml: " ^ why)
 
-let rank ~needle ~asked text =
+let rank_line_bytes = matching.rank_line_bytes
+
+let says word =
+  not (Terms.mem word matching.ignore_with_other_terms) &&
+  (not (is_ascii word) || String.length word >= matching.minimum_ascii_length)
+
+(* The input can hold both dotted initials and names next to another
+   script. Keep the initials and collect runs of Latin letters, marks and
+   digits. An accent never exposes the middle of a Latin name as a word. *)
+let short_words text =
+  let word = Buffer.create 16 in
+  let finish found =
+    if Buffer.length word = 0 then found
+    else (
+      let term = Buffer.contents word in
+      Buffer.clear word;
+      Terms.add term found) in
+  let same_word scalar =
+    match Uucp.Gc.general_category scalar with
+    | `Mn | `Mc | `Me -> Buffer.length word > 0
+    | `Nd -> true
+    | _ -> Uucp.Script.script scalar = `Latn && Text.letter_or_number scalar in
+  let add found scalar =
+    if same_word scalar then (Buffer.add_utf_8_uchar word scalar; found)
+    else finish found in
+  finish (List.fold_left add (Terms.of_list (words text)) (Text.scalars (Text.folded text)))
+
+let rank ~needle ~single ~asked text =
   let all = normal text in
-  let apart = lazy (words text) in
+  let apart = lazy (short_words text) in
   let has word =
-    if is_ascii word && String.length word <= short then List.mem word (Lazy.force apart)
+    if is_ascii word && String.length word <= matching.whole_ascii_through then Terms.mem word (Lazy.force apart)
     else Json.contains all ~sub:word in
-  Laws.rank_of (Json.contains all ~sub:needle) (List.map has asked)
+  let whole = if single then has needle else Json.contains all ~sub:needle in
+  Laws.rank_of whole (List.map has asked)
 
 let texts db source =
   let condition, values = match source with
@@ -65,11 +120,21 @@ let texts db source =
       Ok (id, String.concat " " (artist :: title :: channel :: tags)))
 
 let ranked needle query rows =
-  let asked = Laws.looked_for says (words query) in
+  let terms = words query in
+  let single = List.compare_length_with terms 1 = 0 in
+  let asked = Laws.looked_for says terms in
   let ranked = List.filter_map (fun (item, text) ->
-      Option.map (fun rank -> rank, item) (rank ~needle ~asked text)) rows in
+      Option.map (fun rank -> rank, item) (rank ~needle ~single ~asked text)) rows in
   let order (a, _) (b, _) = if Laws.before a b then -1 else if Laws.before b a then 1 else 0 in
   List.map snd (List.stable_sort order ranked)
+
+let validate_matching document = Result.map ignore (read_matching document)
+
+let positions ~query labels =
+  let rows = List.mapi (fun index label -> index, label) labels in
+  match normal query with
+  | "" -> List.map fst rows
+  | needle -> ranked needle query rows
 
 let songs db ?source query =
   match normal query with
@@ -81,16 +146,28 @@ let songs db ?source query =
 (* An offer needs a decodable public record. Reject only that candidate,
    before ranking or taking the page. SQL errors still leave [Database.rows]
    as errors, including a missing column in an incompatible catalogue. *)
+type 'a selection = { selected : 'a; unreadable : int }
+
 let public_candidate row first =
+  let valid = String.is_valid_utf_8 in
+  let label = function Some value -> valid value | None -> true in
   match Song.public_at row first with
-  | Ok song -> song
-  | Error _ -> None
+  | Ok (Some song) when valid song.artist && valid song.title && valid song.address
+                        && label song.channel && label song.album -> Some song
+  | Ok _ | Error _ -> None
+
+let selection rows =
+  let selected, unreadable = List.fold_left (fun (kept, count) -> function
+      | Some row -> row :: kept, count
+      | None -> kept, count + 1) ([], 0) rows in
+  { selected = List.rev selected; unreadable }
 
 let public_link db id =
   let+ rows = Database.rows db
       ("SELECT " ^ Song.public_columns ^ " FROM tracks t WHERE t.id = ?")
       [ Db.text (Track.to_string id) ] (fun row -> Ok (public_candidate row 0)) in
-  List.find_map Fun.id rows
+  let { selected; unreadable } = selection rows in
+  { selected = List.nth_opt selected 0; unreadable }
 
 (* One read captures the searchable words and their public credits. Tags
    help match a name but never appear in an offer. Older catalogues can
@@ -101,13 +178,13 @@ let public_matches db ~most query =
     Ok (Option.map (fun (item : Song.t) ->
         let names = [item.artist; item.title; Option.value item.channel ~default:""] in
         let words = match Radio_store_column.texts_at row 0 with
-          | Ok tags -> names @ tags
+          | Ok tags -> names @ List.filter String.is_valid_utf_8 tags
           | Error _ -> names in
         item, String.concat " " words) song) in
   let+ rows = Database.rows db
       ("SELECT t.tags_json," ^ Song.public_columns ^ " FROM tracks t ORDER BY t.added_at DESC") [] read in
-  let rows = List.filter_map Fun.id rows in
+  let { selected = rows; unreadable } = selection rows in
   let matches = match normal query with
     | "" -> List.map fst rows
     | needle -> ranked needle query rows in
-  List.take most matches
+  { selected = List.take most matches; unreadable }

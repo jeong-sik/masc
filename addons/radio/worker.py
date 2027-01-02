@@ -1075,7 +1075,7 @@ async def run_station(args, sock):
     if program is None:
         raise ValueError("Install masc-addon-worker or pass --patchbay-worker")
     program = os.path.abspath(program)
-    store = RadioStore(args.state_dir)
+    store = RadioStore(args.state_dir, catalogue_program=program)
     tasks: list[asyncio.Task] = []
     web_shutdown = None
     air: AirEngine | None = None

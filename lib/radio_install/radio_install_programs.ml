@@ -204,6 +204,7 @@ let stage ~source ~staging ~options =
         | Companion ->
           let need = require ~key ~path ~package:staging ~bulletins run in
           let* () = need "radio-patchbay" protocol_value in
+          let* () = need "radio-settings" Radio_station.Inspect.protocol in
           let* () = need "radio-daily" Radio_daily.protocol in
           let* () = need "radio-audience" Radio_web.Audience.protocol in
           let* () = Masc_result_list.iter (fun (bulletin, expected) ->

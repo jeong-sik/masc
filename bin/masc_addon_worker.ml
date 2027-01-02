@@ -70,7 +70,7 @@ let () =
     (match Radio_station.Inspect.request_of_args arguments with
      | Error message -> prerr_endline message; exit 2
      | Ok request ->
-       (match Radio_station.Inspect.run request stdout with
+       (match Radio_station.Inspect.run ~input:stdin request stdout with
         | Ok () -> ()
         | Error message -> prerr_endline message; exit 1))
   (* A radio station starts this one beside itself. *)

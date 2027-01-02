@@ -79,7 +79,7 @@ let command =
       ~doc:"Read-only packaged roster for stations started without a data directory.") in
   let limit = Arg.(required & opt (some int) None & info [ "max-reply-bytes" ] ~docv:"BYTES"
       ~doc:"The reply limit negotiated with the host.") in
-  Cmd.v (Cmd.info "radio-patchbay" ~doc:"Serve the station's host questions, settings and shifts.")
+  Cmd.v (Cmd.info "radio-patchbay" ~doc:"Serve station questions, settings, shifts, request replies and press pages.")
     Term.(const run $ state $ settings $ standalone $ limit)
 
 let main = function

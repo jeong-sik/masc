@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import subprocess
 import time
@@ -41,6 +42,7 @@ def _ranking_timeout(path: Path) -> int:
     return seconds
 
 
+LOG = logging.getLogger("radio.store_tracks")
 RANK_TIMEOUT = _ranking_timeout(Path(__file__).with_name("catalogue-search.toml"))
 
 
@@ -459,12 +461,9 @@ class TracksStoreMixin(StoreSession):
                         result[t["id"]].append(TrackSource.YOUTUBE)
         return result
 
-    def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,
+    def list_tracks(self, *, source: str | None = None, limit: int = 40,
                     exclude: set[str] | None = None) -> list[dict]:
         lim = max(1, min(int(limit), 200))
-        if query:
-            matches = self.matching_tracks(query, source=source)
-            return [t for t in matches if not exclude or t["id"] not in exclude][:lim]
         filters, params = [], []
         if source:
             filters.append("source=?")
@@ -492,18 +491,25 @@ class TracksStoreMixin(StoreSession):
             receipt = run_fed([self.catalogue_program, "radio-discover", "--rank"],
                               question.encode("utf-8"), timeout=RANK_TIMEOUT, check=True)
             result = json.loads(receipt.stdout.decode("utf-8"), object_pairs_hook=distinct_fields)
-        except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
+            # Do not forward the child's output or the station's paths and labels.
+            if isinstance(exc, subprocess.CalledProcessError):
+                LOG.warning("Catalogue ranking exited with status %d", exc.returncode)
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                LOG.warning("Catalogue ranking timed out after %d seconds", RANK_TIMEOUT)
+            elif isinstance(exc, OSError):
+                LOG.warning("Cannot start catalogue ranking (errno %s)", exc.errno)
+            else:
+                LOG.warning("Catalogue ranking failed (%s)", type(exc).__name__)
             raise Refusal("unavailable", "Catalogue search is unavailable") from None
         if (not isinstance(result, dict) or result.keys() != {"count", "positions"}
                 or type(result["count"]) is not int or result["count"] != len(rows)
                 or not isinstance(indices := result["positions"], list)
                 or not all(type(i) is int and 0 <= i < len(rows) for i in indices)
                 or len(indices) != len(set(indices))):
+            LOG.warning("Invalid catalogue ranking receipt")
             raise Refusal("unavailable", "Invalid catalogue search reply")
         return [rows[i] for i in indices]
-
-    def matching_tracks(self, query: str, *, source: str | None = None) -> list[dict]:
-        return self.rank_tracks(query, self.catalogue_rows(source=source))
 
     def count_tracks(self) -> int:
         row = self.db.execute("SELECT COUNT(*) AS c FROM tracks").fetchone()

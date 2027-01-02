@@ -50,12 +50,22 @@ class ModelAndConfigTests(unittest.TestCase):
             for body in cases:
                 result = subprocess.CompletedProcess([], 0, stdout=body)
                 with self.subTest(body=body), patch("store_tracks.run_fed", return_value=result):
-                    with self.assertRaises(Refusal):
+                    with self.assertLogs("radio.store_tracks", level="WARNING"), self.assertRaises(Refusal):
                         store.rank_tracks("Band", rows)
+            for error, diagnosis in ((FileNotFoundError(2, "private", "/station/reader"), "errno 2"),
+                                     (subprocess.CalledProcessError(19, "rank", stderr=b"private"), "status 19")):
+                with self.subTest(error=type(error)), patch("store_tracks.run_fed", side_effect=error):
+                    with self.assertLogs("radio.store_tracks", level="WARNING") as log, self.assertRaises(Refusal):
+                        store.rank_tracks("Band", rows)
+                    message, = log.output
+                    self.assertIn(diagnosis, message)
+                    for secret in ("private", "/station/reader", "Band"):
+                        self.assertNotIn(secret, message)
             with patch("store_tracks.run_fed", side_effect=subprocess.TimeoutExpired("rank", 1)) as ask:
-                with self.assertRaises(Refusal) as stopped:
+                with self.assertLogs("radio.store_tracks", level="WARNING") as log, self.assertRaises(Refusal) as stopped:
                     store.rank_tracks("Band", rows)
                 self.assertEqual(stopped.exception.code, "unavailable")
+                self.assertIn("timed out", log.output[0])
                 command, lines = ask.call_args.args
                 self.assertEqual(command, ["/station/reader", "radio-discover", "--rank"])
                 self.assertEqual([json.loads(line) for line in lines.splitlines()], ["Band", "Band Demo\nTake  live"])
@@ -205,7 +215,7 @@ class ModelAndConfigTests(unittest.TestCase):
             self.assertEqual(len(live_empty.station.channels), 2)
             self.assertIsNone(live_empty.last_error)
 
-    def test_list_tracks_finds_older_catalog_rows_beyond_limit(self):
+    def test_native_ranker_finds_older_catalog_rows_beyond_recent_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = RadioStore(Path(tmp) / "state")
             try:
@@ -219,7 +229,7 @@ class ModelAndConfigTests(unittest.TestCase):
                         track_id=f"newVid{i:05d}", source=TrackSource.YOUTUBE,
                         artist="Recent Band", title=f"Song {i}", seconds=200, now=200.0 + i,
                     )
-                hits = store.list_tracks(query="Hidden Gem", limit=5)
+                hits = store.rank_tracks("Hidden Gem", store.catalogue_rows())[:5]
                 self.assertEqual(len(hits), 1)
                 self.assertEqual(hits[0]["id"], "oldTrack123")
 
@@ -228,7 +238,7 @@ class ModelAndConfigTests(unittest.TestCase):
                     track_id="bandVid1234", source=TrackSource.YOUTUBE,
                     artist="The Paper Kites", title="Bloom", channel="thepaperkitesband", seconds=214, now=500.0,
                 )
-                self.assertEqual(store.list_tracks(query="Lana Del Rey Young and Beautiful", limit=5), [])
+                self.assertEqual(store.rank_tracks("Lana Del Rey Young and Beautiful", store.catalogue_rows()), [])
             finally:
                 store.close()
 

@@ -528,6 +528,8 @@ participating Keepers through Patchbay cables.
   `Genius` and `IU9`. Accents do not split a name. The presenter sends
   the names and tags of one catalogue snapshot to `radio-discover --rank`.
   It returns their positions in search order, without contacting a provider.
+  A failed ranking logs the timeout, process status or error category without
+  the query, station paths or child output. It returns an unavailable response.
   Only catalogue text uses these rules. Recording IDs and grants stay exact.
 
   `public-search.toml` sets the page sizes, request rate, concurrency, transport

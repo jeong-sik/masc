@@ -569,6 +569,7 @@ type api_error_code =
   | Conversation_not_deleted
   | Deletion_refused
   | Runtime_account_changed
+  | Workspace_sandbox_not_running
   | Other_code of string
 
 type api_error = {
@@ -598,6 +599,7 @@ let api_error_code_of_string = function
   | "conversation_not_deleted" -> Conversation_not_deleted
   | "deletion_refused" -> Deletion_refused
   | "runtime_account_changed" -> Runtime_account_changed
+  | "workspace_sandbox_not_running" -> Workspace_sandbox_not_running
   | other -> Other_code other
 
 let api_error_code_to_string = function
@@ -618,6 +620,7 @@ let api_error_code_to_string = function
   | Conversation_not_deleted -> "conversation_not_deleted"
   | Deletion_refused -> "deletion_refused"
   | Runtime_account_changed -> "runtime_account_changed"
+  | Workspace_sandbox_not_running -> "workspace_sandbox_not_running"
   | Other_code s -> s
 
 let api_error_code_tag = function
@@ -638,7 +641,8 @@ let api_error_code_tag = function
   | Conversation_not_deleted -> 14
   | Deletion_refused -> 15
   | Runtime_account_changed -> 16
-  | Other_code _ -> 17
+  | Workspace_sandbox_not_running -> 17
+  | Other_code _ -> 18
 
 let equal_api_error_code a b =
   Int.equal (api_error_code_tag a) (api_error_code_tag b)

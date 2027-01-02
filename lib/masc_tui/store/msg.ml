@@ -170,6 +170,8 @@ let http_error_summary = function
       | Some (Observed.Server_starting _) ->
           Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았습니다"
             ~en:"The server is starting and did not handle the request"
+      | Some Observed.Sandbox_not_running ->
+          Observed.refusal_reason Observed.Sandbox_not_running
       | None ->
           match extract_http_error_reason ~body ~api_error with
           | Some reason ->
@@ -197,7 +199,7 @@ let server_starting_of_error = function
   | Http_error { status; body; api_error } -> (
       match scoped_read_refusal ~status ~body api_error with
       | Some (Observed.Server_starting step) -> Some step
-      | Some Observed.Workspace_precondition | None -> None)
+      | Some (Observed.Workspace_precondition | Observed.Sandbox_not_running) | None -> None)
   | Transport _ | Workspace_mismatch _ | Decode_error _ -> None
 
 let is_authorization_zone_uncertain = function

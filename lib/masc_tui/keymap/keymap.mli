@@ -104,7 +104,7 @@ type action =
   | Ask_code_name
       (** [q] on Infra -> Code: list the names on the file cursor's line, to ask
           a Keeper's language server about one. *)
-  | Ask_code_question of [ `Definition | `Hover | `References ]
+  | Ask_code_question of [ `Definition | `Hover | `References | `Symbol_lookup ]
       (** In that list: ask this about the selected name. *)
   | Ask_code_outline
       (** [o] on Infra -> Code: ask a Keeper's language server for the open

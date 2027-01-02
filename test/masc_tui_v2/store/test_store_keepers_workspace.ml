@@ -783,6 +783,7 @@ let suites =
                       {
                         path = "a.ml";
                         keeper = "alpha";
+                        turn_ref = None;
                         change =
                           Wire_infra.Change_write
                             {

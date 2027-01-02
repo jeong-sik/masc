@@ -667,6 +667,7 @@ let test_infra_changes_follow_the_selected_repository () =
     {
       path;
       keeper;
+      turn_ref = None;
       change =
         Wire_infra.Change_edit
           { before = "a\nb"; after = "a\nc"; replace_all = false };

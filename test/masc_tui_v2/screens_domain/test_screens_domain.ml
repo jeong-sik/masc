@@ -1217,6 +1217,7 @@ let make_rich_model ~lang ~cols ~rows =
           {
             path = "lib/masc_tui/screens_domain/screen_infra.ml";
             keeper = "e-masc-the-leader";
+            turn_ref = None;
             change =
               Wire_infra.Change_edit
                 {
@@ -3717,6 +3718,214 @@ let test_the_list_says_what_was_not_read () =
       Alcotest.(check bool) "and nothing when all of it was read" false
         (shows_note (board_with ~zoomed:false closed_post))
 
+let test_infra_changes_turn_ref_and_symbol_lookup_render () =
+  let repo : Wire_infra.repository =
+    {
+      id = "repo-masc";
+      name = "masc";
+      url = "https://example.com/masc.git";
+      resolved_local_path = "/srv/repos/masc";
+      default_branch = Some "main";
+      status = Wire_infra.Repo_active;
+      keepers = [ "alpha" ];
+      auto_sync = false;
+      pulls = Wire_infra.Pulls_not_read;
+    }
+  in
+  let mk_repos_model turn_ref =
+    let m0 =
+      Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+        ~lang:Say.Lang_ko ()
+    in
+    let activity : Wire_infra.repository_activity =
+      {
+        window_hours = 24.0;
+        changes =
+          [
+            {
+              path = "lib/a.ml";
+              keeper = "alpha";
+              turn_ref;
+              change = Wire_infra.Change_write { content = "let x = 1\n" };
+              line_evidence = None;
+              succeeded = true;
+            };
+          ];
+        incomplete = 0;
+        unattributed = 0;
+      }
+    in
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Infra; pane_index = 1 };
+      infra =
+        m0.infra
+        |> Infra_store.set_tab Nav.Infra_repos_changes
+        |> Infra_store.apply_repositories ~observed_at:now_mono
+             {
+               repositories = [ repo ];
+               reader_problem = None;
+               repositories_error = None;
+             }
+        |> Infra_store.apply_repo_activity ~repo_id:"repo-masc"
+             ~observed_at:now_mono activity;
+    }
+  in
+  let cache = Card.Cache.create () in
+  let render_repos ~cols ~rows (m : Model.t) =
+    let theme = Theme.of_preset m.theme_preset in
+    let rect = Rect.make ~x:0 ~y:0 ~w:cols ~h:rows in
+    let bp = Domain_helpers.layout_bp ~model:m ~rect in
+    let grid = Cell_grid.create ~cols ~rows in
+    Infra_changes_view.render_repos_changes ~model:m ~cache ~rect ~theme ~bp
+      grid;
+    grid_all_text grid
+  in
+  let txt_with = render_repos ~cols:140 ~rows:40 (mk_repos_model (Some "tr#77")) in
+  Alcotest.(check bool) "renders turn_ref when present" true
+    (contains_sub ~needle:"tr#77" ~haystack:txt_with);
+  let txt_without = render_repos ~cols:140 ~rows:40 (mk_repos_model None) in
+  Alcotest.(check bool) "omits turn_ref when absent" false
+    (contains_sub ~needle:"tr#77" ~haystack:txt_without);
+  List.iter
+    (fun (cols, rows) ->
+      ignore (render_repos ~cols ~rows (mk_repos_model (Some "tr#77"))))
+    [ (80, 24); (40, 12) ];
+
+  (* Infra > Code: symbol-lookup result + 503 sandbox-not-running refusal *)
+  let m_code0 =
+    let m0 =
+      Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+        ~lang:Say.Lang_ko ()
+    in
+    let infra, attempt =
+      m0.infra
+      |> Infra_store.set_tab Nav.Infra_code
+      |> Infra_store.set_code_scope (Wire_infra.Ws_keeper "alpha")
+      |> Infra_store.ask_lsp
+           (Wire_infra.Lsp_symbol_lookup
+              { keeper = "alpha"; symbol = "run_turn"; path = None })
+    in
+    let res : Wire_infra.symbol_lookup_result =
+      {
+        symbol = "run_turn";
+        path = None;
+        definitions =
+          [
+            {
+              path = "lib/def.ml";
+              line = 14;
+              declaration = Some "let run_turn () = ()";
+              comment = None;
+            };
+          ];
+        other_places = [ { path = "lib/use.ml"; lines = [ 9 ] } ];
+        truncated = true;
+        definitions_complete = false;
+        notes = [ "ctags capped at 32 files" ];
+      }
+    in
+    let infra =
+      Infra_store.apply_lsp_answer ~observed_at:now_mono ~attempt
+        (Wire_infra.Lsp_symbol_lookup_result res) infra
+    in
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Infra; pane_index = 1 };
+      infra;
+    }
+  in
+  let render_code ~cols ~rows (m : Model.t) =
+    let theme = Theme.of_preset m.theme_preset in
+    let rect = Rect.make ~x:0 ~y:0 ~w:cols ~h:rows in
+    let bp = Domain_helpers.layout_bp ~model:m ~rect in
+    let grid = Cell_grid.create ~cols ~rows in
+    Infra_code_view.render_code ~model:m ~cache ~rect ~theme ~bp grid;
+    grid_all_text grid
+  in
+  let code_txt = render_code ~cols:140 ~rows:40 m_code0 in
+  Alcotest.(check bool) "renders symbol-lookup definition path:line" true
+    (contains_sub ~needle:"lib/def.ml:14" ~haystack:code_txt);
+  Alcotest.(check bool) "renders symbol-lookup other_place path:line" true
+    (contains_sub ~needle:"lib/use.ml:9" ~haystack:code_txt);
+  Alcotest.(check bool) "renders symbol-lookup note honestly" true
+    (contains_sub ~needle:"ctags capped at 32 files" ~haystack:code_txt);
+  List.iter
+    (fun (cols, rows) -> ignore (render_code ~cols ~rows m_code0))
+    [ (80, 24); (40, 12) ];
+  let m_503 =
+    let failure =
+      Observed.refused
+        ~request:(Say.make ~ko:"심볼 조회" ~en:"Symbol lookup")
+        Observed.Sandbox_not_running ~detail:"HTTP 503" ~retryable:false
+        ~at:now_mono
+    in
+    let code =
+      {
+        m_code0.infra.code with
+        lsp_answer =
+          Observed.settle (Observed.answer_failed failure) Observed.unreported;
+      }
+    in
+    { m_code0 with infra = { m_code0.infra with code } }
+  in
+  let txt_503 = render_code ~cols:140 ~rows:40 m_503 in
+  Alcotest.(check bool) "503 sandbox refusal shows [Esc] return hint" true
+    (contains_sub ~needle:"[Esc]" ~haystack:txt_503);
+  Alcotest.(check bool) "503 sandbox refusal shows no-boot notice" true
+    (contains_sub ~needle:"자동 부팅하지 않음" ~haystack:txt_503);
+  List.iter
+    (fun (cols, rows) -> ignore (render_code ~cols ~rows m_503))
+    [ (80, 24); (40, 12) ];
+
+  (* [q] name picker never clips [l] symbol lookup hotkey in KO or EN *)
+  let mk_picker_model ~cols ~rows lang =
+    let m0 =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang ()
+    in
+    let scope = Wire_infra.Ws_keeper "alpha" in
+    let infra0 =
+      m0.infra
+      |> Infra_store.set_tab Nav.Infra_code
+      |> Infra_store.set_code_scope scope
+      |> Infra_store.set_code_active_file (Some "lib/a.ml")
+      |> Infra_store.apply_workspace_file ~observed_at:now_mono ~scope
+           ~path:"lib/a.ml"
+           {
+             path = "lib/a.ml";
+             content = "let run () =\n  let task = ask x in\n  task\n";
+             revision = "r1";
+           }
+    in
+    let infra =
+      match Infra_store.open_name_picker infra0 with
+      | Ok opened -> opened
+      | Error
+          ( Infra_store.Picker_not_a_keeper_tree
+          | Infra_store.Picker_no_open_file
+          | Infra_store.Picker_no_name_on_line ) ->
+          Alcotest.fail "expected name picker to open on Keeper file"
+    in
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Infra; pane_index = 1 };
+      infra;
+    }
+  in
+  List.iter
+    (fun (label, lang, cols, rows) ->
+      let txt = render_code ~cols ~rows (mk_picker_model ~cols ~rows lang) in
+      Alcotest.(check bool)
+        (label ^ " keeps [l] symbol lookup hotkey visible in [q] picker")
+        true
+        (contains_sub ~needle:"[l]" ~haystack:txt))
+    [
+      ("KO 140x40", Say.Lang_ko, 140, 40);
+      ("EN 140x40", Say.Lang_en, 140, 40);
+      ("KO 80x24", Say.Lang_ko, 80, 24);
+      ("EN 80x24", Say.Lang_en, 80, 24);
+    ]
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -3748,6 +3957,9 @@ let () =
           Alcotest.test_case
             "Sandboxes D5 progressive disclosure and empty-column pruning"
             `Quick test_sandbox_d5_progressive_disclosure;
+          Alcotest.test_case
+            "Repos turn_ref & Code symbol-lookup render safely across 140x40/80x24/40x12"
+            `Quick test_infra_changes_turn_ref_and_symbol_lookup_render;
         ] );
       ( "observed_states"
       , [

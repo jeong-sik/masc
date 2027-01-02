@@ -1532,6 +1532,350 @@ let test_causal_trace_rendering_and_small_screen_guards () =
   Alcotest.(check int) "too-small viewport emits no fetch cmds on [t]" 0
     (List.length cmds_t)
 
+let sample_repo () : Wire_infra.repository =
+  {
+    id = "repo-masc";
+    name = "masc";
+    url = "https://github.com/jeong-sik/masc";
+    resolved_local_path = "/srv/repos/masc";
+    default_branch = Some "main";
+    status = Wire_infra.Repo_active;
+    keepers = [ "alpha" ];
+    auto_sync = false;
+    pulls = Wire_infra.Pulls_not_read;
+  }
+
+let sample_repo_activity () : Wire_infra.repository_activity =
+  {
+    window_hours = 24.0;
+    changes =
+      [
+        {
+          path = "lib/a.ml";
+          keeper = "alpha";
+          turn_ref = Some "tr-old#7";
+          change = Wire_infra.Change_write { content = "let a = 1\n" };
+          line_evidence = None;
+          succeeded = true;
+        };
+        {
+          path = "lib/legacy.ml";
+          keeper = "alpha";
+          turn_ref = None;
+          change = Wire_infra.Change_write { content = "let b = 2\n" };
+          line_evidence = None;
+          succeeded = true;
+        };
+      ];
+    incomplete = 0;
+    unattributed = 0;
+  }
+
+let initial_repos_changes_model () =
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+  in
+  let fleet =
+    Fleet_roster.apply_keepers ~observed_at:t0
+      [ sample_keeper "alpha"; sample_keeper "beta" ]
+      m0.fleet
+  in
+  let infra =
+    m0.infra
+    |> Infra_store.set_tab Nav.Infra_repos_changes
+    |> Infra_store.apply_repositories ~observed_at:t0
+         {
+           repositories = [ sample_repo () ];
+           reader_problem = None;
+           repositories_error = None;
+         }
+    |> Infra_store.apply_repo_activity ~repo_id:"repo-masc" ~observed_at:t0
+         (sample_repo_activity ())
+  in
+  {
+    m0 with
+    lang = Say.Lang_ko;
+    nav = { m0.nav with workspace = Nav.Infra; pane_index = 0 };
+    fleet;
+    infra;
+  }
+
+let test_repo_change_jump_to_causal_waterfall_and_esc_return () =
+  let m_p0 = initial_repos_changes_model () in
+  (* Pane 0 (Registered Repos) keeps Enter as no-op *)
+  let m_p0_enter, cmds_p0 =
+    Update.step ~now:t0 m_p0 (Msg.Key_event (mk_key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "pane 0 Enter stays in Infra" true
+    (Nav.equal_workspace m_p0_enter.nav.workspace Nav.Infra);
+  Alcotest.(check int) "pane 0 Enter emits no cmds" 0 (List.length cmds_p0);
+
+  (* Move to pane 1 (Keeper File Changes): change 0 carries turn_ref = Some "tr-old#7" *)
+  let m_p1 = { m_p0 with nav = { m_p0.nav with pane_index = 1 } } in
+  let m_jumped, cmds_jump =
+    Update.step ~now:t0 m_p1 (Msg.Key_event (mk_key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter jumps to Keepers workspace" true
+    (Nav.equal_workspace m_jumped.nav.workspace Nav.Keepers);
+  Alcotest.(check (option string)) "selected keeper is fc.keeper" (Some "alpha")
+    (Model.selected_keeper_name m_jumped);
+  Alcotest.(check bool) "keeper dive tab is Keeper_trace" true
+    (Nav.equal_keeper_tab m_jumped.fleet.keeper_dive_tab Nav.Keeper_trace);
+  let ks_j =
+    Keeper_context_store.get_keeper ~keeper:"alpha" m_jumped.keeper_context
+  in
+  Alcotest.(check bool) "trace section is Trace_causal" true
+    (Keeper_context_store.equal_trace_section ks_j.trace_section
+       Keeper_context_store.Trace_causal);
+  Alcotest.(check (option string)) "pinned_causal_turn_ref set" (Some "tr-old#7")
+    ks_j.pinned_causal_turn_ref;
+  Alcotest.(check (option string)) "active_causal_turn_ref returns pinned"
+    (Some "tr-old#7") (Keeper_context_store.active_causal_turn_ref ks_j);
+  let tr_req, gen_req =
+    match find_causal_cmd ~keeper:"alpha" cmds_jump with
+    | Some pair -> pair
+    | None ->
+        Alcotest.fail
+          "expected direct Get_causal_waterfall without waiting on turn_records"
+  in
+  Alcotest.(check string) "waterfall cmd targets pinned turn_ref" "tr-old#7"
+    tr_req;
+  Alcotest.(check bool) "causal_waterfall reserved as Loading" true
+    (Observed.is_loading ks_j.causal_waterfall);
+
+  (* Background turn_records arrives WITHOUT tr-old#7: must NOT discard in-flight pinned read *)
+  let m_after_turns, _ =
+    Update.step ~now:t1 m_jumped
+      (Msg.Http_reply
+         {
+           epoch = m_jumped.epoch;
+           reply =
+             Msg.Reply_keeper_context_turn_records
+               {
+                 keeper = "alpha";
+                 result = Ok (sample_turn_records_page ~keeper:"alpha");
+               };
+         })
+  in
+  let ks_t =
+    Keeper_context_store.get_keeper ~keeper:"alpha" m_after_turns.keeper_context
+  in
+  Alcotest.(check (option string)) "pinned_causal_turn_ref survives turn_records"
+    (Some "tr-old#7") ks_t.pinned_causal_turn_ref;
+  Alcotest.(check bool) "in-flight pinned causal_waterfall stays Loading" true
+    (Observed.is_loading ks_t.causal_waterfall);
+
+  (* Reply for pinned tr-old#7 lands cleanly *)
+  let wf = sample_waterfall ~root_turn_ref:"tr-old#7" () in
+  let m_loaded, _ =
+    Update.step ~now:t2 m_after_turns
+      (Msg.Http_reply
+         {
+           epoch = m_after_turns.epoch;
+           reply =
+             Msg.Reply_causal_waterfall
+               {
+                 keeper = "alpha";
+                 turn_ref = tr_req;
+                 generation = gen_req;
+                 result = Ok wf;
+               };
+         })
+  in
+  (match
+     Keeper_context_store.causal_waterfall_for_selected_turn
+       (Keeper_context_store.get_keeper ~keeper:"alpha" m_loaded.keeper_context)
+   with
+  | Some loaded ->
+      Alcotest.(check string) "loaded pinned waterfall root_id"
+        "turn:alpha:tr-old#7" loaded.root_id
+  | None -> Alcotest.fail "expected pinned waterfall to land");
+
+  (* Pinned Trace_causal renders clear pinned indicator & [< >] unpin hint (KO + EN) *)
+  let theme = Theme.of_preset m_loaded.theme_preset in
+  let pinned_grid_ko = Cell_grid.create ~cols:120 ~rows:24 in
+  Keeper_trace_view.render_trace_tab pinned_grid_ko
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:120 ~h:24) ~theme ~model:m_loaded
+    ~name:"alpha";
+  let pinned_txt_ko = grid_all_text pinned_grid_ko in
+  Alcotest.(check bool) "pinned KO Trace_causal shows [고정] indicator" true
+    (contains_substring ~needle:"[고정]" pinned_txt_ko);
+  Alcotest.(check bool) "pinned KO Trace_causal shows [< >] 해제 hint" true
+    (contains_substring ~needle:"[< >] 해제" pinned_txt_ko);
+  let m_loaded_en = { m_loaded with lang = Say.Lang_en } in
+  let pinned_grid_en = Cell_grid.create ~cols:120 ~rows:24 in
+  Keeper_trace_view.render_trace_tab pinned_grid_en
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:120 ~h:24) ~theme ~model:m_loaded_en
+    ~name:"alpha";
+  let pinned_txt_en = grid_all_text pinned_grid_en in
+  Alcotest.(check bool) "pinned EN Trace_causal shows [pinned] indicator" true
+    (contains_substring ~needle:"[pinned]" pinned_txt_en);
+  Alcotest.(check bool) "pinned EN Trace_causal shows [< >] Unpin hint" true
+    (contains_substring ~needle:"[< >] Unpin" pinned_txt_en);
+  let card_ko =
+    Keeper_card_frame.spec ~embedded:false ~tab:Nav.Keeper_trace ~activity:None
+      ~model:m_loaded ~name:"alpha" None
+  in
+  Alcotest.(check bool) "pinned KO card hotkey shows 고정 해제" true
+    (match card_ko.hotkey with
+    | Some h -> contains_substring ~needle:"고정 해제" h
+    | None -> false);
+  let card_en =
+    Keeper_card_frame.spec ~embedded:false ~tab:Nav.Keeper_trace ~activity:None
+      ~model:m_loaded_en ~name:"alpha" None
+  in
+  Alcotest.(check bool) "pinned EN card hotkey shows Unpin" true
+    (match card_en.hotkey with
+    | Some h -> contains_substring ~needle:"Unpin" h
+    | None -> false);
+
+  (* Esc pops return frame back to Infra > Repos & Changes and clears pin *)
+  let m_back, _ =
+    Update.step ~now:t3 m_loaded (Msg.Key_event (mk_key Keymap.Input.Escape))
+  in
+  let m_back =
+    if Nav.equal_workspace m_back.nav.workspace Nav.Keepers then
+      fst
+        (Update.step ~now:t3 m_back (Msg.Key_event (mk_key Keymap.Input.Escape)))
+    else m_back
+  in
+  Alcotest.(check bool) "Esc returns to Infra workspace" true
+    (Nav.equal_workspace m_back.nav.workspace Nav.Infra);
+  Alcotest.(check bool) "Esc restores Infra_repos_changes tab" true
+    (Nav.equal_infra_tab m_back.infra.active_tab Nav.Infra_repos_changes);
+  Alcotest.(check int) "Esc restores pane 1" 1 m_back.nav.pane_index;
+  Alcotest.(check (option string))
+    "Esc return clears pinned_causal_turn_ref" None
+    (Keeper_context_store.get_keeper ~keeper:"alpha" m_back.keeper_context)
+      .pinned_causal_turn_ref;
+
+  (* Change 1 has turn_ref = None -> Enter is a no-op *)
+  let m_ch1, _ =
+    Update.step ~now:t3 m_back (Msg.Key_event (mk_key Keymap.Input.Down))
+  in
+  Alcotest.(check int) "Down selects change 1" 1 m_ch1.infra.change_selected_index;
+  let m_ch1_enter, cmds_ch1 =
+    Update.step ~now:t3 m_ch1 (Msg.Key_event (mk_key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter on turn_ref=None stays in Infra" true
+    (Nav.equal_workspace m_ch1_enter.nav.workspace Nav.Infra);
+  Alcotest.(check int) "Enter on turn_ref=None emits 0 cmds" 0
+    (List.length cmds_ch1)
+
+let test_pinned_causal_turn_ref_lifecycle_and_rbac () =
+  (* 1. RBAC: player_session cannot jump to Keeper_trace with causal_turn_ref *)
+  let m_player =
+    Model.initial ~auth_session:Rbac.player_session ~cols:140 ~rows:40 ()
+  in
+  let m_player = { m_player with nav = { m_player.nav with workspace = Nav.Infra } } in
+  let m_denied, cmds_denied =
+    Nav_jump.jump_to_keeper ~causal_turn_ref:"tr#1" m_player "alpha"
+  in
+  Alcotest.(check bool) "player jump stays in Infra" true
+    (Nav.equal_workspace m_denied.nav.workspace Nav.Infra);
+  Alcotest.(check int) "player jump emits 0 cmds" 0 (List.length cmds_denied);
+  Alcotest.(check (option string)) "player jump does not pin turn_ref" None
+    (Keeper_context_store.get_keeper ~keeper:"alpha" m_denied.keeper_context)
+      .pinned_causal_turn_ref;
+
+  (* 2. apply_turn_records syncs selected_turn_idx when pinned turn_ref is present *)
+  let m0 = initial_repos_changes_model () in
+  let m_pinned, _ =
+    Nav_jump.jump_to_keeper ~causal_turn_ref:"tr#1" m0 "alpha"
+  in
+  let m_synced, _ =
+    Update.step ~now:t1 m_pinned
+      (Msg.Http_reply
+         {
+           epoch = m_pinned.epoch;
+           reply =
+             Msg.Reply_keeper_context_turn_records
+               {
+                 keeper = "alpha";
+                 result = Ok (sample_turn_records_page ~keeper:"alpha");
+               };
+         })
+  in
+  let ks_synced =
+    Keeper_context_store.get_keeper ~keeper:"alpha" m_synced.keeper_context
+  in
+  Alcotest.(check int) "apply_turn_records syncs selected_turn_idx to tr#1" 1
+    ks_synced.selected_turn_idx;
+
+  (* 3. [< >] turn step clears pinned_causal_turn_ref (both when moving and when clamped at idx 0) *)
+  let m_pinned_old, _ =
+    Nav_jump.jump_to_keeper ~causal_turn_ref:"tr-old#7" m_synced "alpha"
+  in
+  let m_stepped, cmds_step =
+    Update.step ~now:t2 m_pinned_old (Msg.Key_event (char_key ">"))
+  in
+  let ks_stepped =
+    Keeper_context_store.get_keeper ~keeper:"alpha" m_stepped.keeper_context
+  in
+  Alcotest.(check (option string)) "[>] clears pinned_causal_turn_ref" None
+    ks_stepped.pinned_causal_turn_ref;
+  Alcotest.(check (option string)) "[>] falls back to turn_records selection"
+    (Some "tr#2") (Keeper_context_store.active_causal_turn_ref ks_stepped);
+  Alcotest.(check bool) "[>] fetches unpinned turn waterfall" true
+    (Option.is_some (find_causal_cmd ~keeper:"alpha" cmds_step));
+  let m_pinned_at_0, _ =
+    Nav_jump.jump_to_keeper ~causal_turn_ref:"tr-old#7" m_stepped "alpha"
+  in
+  let m_clamped_step, _ =
+    Update.step ~now:t2 m_pinned_at_0 (Msg.Key_event (char_key ">"))
+  in
+  Alcotest.(check (option string))
+    "[>] clears pin even when selected_turn_idx is already clamped at 0" None
+    (Keeper_context_store.get_keeper ~keeper:"alpha"
+       m_clamped_step.keeper_context)
+      .pinned_causal_turn_ref;
+
+  (* 4. clear_causal_waterfalls, RBAC purge, account switch, leave_old_epoch,
+     normal jump_to_keeper, switch_workspace & roster switch all clear pin *)
+  let check_cleared label (m_after : Model.t) =
+    Alcotest.(check (option string)) (label ^ " clears pinned_causal_turn_ref")
+      None
+      (Keeper_context_store.get_keeper ~keeper:"alpha" m_after.keeper_context)
+        .pinned_causal_turn_ref
+  in
+  let m_normal_jump, _ = Nav_jump.jump_to_keeper m_pinned_old "alpha" in
+  check_cleared "normal jump_to_keeper (no causal_turn_ref)" m_normal_jump;
+  let m_ws_switched, _ = Nav_jump.switch_workspace m_pinned_old Nav.Pulse in
+  check_cleared "switch_workspace leaving Keepers" m_ws_switched;
+  let m_roster_focus =
+    { m_pinned_old with nav = { m_pinned_old.nav with pane_index = 0 } }
+  in
+  let m_roster_next, _ =
+    Update.step ~now:t2 m_roster_focus (Msg.Key_event (mk_key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string)) "roster Down moves to beta" (Some "beta")
+    (Model.selected_keeper_name m_roster_next);
+  check_cleared "roster keeper switch" m_roster_next;
+  check_cleared "RBAC demotion to worker"
+    (Update_session.purge_disallowed_state ~session:Rbac.worker_session
+       m_pinned_old);
+  check_cleared "RBAC demotion to player"
+    (Update_session.purge_disallowed_state ~session:Rbac.player_session
+       m_pinned_old);
+  let other_admin =
+    Rbac.Signed_in
+      {
+        principal = { Rbac.kind = Rbac.Human; id = "other-admin" };
+        role = Rbac.Admin;
+        binding = { Rbac.kind = Rbac.Session; id = "sess-other" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let m_switched, _ =
+    Update_session.apply_auth_session_transition ~now:t2
+      ~next_session:other_admin m_pinned_old
+  in
+  check_cleared "account switch" m_switched;
+  let m_epoch, _ =
+    Update.step ~now:t2 m_pinned_old (Msg.Server_start_result (Ok ()))
+  in
+  check_cleared "leave_old_epoch" m_epoch
+
 let () =
   Alcotest.run "causal_and_scorecard_store"
     [
@@ -1554,5 +1898,11 @@ let () =
           Alcotest.test_case
             "scope_notice, GAP, truncated rendering & small-screen guard" `Quick
             test_causal_trace_rendering_and_small_screen_guards;
+          Alcotest.test_case
+            "Infra > Repos & Changes Enter jump to Causal Waterfall & Esc return"
+            `Quick test_repo_change_jump_to_causal_waterfall_and_esc_return;
+          Alcotest.test_case
+            "pinned_causal_turn_ref sync, turn step, RBAC & epoch clearing"
+            `Quick test_pinned_causal_turn_ref_lifecycle_and_rbac;
         ] );
     ]

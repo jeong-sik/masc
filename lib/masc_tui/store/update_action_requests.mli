@@ -59,7 +59,9 @@ val board_vote :
 val ask_code_name : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val ask_code_question :
-  Model.t -> [ `Definition | `Hover | `References ] -> Model.t * Cmd.t list
+  Model.t ->
+  [ `Definition | `Hover | `References | `Symbol_lookup ] ->
+  Model.t * Cmd.t list
 
 val ask_code_outline : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

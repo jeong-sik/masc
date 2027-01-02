@@ -90,7 +90,7 @@ type action =
   | Ask_code_name
       (** [q] on Infra -> Code: list the names on the file cursor's line, to ask
           a Keeper's language server about one. *)
-  | Ask_code_question of [ `Definition | `Hover | `References ]
+  | Ask_code_question of [ `Definition | `Hover | `References | `Symbol_lookup ]
       (** In that list: ask this about the selected name. *)
   | Ask_code_outline
       (** [o] on Infra -> Code: ask a Keeper's language server for the open
@@ -297,10 +297,15 @@ let equal_action a b =
     | Cycle_doc_tab x, Cycle_doc_tab y -> equal_cycle_dir x y
     | Ask_code_question x, Ask_code_question y -> (
         match (x, y) with
-        | `Definition, `Definition | `Hover, `Hover | `References, `References -> true
-        | `Definition, (`Hover | `References)
-        | `Hover, (`Definition | `References)
-        | `References, (`Definition | `Hover) ->
+        | `Definition, `Definition
+        | `Hover, `Hover
+        | `References, `References
+        | `Symbol_lookup, `Symbol_lookup ->
+            true
+        | `Definition, (`Hover | `References | `Symbol_lookup)
+        | `Hover, (`Definition | `References | `Symbol_lookup)
+        | `References, (`Definition | `Hover | `Symbol_lookup)
+        | `Symbol_lookup, (`Definition | `Hover | `References) ->
             false)
     | Step_context_item x, Step_context_item y -> equal_cycle_dir x y
     | Ask_select_choice x, Ask_select_choice y -> Int.equal x y
@@ -1084,7 +1089,7 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Ask_code_name ~key_display:"q"
         ~hint_label:(Say.make ~ko:"이름 묻기" ~en:"Ask name")
-        ~help_desc:(Say.make ~ko:"[코드] 커서 줄의 이름을 골라 Keeper 언어 서버에 정의·설명·참조 묻기" ~en:"[Code] Pick a name on the cursor's line and ask the Keeper's language server for its definition, hover or references")
+        ~help_desc:(Say.make ~ko:"[코드] 커서 줄의 이름을 골라 Keeper 언어 서버(정의·설명·참조) 또는 rg+ctags 심볼 조회 묻기" ~en:"[Code] Pick a name on the cursor's line for Keeper LSP (definition, hover, references) or rg+ctags symbol lookup")
         ~footer_priority:0 (bare_char 'q');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Ask_code_outline ~key_display:"o"

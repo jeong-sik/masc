@@ -64,11 +64,18 @@ type lsp_request = {
 }
 
 (** What one request to the route asks: a question about a name at a
-    place, or the outline of a whole file (its symbols), which needs no
-    place. *)
+    place, the outline of a whole file (its symbols), or a sandbox-local
+    [rg + ctags] symbol lookup ([GET /api/v1/lsp/symbol-lookup]). *)
 type lsp_ask =
   | Lsp_at of lsp_request
   | Lsp_outline of { keeper : string; path : string  (** Relative to the Keeper root. *) }
+  | Lsp_symbol_lookup of {
+      keeper : string;
+      symbol : string;
+      path : string option;
+          (** Optional path relative to the Keeper root; [None] searches the
+              whole Keeper sandbox. *)
+    }
 
 type lsp_attempt = { request : lsp_ask; generation : int }
 
@@ -77,7 +84,8 @@ val equal_lsp_ask : lsp_ask -> lsp_ask -> bool
 val lsp_ask_keeper : lsp_ask -> string
 
 val lsp_question_path : lsp_ask -> string
-(** An outline sends [question=symbols] and the path only. *)
+(** An outline sends [question=symbols] and the path only; a symbol lookup
+    routes to [/api/v1/lsp/symbol-lookup]. *)
 val git_log_path :
   scope:workspace_scope -> path:string -> ?limit:int -> unit -> string
 val git_diff_path : scope:workspace_scope -> path:string -> unit -> string
@@ -439,6 +447,9 @@ type change_kind =
 type file_change = {
   path : string;  (** Relative to the repository root. *)
   keeper : string;
+  turn_ref : string option;
+      (** Canonical [<trace_id>#<absolute_turn>] join key into the Keeper's
+          causal waterfall; [None] when absent or null on the row. *)
   change : change_kind;
   line_evidence : line_evidence option;
       (** [None] on rows logged before the producer recorded it. *)
@@ -721,15 +732,41 @@ type lsp_symbol = {
   children : lsp_symbol list;  (** Empty when the server answered a flat list. *)
 }
 
+type symbol_lookup_definition = {
+  path : string;  (** Relative to the Keeper root. *)
+  line : int;  (** From 1. *)
+  declaration : string option;
+  comment : string option;
+}
+
+type symbol_lookup_other_places = {
+  path : string;  (** Relative to the Keeper root. *)
+  lines : int list;  (** 1-based line numbers. *)
+}
+
+type symbol_lookup_result = {
+  symbol : string;
+  path : string option;
+  definitions : symbol_lookup_definition list;
+  other_places : symbol_lookup_other_places list;
+  truncated : bool;
+  definitions_complete : bool;
+  notes : string list;
+}
+
 type lsp_answer =
   | Lsp_locations of lsp_location list
   | Lsp_hover_text of string option  (** [None]: the server had nothing to say. *)
   | Lsp_symbols of lsp_symbol list  (** [[]]: the server found none. *)
+  | Lsp_symbol_lookup_result of symbol_lookup_result
 
 val decode_lsp_answer : Yojson.Safe.t -> (lsp_answer, string) result
 (** The [data] of an [{ok; data}] answer: [symbols] for an outline,
     [locations], or [text] for hover. A symbol kind the route does not name
     is an [Error]. *)
+
+val decode_symbol_lookup_answer : Yojson.Safe.t -> (lsp_answer, string) result
+(** Strictly decode [GET /api/v1/lsp/symbol-lookup]'s [{ok; data}] answer. *)
 val decode_git_log : Yojson.Safe.t -> (git_log_commit list, string) result
 val decode_git_diff : Yojson.Safe.t -> (git_diff_snapshot, string) result
 

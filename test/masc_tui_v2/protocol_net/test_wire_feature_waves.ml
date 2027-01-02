@@ -1848,7 +1848,10 @@ let test_wave3_live_wire_codecs () =
          [ (inside.path, inside.in_workspace); (outside.path, outside.in_workspace) ];
        Alcotest.(check (pair int int)) "lsp place is 1-based" (3, 5)
          (inside.line, inside.character)
-   | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _ | Wire_infra.Lsp_symbols _ ->
+   | Wire_infra.Lsp_locations _
+   | Wire_infra.Lsp_hover_text _
+   | Wire_infra.Lsp_symbols _
+   | Wire_infra.Lsp_symbol_lookup_result _ ->
        Alcotest.fail "decode_lsp_answer: expected two places");
   (match
      expect_ok "decode_lsp_answer (hover)"
@@ -1857,7 +1860,10 @@ let test_wave3_live_wire_codecs () =
    with
    | Wire_infra.Lsp_hover_text (Some text) ->
        Alcotest.(check string) "lsp hover text" "val run : unit -> string" text
-   | Wire_infra.Lsp_hover_text None | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _ ->
+   | Wire_infra.Lsp_hover_text None
+   | Wire_infra.Lsp_locations _
+   | Wire_infra.Lsp_symbols _
+   | Wire_infra.Lsp_symbol_lookup_result _ ->
        Alcotest.fail "decode_lsp_answer: expected hover text");
   (match
      expect_ok "decode_lsp_answer (hover with nothing to say)"
@@ -1865,14 +1871,19 @@ let test_wave3_live_wire_codecs () =
           (parse_json {|{ "ok": true, "data": { "question": "hover", "text": null } }|}))
    with
    | Wire_infra.Lsp_hover_text None -> ()
-   | Wire_infra.Lsp_hover_text (Some _) | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _ ->
+   | Wire_infra.Lsp_hover_text (Some _)
+   | Wire_infra.Lsp_locations _
+   | Wire_infra.Lsp_symbols _
+   | Wire_infra.Lsp_symbol_lookup_result _ ->
        Alcotest.fail "decode_lsp_answer: a null hover is None");
   (* An outline: symbols with their kind, a name place to jump to, the last
      line of the whole symbol, and children when the server nests them. *)
   let symbols json =
     match expect_ok "decode_lsp_answer (symbols)" (Wire_infra.decode_lsp_answer (parse_json json)) with
     | Wire_infra.Lsp_symbols symbols -> symbols
-    | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _ ->
+    | Wire_infra.Lsp_locations _
+    | Wire_infra.Lsp_hover_text _
+    | Wire_infra.Lsp_symbol_lookup_result _ ->
         Alcotest.fail "decode_lsp_answer: expected symbols"
   in
   (match

@@ -581,6 +581,7 @@ let test_journeys_tab_multipane_dives_safety () =
               {
                 path = Printf.sprintf "lib/long_%d.ml" i;
                 keeper = "alpha";
+                turn_ref = None;
                 change = Wire_infra.Change_write { content = long_body };
                 line_evidence = None;
                 succeeded = true;
@@ -1236,6 +1237,7 @@ let test_journeys_tab_multipane_dives_safety () =
           {
             path = "stale/alpha.ml";
             keeper = "alpha";
+            turn_ref = None;
             change = Wire_infra.Change_write { content = "stale\n" };
             line_evidence = None;
             succeeded = true;

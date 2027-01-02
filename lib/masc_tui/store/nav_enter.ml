@@ -11,6 +11,7 @@ type enter_plan =
       name : string;
       tab : Nav.keeper_tab option;
       trace_section : Keeper_context_store.trace_section option;
+      causal_turn_ref : string option;
     }
   | Enter_jump_knowledge_thread of string
   | Enter_follow_wiki_link of { link : string; target : string }
@@ -276,7 +277,12 @@ let enter_plan (m : Model.t) : enter_plan =
               match Fleet_roster.selected_company_keeper m.fleet with
               | Some k ->
                   Enter_jump_keeper
-                    { name = k.name; tab = None; trace_section = None }
+                    {
+                      name = k.name;
+                      tab = None;
+                      trace_section = None;
+                      causal_turn_ref = None;
+                    }
               | None -> Enter_noop)
           | Model.Pulse_goals -> (
               match Work_store.selected_pulse_goal m.work with
@@ -431,6 +437,7 @@ let enter_plan (m : Model.t) : enter_plan =
                       name = row.keeper;
                       tab = Some Nav.Keeper_work_sandbox;
                       trace_section = None;
+                      causal_turn_ref = None;
                     }
               | None -> Enter_noop)
           | Nav.Runtime_tools_usage -> (
@@ -586,6 +593,7 @@ let enter_plan (m : Model.t) : enter_plan =
                         name = k;
                         tab = Some Nav.Keeper_trace;
                         trace_section = Some Keeper_context_store.Trace_runtime;
+                        causal_turn_ref = None;
                       }
                 | None -> Enter_noop
               else (
@@ -597,10 +605,23 @@ let enter_plan (m : Model.t) : enter_plan =
                         name = k;
                         tab = Some Nav.Keeper_trace;
                         trace_section = Some Keeper_context_store.Trace_runtime;
+                        causal_turn_ref = None;
                       }
                 | Some (Infra_store.Entry_event { keeper = None; _ }) | None ->
                     Enter_noop)
-          | Nav.Infra_repos_changes -> Enter_noop))
+          | Nav.Infra_repos_changes ->
+              if m.nav.pane_index >= 1 || Model.is_zoomed_active m then
+                match Infra_store.selected_change m.infra with
+                | Some { keeper; turn_ref = Some turn_ref; _ } ->
+                    Enter_jump_keeper
+                      {
+                        name = keeper;
+                        tab = Some Nav.Keeper_trace;
+                        trace_section = Some Keeper_context_store.Trace_causal;
+                        causal_turn_ref = Some turn_ref;
+                      }
+                | Some { turn_ref = None; _ } | None -> Enter_noop
+              else Enter_noop))
 
 let reset_knowledge_zoom_transient (k : Knowledge_state.t) =
   k |> Knowledge_board_store.reset_thread_view |> Knowledge_board_store.clear_armed_vote
@@ -713,8 +734,8 @@ let dive_selected (m : Model.t) =
   | Enter_toggle_zoom ->
       let next, _, cmds = toggle_zoom_view m in
       (next, cmds)
-  | Enter_jump_keeper { name; tab; trace_section } ->
-      Nav_jump.jump_to_keeper ?tab ?trace_section m name
+  | Enter_jump_keeper { name; tab; trace_section; causal_turn_ref } ->
+      Nav_jump.jump_to_keeper ?tab ?trace_section ?causal_turn_ref m name
   | Enter_jump_knowledge_thread post_id ->
       Nav_jump.jump_to_knowledge_thread ~return_from:m m post_id
   | Enter_follow_wiki_link { link; target } -> follow_wiki_link ~link ~target m

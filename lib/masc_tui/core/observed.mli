@@ -29,7 +29,10 @@ type read = private {
 
 val read : epoch:Epoch.t -> since_ns:Clock.Mono.t -> deadline_ns:Clock.Mono.t -> read
 
-type server_refusal = Workspace_precondition | Server_starting of Server_boot.step option
+type server_refusal =
+  | Workspace_precondition
+  | Server_starting of Server_boot.step option
+  | Sandbox_not_running
 
 type failure = {
   reason : string;

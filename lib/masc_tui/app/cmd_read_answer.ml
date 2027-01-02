@@ -744,7 +744,14 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_git_blame { scope; path = fpath } ->
       reply (Reply_git_blame { scope; path = fpath; result = read Wire_infra.decode_git_blame })
   | Get_lsp_question attempt ->
-      reply (Reply_lsp_question { attempt; result = read Wire_infra.decode_lsp_answer })
+      let decoder =
+        match attempt.request with
+        | Wire_infra.Lsp_at _ | Wire_infra.Lsp_outline _ ->
+            Wire_infra.decode_lsp_answer
+        | Wire_infra.Lsp_symbol_lookup _ ->
+            Wire_infra.decode_symbol_lookup_answer
+      in
+      reply (Reply_lsp_question { attempt; result = read decoder })
   | Get_git_log { scope; path = fpath } ->
       reply (Reply_git_log { scope; path = fpath; result = read Wire_infra.decode_git_log })
   | Get_git_diff { scope; path = fpath } ->

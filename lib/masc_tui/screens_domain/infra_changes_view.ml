@@ -285,9 +285,17 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
     | None -> None
   in
   let ch_focused = changes <> [] && Pane_focus.pane_focused model 1 in
+  let ch_hotkey =
+    match active_change with
+    | Some { turn_ref = Some _; _ } ->
+        Some
+          (Say.resolve lang
+             (Say.make ~ko:"[Enter] 인과 트리" ~en:"[Enter] Causal tree"))
+    | Some { turn_ref = None; _ } | None -> None
+  in
   let ch_inner =
     Card.draw ~cache grid ~rect:panes.changes ~theme
-      (H.card_spec ?subtitle:gap_note ~focused:ch_focused
+      (H.card_spec ?subtitle:gap_note ?hotkey:ch_hotkey ~focused:ch_focused
          (Format_val.title_with_count
             (Say.resolve lang (Say.make ~ko:"Keeper 파일 변경" ~en:"Keeper File Changes"))
             (match Infra_store.selected_repo_activity inf with
@@ -327,10 +335,15 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
               line_counts_text (Wire_infra.file_change_line_counts fc)
             in
             let kp_s = "@" ^ fc.keeper in
+            let turn_s =
+              match fc.turn_ref with
+              | Some tr -> " " ^ Text_util.sanitize_single_line tr
+              | None -> ""
+            in
             let right_edge = Rect.right ch_inner - pad_r in
             let tx = ch_inner.x + 2 in
             let r_meta =
-              String.trim (Printf.sprintf "%s %s" stats_s kp_s)
+              String.trim (Printf.sprintf "%s %s%s" stats_s kp_s turn_s)
             in
             ignore
               (H.put_clipped ~grid ~clip:row_rect ~x:tx ~y:!y ~max_w:2
@@ -352,22 +365,37 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let diff_subtitle =
     match active_change, sel_repo with
     | Some fc, _ ->
+        let turn_part =
+          match fc.turn_ref with
+          | Some tr -> [ Text_util.sanitize_single_line tr ]
+          | None -> []
+        in
         let outcome =
           if fc.succeeded then []
           else [ Say.resolve lang (Say.make ~ko:"실패한 호출" ~en:"failed call") ]
         in
         Some
           (String.concat " · "
-             ([ fc.path; change_kind_label fc.change; "@" ^ fc.keeper ] @ outcome))
+             ([ fc.path; change_kind_label fc.change; "@" ^ fc.keeper ]
+              @ turn_part @ outcome))
     | None, Some r -> r.default_branch
     | None, None -> None
+  in
+  let diff_hotkey =
+    match active_change with
+    | Some { turn_ref = Some _; _ } ->
+        Say.resolve lang
+          (Say.make ~ko:"[Enter] 인과 트리 · [o] URL 열기"
+             ~en:"[Enter] Causal tree · [o] Open URL")
+    | Some { turn_ref = None; _ } | None ->
+        Say.resolve lang (Say.make ~ko:"[o] URL 열기" ~en:"[o] Open URL")
   in
   let diff_pane_idx = if changes <> [] then 2 else 1 in
   let diff_inner =
     Card.draw ~cache grid ~rect:panes.change ~theme
       (H.card_spec ?subtitle:diff_subtitle
          ~focused:(Pane_focus.detail_pane_focused ~detail_index:diff_pane_idx model)
-         ~hotkey:(Say.resolve lang (Say.make ~ko:"[o] URL 열기" ~en:"[o] Open URL"))
+         ~hotkey:diff_hotkey
          (Say.resolve lang (Say.make ~ko:"변경 미리보기" ~en:"Change Preview")))
   in
   if not (Rect.is_empty diff_inner) then begin

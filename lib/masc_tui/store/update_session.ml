@@ -223,6 +223,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           causal_waterfall_generation = ks.causal_waterfall_generation + 1;
           causal_waterfall_auth_denied = false;
           causal_waterfall_scroll_offset = 0;
+          pinned_causal_turn_ref = None;
           provider_input = Observed.unreported;
           part_content = Observed.unreported;
           call_evidence = Observed.unreported;
@@ -447,6 +448,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
     personal_keepers;
     global_search = Global_search_store.reset m.global_search;
     keeper_context = Keeper_context_store.clear_causal_waterfalls m.keeper_context;
+    infra = Infra_store.clear_lsp { m.infra with repo_activity = None };
     ask_drafts = Model.Ask_draft_map.empty;
     (* The next person may hold the same permission, and the address, the code
        and the output are of the login that the last one started. *)

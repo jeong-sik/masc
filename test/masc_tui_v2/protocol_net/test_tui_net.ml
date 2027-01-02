@@ -177,6 +177,7 @@ let test_sse_hub_and_http_client () =
     ; (503, "conversation_not_deleted", Wire_common.Conversation_not_deleted)
     ; (403, "deletion_refused", Wire_common.Deletion_refused)
     ; (409, "runtime_account_changed", Wire_common.Runtime_account_changed)
+    ; (503, "workspace_sandbox_not_running", Wire_common.Workspace_sandbox_not_running)
     ];
   Alcotest.(check bool) "distinct typed codes compare false" false
     (Wire_common.equal_api_error_code Wire_common.Turn_refused Wire_common.Deletion_refused);

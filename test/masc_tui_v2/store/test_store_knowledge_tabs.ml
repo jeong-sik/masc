@@ -261,6 +261,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
           {
             path = "a.ml";
             keeper = "alpha";
+            turn_ref = None;
             change =
               Wire_infra.Change_write
                 {
@@ -274,6 +275,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
           {
             path = "b.ml";
             keeper = "alpha";
+            turn_ref = None;
             change = Wire_infra.Change_write { content = "hello" };
             line_evidence = None;
             succeeded = true;

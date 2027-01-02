@@ -1,0 +1,4 @@
+### Added
+
+- **TUI `Infra > Repos & Changes` -> Keeper Causal Waterfall jump**: Decodes the additive nullable `turn_ref` field on `GET /api/v1/ide/repository-activity` rows, displays `turn_ref` and `[Enter] 인과 트리` when present, and opens the Keeper's `Trace > Causal` waterfall pinned directly to that `turn_ref` (with RBAC enforcement, `Esc` return frame, and automatic pin clearing on `[< >]` turn step, account switch, RBAC purge, and epoch transitions).
+- **TUI `Infra > Code` sandbox-local `rg + ctags` symbol lookup**: Adds `[l]` (`Symbol lookup (rg+ctags)`) inside the `[q]` name picker calling `GET /api/v1/lsp/symbol-lookup` under `Admin_only` with generation/epoch staleness guards, flattened `definitions` + `other_places` `path:line` jump on `Enter`, honest `truncated` / `definitions_complete` / `notes` display, and an explicit non-retryable no-boot notice on `HTTP 503 workspace_sandbox_not_running`.

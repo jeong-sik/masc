@@ -374,8 +374,13 @@ let move_roster ~delta ~viewport_rows (m : Model.t) =
       Knowledge_memory_store.unpin_memory_diff_revs m.knowledge
     else m.knowledge
   in
+  let keeper_context =
+    if selection_changed then
+      Keeper_context_store.clear_pinned_causal_turn_refs m.keeper_context
+    else m.keeper_context
+  in
   let next =
-    { m with nav; fleet; drafts; knowledge }
+    { m with nav; fleet; drafts; knowledge; keeper_context }
     |> Nav_jump.sync_config_for_keeper_view
   in
   let cmds =

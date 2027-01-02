@@ -602,10 +602,24 @@ let git_blame ~now
           ~source:Health.Source_client_http ~ko:"Git blame 조회"
           ~en:"Git blame fetch" err m
 
+let is_sandbox_not_running = function
+  | Msg.Http_error { status = 503; api_error = Some err; _ } ->
+      Wire_common.equal_api_error_code err.Wire_common.code
+        Wire_common.Workspace_sandbox_not_running
+  | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+  | Msg.Decode_error _ ->
+      false
+
 let lsp_question ~now
     ~(attempt : Wire_infra.lsp_attempt)
     (result : (Wire_infra.lsp_answer, Msg.http_error) result)
     (m : Model.t) =
+  let ko, en =
+    match attempt.request with
+    | Wire_infra.Lsp_symbol_lookup _ -> ("심볼 조회", "Symbol lookup")
+    | Wire_infra.Lsp_at _ | Wire_infra.Lsp_outline _ ->
+        ("언어 서버 질문", "Language server question")
+  in
   match result with
   | Ok answer ->
       ( {
@@ -617,7 +631,35 @@ let lsp_question ~now
   | Error err
     when not (Infra_store.lsp_attempt_is_current attempt m.infra) ->
       Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
-        ~ko:"언어 서버 질문" ~en:"Language server question" err m
+        ~ko ~en err m
+  | Error err when is_sandbox_not_running err ->
+      let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
+      let failure =
+        Observed.refused ~request:(Say.make ~ko ~en)
+          Observed.Sandbox_not_running ~detail ~retryable:false ~at:now
+      in
+      let m =
+        on_infra
+          (fun (x : Infra_store.t) ->
+            {
+              x with
+              code =
+                {
+                  x.code with
+                  lsp_answer =
+                    Observed.settle (Observed.answer_failed failure)
+                      x.code.lsp_answer;
+                };
+            })
+          m
+      in
+      let incidents, _ =
+        Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
+          ~source:Health.Source_client_http
+          ~summary:(Observed.refusal_reason Observed.Sandbox_not_running)
+          ~detail ~status:Health.Resolved m.incidents
+      in
+      ({ m with incidents }, [])
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -627,8 +669,7 @@ let lsp_question ~now
                  x with
                  code = { x.code with lsp_answer = settle_failed_read x.code.lsp_answer };
                })))
-        ~source:Health.Source_client_http ~ko:"언어 서버 질문"
-        ~en:"Language server question" err m
+        ~source:Health.Source_client_http ~ko ~en err m
 
 let git_log ~now
     ~(scope : Wire_infra.workspace_scope)

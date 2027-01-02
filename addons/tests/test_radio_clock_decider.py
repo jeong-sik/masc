@@ -1,6 +1,7 @@
 """The broadcast clock's observations, decision protocol and child process."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import errno
 import math
 from pathlib import Path
@@ -502,6 +503,52 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
         return inputs, deadline, {"request": Request(served, wanted).as_json(), "bound": bound.value,
                                   "action": action.value, "start": start}
 
+    @asynccontextmanager
+    async def station_copy(self, source, at):
+        """Take several readings of the same station before closing its two copies."""
+        from air import AirEngine
+        from models import LiveConfig
+        from radio_fixture import FakeVoice
+        from test_radio_store_in_ocaml import archive_files
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = home / "archive"
+        (home / "station.toml").write_text(source, encoding="utf-8")
+        with archive_files(archive) as (store, _):
+            air = AirEngine(store, LiveConfig(home), FakeVoice(store.audio_dir), clock=lambda: at)
+            try:
+                yield archive, air
+            finally:
+                await air.shutdown()
+
+    def reading(self, air, at):
+        from clock_state import world as observe
+
+        station = air.config.station
+        before = air.store.db.total_changes
+        reading = observe(air, station.channel("main"), station, at, None, None)
+        self.assertEqual(air.store.db.total_changes, before)
+        return Request(reading.served, reading.world)
+
+    async def decisions(self, archive, requests):
+        from test_radio_store_in_ocaml import ask_archive, ClockArchiveInOcaml
+
+        before = ClockArchiveInOcaml.contents(archive)
+        replies = await asyncio.to_thread(ask_archive, archive, requests)
+        self.assertEqual(ClockArchiveInOcaml.contents(archive), before)
+        return replies
+
+    async def compare_observations(self, archive, cases):
+        requests = [["decide", source, "main", at, inputs] for source, at, inputs, _ in cases]
+        replies = await self.decisions(archive, requests)
+        for (_, at, inputs, expected), reply in zip(cases, replies, strict=True):
+            with self.subTest(at=at, inputs=inputs):
+                if expected is None:
+                    self.assertEqual(set(reply), {"refused"})
+                else:
+                    self.assertIn("ok", reply)
+                    self.assertEqual(reply["ok"]["request"], expected.as_json())
+
     async def compare(self, source, at, arrange):
         from contextlib import AsyncExitStack, closing
         from air import AirEngine
@@ -510,7 +557,7 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
         from radio_fixture import FakeVoice
         from stage import StageDirector
         from store import RadioStore
-        from test_radio_store_in_ocaml import archive_files, ask_archive
+        from test_radio_store_in_ocaml import archive_files
 
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
@@ -549,7 +596,7 @@ class ArchiveDecisionTests(unittest.IsolatedAsyncioTestCase):
                             "action": choice.action.value, "start": after["id"] if choice.started else None,
                         }
 
-            replies = await asyncio.to_thread(ask_archive, archive, requests)
+            replies = await self.decisions(archive, requests)
             for (channel, (_, deadline, wanted)), reply in zip(cases.items(), replies, strict=True):
                 with self.subTest(channel=channel, clock="python"):
                     self.assertEqual(observed[channel], wanted)
@@ -676,10 +723,9 @@ name = "Waiting"
 
         await self.compare(source, at, arrange)
 
-
     async def test_exact_fit_and_deadline_ties_select_the_original_offer(self):
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
-        from test_radio_store_in_ocaml import archive_files, ask_archive, ClockArchiveInOcaml
+        from test_radio_store_in_ocaml import archive_files
 
         at = _kst_ts(16, 12) + 0.25
         boundary = at + 10.5
@@ -705,10 +751,9 @@ name = "Waiting"
             archive = Path(folder) / "copies"
             with archive_files(archive):
                 pass
-            before = ClockArchiveInOcaml.contents(archive)
             requests = [["decide", MULTI_CHANNEL_TOML, "main", at, {**offers, **changes}]
                         for changes, *_ in cases]
-            replies = await asyncio.to_thread(ask_archive, archive, requests)
+            replies = await self.decisions(archive, requests)
             for (changes, action, start, bound), result in zip(cases, replies, strict=True):
                 with self.subTest(changes=changes):
                     self.assertIn("ok", result)
@@ -717,45 +762,127 @@ name = "Waiting"
                     self.assertEqual(cut["deadline"], changes.get("answer_by", boundary))
             first = replies[0]["ok"]["request"]["world"]
             self.assertEqual((first["left"], first["song"], first["report"]), (10, 10, 11))
-            self.assertEqual(ClockArchiveInOcaml.contents(archive), before)
 
-    async def test_incomplete_or_contradictory_inputs_never_become_an_empty_station(self):
-        from models import SegmentKind
+    async def test_aired_question_keeps_the_floor_until_the_reply_deadline(self):
+        from models import AskState, Delivery, SegmentStatus
         from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
-        from test_radio_store_in_ocaml import archive_files, ask_archive, ClockArchiveInOcaml
+
+        cases = []
+        async with self.station_copy(MULTI_CHANNEL_TOML, _kst_ts(16, 12)) as (archive, air):
+            turn = await air.speak(actor="host-a", channel="main", text="What did you hear?", consent=True,
+                                   ask_guest="guest-c", delivery=Delivery.AD_LIB)
+            playing = air.store.current_segment("main")
+            self.assertEqual(playing["id"], turn["voice_segment"]["id"])
+            await air.tick(playing["ends_at"])
+            self.assertEqual(air.store.get_segment(playing["id"])["status"], SegmentStatus.FINISHED)
+            question = air.store.get_panel_ask(turn["panel_ask"]["ask_id"])
+            self.assertEqual(question["state"], AskState.OPEN)
+            deadline = playing["started_at"] + air.config.station.panel_ask_timeout_seconds
+            # No tick retires the invitation between these two observations.
+            for at, panel in ((math.nextafter(deadline, -math.inf), Panel.WAITING), (deadline, Panel.NONE)):
+                live = air.question_live(question, at)
+                self.assertIs(live, panel is Panel.WAITING)
+                observed = self.reading(air, at)
+                self.assertEqual((observed.world.panel, observed.world.head), (panel, Head.NONE))
+                inputs = {**self.devices(), "live_questions": [[question["id"], live]]}
+                cases.append((MULTI_CHANNEL_TOML, at, inputs, observed))
+                cases.append((MULTI_CHANNEL_TOML, at, self.devices(), None))
+            late = {**self.devices(), "live_questions": [[question["id"], True]]}
+            cases.append((MULTI_CHANNEL_TOML, deadline, late, None))
+        await self.compare_observations(archive, cases)
+
+    async def test_request_reservation_needs_the_current_script_and_revision(self):
+        from models import Delivery, TrackSource
+        from radio_fixture import _kst_ts
+
+        def programme(title):
+            return f"""
+[station]
+timezone = "Asia/Seoul"
+[participants]
+hosts = ["host-a"]
+[[channels]]
+id = "main"
+name = "Listener radio"
+[[channels.shows]]
+title = "{title}"
+host = "host-a"
+start_hour = 0
+end_hour = 24
+"""
 
         at = _kst_ts(16, 12)
-        with tempfile.TemporaryDirectory() as folder:
-            archive = Path(folder) / "copies"
-            with archive_files(archive) as (store, _):
-                store.enqueue_segment(channel="cinema", seg_id="other", kind=SegmentKind.TRACK, duration=5, now=at)
-                store.enqueue_segment(channel="main", seg_id="ask", kind=SegmentKind.VOICE, speaker="host-a",
-                                      thread_id="local", duration=4, now=at)
-                question = store.create_panel_ask(ask_segment_id="ask", guest="guest-c", prompt="Why?", now=at)
-            before = ClockArchiveInOcaml.contents(archive)
-            head = dict(id="ask", private_question=True, voice_ready=True, continues=False)
-            answer = [question["id"], True]
-            facts = {**self.devices(first=head), "live_questions": [answer]}
-            invalid = [{k: v for k, v in facts.items() if k != missing} for missing in facts]
-            invalid += [{**facts, **bad} for bad in (
-                {"stage_audio": False}, {"live_questions": []}, {"live_questions": [["unrelated", True]]},
-                {"live_questions": [answer, answer]}, {"live_questions": [[question["id"], 1]]},
-                {"current_scripts": [["script", 2, True], ["script", 2, False]]},
-                {"current_scripts": [["script", 0, False]]}, {"first": {**head, "id": "other"}},
-                {"first": {**head, "id": "missing"}}, {"first": {**head, "continues": "false"}},
-                {"timed": {"id": "unpaid", "slot": -1, "paid": False}}, {"served": -1},
-                {"report": {"id": "silence", "seconds": 0}}, {"recording_request": ["one"]},
-                {"opening": {"id": "", "seconds": 4}}, {"answer_by": -1},
-            )]
-            requests = [["decide", MULTI_CHANNEL_TOML, "main", at, fields] for fields in [*invalid, facts]]
-            *errors, accepted = await asyncio.to_thread(ask_archive, archive, requests)
-            for fields, error in zip(invalid, errors, strict=True):
-                with self.subTest(fields=fields):
-                    self.assertEqual(set(error), {"refused"})
-            self.assertIn("ok", accepted)
-            state = accepted["ok"]["request"]["world"]
-            self.assertEqual((state["panel"], state["head"]), ("waiting", "none"))
-            self.assertEqual(ClockArchiveInOcaml.contents(archive), before)
+        original = programme("Requests")
+        cases = []
+        async with self.station_copy(original, at) as (archive, air):
+            # The request alone no longer holds the floor. Its new draft can reserve it.
+            expired = at - air.config.station.request_hold_seconds
+            song = air.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                          artist="Sky", title="Hills", seconds=140, now=expired - 2)
+            request = air.store.add_listener_request(channel="main", listener_name="listener", query_text="Hills",
+                                                     track_id=song["id"], now=expired - 1)
+            draft = await air.speak(actor="host-a", channel="main", text="Here is {song}.", consent=True,
+                                    request_id=request["id"], track_id=song["id"], delivery=Delivery.SCRIPTED)
+            script, revision = draft["script_id"], draft["revision"]
+            self.assertFalse(air.store.has_pending_listener_request("main", since=expired))
+            row = air.scripts._get(script)
+            for source, reserved in ((original, True), (programme("Concert"), False)):
+                air.config.station_path.write_text(source, encoding="utf-8")
+                air.config.reload_strict()
+                current = air.scripts._current(row, at)
+                self.assertIs(current, reserved)
+                observed = self.reading(air, at)
+                self.assertIs(observed.world.listener, reserved)
+                inputs = {**self.devices(), "current_scripts": [[script, revision, current]]}
+                cases.append((source, at, inputs, observed))
+                for missing in ([], [[request["id"], revision, current]], [[script, revision + 1, current]]):
+                    cases.append((source, at, {**inputs, "current_scripts": missing}, None))
+        await self.compare_observations(archive, cases)
+
+    async def test_incomplete_or_contradictory_inputs_never_become_an_empty_station(self):
+        from dataclasses import replace
+        from models import SegmentKind
+        from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+
+        at = _kst_ts(16, 12)
+        async with self.station_copy(MULTI_CHANNEL_TOML, at) as (archive, air):
+            store = air.store
+            store.enqueue_segment(channel="cinema", seg_id="other", kind=SegmentKind.TRACK, duration=5, now=at)
+            audio, duration = await air.voice.synthesize("host-a", "Why?")
+            programme = air._programme_key(air.config.station.channel("main"), at)
+            line = store.enqueue_segment(channel="main", seg_id="ask", kind=SegmentKind.VOICE, speaker="host-a",
+                                         programme_key=programme, thread_id="local", text="Why?", audio_file=audio,
+                                         duration=duration, now=at)
+            question = store.create_panel_ask(ask_segment_id="ask", guest="guest-c", prompt="Why?", now=at)
+            live = air.question_live(question, at)
+            ready = air._voice_ready(line, observe=True)
+            self.assertFalse(live)
+            self.assertTrue(ready)
+            observed = self.reading(air, at)
+            self.assertEqual((observed.world.panel, observed.world.head), (Panel.NONE, Head.READY))
+        # Holding this same recording privately removes the offer to start it.
+        # In neither case has the guest heard the question.
+        private = Request(observed.served, replace(observed.world, head=Head.NONE))
+        head = dict(id=line["id"], private_question=True, voice_ready=ready, continues=False)
+        answer = [question["id"], live]
+        facts = {**self.devices(first=head), "live_questions": [answer]}
+        invalid = [{k: v for k, v in facts.items() if k != missing} for missing in facts]
+        invalid += [{**facts, **bad} for bad in (
+            {"stage_audio": False}, {"live_questions": []}, {"live_questions": [["unrelated", False]]},
+            {"live_questions": [[question["id"], True]]},
+            {"live_questions": [answer, answer]}, {"live_questions": [[question["id"], 1]]},
+            {"current_scripts": [["script", 2, True], ["script", 2, False]]},
+            {"current_scripts": [["script", 0, False]]}, {"first": {**head, "id": "other"}},
+            {"first": {**head, "id": "missing"}}, {"first": {**head, "continues": "false"}},
+            {"timed": {"id": "unpaid", "slot": -1, "paid": False}}, {"served": -1},
+            {"report": {"id": "silence", "seconds": 0}}, {"recording_request": ["one"]},
+            {"opening": {"id": "", "seconds": 4}}, {"answer_by": -1},
+        )]
+        cases = [(MULTI_CHANNEL_TOML, at, fields, None) for fields in invalid]
+        cases.append((MULTI_CHANNEL_TOML, at, facts, private))
+        released = {**facts, "first": {**head, "private_question": False}}
+        cases.append((MULTI_CHANNEL_TOML, at, released, observed))
+        await self.compare_observations(archive, cases)
 
 
 if __name__ == "__main__":

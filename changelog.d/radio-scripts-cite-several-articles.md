@@ -5,6 +5,6 @@
 ### Upgrade notes
 
 - **라디오 방송국 패키지 발행 전후에 미녹음 대본을 확인하세요.** 이전 `script_source`가 남은 검수 대기·수정 요청·승인 후 녹음 대기 대본은 취소됩니다. 다음 MASC 릴리스 전에 `main`의 방송국 패키지를 먼저 발행할 때도 같은 절차를 따르세요.
-  - 발행 전 승인된 대본의 녹음을 마치고, 운영자 CLI의 `scripts --script-id <id>`로 열린 대본마다 `history[0].copy.script_source`를 확인하세요.
-  - 발행 후 운영자는 `scripts/radio-ctl.py`의 `scripts --include-closed`로 전체 작성자의 대본에서 `cancellation_reason`이 `draft_format_changed`인 항목을 찾으세요. `next_before`가 있으면 `--before <id>`로 계속 조회하세요. 일시 정지 등 LIVE 밖에서 발행했다면 해당 채널이 활성화된 상태에서 LIVE 재개 뒤 다시 확인하세요. 그사이 프로그램이 바뀌면 `programme_changed`로 먼저 닫힐 수 있습니다.
-  - 취소 알림은 따로 오지 않습니다. 운영자가 해당 Keeper에게 취소된 대본을 알리면, 현재 프로그램의 진행자나 배정된 대타 Keeper가 `radio_speak`에 `script_sources`를 넣어 새 대본을 제출합니다. 운영자는 조회와 통지를 맡습니다. [발행 절차](https://github.com/jeong-sik/masc/blob/main/addons/radio/README.md#publishing-a-station-package-that-uses-script_sources)
+  - 발행 전 승인된 대본의 녹음을 마치세요. 운영자 CLI `scripts/radio-ctl.py`에서 `scripts --include-closed`로 목록을 열고, `next_before`가 있으면 `--include-closed --before <id>`를 써 끝까지 조회하세요. 각 페이지에서 `in_review`와 `changes_requested`를 골라 `scripts --script-id <id>`로 상세 조회하고, `history[0].copy.script_source`가 있는 대본의 ID를 기록하세요.
+  - 발행 후 같은 전체 목록에서 `cancellation_reason`이 `draft_format_changed`인 대본을 찾으세요. 발행 전에 기록한 ID로 `programme_changed`로 닫힌 대상도 대조하세요. LIVE 밖에서 발행했다면 활성화된 채널이 LIVE로 재개된 뒤 다시 확인하세요.
+  - 취소 알림은 따로 오지 않습니다. 운영자가 해당 Keeper에게 취소를 알리고, 현재 진행자나 배정된 대타가 원 작성자와 다르면 `scripts --script-id <id>`로 조회한 `history[0].copy`의 본문과 출처를 재제출 담당자에게 비공개로 전달합니다. 현재 진행자나 대타 Keeper가 `radio_speak`에 `script_sources`를 넣어 새 대본을 제출합니다. [발행 절차](https://github.com/jeong-sik/masc/blob/main/addons/radio/README.md#publishing-a-station-package-that-uses-script_sources)

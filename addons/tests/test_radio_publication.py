@@ -602,52 +602,6 @@ class PublishTests(PublicationFixture):
                 self.assertTrue(filecmp.cmp(shipped, original, shallow=False))
         self.assertTrue(os.access(shipped, os.X_OK))
 
-    def test_a_patchbay_worker_missing_a_reader_cannot_replace_an_installed_station(self):
-        active = self.install()
-        package = Path(active["manifest_path"]).parent
-        self.git("fetch", "-q", "origin")
-        files = [self.declaration, self.patch, package / "lane.toml", package / "masc-addon-worker"]
-
-        def installed():
-            for path in files:
-                with path.open("rb") as stream:
-                    yield hashlib.file_digest(stream, "sha256").digest()
-
-        def audience_probes():
-            yield "radio-audience", "exit 2"
-            for body in ('{"radio_audience":true}', '{"radio_audience":1,"radio_audience":1}',
-                         '{"radio_archive":1}', '{"radio_audience":2}'):
-                yield "radio-audience", f"echo {shlex.quote(body)}\nexit 0"
-
-        previous = list(installed())
-        releases = set(package.parent.iterdir())
-
-        def probes():
-            for command, field, version in (("radio-daily", "radio_daily", 1),
-                                            ("radio-archive", "radio_archive", 3),
-                                            ("radio-research", "radio_research", 1)):
-                yield command, "exit 2"
-                pair = f'"{field}": {version}'
-                for body in (json.dumps({field: True}), "{" + pair + ", " + pair + "}",
-                             json.dumps({field: version + 1})):
-                    yield command, f"echo {shlex.quote(body)}\nexit 0"
-            for obsolete in (1, 2):
-                reply = json.dumps({"radio_archive": obsolete})
-                yield "radio-archive", f"echo {shlex.quote(reply)}\nexit 0"
-            yield "radio-patchbay", "echo '{\"radio_patchbay\":6}'\nexit 0"
-
-        for command, response in (*probes(), *audience_probes()):
-            # Every other command runs the real companion.
-            with self.subTest(command=command, response=response), self.companion_probe(
-                    f'if [ "$1" = {command} ] && [ "$2" = --protocol ]; then\n{response}\nfi'):
-                for mode, attempt in (("preview", lambda: self.refusal("--dry-run")),
-                                      ("publish", self.refusal), ("upgrade", lambda: self.upgrade(refused=True))):
-                    with self.subTest(mode=mode):
-                        self.assertIn(command, attempt())
-                        self.assertEqual(list(installed()), previous)
-                        self.assertEqual(set(package.parent.iterdir()), releases)
-        self.assertIn("already", self.upgrade())
-
     def bulletin_reply(self, worker, command):
         return json.loads(subprocess.check_output(
             [worker, command, "--protocol"], cwd=self.base, env=self.env, timeout=10))

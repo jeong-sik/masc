@@ -2,10 +2,10 @@
    argument picks the add-on (add-on OCaml RFC #60623 §3). A release installs
    it beside masc, where a carried host package's command is looked up. *)
 
-let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | radio-news | \
+let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | radio-news | radio-audience | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
              radio-weather | radio-traffic | radio-archive | radio-research | \
-             signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-audience | radio-signal [options]"
+             signal-hub | signal-send | radio-settings | radio-heard | radio-install | radio-controller | radio-patchbay | radio-daily | radio-signal [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with

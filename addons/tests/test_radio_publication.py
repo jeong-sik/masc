@@ -613,14 +613,16 @@ class PublishTests(PublicationFixture):
                 with path.open("rb") as stream:
                     yield hashlib.file_digest(stream, "sha256").digest()
 
+        def audience_probes():
+            yield "radio-audience", "exit 2"
+            for body in ('{"radio_audience":true}', '{"radio_audience":1,"radio_audience":1}',
+                         '{"radio_archive":1}', '{"radio_audience":2}'):
+                yield "radio-audience", f"echo {shlex.quote(body)}\nexit 0"
+
         previous = list(installed())
         releases = set(package.parent.iterdir())
 
         def probes():
-            yield "radio-audience", "exit 2"
-            for body in ('{"radio_audience":true}', '{"radio_audience":1,"radio_audience":1}',
-                         '{"radio_audience":2}'):
-                yield "radio-audience", f"echo {shlex.quote(body)}\nexit 0"
             for command, field, version in (("radio-daily", "radio_daily", 1),
                                             ("radio-archive", "radio_archive", 2),
                                             ("radio-research", "radio_research", 1)):
@@ -631,7 +633,7 @@ class PublishTests(PublicationFixture):
                     yield command, f"echo {shlex.quote(body)}\nexit 0"
             yield "radio-archive", "echo '{\"radio_archive\":1}'\nexit 0"
 
-        for command, response in probes():
+        for command, response in (*probes(), *audience_probes()):
             # Every other command including radio-patchbay is the real companion.
             with self.subTest(command=command, response=response), self.companion_probe(
                     f'if [ "$1" = {command} ] && [ "$2" = --protocol ]; then\n{response}\nfi'):

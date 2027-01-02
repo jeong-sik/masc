@@ -43,7 +43,7 @@ type marker = {
   piece : Radio_store_piece.kept;
   at : float;
   credit : History.credit option;
-  song : Radio_store_tracks.kept option;
+  song : Radio_store_song.t option;
 }
 
 type item = (take, marker) Radio_aircheck_laws.replay_item

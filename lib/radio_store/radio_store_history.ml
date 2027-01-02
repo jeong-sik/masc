@@ -5,7 +5,7 @@ module Laws = Radio_panel_laws
 module Names = Map.Make (String)
 module Piece = Radio_store_piece
 module Story = Radio_store_story
-module Tracks = Radio_store_tracks
+module Song = Radio_store_song
 open Result.Syntax
 
 let heard row =
@@ -16,7 +16,7 @@ let heard row =
 
 type credit = { performer : string; title : string }
 
-let track_columns = "c.artist, c.title, " ^ Tracks.columns
+let track_columns = "c.artist, c.title, " ^ Song.history_columns
 
 let track_links =
   " LEFT JOIN track_air_credits c ON c.segment_id = s.id \
@@ -30,13 +30,13 @@ let read_track row first =
       let+ title = Db.text_at row (first + 1) in
       Some { performer; title } in
   let at = first + 2 in
-  let+ recording = Tracks.for_history (Array.sub row at (Array.length row - at)) in
+  let+ recording = Song.for_history row at in
   credit, recording
 
 type song = {
   piece : Piece.kept;
   credit : credit option;
-  recording : Tracks.kept option;
+  recording : Song.t option;
   original : bool;
   started : float;
   duration : float;

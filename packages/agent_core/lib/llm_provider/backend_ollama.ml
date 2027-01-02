@@ -295,7 +295,6 @@ type ollama_tool_arguments =
 
 let parse_ollama_tool_arguments ~tool_index json =
   match json with
-  | `Assoc _ as input -> Ok (Object_arguments input)
   | `String s when not (Api_common.string_is_blank s) ->
     (match Tool_call_input.parse_object s with
      | Ok (input, _dropped) -> Ok (Object_arguments input)
@@ -303,10 +302,11 @@ let parse_ollama_tool_arguments ~tool_index json =
   | `Null | `String _ ->
     Error
       (Printf.sprintf "malformed_ollama_tool_call:index:%d:missing_arguments" tool_index)
-  | (`List _ | `Int _ | `Intlit _ | `Float _ | `Bool _) as value ->
-    Ok
-      (Unreadable_arguments
-         { text = Yojson.Safe.to_string value; problem = Tool_call_input.Not_object })
+  | (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _) as value ->
+    (match Tool_call_input.validate_object value with
+     | Ok (input, _dropped) -> Ok (Object_arguments input)
+     | Error problem ->
+       Ok (Unreadable_arguments { text = Tool_call_input.to_text value; problem }))
 ;;
 
 let parse_ollama_tool_call ~tool_index tc =

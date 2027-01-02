@@ -291,7 +291,43 @@ let validate_projected_thought_signatures (messages : message list) =
 
 module String_map = Map.Make (String)
 
+(* What Google's guide to thought signatures has a [functionCall] carry when it
+   has no signature of its own. *)
+let skip_thought_signature_validator = "skip_thought_signature_validator"
+
+(* Of several calls made together only the first is signed, and Gemini 3 answers
+   400 when the first [functionCall] of a step carries no signature. A call that
+   was refused is not in the history, but its signature still is. So a signature
+   of another call in front of the first one left says that this one came after
+   it, unsigned. The signature itself belongs to the call that is gone. *)
+let first_call_left_unsigned blocks =
+  let rec first ~signed = function
+    | ToolUse { id; _ } :: _ ->
+      if signed <> [] && not (List.mem id signed) then Some id else None
+    | RedactedThinking data :: rest ->
+      (match gemini_thought_signature_of_redacted data with
+       | Some (tool_use_id, _) -> first ~signed:(tool_use_id :: signed) rest
+       | None -> first ~signed rest)
+    | ( Text _
+      | Thinking _
+      | ReasoningDetails _
+      | ToolReference _
+      | ToolResult _
+      | Image _
+      | Document _
+      | Audio _ )
+      :: rest -> first ~signed rest
+    | [] -> None
+  in
+  first ~signed:[] blocks
+;;
+
 let gemini_tool_signatures_of_blocks blocks =
+  let signatures =
+    match first_call_left_unsigned blocks with
+    | Some id -> String_map.singleton id skip_thought_signature_validator
+    | None -> String_map.empty
+  in
   List.fold_left
     (fun acc -> function
       | RedactedThinking data ->
@@ -307,7 +343,7 @@ let gemini_tool_signatures_of_blocks blocks =
       | Image _
       | Document _
       | Audio _ -> acc)
-    String_map.empty
+    signatures
     blocks
 ;;
 
@@ -1229,10 +1265,13 @@ let stop_reason_of_finish_reason ~has_tool_use finish_reason =
   | other -> Unknown other
 ;;
 
-(* What one part of an answer becomes in the history. A signature is a sealed
-   block right before the block it signs. *)
-let blocks_of_part (part : Gemini_part.t) =
-  let signed target block = blocks_with_part_signature ~target ~block part.signature in
+(* What one part of an answer becomes: blocks of the history, and the call when
+   it cannot run. The signature of such a call stays, as it does in a stream:
+   [first_call_left_unsigned] reads from it that the next call lost its signer. *)
+let read_part ~ordinal (part : Gemini_part.t) =
+  let signed target block =
+    blocks_with_part_signature ~target ~block part.signature, None
+  in
   match part.payload with
   | Gemini_part.Text { thought = true; text } ->
     signed Gemini_thought_part (Thinking { signature = None; content = text })
@@ -1250,11 +1289,15 @@ let blocks_of_part (part : Gemini_part.t) =
       | Some id -> id
       | None -> Api_common.fresh_tool_use_id ()
     in
-    let call = ToolUse { id; name; input = args } in
-    (match part.signature with
-     | Some thought_signature ->
-       [ gemini_thought_signature_carrier ~tool_use_id:id ~thought_signature; call ]
-     | None -> [ call ])
+    let carrier =
+      match part.signature with
+      | Some thought_signature ->
+        [ gemini_thought_signature_carrier ~tool_use_id:id ~thought_signature ]
+      | None -> []
+    in
+    (match Api_common.tool_call_of_json_arguments ~ordinal ~id ~name args with
+     | Either.Left call -> carrier @ [ call ], None
+     | Either.Right unreadable -> carrier, Some unreadable)
 ;;
 
 let content_of_candidate candidate =
@@ -1264,11 +1307,27 @@ let content_of_candidate candidate =
     | `List parts -> parts
     | `Null | `Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> []
   in
-  List.mapi (fun position part -> Gemini_part.read ~position part) parts
-  |> List.concat_map (function
-    | Ok (Gemini_part.Part part) -> blocks_of_part part
-    | Ok (Gemini_part.Unsupported kind) -> raise (Unread_part (Unsupported_part kind))
-    | Error reason -> raise (Unread_part (Malformed_part reason)))
+  let parts =
+    List.mapi (fun position part -> Gemini_part.read ~position part) parts
+    |> List.map (function
+      | Ok (Gemini_part.Part part) -> part
+      | Ok (Gemini_part.Unsupported kind) -> raise (Unread_part (Unsupported_part kind))
+      | Error reason -> raise (Unread_part (Malformed_part reason)))
+  in
+  let _calls, read =
+    List.fold_left_map
+      (fun ordinal (part : Gemini_part.t) ->
+         let calls =
+           match part.payload with
+           | Gemini_part.Function_call _ -> ordinal + 1
+           | Gemini_part.Text _ | Gemini_part.Inline_data _ -> ordinal
+         in
+         calls, read_part ~ordinal part)
+      0
+      parts
+  in
+  let blocks, unreadable_tool_uses = List.split read in
+  List.concat blocks, List.filter_map Fun.id unreadable_tool_uses
 ;;
 
 let is_tool_use = function
@@ -1277,7 +1336,7 @@ let is_tool_use = function
   | ToolResult _ | Image _ | Document _ | Audio _ -> false
 ;;
 
-let stop_reason_of_response ~candidate ~content json =
+let stop_reason_of_response ~candidate ~has_tool_use json =
   let open Yojson.Safe.Util in
   let finish_reason = candidate |> member "finishReason" |> to_string_option in
   let prompt_blocked =
@@ -1289,7 +1348,6 @@ let stop_reason_of_response ~candidate ~content json =
       |> Option.exists (fun reason -> not (Api_common.string_is_blank reason))
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
   in
-  let has_tool_use = List.exists is_tool_use content in
   match finish_reason with
   | None | Some "" when prompt_blocked -> Refusal
   | None | Some "" ->
@@ -1367,7 +1425,13 @@ let parse_response json =
     | `List [] | `Null | `Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
       json
   in
-  let content = content_of_candidate candidate in
+  let content, unreadable_tool_uses = content_of_candidate candidate in
+  let has_tool_use = List.exists is_tool_use content || unreadable_tool_uses <> [] in
+  let stop_reason = stop_reason_of_response ~candidate ~has_tool_use json in
+  (* A call the length limit cut off is unfinished, not unreadable. *)
+  let unreadable_tool_uses =
+    if stop_reason = MaxTokens then [] else unreadable_tool_uses
+  in
   let usage = usage_of_response json in
   let model = Cli_common_json.member_str "modelVersion" json in
   let module Usage = Provider_http_codec.Token_usage in
@@ -1375,8 +1439,8 @@ let parse_response json =
   Usage.attach codec (Usage.observe codec Usage.empty json)
     { id = ""
     ; model
-    ; unreadable_tool_uses = []
-    ; stop_reason = stop_reason_of_response ~candidate ~content json
+    ; unreadable_tool_uses
+    ; stop_reason
     ; content
     ; usage = Option.bind usage (fun usage -> Gemini_usage.billed usage.counts)
     ; telemetry = Some (telemetry_of_response ~model usage)

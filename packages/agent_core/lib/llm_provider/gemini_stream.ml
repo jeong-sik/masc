@@ -109,7 +109,7 @@ let function_call ~part_index ~id ~name ~args signature blocks =
       ~unnamed:Is_a_new_call
       blocks
   in
-  let arguments = Openai_wire.Args_complete (Yojson.Safe.to_string args) in
+  let arguments = Openai_wire.Args_complete (Tool_call_input.to_text args) in
   Blocks.tool_arguments call (Some arguments) blocks
 ;;
 

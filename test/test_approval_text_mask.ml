@@ -908,6 +908,18 @@ let test_printed_arguments_hide_more_and_never_less () =
   check string "a printed command" (print safe) (shown (print login));
   check string "cut during the password"
     {|{"command":"curl -u reader:[REDACTED]|} (shown {|{"command":"curl -u reader:fake|});
+  List.iter
+    (fun number ->
+       let call command = Printf.sprintf {|{"limit":%s,"command":"%s","n":[%s]}|} number command number in
+       check string (number ^ " stays as it is spelled") (call "tool --password [REDACTED] run1")
+         (shown (call "tool --password fake1 run1"));
+       check string (number ^ " with nothing to hide") (call "run1") (shown (call "run1"));
+       let text = {|{"command":"tool --password fake1 run1","limit":|} in
+       for length = 0 to String.length number do
+         let cut = text ^ String.sub number 0 length in
+         check bool ("hidden in " ^ cut) false (contains (shown cut) "fake1")
+       done)
+    [ "NaN"; "Infinity"; "-Infinity" ];
   let argument = {|{"argv":["echo","curl -u label:example"]}|} in
   check string "data in one argv word" argument (shown argument);
   check string "other programs have their own user option"

@@ -2548,7 +2548,8 @@ let close_cut_json text =
     then 0
     else (
       match text.[i - 1] with
-      | 'a' .. 'z' | '0' .. '9' | '-' | '+' | '.' | 'E' -> before_literal (i - 1)
+      | 'a' .. 'z' | '0' .. '9' | '-' | '+' | '.' | 'E' | 'N' | 'I' ->
+        before_literal (i - 1)
       | _ -> i)
   in
   let kept = String.sub text 0 (if in_string then kept else before_literal kept) in
@@ -2562,6 +2563,18 @@ let close_cut_json text =
     ends
 ;;
 
+(* Yojson reads a NaN and an infinity but raises when it has to print one. An
+   [`Intlit] it prints as it is spelled. *)
+let rec spell_non_finite = function
+  | `Float value when Float.is_nan value -> `Intlit "NaN"
+  | `Float value when not (Float.is_finite value) ->
+    `Intlit (if value > 0. then "Infinity" else "-Infinity")
+  | `Assoc fields ->
+    `Assoc (List.map (fun (name, value) -> name, spell_non_finite value) fields)
+  | `List items -> `List (List.map spell_non_finite items)
+  | (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
+;;
+
 let mask_private_keys = Re.replace_string Secret_patterns.pem_private_key_re ~by:mask
 
 (* What [redact_text] hides comes first, and the secrets of a command are masked in
@@ -2571,9 +2584,10 @@ let mask_private_keys = Re.replace_string Secret_patterns.pem_private_key_re ~by
    call that was. *)
 let redact_printed_arguments ~redact_text text =
   let parse text =
-    match Yojson.Safe.from_string text with
-    | json -> Some (json, "")
-    | exception Yojson.Json_error _ -> close_cut_json text
+    (match Yojson.Safe.from_string text with
+     | json -> Some (json, "")
+     | exception Yojson.Json_error _ -> close_cut_json text)
+    |> Option.map (fun (json, added) -> spell_non_finite json, added)
   in
   let print json ~added =
     let printed = Yojson.Safe.to_string json in

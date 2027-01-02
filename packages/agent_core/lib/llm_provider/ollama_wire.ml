@@ -188,10 +188,8 @@ let parse_ollama_ndjson_chunk ?on_model_json ?on_usage data_str : ollama_ndjson_
                   let oll_tc_arguments =
                     match func |> member "arguments" with
                     | `Null -> None
-                    | (`Assoc _ | `List _) as v ->
-                      Some (Openai_wire.Args_complete (Yojson.Safe.to_string v))
                     | `String s -> Some (Openai_wire.Args_fragment s)
-                    | other -> Some (Openai_wire.Args_complete (Yojson.Safe.to_string other))
+                    | value -> Some (Openai_wire.Args_complete (Tool_call_input.to_text value))
                   in
                   { oll_tc_index = idx; oll_tc_id; oll_tc_name; oll_tc_arguments })
                items

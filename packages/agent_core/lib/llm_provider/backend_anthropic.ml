@@ -163,18 +163,29 @@ let parse_response json =
   let model = json |> member "model" |> to_string in
   let stop_reason_str = json |> member "stop_reason" |> to_string in
   let content_list = json |> member "content" |> to_list in
-  let content =
-    let rec loop acc = function
-      | [] -> List.rev acc
+  let content, unreadable_tool_uses =
+    let rec loop content unreadable ordinal = function
+      | [] -> List.rev content, List.rev unreadable
       | block :: rest ->
         (match Api_common.content_block_of_json_result block with
-         | Ok content_block -> loop (content_block :: acc) rest
+         | Ok (ToolUse { id; name; input }) ->
+           (* The stream reads a call that sent no arguments as the empty
+              object; the body reads it the same way. *)
+           let arguments = match input with `Null -> `Assoc [] | sent -> sent in
+           (match Api_common.tool_call_of_json_arguments ~ordinal ~id ~name arguments with
+            | Either.Left call -> loop (call :: content) unreadable (ordinal + 1) rest
+            | Either.Right call -> loop content (call :: unreadable) (ordinal + 1) rest)
+         | Ok
+             ( ( Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+               | ToolResult _ | ToolReference _ | Image _ | Document _ | Audio _ ) as
+               content_block ) ->
+           loop (content_block :: content) unreadable ordinal rest
          | Error err ->
            invalid_arg
              ("Backend_anthropic.parse_response: "
               ^ Api_common.content_block_decode_error_to_string err))
     in
-    loop [] content_list
+    loop [] [] 0 content_list
   in
   let module Usage = Provider_http_codec.Token_usage in
   let observed, counters = Usage.anthropic_event Usage.empty json in
@@ -203,12 +214,17 @@ let parse_response json =
         | Document _
         | Audio _ -> false)
       content
+    || unreadable_tool_uses <> []
   in
   let stop_reason =
     stop_reason_of_string stop_reason_str |> Stop_reason_wire.reconcile ~has_tool_blocks
   in
+  (* A call the length limit cut off is unfinished, not unreadable. *)
+  let unreadable_tool_uses =
+    if stop_reason = MaxTokens then [] else unreadable_tool_uses
+  in
   Usage.attach Provider_http_codec.anthropic_messages observed
-    { id; model; unreadable_tool_uses = []; stop_reason; content; usage
+    { id; model; unreadable_tool_uses; stop_reason; content; usage
     ; telemetry = Some (Types.with_reported_model ~model None)
     }
 ;;

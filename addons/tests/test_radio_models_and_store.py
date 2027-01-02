@@ -69,8 +69,12 @@ class ModelAndConfigTests(unittest.TestCase):
             cfg_path = data / "station.toml"
             cfg_path.write_text(bad_toml, encoding="utf-8")
             os.chmod(cfg_path, 0o600)
-            with self.assertRaisesRegex(ValueError, "simultaneously"):
+            with self.assertRaises(ValueError):
                 StationConfig.load(cfg_path)
+            cfg_path.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+            station = StationConfig.load(cfg_path)
+            self.assertEqual([ch.active_host(_kst_ts(16, 10), station.tz()) for ch in station.channels],
+                             ["host-a", "host-b"])
 
     def test_live_config_is_fail_closed_when_station_toml_disappears(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,8 +139,13 @@ class ModelAndConfigTests(unittest.TestCase):
             cfg_path = data / "station.toml"
             cfg_path.write_text(bad_default, encoding="utf-8")
             os.chmod(cfg_path, 0o600)
-            with self.assertRaisesRegex(ValueError, "simultaneously"):
+            with self.assertRaises(ValueError):
                 StationConfig.load(cfg_path)
+            self.assertFalse(live_empty.station.allow_open_hosting)
+            self.assertTrue(live_empty.last_error)
+            cfg_path.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+            self.assertEqual(len(live_empty.station.channels), 2)
+            self.assertIsNone(live_empty.last_error)
 
     def test_list_tracks_finds_older_catalog_rows_beyond_limit(self):
         with tempfile.TemporaryDirectory() as tmp:

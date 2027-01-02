@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import SAMPLE_STATION_TOML
+from radio_local_studio import LocalStudioChecks
 from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HEADER, PACKAGE_HEADER, SITE_HEADER,
                               ReceiverWatch, _inputs, code_digest, loaded_code, offered_package, package_code,
                               package_headers, report_headers, site_digest)
@@ -123,7 +124,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(current.fields(NOW)["receiver_code"], "same")
 
     def test_each_queue_input_and_the_approval_query_travel_with_their_own_module(self):
-        for name, inputs in (("traffic", ("traffic-bulletin.toml",)),
+        for name, inputs in (("models", ("station-reader.toml",)),
+                             ("traffic", ("traffic-bulletin.toml",)),
                              ("news_wire", ("news-sources.toml",)),
                              ("store", ("station-schema.sql",)),
                              ("store_readings", ("playlist.sql",)),
@@ -247,6 +249,23 @@ class StationCase(unittest.IsolatedAsyncioTestCase):
 
     async def card(self) -> dict:
         return (await self.worker.snapshot({"binding": {}, "sources": []}))["rows"][0]["fields"]
+
+
+@unittest.skipIf(TestClient is None, "aiohttp required")
+class LocalStudio(LocalStudioChecks, StationCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.port = unused_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.at = NOW
+        self.air.clock = lambda: self.at
+        self.app = build_app(
+            self.store, self.config, TrackSearcher(self.store, allow_youtube=False), self.air,
+            allowed_origin=self.origin, local_only=True,
+        )
+        self.local = TestClient(TestServer(self.app, port=self.port))
+        await self.local.start_server()
+        self.addAsyncCleanup(self.local.close)
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")
@@ -552,6 +571,7 @@ class HandOverTests(StationCase):
         with (self.package("2") / "queue-order.sql").open("ab") as query:
             query.write(b"\n-- Revised ordering query\n")
         (self.package("3") / "queue-songs.sql").unlink()
+        (self.package("4") / "station-reader.toml").unlink()
         asked = []
 
         def command(script: Path) -> list[str]:
@@ -559,7 +579,7 @@ class HandOverTests(StationCase):
             return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
                     "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
 
-        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments"])
+        code = package_code(RADIO, ["public_receiver", "web", "store", "store_segments", "models"])
         for name, takes, tried, warns in (
             ("a", False, [], False),  # The same code.
             ("b", False, ["b"], True),  # Does not load.
@@ -570,6 +590,7 @@ class HandOverTests(StationCase):
             ("1", False, ["1"], True),    # Nor can a package without its table.
             ("2", True, ["2"], False),    # A query-only publish still runs --check.
             ("3", False, ["3"], True),    # Its other required query must also load.
+            ("4", False, ["4"], True),    # Loading models requires the reader settings.
         ):
             with self.subTest(package=name):
                 asked.clear()

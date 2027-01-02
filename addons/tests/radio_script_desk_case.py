@@ -23,6 +23,9 @@ NOTE = "첫 문장이 번역투예요. 편지를 쓰던 순간에서 곡 소개�
 
 
 class ScriptDeskCase(unittest.IsolatedAsyncioTestCase):
+    # The Keeper timeline test supplies the companion built by Dune.
+    companion: str | Path = "masc-addon-worker"
+
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -40,7 +43,8 @@ class ScriptDeskCase(unittest.IsolatedAsyncioTestCase):
     def open_worker(self):
         self.store = RadioStore(self.root / "state")
         self.addCleanup(self.store.close)
-        self.cfg_live = LiveConfig(self.root, schedule_provider=self.store.list_channel_slots)
+        self.cfg_live = LiveConfig(self.root, schedule_provider=self.store.list_channel_slots,
+                                   program=str(self.companion))
         self.voice = FakeVoice(self.store.audio_dir)
         self.air = AirEngine(self.store, self.cfg_live, self.voice, clock=lambda: self.now,
                              wired_outputs={"script_review", "script-host-a", "script-host-b", "panel-guest-c"})

@@ -272,10 +272,12 @@ def main():
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--model", required=True, type=slug)
     parser.add_argument("--settings", required=True, type=Path)
+    parser.add_argument("--station-reader", default="masc-addon-worker",
+                        help="The station's published masc-addon-worker executable")
     parser.add_argument("--raon-pipeline", help="Explicitly trusted, installed MODULE:FUNCTION for Raon")
     args = parser.parse_args()
     os.environ.update(HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", TRANSFORMERS_OFFLINE="1")
-    station = StationConfig.load(args.data_dir / "station.toml")
+    station = StationConfig.load(args.data_dir / "station.toml", program=args.station_reader)
     engine = station.local_voices.get(args.model)
     if engine is None:
         parser.error("Register this local model in station.toml")

@@ -1,8 +1,8 @@
 """The station settings and publication checks of masc-addon-worker.
 
-Each case is a station.toml made from a seed. The program and models.py must
-both take it or both refuse it. For one they take, the identity of the settings
-and what each channel has on at instants around clock changes must be the same.
+Each case is a station.toml made from a seed. Compare acceptance, settings
+identity and each channel's schedule around clock changes with the independent
+Python reader.
 """
 
 from __future__ import annotations
@@ -24,13 +24,16 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_publication as publication  # noqa: E402
-from models import ChannelConfig, SlotFormat, StationConfig  # noqa: E402
+import models  # noqa: E402
+from models import ChannelConfig, LiveConfig, MAX_CONFIG_BYTES, SlotFormat, StationConfig  # noqa: E402
+from radio_station_reference import read as read_station  # noqa: E402
 from store import RadioStore  # noqa: E402
 
 PROGRAM = "masc-addon-worker"
@@ -337,7 +340,7 @@ class StationInOcaml(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         path.chmod(0o600)
         try:
-            return Case(path, StationConfig.load(path), "")
+            return Case(path, read_station(path), "")
         except ValueError as error:
             return Case(path, None, str(error))
 
@@ -347,6 +350,67 @@ class StationInOcaml(unittest.TestCase):
         done = subprocess.run(command, capture_output=True, text=True, timeout=ANSWER_SECONDS, check=False)
         self.assertEqual(done.returncode, int(any(case.config is None for case in cases)), done.stderr)
         return [json.loads(line) for line in done.stdout.splitlines()]
+
+    def test_the_package_reads_only_the_supplied_document_with_its_exact_byte_limit(self):
+        def read(data):
+            response = subprocess.run([PROGRAM, "radio-settings", "--read"], input=data,
+                                      capture_output=True, timeout=10, check=True, cwd=self.folder)
+            return json.loads(response.stdout)
+
+        self.assertEqual(json.loads(subprocess.check_output([PROGRAM, "radio-settings", "--protocol"],
+                                                           cwd=self.folder, timeout=10)), {"radio_settings": 1})
+        source = TIMETABLE.encode().ljust(MAX_CONFIG_BYTES, b" ")
+        path = self.folder / "station.toml"
+        path.write_text(SOURCE)
+        found = read(source)
+        self.assertEqual(found.keys(), {"settings", "revision"})
+        expected = self.case("timetable.toml", TIMETABLE).config
+        self.assertIsNotNone(expected)
+        self.assertEqual(found["revision"], expected.revision)
+        self.assertEqual(StationConfig.from_toml(source), expected)
+        for invalid in (source + b" ", b"\xff", b"[station", b"[station]\nname=4"):
+            with self.subTest(size=len(invalid)):
+                self.assertEqual(read(invalid).keys(), {"refused"})
+                with self.assertRaises(ValueError):
+                    StationConfig.from_toml(invalid)
+        self.assertEqual(path.read_text(), SOURCE)
+
+    def test_only_identical_documents_reuse_the_reader_and_never_mutable_station_state(self):
+        path = self.folder / "station.toml"
+        path.write_text(SOURCE + "# this station checks repeated reads\n")
+        with patch("models.run_fed", wraps=models.run_fed) as read:
+            current = LiveConfig(self.folder)
+            before = current.station
+            before.credits["visitor"] = "Not in this file"
+            self.assertNotIn("visitor", StationConfig.load(path).credits)
+            self.assertEqual(read.call_count, 1)
+            path.write_bytes(b"[broken")
+            for _ in range(3):
+                self.assertEqual(current.station.revision, before.revision)
+                self.assertTrue(current.last_error)
+            self.assertEqual(read.call_count, 2)
+            path.write_text(TIMETABLE)
+            self.assertEqual(current.station, read_station(path))
+            self.assertIsNone(current.last_error)
+            self.assertEqual(read.call_count, 3)
+            path.chmod(0o666)
+            with self.assertRaises(ValueError):
+                StationConfig.load(path)
+            self.assertEqual(read.call_count, 3)
+
+    def test_the_reader_must_return_the_revision_of_the_exact_settings(self):
+        raw = SOURCE.encode()
+        frame = json.loads(subprocess.check_output([PROGRAM, "radio-settings", "--read"], input=raw, timeout=10))
+        expected = frame["revision"]
+        frame["settings"]["allow_open_hosting"] = not frame["settings"]["allow_open_hosting"]
+        for i, reply in enumerate((json.dumps(frame).encode(), b'{"settings":{},"revision":""}',
+                                   b'{"settings":{},"settings":{},"revision":""}', b"not a reply")):
+            source = raw + b"\n# case %d" % i
+            with self.subTest(i=i):
+                with patch("models.run_fed", return_value=subprocess.CompletedProcess([], 0, reply)):
+                    with self.assertRaises(ValueError):
+                        StationConfig.from_toml(source)
+                self.assertEqual(StationConfig.from_toml(source).revision, expected)
 
     def test_the_same_stations_have_the_same_identity_and_programmes(self) -> None:
         rng = random.Random(62_000)
@@ -368,6 +432,9 @@ class StationInOcaml(unittest.TestCase):
                                     for channel in case.config.channels for show in channel.shows)
                     self.assertEqual(answer.get("revision"), case.config.revision,
                                      (answer, case.path.read_text()))
+                    # Check the entire value the on-air worker reconstructs,
+                    # including voices, defaults, credits and recordings.
+                    self.assertEqual(StationConfig._from_settings(answer["settings"], answer["revision"]), case.config)
                     for second, spoken in zip(at, answer["instants"], strict=True):  # type: ignore[arg-type]
                         for channel, said in zip(case.config.channels, spoken["channels"], strict=True):
                             if said["previous"]:

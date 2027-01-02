@@ -338,7 +338,7 @@ class RadioWorker:
                     read_private_file, self.config.seed_library_path, max_bytes=MAX_SEED_BYTES, secret=False
                 )
             sp_ready = await asyncio.to_thread(_validate_optional_spotify_toml, self.search.spotify_toml)
-            info = self.config.reload_strict()
+            info = await self.config.reload()
             mark_effect()
             self.search.invalidate_spotify_token()
             seeded = self.store.seed_library_bytes(seed_bytes) if seed_bytes is not None else 0
@@ -414,6 +414,10 @@ class RadioWorker:
                                if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
+        # Check the current roster before authorizing a Keeper, including
+        # the second pass after a read waited on other files.
+        if actor is not None:
+            await self.config.refresh()
         st = self.config.station
         if "webhook_event_id" in args:
             requested = require_str(args["webhook_event_id"], "webhook_event_id")
@@ -1007,11 +1011,10 @@ async def run_station(args, sock):
     review = args.presenter_review
     if review == PresenterReview.PATCH and args.data_dir is None:
         raise ValueError("script_verdict needs --data-dir with station.toml")
-    program = args.patchbay_worker
-    if (workspace and args.masc_port) or review == PresenterReview.PATCH:
-        program = shutil.which(program)
-        if program is None:
-            raise ValueError("Install masc-addon-worker or pass --patchbay-worker")
+    program = shutil.which(args.patchbay_worker)
+    if program is None:
+        raise ValueError("Install masc-addon-worker or pass --patchbay-worker")
+    program = os.path.abspath(program)
     store = RadioStore(args.state_dir)
     tasks: list[asyncio.Task] = []
     web_shutdown = None
@@ -1022,15 +1025,19 @@ async def run_station(args, sock):
         if sock is not None:
             from station_service import station_link
             ready = await connections.enter_async_context(station_link(sock, args))
-        if args.mode:
-            # Before the mode closes playing segments: a reading cut off by the restart reads again.
-            store.interrupt_open_readings(time.time())
-            store.set_mode(PlaybackMode(args.mode))
-        config = LiveConfig(
+        config = await asyncio.to_thread(
+            LiveConfig,
             args.data_dir,
+            program=program,
             dynamic_provider=store.list_dynamic_channels,
             schedule_provider=store.list_channel_slots,
         )
+        await connections.enter_async_context(config.on_air())
+        if args.mode:
+            # Validate any supplied settings before changing the mode.
+            # Mark interrupted readings before the mode closes their segments.
+            store.interrupt_open_readings(time.time())
+            store.set_mode(PlaybackMode(args.mode))
         if config.seed_library_path and config.seed_library_path.exists():
             store.seed_library(config.seed_library_path)
 

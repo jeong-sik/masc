@@ -202,7 +202,7 @@ class RadioInputs(unittest.TestCase):
         for path in (
             "addons/radio/site/app.js",
             "addons/radio/lane.toml",
-            "addons/tests/test_radio_web.py",
+            "addons/tests/test_radio_receiver.py",
             "addons/tests/radio_player/video.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
             "config/patch-templates/preset-broadcast-station/patch.toml",
@@ -218,6 +218,8 @@ class RadioInputs(unittest.TestCase):
         # `changes` compiles nothing, so none of these can fail its web tests,
         # and every other job would wait for them.
         for path in (
+            "addons/tests/test_radio_web.py",
+            "addons/tests/test_radio_receiver_version.py",
             "addons/tests/test_radio_source_paths.py",
             "addons/tests/test_radio_station_in_ocaml.py",
             "bin/masc_radio_recording.mli",

@@ -886,7 +886,8 @@ fi"""):
         # input to the new publisher, with all other package bytes intact.
         omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql",
                    "station-schema.sql", "station-constraints.sql", "media-assets.sql", "stage-cues.sql",
-                   "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml")
+                   "queue-songs.sql", "playout-tail.sql", "queue-order.sql", "playlist.sql", "receiver-inputs.toml",
+                   "station-reader.toml")
         moved = self.earlier_package(self.declaration, first, omitted)
         original = tomllib.loads(self.declaration.read_text())
         self.assertEqual(original["manifest_path"], str(moved))

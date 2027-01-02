@@ -194,7 +194,8 @@ class StationProgramTests(PublicationFixture):
         releases = set(package.parent.iterdir())
 
         def probes():
-            for command, field, version in (("radio-daily", "radio_daily", 1),
+            for command, field, version in (("radio-settings", "radio_settings", 1),
+                                            ("radio-daily", "radio_daily", 1),
                                             ("radio-archive", "radio_archive", 3),
                                             ("radio-research", "radio_research", 1)):
                 yield command, "exit 2"
@@ -3027,8 +3028,11 @@ main().catch((e) => { console.error(e); process.exit(1); });
         probe.chmod(0o700)
         (self.media_dir / "Artist - Song.mp3").write_bytes(b"ID3")
         state_dir = self.root / "serve-state"
+        reader = shutil.which("masc-addon-worker")
+        self.assertIsNotNone(reader)
         args = radio_worker.build_parser().parse_args([
             "--state-dir", str(state_dir), "--no-youtube",
+            "--patchbay-worker", str(Path(reader).resolve()),
             "--music-dir", str(self.media_dir), "--ffmpeg", str(tools / "ffmpeg"),
         ])
         # A service manager can start the station with a PATH that has no media tools.

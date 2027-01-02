@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from air import AirEngine  # noqa: E402
 from models import ChannelConfig, ShiftStatus, SlotFormat, StationConfig, programme_identity  # noqa: E402
+from radio_station_reference import read as read_station  # noqa: E402
 from store import RadioStore  # noqa: E402
 import test_radio_shifts_in_ocaml as shifts  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
@@ -259,7 +260,7 @@ class Days:
         self.file.write_text(stations.document(document), encoding="utf-8")
         self.file.chmod(0o600)
         try:
-            return StationConfig.load(self.file)
+            return read_station(self.file)
         except ValueError:
             return None
 

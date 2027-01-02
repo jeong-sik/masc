@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-from models import SpeechProfile, StationConfig  # noqa: E402
+from models import SpeechProfile  # noqa: E402
+from radio_station_reference import reference as station_reference  # noqa: E402
 from store import RadioStore  # noqa: E402
 from test_radio_station_in_ocaml import SOURCE, STATION_KNOBS, TIMETABLE  # noqa: E402
 from worker import StationHost  # noqa: E402
@@ -119,7 +120,7 @@ def station_toml(rng: random.Random, notes: Notes, document: Document) -> str:
 
 def taken(document: Document) -> bool:
     try:
-        StationConfig._parse_station_doc(document)
+        station_reference(document)
     except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
         return False
     return True
@@ -187,7 +188,7 @@ def some_profile(rng: random.Random, document: Document) -> Document:
 
 
 def profile_of(document: Document, who: str) -> SpeechProfile:
-    return StationConfig._parse_station_doc(document).speech.get(who, SpeechProfile())
+    return station_reference(document).speech.get(who, SpeechProfile())
 
 
 def without(document: Document, who: str) -> Document:
@@ -263,7 +264,7 @@ class EditsInOcaml(unittest.TestCase):
         for number, ((_, document, text), (who, profile), answer) in enumerate(zip(files, asked, said, strict=True)):
             before = profile_of(document, who)
             try:
-                wanted = SpeechProfile.parse(profile, StationConfig._parse_station_doc(document).local_voices)
+                wanted = SpeechProfile.parse(profile, station_reference(document).local_voices)
             except ValueError:
                 wanted = None
             kind = "refused" if wanted is None else "the same" if wanted == before else "changed"
@@ -495,7 +496,7 @@ class EditSettingsTests(StationEditor):
         changes = [{"key": key, "integer": override} for key, *_, override in STATION_KNOBS]
         await self.submit("save", values=changes)
         updated = self.path.read_text(encoding="utf-8")
-        parsed = StationConfig._parse_station_doc(tomllib.loads(updated))
+        parsed = station_reference(tomllib.loads(updated))
         for key, _, minimum, _, override in STATION_KNOBS:
             with self.subTest(key=key):
                 self.assertEqual(getattr(parsed, key), override)
@@ -624,8 +625,8 @@ class EditTimetableTests(StationEditor):
         ).replace("  start_hour = 14", "  index = 0\n  start_hour = 14").replace(
             "  start_hour = 8\n  end_hour = 10", "  index = 3\n  start_hour = 8\n  end_hour = 10")
         updated = await self.edit(remove("main", 8), add("main", 8, 9, "대체"), source=original)
-        before = StationConfig._parse_station_doc(tomllib.loads(original)).channel("main").shows
-        after = StationConfig._parse_station_doc(tomllib.loads(updated)).channel("main").shows
+        before = station_reference(tomllib.loads(original)).channel("main").shows
+        after = station_reference(tomllib.loads(updated)).channel("main").shows
         self.assertEqual({s.index: s for s in before if s.start_hour != 8},
                          {s.index: s for s in after if s.start_hour != 8})
         self.assertEqual(next(s.index for s in after if s.start_hour == 8), 2)

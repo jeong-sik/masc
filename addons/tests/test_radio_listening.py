@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
+from test_radio_station_in_ocaml import document
 from radio_fixture import (APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
                            FakeVoice, MULTI_CHANNEL_TOML, _kst_ts)
 from air import AirEngine
@@ -24,25 +25,44 @@ from song_rotation import used_in_rotation
 from store import RadioStore
 
 
+def read_settings(**tables) -> StationConfig:
+    return StationConfig.from_toml(document(tables).encode())
+
+
 class RecordingTests(unittest.TestCase):
     def test_fallback_excerpt_hours_require_a_nonnegative_integer(self):
+        for hours in (0, 12):
+            settings = read_settings(station={"fallback_excerpt_cooldown_hours": hours})
+            self.assertEqual(settings.fallback_excerpt_cooldown_hours, hours)
         for value in (True, -1, 0.5, "12"):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "fallback_excerpt_cooldown_hours"):
-                StationConfig._parse_station_doc({"station": {"fallback_excerpt_cooldown_hours": value}})
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                read_settings(station={"fallback_excerpt_cooldown_hours": value})
 
     def test_unavailable_embeds_must_be_video_ids(self):
-        for values in ("ABCDEFGHIJK", ["/watch?v=ABCDEFGHIJK"], [None], ["abc"], ["apple:112244"]):
+        settings = read_settings(station={"unavailable_youtube_embeds": ["ABCDEFGHIJK"]})
+        self.assertEqual(settings.unavailable_youtube_embeds, ("ABCDEFGHIJK",))
+        for values in ("ABCDEFGHIJK", ["/watch?v=ABCDEFGHIJK"], [123], ["abc"], ["apple:112244"]):
             with self.subTest(values=values), self.assertRaises(ValueError):
-                StationConfig._parse_station_doc({"station": {"unavailable_youtube_embeds": values}})
+                read_settings(station={"unavailable_youtube_embeds": values})
+        # TOML has no null value, so the entire document must be refused.
+        with self.assertRaises(ValueError):
+            StationConfig.from_toml(b'[station]\nunavailable_youtube_embeds = [null]\n')
 
     def test_require_unambiguous_canonical_ids(self):
         for entries in ([SONG], [SONG, SONG], [SONG, "/tmp/private.mp3"], [SONG, "https://example.org"]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
-                StationConfig._parse_station_doc({"recordings": [{"tracks": entries}]})
+                read_settings(recordings=[{"tracks": entries}])
+        local = {"tracks": [LOCAL, SONG]}
         with self.assertRaises(ValueError):
-            StationConfig._parse_station_doc({"recordings": [
-                {"tracks": [LOCAL, SONG]}, {"tracks": [SONG, "ABCDEFGHIJK"]},
-            ]})
+            read_settings(recordings=[local])
+        pinned = {**local, "local_sha256": {LOCAL: hashlib.sha256(b"local-audio").hexdigest()}}
+        alternate = {"tracks": [SONG, "ABCDEFGHIJK"]}
+        for group in (pinned, alternate):
+            recording, = read_settings(recordings=[group]).recordings
+            self.assertEqual(recording.tracks, tuple(group["tracks"]))
+        for first in (local, pinned):
+            with self.subTest(first=first), self.assertRaises(ValueError):
+                read_settings(recordings=[first, alternate])
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires audio tools")
     def test_staging_uses_only_approved_masters_and_keeps_live_catalogs(self):
@@ -446,8 +466,9 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
         for value in (1, "false", []):
             self.config_file.write_text(old.replace(
                 "[station]", "[station]\nlistener_promos_for_originals = " + json.dumps(value), 1))
-            with self.assertRaisesRegex(ValueError, "listener_promos_for_originals"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
                 self.live.reload_strict()
+            self.assertEqual(self.live.station.revision, revision)
         self.config_file.write_text(old.replace("[station]", "[station]\nlistener_promos_for_originals = false", 1))
         self.live.reload_strict()
         self.assertEqual(self.live.station.revision, revision)
@@ -543,8 +564,9 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
         for value in (True, ["Old title"], [self.digest + ".mp3"], [23]):
             self.config_file.write_text(old.replace(
                 "[station]", "[station]\nlistener_promos = " + json.dumps(value), 1))
-            with self.assertRaisesRegex(ValueError, "listener_promos"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
                 self.live.reload_strict()
+            self.assertEqual(self.live.station.revision, revision)
         self.config_file.write_text(old.replace("[station]", "[station]\nlistener_promos = []", 1))
         self.live.reload_strict()
         self.assertEqual(self.live.station.revision, revision)

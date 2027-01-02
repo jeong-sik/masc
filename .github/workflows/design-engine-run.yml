@@ -25,7 +25,6 @@ jobs:
       matrix:
         include:
           - { os: macos-26, what: links-iphone }
-          - { os: macos-26, what: links-iphone-18 }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

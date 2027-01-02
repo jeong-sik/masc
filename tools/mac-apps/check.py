@@ -28,8 +28,8 @@ from typing import NamedTuple
 
 from stage import (
     ARROW_RIGHT, ASKS_FOR_PASSWORDS, BLUE, GREEN, HERE, KEY_X, OVER_ALL, RED, TAB, Answer, Colour, Diary, Report, Row,
-    Spot, Stage, Worker, build_apps, choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of,
-    on_the_screen, open_by_hand, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs,
+    Spot, Stage, Worker, build_apps, choose, click, click_by_hand, hide, hiding_what_is_typed, in_the_dock, is_plain,
+    middle_of, on_the_screen, open_by_hand, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs,
     seconds_since_a_hand, slide_by_hand, step, switch_by_hand, ticket_of, type_by_hand, type_from_afar, wait_for, write,
 )
 
@@ -1179,6 +1179,24 @@ def nor_does_one_in_the_back(s: Stage) -> None:
         put_up_cover(s.cover)
 
 
+def nor_does_one_that_hides_what_is_typed(s: Stage) -> None:
+    """macOS does not say which app it is, and this one has no window."""
+    s.went_well(s.worker.run(None, step("open", app="Calculator")))
+    save = click(s.look().number('button "Save"'))
+    with hiding_what_is_typed() as is_hidden:
+        s.expect(is_hidden, "macOS hides what is typed")
+        for called, steps in (
+            ("a press", [save]),
+            ("a press and then another app", [save, step("open", app="Calculator"), press("1")]),
+        ):
+            s.cover.forget()
+            ran = s.run(*steps, front=True)
+            s.went_well(ran)
+            s.fact(called, round(ran.seconds, 2))
+            s.expect(s.cover.is_in_front(), f"their app is in front after {called}", s.cover.rows())
+            put_up_cover(s.cover)
+
+
 def nobody_is_taken_from_a_password_that_they_type(s: Stage) -> None:
     """They have gone to the app in which a run has left the keyboard in such a field."""
     calculator = s.worker.run(None, step("open", app="Calculator"))
@@ -1982,6 +2000,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
     a_run_in_front_keeps_the_screen, a_run_in_front_comes_back_from_an_app_that_it_has_started,
     a_password_in_front_does_not_keep_the_screen, nor_does_one_in_the_back,
+    nor_does_one_that_hides_what_is_typed,
     nobody_is_taken_from_a_password_that_they_type,
     whoever_is_asked_for_their_password_again_stays_there, whoever_answers_macos_writes_into_no_other_app,
     whoever_types_their_password_stays_there, whoever_leaves_the_field_for_their_password_stays_there,

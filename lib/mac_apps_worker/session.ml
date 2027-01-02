@@ -84,6 +84,7 @@ module Make (Mac : S) = struct
     mutable step_began : float;
     mutable came : (int * come) list;
         (* what lay over the window that somebody is in at the last look, and that one itself if it has come so *)
+    mutable hid_before : bool;  (* macOS has hidden what is typed since before the run, for an app in the back *)
     mutable was_at_a_password : bool;  (* somebody could have been typing one there when the run looked last *)
     longest : float;
     began : float;
@@ -733,7 +734,8 @@ module Make (Mac : S) = struct
         go_along run pid;
         false
       end
-      else if (has_to_go_back || Option.is_some (Lazy.force went_to)
+      (* What takes a moment comes before the look at where they are now. *)
+      else if (Option.is_some (Lazy.force went_to) || has_to_go_back
                || (not is_its_own && Lazy.force deed = Hands.Wrote))
            && not (have_gone_on ()) then begin
         Option.iter (move_to run turn) (Lazy.force went_to);
@@ -806,11 +808,14 @@ module Make (Mac : S) = struct
 
   let asks_for_a_password pid = Option.fold (Tree_of.focused pid) ~none:false ~some:Tree_of.hides
 
-  (* A terminal hides what is typed without such a field, and an app in the back that takes itself for the one in front
-     can have one, which keeps nothing there. *)
+  (* A terminal hides what is typed without such a field. So can any app in the back, which keeps nothing there: one that
+     takes itself for the one in front, or one that has done so since before the run. macOS does not say whose it is. *)
   let waits_for_a_password run pid =
-    Mac.hides_what_is_typed ()
-    && (asks_for_a_password pid || not (List.exists asks_for_a_password (Active.told run.shared.active)))
+    let hides = Mac.hides_what_is_typed () in
+    if not hides then run.hid_before <- false;
+    let is_of_one_in_the_back () =
+      run.hid_before || List.exists asks_for_a_password (Active.told run.shared.active) in
+    hides && (asks_for_a_password pid || not (is_of_one_in_the_back ()))
 
   (* What comes of it can be there at once. Whoever goes on typing a password there can have left the field before the run
      looks again. *)
@@ -945,8 +950,9 @@ module Make (Mac : S) = struct
       | None -> false in
     let was_there = run.was_at_a_password && Mac.app_in_front () <> theirs in
     let look () =
-      if Ending.is_over ending then Some Nobody
-      else if have_used_something run ~sure:false then Some Somebody
+      if have_used_something run ~sure:false then Some Somebody
+      (* To be sure takes too long then. *)
+      else if Ending.is_over ending then Some Nobody
       else if is_there () then None
       else Some (if have_used_something run ~sure:true then Somebody else Nobody) in
     let who =
@@ -1007,7 +1013,7 @@ module Make (Mac : S) = struct
           running = List.map (fun (window : window) -> window.pid) before.windows; before;
           tops = (if front then on_top () else []); opened = [];
           did = (neg_infinity, neg_infinity); step_began = shared.clock.now (); came = [];
-          was_at_a_password = false; longest;
+          hid_before = Mac.hides_what_is_typed (); was_at_a_password = false; longest;
           began = shared.clock.now () } in
       let they = they_are_in run in
       if they <> before.in_front then run.before <- as_it_is shared.clock they;

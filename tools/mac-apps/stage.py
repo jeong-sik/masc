@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import itertools
 import json
@@ -376,6 +377,18 @@ _graphics.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
 _graphics.CGEventCreateMouseEvent.restype = ctypes.c_void_p
 _graphics.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _Point, ctypes.c_uint32]
 _graphics.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+_carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+_carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
+
+
+@contextlib.contextmanager
+def hiding_what_is_typed() -> Iterator[bool]:
+    """As a password manager in the back can. This tells whether macOS does so."""
+    _carbon.EnableSecureEventInput()
+    try:
+        yield _carbon.IsSecureEventInputEnabled()
+    finally:
+        _carbon.DisableSecureEventInput()
 
 
 def pointer() -> Spot:

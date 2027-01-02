@@ -4333,6 +4333,53 @@ let whoever_leaves_a_field_for_a_password_stays_in_its_app () =
     (List.concat_map (fun goes_on ->
          [ List.init 64 (fun more -> 1.2 +. (Float.of_int more /. 10.)), goes_on; [], goes_on ]) [ false; true ])
 
+(* macOS takes half a second to tell of what they have pressed, and the end does not wait for that. *)
+let whoever_leaves_a_field_for_a_password_stays_in_its_app_when_the_worker_ends () =
+  for tenths = 6 to 34 do
+    let module S = Scene () in
+    let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+    add S.window secret;
+    let number = on (number_of (S.look 1) "secure text field") in
+    let after = Float.of_int tenths /. 10. in
+    let has_come = ref false and goes_elsewhere = ref None in
+    S.Mac.on_front := (fun pid ->
+        if pid = S.notes.pid && not !has_come then begin
+          has_come := true;
+          S.Mac.after 1.2 (fun () -> S.Mac.writes (); S.Mac.write_over secret "x");
+          S.Mac.after 1.5 (fun () -> S.Mac.writes (); S.Mac.put_caret S.body);
+          S.Mac.after (1.5 +. after) (fun () -> S.Work.stop S.worker)
+        end
+        else if !has_come then goes_elsewhere := Some pid);
+    let (_ : answer) = S.run ~front:true [ click [ number ]; wait 5_000 ] in
+    S.Mac.sleep 3.;
+    check (option int) (Printf.sprintf "no other app comes up when it ends %.1f seconds after they leave it" after) None
+      !goes_elsewhere
+  done
+
+(* A password manager can do so for as long as it is open. *)
+let an_app_in_the_back_that_hides_what_is_typed_keeps_nobody_waiting () =
+  let scene ~goes_on ~at_a_password =
+    let module S = Scene () in
+    S.open_mail ();
+    let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+    add S.window secret;
+    let keychain = S.Mac.new_app ~pid:30 "Keychain" in
+    S.Mac.hides_all := Some keychain.pid;
+    keychain.active <- true;
+    let told = S.look 1 in
+    let first = if at_a_password then "secure text field" else "button \"New\"" in
+    let more = if goes_on then [ step "open" [ "app", `String "Mail" ] ] else [] in
+    let began = !S.Mac.time in
+    let ran = S.run ~front:true (click [ on (number_of told first) ] :: more) in
+    ran, !S.Mac.time -. began, !S.Mac.front in
+  List.iter (fun goes_on ->
+      let ran, took, in_front = scene ~goes_on ~at_a_password:false in
+      went_well ran;
+      check int "their app is in front again" 7 in_front;
+      check bool (Printf.sprintf "and nobody waits for it: %.1f seconds" took) true (took < 2.)) [ false; true ];
+  let _, _, in_front = scene ~goes_on:false ~at_a_password:true in
+  check int "whoever is to type a password stays there" 10 in_front
+
 (* The app has taken the password and goes on by itself. *)
 let whoever_has_left_a_password_to_a_run_has_their_app_again () =
   let module S = Scene () in
@@ -5602,6 +5649,10 @@ let () =
       case "a field for a password does not keep the front" a_field_for_a_password_does_not_keep_the_front;
       case "whoever can be typing a password stays there" whoever_can_be_typing_a_password_stays_there;
       case "whoever leaves a field for a password stays in its app" whoever_leaves_a_field_for_a_password_stays_in_its_app;
+      case "whoever leaves a field for a password stays in its app when the worker ends"
+        whoever_leaves_a_field_for_a_password_stays_in_its_app_when_the_worker_ends;
+      case "an app in the back that hides what is typed keeps nobody waiting"
+        an_app_in_the_back_that_hides_what_is_typed_keeps_nobody_waiting;
       case "whoever has left a password to a run has their app again"
         whoever_has_left_a_password_to_a_run_has_their_app_again;
       case "whoever types a password on another computer stays there"

@@ -283,10 +283,13 @@ let exchange ~connect ~station ~now ~max_reply_bytes ~question line =
         send No_edit (fun _ ~fits ->
           changing (fun ~mark_effect ->
             Rota.invoke_wired db ~load ~by ~outputs ~now ~fits ~mark_effect ~signal_ready request))
-      | Operator, (Settings | Voices), _ | (Keeper | Operator), Shifts, _ ->
+      | Operator, Settings, (Equipment _ | Outputs _)
+      | Operator, Voices, (Bare | Outputs _)
+      | (Keeper | Operator), Shifts, (Bare | Equipment _) ->
         Command.refused "invalid_input" "Unexpected or missing station attachment"
-      | Keeper, (Settings | Voices), _
-      | (Keeper | Operator), (Configure | Listeners | Request_reply | Newsroom), _ -> unknown_tool () in
+      | Keeper, (Settings | Voices), (Bare | Equipment _ | Outputs _)
+      | (Keeper | Operator), (Configure | Listeners | Request_reply | Newsroom), (Bare | Equipment _ | Outputs _) ->
+        unknown_tool () in
     answer ~max_reply_bytes (Some arguments) (at_a_desk respond ~previous_pending name) in
   let malformed () = Lane_worker_reply.text ~is_error:true "Expected a radio host tool and its arguments" in
   let reply = match Addon_records.Json.of_string line with

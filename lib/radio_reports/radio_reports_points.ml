@@ -39,7 +39,7 @@ let read text =
 
 (* Only the bundled catalogue can supply names and coordinates. An invalid
    catalogue is a packaging error, distinct from an unknown observation. *)
-let all = match read Radio_reports_points_data.text with
+let all = match read Radio_data.Weather_points.text with
   | Ok stations -> stations
   | Error reason -> invalid_arg ("weather-points.toml: " ^ reason)
 

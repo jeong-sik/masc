@@ -329,6 +329,87 @@ let configure ~stamp_version db =
   else Ok ()
 ;;
 
+type index_failure =
+  | Permanent_corruption of string
+  | Consistency_mismatch of string
+  | Scan_io_failure of string
+  | Transient_failure of string
+
+exception Database_transient of string
+exception Database_corrupt of string
+
+let is_permanent_corruption_rc = function
+  | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTADB | Sqlite3.Rc.FORMAT -> true
+  | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM
+  | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM
+  | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR
+  | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN
+  | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA
+  | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH
+  | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.RANGE
+  | Sqlite3.Rc.ROW | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _ -> false
+;;
+
+let is_transient_sqlite_rc = function
+  | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY
+  | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN
+  | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.AUTH
+  | Sqlite3.Rc.NOFLS | Sqlite3.Rc.SCHEMA -> true
+  | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.CORRUPT
+  | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.EMPTY | Sqlite3.Rc.TOOBIG
+  | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE
+  | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.ROW
+  | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _ -> false
+;;
+
+let classify_db_result ~db = function
+  | Ok _ as ok -> ok
+  | Error detail ->
+    if is_permanent_corruption_rc (Sqlite3.errcode db)
+    then Error (Permanent_corruption detail)
+    else Error (Transient_failure detail)
+;;
+
+let transaction_write_classified db body =
+  match classify_db_result ~db (Sql.exec db ~operation:"begin transaction" "BEGIN IMMEDIATE") with
+  | Error _ as err -> err
+  | Ok () ->
+    let roll_back () =
+      ignore (Sql.exec db ~operation:"roll back transaction" "ROLLBACK" : (unit, string) result)
+    in
+    let run () =
+      let* value = body () in
+      let+ () = classify_db_result ~db (Sql.exec db ~operation:"commit transaction" "COMMIT") in
+      value
+    in
+    (match run () with
+     | Ok _ as ok -> ok
+     | Error _ as err ->
+       roll_back ();
+       err
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       roll_back ();
+       Printexc.raise_with_backtrace exn backtrace)
+;;
+
+let transaction_write_guarded db body =
+  match
+    transaction_write_classified db (fun () ->
+      match body () with
+      | Ok _ as ok -> ok
+      | Error detail ->
+        let rc = Sqlite3.errcode db in
+        if is_permanent_corruption_rc rc then Error (Permanent_corruption detail)
+        else if is_transient_sqlite_rc rc then Error (Transient_failure detail)
+        else Error (Consistency_mismatch detail))
+  with
+  | Ok _ as ok -> ok
+  | Error (Transient_failure detail) -> raise (Database_transient detail)
+  | Error (Permanent_corruption detail) -> raise (Database_corrupt detail)
+  | Error (Consistency_mismatch detail | Scan_io_failure detail) -> Error detail
+;;
+
 let quote_sqlite_ident name =
   let buf = Buffer.create (String.length name + 2) in
   Buffer.add_char buf '"';
@@ -345,34 +426,41 @@ let quote_sqlite_ident name =
    schema inside one atomic write transaction on the SAME database inode.
    Because neither the DB file nor its [-wal]/[-shm] sidecars are unlinked,
    another live process holding an open connection never writes to an unlinked
-   inode or loses its sidecars. *)
+   inode or loses its sidecars. Transient SQLite failures (BUSY, FULL,
+   READONLY, IOERR, etc.) are classified before ROLLBACK/PRAGMA reset so the
+   caller preserves all files. *)
 let reset_schema_in_place db =
-  let* () = configure_connection_pragmas db in
+  let check_rc result = classify_db_result ~db result in
+  let* () = check_rc (configure_connection_pragmas db) in
   (* PRAGMA foreign_keys only takes effect outside a transaction. *)
-  let* () = Sql.exec db ~operation:"disable foreign keys for reset" "PRAGMA foreign_keys=OFF" in
+  let* () =
+    check_rc (Sql.exec db ~operation:"disable foreign keys for reset" "PRAGMA foreign_keys=OFF")
+  in
   let rebuilt =
-    Sql.transaction db Write (fun () ->
+    transaction_write_classified db (fun () ->
       let* objects =
-        Sql.rows
-          db
-          ~operation:"list existing index objects"
-          "SELECT type, name FROM sqlite_master \
-           WHERE name NOT LIKE 'sqlite_%' AND type IN ('trigger', 'view', 'table')"
-          []
-          (fun stmt ->
-            match text_cell (Sqlite3.column stmt 0), text_cell (Sqlite3.column stmt 1) with
-            | Some kind, Some name -> Ok (kind, name)
-            | _ -> Error "list existing index objects: unexpected column types")
+        check_rc
+          (Sql.rows
+             db
+             ~operation:"list existing index objects"
+             "SELECT type, name FROM sqlite_master \
+              WHERE name NOT LIKE 'sqlite_%' AND type IN ('trigger', 'view', 'table')"
+             []
+             (fun stmt ->
+               match text_cell (Sqlite3.column stmt 0), text_cell (Sqlite3.column stmt 1) with
+               | Some kind, Some name -> Ok (kind, name)
+               | _ -> Error "list existing index objects: unexpected column types"))
       in
       let drop_kind sql_kind obj_kind =
         List.fold_left
           (fun acc (kind, name) ->
             let* () = acc in
             if String.equal kind obj_kind then
-              Sql.exec
-                db
-                ~operation:("drop " ^ obj_kind)
-                (Printf.sprintf "DROP %s IF EXISTS %s" sql_kind (quote_sqlite_ident name))
+              check_rc
+                (Sql.exec
+                   db
+                   ~operation:("drop " ^ obj_kind)
+                   (Printf.sprintf "DROP %s IF EXISTS %s" sql_kind (quote_sqlite_ident name)))
             else Ok ())
           (Ok ())
           objects
@@ -380,18 +468,23 @@ let reset_schema_in_place db =
       let* () = drop_kind "TRIGGER" "trigger" in
       let* () = drop_kind "VIEW" "view" in
       let* () = drop_kind "TABLE" "table" in
-      let* () = Sql.exec db ~operation:"create index schema" schema_sql in
-      let* () = stamp_classifier_version db in
-      Sql.exec
-        db
-        ~operation:"stamp schema version"
-        (Printf.sprintf "PRAGMA user_version=%d" schema_version))
+      let* () = check_rc (Sql.exec db ~operation:"create index schema" schema_sql) in
+      let* () = check_rc (stamp_classifier_version db) in
+      check_rc
+        (Sql.exec
+           db
+           ~operation:"stamp schema version"
+           (Printf.sprintf "PRAGMA user_version=%d" schema_version)))
   in
-  let* () = Sql.exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON" in
-  rebuilt
+  let fk_result =
+    check_rc (Sql.exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON")
+  in
+  match rebuilt with
+  | Error _ as err -> err
+  | Ok () -> fk_result
 ;;
 
-let open_database ~path ~initialize =
+let open_database_classified ~path ~initialize =
   try
     Fs_compat.mkdir_p (Filename.dirname path);
     let db = Sqlite3.db_open path in
@@ -405,18 +498,18 @@ let open_database ~path ~initialize =
         | Ok () -> keep := true; Ok db
         | Error _ as error -> error)
   with
-  | Sqlite3.Error detail -> Error ("open index: " ^ detail)
-  | Sys_error detail -> Error ("open index: " ^ detail)
+  | Sqlite3.Error detail | Sqlite3.SqliteError detail ->
+    Error (Transient_failure ("open index: " ^ detail))
+  | Sys_error detail -> Error (Transient_failure ("open index: " ^ detail))
+  | Unix.Unix_error (code, operation, target) ->
+    Error
+      (Transient_failure
+         (Printf.sprintf "open index (%s %s): %s" operation target (Unix.error_message code)))
 ;;
 
 let unlink_ignore_enoent path =
   try Unix.unlink path with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
-let unlink_best_effort path =
-  try Unix.unlink path with
-  | Unix.Unix_error _ -> ()
 ;;
 
 let remove_database_files path =
@@ -425,51 +518,98 @@ let remove_database_files path =
   unlink_ignore_enoent (path ^ "-shm")
 ;;
 
-let remove_database_files_best_effort path =
-  unlink_best_effort path;
-  unlink_best_effort (path ^ "-wal");
-  unlink_best_effort (path ^ "-shm")
+type lock_probe =
+  | Probe_free
+  | Probe_busy of string
+
+(* Caller MUST hold [.continuity.lock] and MUST already have closed this
+   process's own SQLite handle on [path] (so closing [fd] below cannot release
+   any POSIX lock held by this process's SQLite connection). POSIX
+   [lockf(F_TEST)] issues [fcntl(F_GETLK, F_WRLCK)] and reports [EAGAIN] /
+   [EWOULDBLOCK] / [EACCES] whenever ANY other process holds a shared or
+   exclusive lock on the DB or [-shm] file (including SQLite's WAL DMS lock). *)
+let probe_no_other_process_locks path =
+  match Unix.openfile path [ Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Probe_free
+  | exception Unix.Unix_error (code, _, _) ->
+    Probe_busy
+      (Printf.sprintf "cannot verify exclusive access to %s: %s" path (Unix.error_message code))
+  | fd ->
+    Fun.protect
+      ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+      (fun () ->
+        match Unix.lockf fd Unix.F_TEST 0 with
+        | () -> Probe_free
+        | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EACCES), _, _) ->
+          Probe_busy ("another process still holds an open SQLite handle on " ^ path)
+        | exception Unix.Unix_error (code, _, _) ->
+          Probe_busy
+            (Printf.sprintf "lock probe failed on %s: %s" path (Unix.error_message code)))
+;;
+
+let try_remove_unshared_database_files ~path =
+  let targets = [ path; path ^ "-shm"; path ^ "-wal" ] in
+  let busy =
+    List.find_map
+      (fun target ->
+        match probe_no_other_process_locks target with
+        | Probe_free -> None
+        | Probe_busy reason -> Some reason)
+      targets
+  in
+  match busy with
+  | Some reason -> Error reason
+  | None ->
+    remove_database_files path;
+    Ok ()
 ;;
 
 let make_store ~path db =
-  let stat = Unix.lstat path in
-  { db
-  ; db_dev = stat.st_dev
-  ; db_ino = stat.st_ino
-  ; observations = Hashtbl.create 8
-  ; continuity_names = Hashtbl.create 8
-  }
+  match Unix.lstat path with
+  | stat ->
+    Ok
+      { db
+      ; db_dev = stat.st_dev
+      ; db_ino = stat.st_ino
+      ; observations = Hashtbl.create 8
+      ; continuity_names = Hashtbl.create 8
+      }
+  | exception Unix.Unix_error (code, operation, target) ->
+    (* fire-and-forget: the handle will not be stored or returned. *)
+    ignore (close_db db : bool);
+    Error
+      (Transient_failure
+         (Printf.sprintf "%s %s: %s" operation target (Unix.error_message code)))
 ;;
 
 (* Caller MUST hold [.continuity.lock]. A database whose schema version or
    classifier fingerprint does not match is reset in place inside one atomic
    write transaction so other live connections sharing this path never lose
-   their inode or [-wal]/[-shm] sidecars. Unlinking [path] and its sidecars is
-   reserved strictly for genuinely corrupt files that SQLite cannot reset. *)
+   their inode or [-wal]/[-shm] sidecars. Transient failures (BUSY, FULL,
+   READONLY, IOERR, etc.) preserve all files and return [Transient_failure].
+   Unlinking [path] and its sidecars happens ONLY on permanent SQLite
+   corruption ([CORRUPT]/[NOTADB]/[FORMAT]) AND only after POSIX [F_TEST]
+   confirms zero other processes hold an open handle on [path] or [-shm]. *)
 let open_store ~ledger_dir =
   let path = database_path ~ledger_dir in
   let open_or_reset () =
-    let* db = open_database ~path ~initialize:(fun _ -> Ok ()) in
-    let keep = ref false in
-    Fun.protect
-      ~finally:(fun () ->
-        (* fire-and-forget: the open failed or this handle will be replaced. *)
-        if not !keep then ignore (close_db db : bool))
-      (fun () ->
-        let* matches = stored_metadata_matches db in
-        let* () =
-          if matches then configure ~stamp_version:false db
-          else reset_schema_in_place db
-        in
-        keep := true;
-        Ok db)
+    open_database_classified ~path ~initialize:(fun db ->
+      let* matches = classify_db_result ~db (stored_metadata_matches db) in
+      if matches then classify_db_result ~db (configure ~stamp_version:false db)
+      else reset_schema_in_place db)
   in
   match open_or_reset () with
-  | Ok db -> Ok (make_store ~path db)
-  | Error _ ->
-    remove_database_files path;
-    let* db = open_database ~path ~initialize:(configure ~stamp_version:true) in
-    Ok (make_store ~path db)
+  | Ok db -> make_store ~path db
+  | Error (Transient_failure _ | Consistency_mismatch _ | Scan_io_failure _ as err) -> Error err
+  | Error (Permanent_corruption detail) ->
+    (match try_remove_unshared_database_files ~path with
+     | Error busy -> Error (Transient_failure (detail ^ "; " ^ busy))
+     | Ok () ->
+       let* db =
+         open_database_classified ~path ~initialize:(fun db ->
+           classify_db_result ~db (configure ~stamp_version:true db))
+       in
+       make_store ~path db)
 ;;
 
 let drop_store ~ledger_dir =
@@ -488,7 +628,7 @@ let get_store ~ledger_dir =
   let path = database_path ~ledger_dir in
   let reusable =
     match Hashtbl.find_opt stores ledger_dir with
-    | None -> None
+    | None -> Ok None
     | Some store ->
       let same_inode =
         match Unix.lstat path with
@@ -497,14 +637,20 @@ let get_store ~ledger_dir =
       in
       if not same_inode then (
         drop_store ~ledger_dir;
-        None)
+        Ok None)
       else (
-        match stored_metadata_matches store.db with
-        | Ok true -> Some store
-        | Ok false | Error _ ->
+        match classify_db_result ~db:store.db (stored_metadata_matches store.db) with
+        | Ok true -> Ok (Some store)
+        | Ok false ->
           drop_store ~ledger_dir;
-          None)
+          Ok None
+        | Error (Permanent_corruption _) ->
+          drop_store ~ledger_dir;
+          Ok None
+        | Error (Transient_failure _ | Consistency_mismatch _ | Scan_io_failure _ as err) ->
+          Error err)
   in
+  let* reusable = reusable in
   match reusable with
   | Some store -> Ok store
   | None ->
@@ -513,20 +659,31 @@ let get_store ~ledger_dir =
     Ok store
 ;;
 
-(* Caller MUST hold [.continuity.lock]. Resets valid SQLite files in place so
-   other open handles keep their inode and [-wal]/[-shm] sidecars, falling back
-   to unlinking [path] and its sidecars only when SQLite cannot reset the file. *)
-let discard_store_under_lock ~ledger_dir =
+(* Caller MUST hold [.continuity.lock]. Transient failures never unlink files.
+   Consistency mismatches reset valid SQLite files in place without unlinking;
+   permanent corruption and unrecoverable scan I/O failures unlink DB/WAL/SHM
+   ONLY when POSIX [F_TEST] proves no other process holds an open SQLite handle. *)
+let discard_store_under_lock ~ledger_dir ~failure =
   let path = database_path ~ledger_dir in
-  drop_store ~ledger_dir;
-  let reset_ok =
-    match open_database ~path ~initialize:reset_schema_in_place with
-    | Ok db ->
-      ignore (close_db db : bool);
-      true
-    | Error _ -> false
-  in
-  if not reset_ok then remove_database_files_best_effort path
+  match failure with
+  | Transient_failure detail -> Error detail
+  | Consistency_mismatch _ ->
+    drop_store ~ledger_dir;
+    (match open_database_classified ~path ~initialize:reset_schema_in_place with
+     | Ok db ->
+       ignore (close_db db : bool);
+       Ok ()
+     | Error (Transient_failure detail | Consistency_mismatch detail | Scan_io_failure detail) ->
+       Error detail
+     | Error (Permanent_corruption detail) ->
+       (match try_remove_unshared_database_files ~path with
+        | Ok () -> Ok ()
+        | Error busy -> Error (detail ^ "; " ^ busy)))
+  | Permanent_corruption detail | Scan_io_failure detail ->
+    drop_store ~ledger_dir;
+    (match try_remove_unshared_database_files ~path with
+     | Ok () -> Ok ()
+     | Error busy -> Error (detail ^ "; " ^ busy))
 ;;
 
 let forget_for_ledger ~ledger_dir =
@@ -1199,7 +1356,7 @@ let advance_file
       | Some cursor when cursor_continues held -> cursor.boundary, false
       | Some _ -> 0, true
       | None -> 0, false in
-    Sql.transaction store.db Write (fun () ->
+    transaction_write_guarded store.db (fun () ->
       let* () = if invalidate then delete_path store ~table:"rows" ~path else Ok () in
       let* () =
         if invalidate then delete_path store ~table:"keeperless_activity_rows" ~path else Ok ()
@@ -1422,7 +1579,7 @@ let advance store ~on_scan ~paths ~cursors =
     match stale_paths with
     | [] -> Ok ()
     | _ ->
-      Sql.transaction store.db Write (fun () ->
+      transaction_write_guarded store.db (fun () ->
         List.fold_left
           (fun acc path ->
             let* () = acc in
@@ -1606,7 +1763,7 @@ exception Projection_raised of exn * Printexc.raw_backtrace
 let[@inline] project f =
   match f () with
   | value -> value
-  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _ | Sqlite3.SqliteError _) as exn) ->
     let trace = Printexc.get_raw_backtrace () in
     raise_notrace (Projection_raised (exn, trace))
 ;;
@@ -1696,55 +1853,84 @@ let with_index_paths_opt ~on_scan ~store:ledger ~read =
         ~lock_path:(Filename.concat ledger_dir ".continuity.lock")
         (fun () ->
           let attempt () =
-            try
-              let* store = get_store ~ledger_dir in
-              let advance_snapshot () =
-                let paths = paths_now () in
-                let* cursors = read_cursors store in
-                let expected_names =
-                  List.fold_left
-                    (fun acc path -> String_set.add (continuity_filename_cached store path) acc)
-                    String_set.empty
-                    paths
+            match get_store ~ledger_dir with
+            | Error failure -> Error failure
+            | Ok store ->
+              try
+                let advance_snapshot () =
+                  let paths = paths_now () in
+                  let* cursors = read_cursors store in
+                  let expected_names =
+                    List.fold_left
+                      (fun acc path -> String_set.add (continuity_filename_cached store path) acc)
+                      String_set.empty
+                      paths
+                  in
+                  retire_missing_continuities ~ledger_dir ~expected_names;
+                  let* files = advance store ~on_scan ~paths ~cursors in
+                  let reading = read ~paths ~files store in
+                  (* A previous read can finish after a rename and before the
+                     writer recreates the current file. Every known inode may
+                     still match, so only another listing can reveal that name. *)
+                  let after = paths_now () in
+                  if List.equal String.equal paths after then reading else raise Ledger_moved
                 in
-                retire_missing_continuities ~ledger_dir ~expected_names;
-                let* files = advance store ~on_scan ~paths ~cursors in
-                let reading = read ~paths ~files store in
-                (* A previous read can finish after a rename and before the
-                   writer recreates the current file. Every known inode may
-                   still match, so only another listing can reveal that name. *)
-                let after = paths_now () in
-                if List.equal String.equal paths after then reading else raise Ledger_moved
-              in
-              (* Give a concurrent rotation a fresh snapshot. If that snapshot
-                 also moves, yield the shared lock and preserve the index. *)
-              match advance_snapshot () with
-              | result -> result
-              | exception Ledger_moved ->
-                (match advance_snapshot () with
-                 | result -> result
-                 | exception Ledger_moved ->
-                   raise (Ledger_unavailable "ledger moved again during a fresh read"))
-            with
-            | Sys_error detail -> Error ("read index: " ^ detail)
-            | Unix.Unix_error (error, operation, path) ->
-              Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
-            | Sqlite3.Error detail -> Error ("read index: " ^ detail)
+                (* Give a concurrent rotation a fresh snapshot. If that snapshot
+                   also moves, yield the shared lock and preserve the index. *)
+                let outcome =
+                  match advance_snapshot () with
+                  | result -> result
+                  | exception Ledger_moved ->
+                    (match advance_snapshot () with
+                     | result -> result
+                     | exception Ledger_moved ->
+                       raise (Ledger_unavailable "ledger moved again during a fresh read"))
+                in
+                (match outcome with
+                 | Ok _ as ok -> ok
+                 | Error detail ->
+                   let rc = Sqlite3.errcode store.db in
+                   if is_permanent_corruption_rc rc then Error (Permanent_corruption detail)
+                   else if is_transient_sqlite_rc rc then Error (Transient_failure detail)
+                   else Error (Consistency_mismatch detail))
+              with
+              | Database_transient detail -> Error (Transient_failure detail)
+              | Database_corrupt detail -> Error (Permanent_corruption detail)
+              | Sys_error detail -> Error (Scan_io_failure ("read index: " ^ detail))
+              | Unix.Unix_error (error, operation, path) ->
+                Error
+                  (Scan_io_failure
+                     (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error)))
+              | Sqlite3.Error detail | Sqlite3.SqliteError detail ->
+                Error (Transient_failure ("read index: " ^ detail))
+          in
+          let detail_of_failure = function
+            | Permanent_corruption detail
+            | Consistency_mismatch detail
+            | Scan_io_failure detail
+            | Transient_failure detail -> detail
           in
           (* Rebuilding reads the whole ledger again while every other read
-             waits for its turn, so each reset says why. *)
-          let discard ~because =
+             waits for its turn, so each reset says why. Transient failures
+             never reset or unlink DB/WAL/SHM files. *)
+          let discard ~failure =
             Log.Keeper.warn "resetting tool-call read index %s to rebuild it from the ledger: %s"
-              (database_path ~ledger_dir) because;
-            discard_store_under_lock ~ledger_dir
+              (database_path ~ledger_dir) (detail_of_failure failure);
+            discard_store_under_lock ~ledger_dir ~failure
           in
           match attempt () with
           | Ok _ as result -> result
-          | Error detail ->
-            discard ~because:detail;
-            match attempt () with
-            | Ok _ as result -> result
-            | Error detail as error -> discard ~because:detail; error)
+          | Error (Transient_failure detail) -> Error detail
+          | Error ((Permanent_corruption _ | Consistency_mismatch _ | Scan_io_failure _) as failure) ->
+            (match discard ~failure with
+             | Error err -> Error err
+             | Ok () ->
+               (match attempt () with
+                | Ok _ as result -> result
+                | Error (Transient_failure detail) -> Error detail
+                | Error ((Permanent_corruption _ | Consistency_mismatch _ | Scan_io_failure _) as second) ->
+                  ignore (discard ~failure:second : (unit, string) result);
+                  Error (detail_of_failure second))))
       |> function
       | Ok reading -> reading
       | Error error -> Error (File_lock_eio.durable_lock_error_to_string error)

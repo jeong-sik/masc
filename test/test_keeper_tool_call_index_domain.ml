@@ -1328,7 +1328,271 @@ let test_v11_keeperless_and_ledger_order_parity_with_legacy_tally () =
         5 (List.length general_recent))
 ;;
 
+let test_transient_reset_failure_preserves_db_and_sidecars () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let _path =
+    write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+      [ row "alpha" 100.0
+          [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", edit_input_json
+          ]
+      ]
+  in
+  let initial =
+    require_ok "initial v11 file_activity"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "initial change count" 1 (List.length initial.changes);
+  let db_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  let read_single_int ~db sql =
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      match Sqlite3.step stmt with
+      | Sqlite3.Rc.ROW ->
+        (match Sqlite3.column stmt 0 with
+         | Sqlite3.Data.INT v -> Int64.to_int v
+         | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.FLOAT _
+         | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+           Alcotest.fail ("expected INT for " ^ sql))
+      | rc -> Alcotest.fail (sql ^ " failed: " ^ Sqlite3.Rc.to_string rc))
+  in
+  let read_single_text ~db sql =
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      match Sqlite3.step stmt with
+      | Sqlite3.Rc.ROW ->
+        (match Sqlite3.column stmt 0 with
+         | Sqlite3.Data.TEXT s -> s
+         | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.INT _
+         | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _ ->
+           Alcotest.fail ("expected TEXT for " ^ sql))
+      | rc -> Alcotest.fail (sql ^ " failed: " ^ Sqlite3.Rc.to_string rc))
+  in
+  let with_readonly_db f =
+    Unix.chmod db_path 0o444;
+    Fun.protect ~finally:(fun () -> Unix.chmod db_path 0o600) f
+  in
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  let peer = Sqlite3.db_open db_path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close peer : bool)) (fun () ->
+    let ino_before = (Unix.stat db_path).st_ino in
+    let rc = Sqlite3.exec peer "PRAGMA user_version=10" in
+    Alcotest.(check bool) "peer stamped v10" true (Sqlite3.Rc.is_success rc);
+    Alcotest.(check bool) "WAL exists with live peer" true (Sys.file_exists (db_path ^ "-wal"));
+    Alcotest.(check bool) "SHM exists with live peer" true (Sys.file_exists (db_path ^ "-shm"));
+    (* 1. Cold open encountering schema mismatch on a read-only DB (SQLITE_READONLY):
+       must return Error without unlinking DB, -wal, or -shm. *)
+    with_readonly_db (fun () ->
+      let res =
+        Keeper_tool_call_index.file_activity ~store
+          ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+          ~from:0.0 ~until:200.0
+      in
+      Alcotest.(check bool) "readonly schema reset returns Error" true (Result.is_error res);
+      Alcotest.(check bool) "DB file preserved on readonly error" true (Sys.file_exists db_path);
+      Alcotest.(check int) "DB inode preserved on readonly error" ino_before (Unix.stat db_path).st_ino;
+      Alcotest.(check bool) "WAL sidecar preserved on readonly error" true
+        (Sys.file_exists (db_path ^ "-wal"));
+      Alcotest.(check bool) "SHM sidecar preserved on readonly error" true
+        (Sys.file_exists (db_path ^ "-shm"));
+      Alcotest.(check int) "peer still observes rolled-back user_version=10" 10
+        (read_single_int ~db:peer "PRAGMA user_version"));
+    (* Restoring write permissions lets the next call rebuild in place cleanly. *)
+    let recovered =
+      require_ok "rebuild after chmod restored"
+        (Keeper_tool_call_index.file_activity ~store
+           ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+           ~from:0.0 ~until:200.0)
+    in
+    Alcotest.(check int) "recovered change count" 1 (List.length recovered.changes);
+    Alcotest.(check int) "inode preserved across recovery" ino_before (Unix.stat db_path).st_ino;
+    Alcotest.(check int) "peer observes v11 after recovery" 11
+      (read_single_int ~db:peer "PRAGMA user_version");
+    (* 2. Warm cached handle encountering classifier drift on a read-only DB:
+       must also preserve DB/WAL/SHM and return Error. *)
+    let rc =
+      Sqlite3.exec peer
+        "UPDATE index_metadata SET value = 'stale-classifier-v0' WHERE key = 'classifier_version'"
+    in
+    Alcotest.(check bool) "peer stamped stale classifier" true (Sqlite3.Rc.is_success rc);
+    with_readonly_db (fun () ->
+      let res =
+        Keeper_tool_call_index.file_activity ~store
+          ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+          ~from:0.0 ~until:200.0
+      in
+      Alcotest.(check bool) "readonly classifier reset returns Error" true (Result.is_error res);
+      Alcotest.(check int) "DB inode preserved on classifier readonly error"
+        ino_before (Unix.stat db_path).st_ino;
+      Alcotest.(check bool) "WAL preserved on classifier readonly error" true
+        (Sys.file_exists (db_path ^ "-wal"));
+      Alcotest.(check bool) "SHM preserved on classifier readonly error" true
+        (Sys.file_exists (db_path ^ "-shm"));
+      Alcotest.(check string) "peer still observes rolled-back stale classifier"
+        "stale-classifier-v0"
+        (read_single_text ~db:peer
+           "SELECT value FROM index_metadata WHERE key = 'classifier_version'"));
+    let reclassified =
+      require_ok "classifier rebuild after chmod restored"
+        (Keeper_tool_call_index.file_activity ~store
+           ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+           ~from:0.0 ~until:200.0)
+    in
+    Alcotest.(check int) "reclassified change count" 1 (List.length reclassified.changes);
+    Alcotest.(check string) "peer sees refreshed classifier_version"
+      Keeper_tool_call_file_change.classifier_version
+      (read_single_text ~db:peer
+         "SELECT value FROM index_metadata WHERE key = 'classifier_version'"))
+;;
+
+let hold_db_lock ~db_path ~ready_path =
+  let db = Sqlite3.db_open db_path in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+    (fun () ->
+      let stmt = Sqlite3.prepare db "SELECT COUNT(*) FROM rows" in
+      let rc =
+        Fun.protect
+          ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t))
+          (fun () -> Sqlite3.step stmt)
+      in
+      if rc <> Sqlite3.Rc.ROW && rc <> Sqlite3.Rc.DONE then (
+        Printf.eprintf "hold_db_lock query failed: %s\n%!" (Sqlite3.Rc.to_string rc);
+        exit 2);
+      Out_channel.with_open_bin ready_path (fun oc -> output_string oc "ready\n");
+      let rec wait_eof () =
+        match In_channel.input_line In_channel.stdin with
+        | Some _ -> wait_eof ()
+        | None -> ()
+      in
+      wait_eof ())
+;;
+
+let test_corrupt_db_replacement_respects_live_peer_process_lock () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let _path =
+    write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+      [ row "alpha" 100.0
+          [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", edit_input_json
+          ]
+      ]
+  in
+  let initial =
+    require_ok "initial v11 index"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "initial change count" 1 (List.length initial.changes);
+  (* Close this process's handle so SQLite checkpoints WAL into the main DB file. *)
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  let db_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  let ready_path = Filename.concat ledger_dir "peer-lock-ready" in
+  let pipe_read, pipe_write = Unix.pipe ~cloexec:true () in
+  let write_closed = ref false in
+  let close_write () =
+    if not !write_closed then (
+      write_closed := true;
+      Unix.close pipe_write)
+  in
+  let pid =
+    Fun.protect
+      ~finally:(fun () -> Unix.close pipe_read)
+      (fun () ->
+        Unix.create_process
+          Sys.executable_name
+          [| Sys.executable_name; "--hold-db-lock"; db_path; ready_path |]
+          pipe_read
+          Unix.stdout
+          Unix.stderr)
+  in
+  let reaped = ref false in
+  let wait_child () =
+    if not !reaped then (
+      reaped := true;
+      Some (snd (Unix.waitpid [] pid)))
+    else None
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      close_write ();
+      ignore (wait_child () : Unix.process_status option))
+    (fun () ->
+      let deadline = Unix.gettimeofday () +. 5.0 in
+      let rec wait_ready () =
+        if Sys.file_exists ready_path then ()
+        else if Unix.gettimeofday () >= deadline then
+          Alcotest.fail "peer lock-holder child did not become ready within 5s"
+        else (
+          (match Unix.waitpid [ Unix.WNOHANG ] pid with
+           | 0, _ -> ()
+           | _, status ->
+             reaped := true;
+             let desc =
+               match status with
+               | Unix.WEXITED n -> Printf.sprintf "exited %d" n
+               | Unix.WSIGNALED n -> Printf.sprintf "signaled %d" n
+               | Unix.WSTOPPED n -> Printf.sprintf "stopped %d" n
+             in
+             Alcotest.fail ("peer lock-holder child terminated early: " ^ desc));
+          Unix.sleepf 0.01;
+          wait_ready ())
+      in
+      wait_ready ();
+      Alcotest.(check bool) "peer opened WAL SHM" true (Sys.file_exists (db_path ^ "-shm"));
+      (* Corrupt main DB header bytes in-place (preserving inode) while the peer
+         process holds an active WAL handle. *)
+      let fd = Unix.openfile db_path [ Unix.O_RDWR ] 0 in
+      Fun.protect
+        ~finally:(fun () -> Unix.close fd)
+        (fun () ->
+          let payload = "CORRUPT-HEADER!!" in
+          let written = Unix.write_substring fd payload 0 (String.length payload) in
+          Alcotest.(check int) "corrupt header bytes written" (String.length payload) written);
+      let ino_before = (Unix.stat db_path).st_ino in
+      let blocked =
+        Keeper_tool_call_index.file_activity ~store
+          ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+          ~from:0.0 ~until:200.0
+      in
+      Alcotest.(check bool) "corrupt replacement refused while peer process holds lock"
+        true (Result.is_error blocked);
+      Alcotest.(check bool) "corrupt DB not unlinked while peer is live"
+        true (Sys.file_exists db_path);
+      Alcotest.(check int) "corrupt DB inode unchanged while peer is live"
+        ino_before (Unix.stat db_path).st_ino;
+      Alcotest.(check bool) "SHM sidecar not unlinked while peer is live"
+        true (Sys.file_exists (db_path ^ "-shm"));
+      (* Let the peer close its handle cleanly and exit. *)
+      close_write ();
+      (match wait_child () with
+       | Some (Unix.WEXITED 0) -> ()
+       | Some (Unix.WEXITED n) -> Alcotest.failf "peer child exited %d" n
+       | Some (Unix.WSIGNALED n) -> Alcotest.failf "peer child signaled %d" n
+       | Some (Unix.WSTOPPED n) -> Alcotest.failf "peer child stopped %d" n
+       | None -> Alcotest.fail "peer child was already reaped");
+      (* With zero live peers, corrupt DB + sidecars are safely replaced and rebuilt. *)
+      let rebuilt =
+        require_ok "rebuild after peer exits"
+          (Keeper_tool_call_index.file_activity ~store
+             ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+             ~from:0.0 ~until:200.0)
+      in
+      Alcotest.(check int) "authoritative row restored after peer exited"
+        1 (List.length rebuilt.changes))
+;;
+
 let () =
+  match Sys.argv with
+  | [| _; "--hold-db-lock"; db_path; ready_path |] -> hold_db_lock ~db_path ~ready_path
+  | _ ->
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
     [
@@ -1391,5 +1655,9 @@ let () =
             test_v11_activity_8_edge_cases_parity_with_classify_all;
           Alcotest.test_case "v11 keeper-less rows and ledger order match legacy file_change_tally" `Quick
             test_v11_keeperless_and_ledger_order_parity_with_legacy_tally;
+          Alcotest.test_case "transient SQLite reset failures preserve DB and -wal/-shm sidecars" `Quick
+            test_transient_reset_failure_preserves_db_and_sidecars;
+          Alcotest.test_case "corrupt DB replacement refuses unlink while a live peer process holds a lock" `Quick
+            test_corrupt_db_replacement_respects_live_peer_process_lock;
         ] );
     ]

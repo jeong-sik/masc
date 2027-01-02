@@ -4,11 +4,13 @@ import csv
 from datetime import datetime
 from email.utils import formatdate
 from html.parser import HTMLParser
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import subprocess
 import sys
 import threading
+import unittest
 from unittest.mock import patch
 from xml.etree.ElementTree import TreeBuilder
 from zipfile import ZipFile
@@ -16,7 +18,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 import daily_studio
-from daily_page import source
+from daily_page import _render, source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
 from news_wire import refresh_news
 from script_desk import Verdict
@@ -55,6 +57,61 @@ class DeskDocument(HTMLParser):
     def headings(self, tab):
         return [(card.attrib["data-ch"], card.findtext("summary/span[@class='info']/b"))
                 for card in self.tabs[tab]]
+
+
+class EditionTests(unittest.TestCase):
+    def edition(self):
+        page = {"day": "2028-02-29", "station": '봄 <FM>', "timezone": "Asia/Seoul", "motto": "&",
+                "timestamp": "02.29 21:00:00", "stats": [["<기록>", 1]],
+                "tabs": {"lines": ["일지", "한글", [["one", "21:00", None, "", "<p>출연</p>",
+                                                 True, "station-../outside.mp3"]]]}}
+        return {"kind": "edition", "page": page, "previous": ["2028-02-28"],
+                "sheets": {"lines.csv": [["이름", "값"], [["\u3000＝계산", -2], ['말, "인용"\r\n', None],
+                                                     [True, 3.5], ["@계정", "-23"]]]}}
+
+    def test_one_binary_transfer_keeps_csv_types_and_escapes_and_supports_large_pages(self):
+        request = self.edition()
+        body = "실제 방송 " * 50000
+        request["page"]["tabs"]["lines"][2][0][4] = f"<p>{body}</p>"
+        result = _render("masc-addon-worker", request)
+        self.assertGreater(len(result.html), 512 * 1024)
+        with ZipFile(BytesIO(result.archive)) as book:
+            self.assertIsNone(book.testzip())
+            self.assertCountEqual(book.namelist(), ["index.html", "lines.csv"])
+            data = book.read("lines.csv")
+            self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
+            rows = list(csv.reader(StringIO(data.decode("utf-8-sig"), newline="")))
+            self.assertEqual(rows, [["이름", "값"], ["'\u3000＝계산", "-2"], ['말, "인용"\r\n', ""],
+                                    ["True", "3.5"], ["'@계정", "'-23"]])
+            for raw in (result.html, book.read("index.html")):
+                document = DeskDocument(raw.decode())
+                self.assertEqual(document.stats, [("<기록>", 1)])
+                self.assertIsNone(document.root.find(".//audio"))
+                self.assertEqual(document.tabs["lines"][0].findtext("div/p"), body)
+
+    def test_invalid_input_publishes_no_partial_output_and_no_private_body(self):
+        request = self.edition()
+        for invalid in ({"kind": "preview"}, {"kind": "unknown"}, {"previous": ["../2028-02-01"]},
+                        {"page": {**request["page"], "day": "2027-02-29"}},
+                        {"sheets": {"../lines.csv": [["title"], []]}},
+                        {"sheets": {"rows.csv": [["title"], [["one", "excess"]]]}},
+                        {"sheets": {"rows.csv": [["title"], [[{}]]]}}):
+            with self.subTest(invalid=invalid):
+                invalid_request = json.dumps({**request, **invalid}, ensure_ascii=False).encode()
+                result = subprocess.run(["masc-addon-worker", "radio-daily"], input=invalid_request,
+                                        capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertNotIn("출연".encode(), result.stderr)
+
+    def test_a_misdirected_or_incomplete_reply_cannot_replace_an_edition(self):
+        for header in (["preview", 4, 0], ["edition", True, 3], ["edition", 4, 0],
+                       ["edition", 3, 2], ["edition", 1, 2]):
+            raw = json.dumps(header).encode() + b"\nbody"
+            with (self.subTest(header=header),
+                  patch("daily_page.subprocess.run", return_value=subprocess.CompletedProcess([], 0, raw)),
+                  self.assertRaises(ValueError)):
+                _render("masc-addon-worker", self.edition())
 
 
 class DailyTests(NewsDeskCase):

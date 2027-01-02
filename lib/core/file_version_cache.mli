@@ -119,6 +119,9 @@ module Strict : sig
   val clear : 'a t -> unit
   (** Drop all cached entries and detach all in-flight slots. *)
 
+  val entry_count : 'a t -> int
+  (** Number of entries currently retained in the cache. *)
+
   (** A value read from several files and directories. *)
   module Paths : sig
     type seen

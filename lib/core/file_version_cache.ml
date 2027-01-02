@@ -341,6 +341,10 @@ module Strict = struct
     Mutex.protect t.mutex (fun () -> Hashtbl.clear t.slots)
   ;;
 
+  let entry_count t =
+    Mutex.protect t.mutex (fun () -> Hashtbl.length t.slots)
+  ;;
+
   let keep_written t path value =
     let written = stat_regular path in
     Mutex.protect t.mutex (fun () ->

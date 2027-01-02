@@ -101,45 +101,100 @@ let delivery ~readable (line : Passage.t) =
 ;;
 
 (* Project away the submitted output before joining. In particular an
-   unreadable file of unknown ownership is never a gap or a counter. *)
-let requests ~base_path ~readable =
-  let listing =
-    Verification.listing ~project:(fun (req : Verification.verification_request) ->
-      if not (readable req.worker && Float.is_finite req.created_at) then Ok None
-      else
-        let* () = Verification.check_shown req in
-        let entry =
-          { worker = req.worker; verification_id = req.id; task_id = req.task_id;
-            producer = req.origin_turn_ref; submitted_at = req.created_at }
-        in
-        Ok (Some (entry, req.causal_origin))) ()
-  in
-  let* scan = discovery (Verification.list_projected listing base_path) in
-  Ok (List.filter_map Fun.id scan.readable)
+   unreadable file of unknown ownership is never a gap or a counter.
+   Keep one bounded, workspace-scoped caller-independent listing per
+   workspace so [Verification.list_projected] reuses
+   [File_version_cache.Strict] (with deleted-path pruning and a finite cap)
+   and [Single_flight], without sharing state across workspaces or leaking
+   removed requests. Per-request Keeper authorization is enforced strictly on
+   read against [scan.readable], and [scan.unreadable] is never exposed. *)
+let max_cached_workspaces = 16
+let max_cached_requests_per_workspace = 4096
+
+let workspace_listings_mutex = Stdlib.Mutex.create ()
+
+let workspace_listings
+  : (string, (request * Origin.t option) option Verification.listing) Hashtbl.t
+  =
+  Hashtbl.create max_cached_workspaces
 ;;
 
-(* Reverse references exist only on downstream ledger rows. Retain at
-   most one page of compact join keys within this request. If a scan
-   outgrows it, stream again at the next depth instead of cutting off old
-   rows or constructing an unbounded fleet graph. *)
+let listing_for_workspace base_path =
+  let key = Workspace_verification_store.verifications_dir base_path in
+  Stdlib.Mutex.protect workspace_listings_mutex (fun () ->
+    match Hashtbl.find_opt workspace_listings key with
+    | Some listing -> listing
+    | None ->
+      if Hashtbl.length workspace_listings >= max_cached_workspaces then
+        Hashtbl.clear workspace_listings;
+      let listing =
+        Verification.listing
+          ~max_entries:max_cached_requests_per_workspace
+          ~project:(fun (req : Verification.verification_request) ->
+            if not (Float.is_finite req.created_at) then Ok None
+            else
+              let* () = Verification.check_shown req in
+              let entry =
+                { worker = req.worker; verification_id = req.id; task_id = req.task_id;
+                  producer = req.origin_turn_ref; submitted_at = req.created_at }
+              in
+              Ok (Some (entry, req.causal_origin))) ()
+      in
+      Hashtbl.replace workspace_listings key listing;
+      listing)
+;;
+
+let requests ~base_path ~readable =
+  let listing = listing_for_workspace base_path in
+  let* scan = discovery (Verification.list_projected listing base_path) in
+  Ok
+    (List.filter_map
+       (function
+        | Some ((entry, _) as pair) when readable entry.worker -> Some pair
+        | Some _ | None -> None)
+       scan.readable)
+;;
+
+(* Reverse references exist only on downstream ledger rows. Retain up to a
+   dedicated compact-key budget within this request, decoupled from
+   [max_nodes] so a small page does not re-parse every store on each BFS
+   layer. If a scan outgrows it, drop the buffer and stream again at the next
+   depth instead of cutting off old rows or constructing an unbounded fleet
+   graph. *)
+let max_replay_keys = 8192
+
 let replay ~limit scan =
   let saved = ref None in
   fun visit ->
     match !saved with
-    | Some rows -> Ok (List.iter visit rows)
+    | Some rows ->
+      let meter = Eio_guard.create_yield_meter () in
+      Ok
+        (List.iter
+           (fun row ->
+             Eio_guard.yield_step meter;
+             visit row)
+           rows)
     | None ->
       let left = ref limit and rows = ref [] in
       let* () =
         scan (fun row ->
-          if !left > 0 then rows := row :: !rows;
-          decr left;
+          if !left > 0 then (
+            rows := row :: !rows;
+            decr left)
+          else if !left = 0 then (
+            rows := [];
+            left := -1);
           visit row)
       in
       if !left >= 0 then saved := Some (List.rev !rows);
       Ok ()
 ;;
 
+let store_scan_hook : (unit -> unit) option Atomic.t = Atomic.make None
+
 let scan store decode visit =
+  Option.iter (fun hook -> hook ()) (Atomic.get store_scan_hook);
   let meter = Eio_guard.create_yield_meter () in
   let take entry =
     Eio_guard.yield_step meter;
@@ -299,8 +354,8 @@ let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
   Eio_guard.check_if_ready ();
   let max_depth = Int.min 16 (Int.max 0 (Option.value max_depth ~default:6)) in
   let max_nodes = Int.min 256 (Int.max 1 (Option.value max_nodes ~default:64)) in
-  let* openings = openings config ~readable ~limit:max_nodes in
-  let deliveries = deliveries config ~readable ~limit:max_nodes in
+  let* openings = openings config ~readable ~limit:max_replay_keys in
+  let deliveries = deliveries config ~readable ~limit:max_replay_keys in
   let* requests = requests ~readable ~base_path:config.Workspace.base_path in
   let records = Hashtbl.create max_nodes in
   let record turn =
@@ -373,3 +428,23 @@ let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
   walk ~max_depth ~max_nodes ~describe ~expand
     (Invocation { name = keeper; reference = turn_ref })
 ;;
+
+module For_testing = struct
+  let max_replay_keys = max_replay_keys
+
+  let with_store_scan_hook hook f =
+    let previous = Atomic.exchange store_scan_hook (Some hook) in
+    Eio_guard.protect ~finally:(fun () -> Atomic.set store_scan_hook previous) f
+  ;;
+
+  let workspace_request_cache_size ~base_path =
+    let key = Workspace_verification_store.verifications_dir base_path in
+    let listing =
+      Stdlib.Mutex.protect workspace_listings_mutex (fun () ->
+        Hashtbl.find_opt workspace_listings key)
+    in
+    match listing with
+    | None -> 0
+    | Some listing -> Verification.For_testing.cached_entry_count listing
+  ;;
+end

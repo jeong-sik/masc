@@ -88,9 +88,13 @@ type 'a listing
     projection that made them. Each is kept for the version of the file it came
     from ({!File_version_cache.Strict}). *)
 
-val listing : project:(verification_request -> ('a, string) result) -> unit -> 'a listing
+val listing : ?max_entries:int -> project:(verification_request -> ('a, string) result) -> unit -> 'a listing
 (** A new, empty listing whose values all come from [project]. A reader makes
-    one and keeps it. *)
+    one and keeps it. [max_entries] bounds the per-file version cache
+    (unbounded by default for short-lived listings; pass an explicit cap for
+    long-lived listings). {!list_projected} prunes deleted request paths from
+    the cache on each directory walk, and {!list_projected_ids} forgets absent
+    paths. *)
 
 val list_projected : 'a listing -> string -> ('a scan, string) result
 (** [list_projected listing base_path] walks the request directory and passes
@@ -151,4 +155,7 @@ module For_testing : sig
   val with_scan_hook : (base_path:string -> unit) -> (unit -> 'a) -> 'a
   (** Observe each full directory walk in {!list_projected} before reading
       request files; restores the previous hook on return or exception. *)
+
+  val cached_entry_count : 'a listing -> int
+  (** Number of per-file projections currently retained in [listing]'s cache. *)
 end

@@ -51,33 +51,64 @@ let readable_names ({ Context.state; caller } : Context.caller_context) =
     Keeper_config.validate_name keeper && Context.can_read_keeper_private ~state caller ~keeper)
   |> List.sort_uniq String.compare
 
-(* Read at most two UTC dates per store, in reverse chunks. Select before
-   charging the limit so private passages cannot displace the caller's rows,
-   change their weights or set [truncated]. *)
-let recent ~range:(since, until) ~limit store ~decode ~report_damage ~select =
-  let rows = ref [] and count = ref 0 and degraded = ref false in
+type 'a visit_decision =
+  | Ignore_invisible
+  | Skip_visible
+  | Keep_visible of 'a
+
+type 'a recent_scan =
+  { rows : 'a list
+  ; truncated : bool
+  ; degraded : bool
+  }
+
+(* Read at most two UTC dates per store, in reverse chunks. Classify rows in
+   the caller's visible scope before charging [max_scanned] or [limit] so
+   private activity in shared or cross-account ledgers never displaces visible
+   rows, changes weights, flips [truncated], or alters validators. Visible
+   excluded rows still charge [max_scanned] so day files filled with visible
+   non-causal or excluded rows stop cleanly instead of scanning to byte 0. *)
+let recent ~range:(since, until) ~limit ~max_scanned store ~decode ~report_damage
+    ~on_admitted ~classify =
+  let rows = ref [] and count = ref 0 and scanned = ref 0 and degraded = ref false in
+  let meter = Eio_guard.create_yield_meter () in
   let damaged entry =
-    if report_damage entry then degraded := true;
-    None
+    if not (report_damage entry) then None
+    else if !scanned >= max_scanned then Some ()
+    else (
+      incr scanned;
+      degraded := true;
+      None)
   in
-  let visit = function
-    | Dated_jsonl.Malformed_json _ as entry -> damaged entry
-    | Dated_jsonl.Parsed json as entry ->
+  let visit entry =
+    Eio_guard.yield_step meter;
+    match entry with
+    | Dated_jsonl.Malformed_json _ -> damaged entry
+    | Dated_jsonl.Parsed json ->
       match decode json with
       | Error _ -> damaged entry
       | Ok row ->
-        match select row with
-        | None -> None
-        | Some _ when !count = limit -> Some ()
-        | Some value ->
-          incr count;
-          rows := value :: !rows;
-          None
+        match classify row with
+        | Ignore_invisible -> None
+        | Skip_visible ->
+          if !scanned >= max_scanned then Some ()
+          else (
+            incr scanned;
+            on_admitted row;
+            None)
+        | Keep_visible value ->
+          if !scanned >= max_scanned || !count = limit then Some ()
+          else (
+            incr scanned;
+            incr count;
+            on_admitted row;
+            rows := value :: !rows;
+            None)
   in
   (* A quiet day has no file. Only a file missing after selection is a
      failed read. Opening every possible date directly conflates the two. *)
   match Dated_jsonl.range_day_file_paths_result store ~since ~until with
-  | Error _ -> [], false, true
+  | Error _ -> { rows = []; truncated = false; degraded = true }
   | Ok files ->
     let truncated =
       List.exists (fun file ->
@@ -85,7 +116,7 @@ let recent ~range:(since, until) ~limit store ~decode ~report_damage ~select =
         | Error _ -> degraded := true; false
         | Ok found -> Option.is_some found) (List.rev files)
     in
-    !rows, truncated, !degraded
+    { rows = !rows; truncated; degraded = !degraded }
 
 (* Turn references are local to the Keeper that recorded them. Never use
    uniqueness within a time window, page or caller's view as proof of identity. *)
@@ -173,15 +204,26 @@ let answer { window_s; max_edges } ~truncated ~degraded_sources edges =
 let max_stores = 128
 let turns_per_page = 256
 let max_deliveries = 4096
+let max_scanned_turns_per_keeper = 8192
+let max_total_scanned_turns = 65536
+let max_scanned_passages = 32768
 
 (* The durable request binds the submitting worker, task and turn. Keep
    only those fields, request each id at most once and never enumerate
    the verification directory. *)
-let submissions = Verification.listing ~project:(fun request ->
+let submissions = Verification.listing ~max_entries:max_deliveries ~project:(fun request ->
   Ok (request.task_id, request.origin_turn_ref, request.worker)) ()
 
-let read_turns ~(config : Workspace.config) ~range ~in_window ~visible ~cited names =
+let read_turns ~(config : Workspace.config) ~range ~in_window ~reads_keeper ~visible ~cited names =
+  let selected_names = List.take max_stores names in
   let cut = ref (List.length names > max_stores) and bad = ref false in
+  (* Divide the total turn-scan budget equally across readable Keepers so
+     order-independent fair sharing prevents early noisy Keepers from starving
+     later Keepers' edges or [cited] sender-turn confirmations. *)
+  let per_keeper_budget =
+    Int.min max_scanned_turns_per_keeper
+      (max_total_scanned_turns / Int.max 1 (List.length selected_names))
+  in
   let confirmed = ref Sender_turns.empty in
   let requests = Hashtbl.create turns_per_page in
   let submission id =
@@ -195,43 +237,58 @@ let read_turns ~(config : Workspace.config) ~range ~in_window ~visible ~cited na
       Hashtbl.add requests id value;
       value
   in
-  let source (turn : Turn_record.t) =
-    match turn.causal_origin with
-    | Some (Causal_origin.Delegated_turn { parent_keeper; _ }) ->
-      Some (parent_keeper, Delegation)
-    | Some (Verification_followup { task_id; verification_id; origin_turn_ref = Some origin }) ->
-      (match submission verification_id with
-       | Some (task, Some recorded, worker)
-         when String.equal task task_id && Ids.Turn_ref.equal recorded origin ->
-         Some (worker, Verification)
-       | Some _ | None -> None)
-    | None | Some (Verification_followup { origin_turn_ref = None; _ }
-                  | Patchbay_passage _ | Direct_message _ | Scheduled _
-                  | Delegate_completion _ | Event_wake _ | Autonomous_cadence) -> None
-  in
   let collect edges name =
     let store = Keeper_types_support.keeper_turn_record_store config name in
-    let select (turn : Turn_record.t) =
-      if not (in_window turn.ts) then None
-      else (
+    let classify (turn : Turn_record.t) =
+      let key = name, Ids.Turn_ref.to_string turn.turn_ref in
+      let is_cited = in_window turn.ts && Sender_turns.mem key cited in
+      match turn.causal_origin with
+      | Some (Causal_origin.Delegated_turn { parent_keeper; _ }) ->
+        if not (reads_keeper parent_keeper) then
+          if is_cited then Skip_visible else Ignore_invisible
+        else if in_window turn.ts && visible (parent_keeper, name, Delegation) then
+          Keep_visible ((parent_keeper, name, Delegation), turn.ts)
+        else Skip_visible
+      | Some (Verification_followup { task_id; verification_id; origin_turn_ref = Some origin }) ->
+        if not (in_window turn.ts) then Ignore_invisible
+        else
+          (match submission verification_id with
+           | Some (task, Some recorded, worker)
+             when reads_keeper worker
+                  && String.equal task task_id
+                  && Ids.Turn_ref.equal recorded origin
+                  && visible (worker, name, Verification) ->
+             Keep_visible ((worker, name, Verification), turn.ts)
+           | Some (_, _, worker) when reads_keeper worker -> Skip_visible
+           | Some _ | None -> if is_cited then Skip_visible else Ignore_invisible)
+      | Some (Verification_followup { origin_turn_ref = None; _ }) ->
+        if is_cited then Skip_visible else Ignore_invisible
+      | Some (Delegate_completion { child_keeper; _ }) ->
+        if reads_keeper child_keeper || is_cited then Skip_visible else Ignore_invisible
+      | None
+      | Some (Patchbay_passage _ | Direct_message _ | Scheduled _
+             | Event_wake _ | Autonomous_cadence) ->
+        Skip_visible
+    in
+    let on_admitted (turn : Turn_record.t) =
+      if in_window turn.ts then (
         let key = name, Ids.Turn_ref.to_string turn.turn_ref in
-        if Sender_turns.mem key cited then (
+        if Sender_turns.mem key cited then
           (* Any remaining match suffices if the same turn appears twice. *)
           confirmed := Sender_turns.update key (function
             | None -> Some turn.ts
-            | Some at -> Some (Float.max at turn.ts)) !confirmed);
-        match source turn with
-        | Some (sender, kind) when visible (sender, name, kind) ->
-          Some ((sender, name, kind), turn.ts)
-        | None | Some _ -> None)
+            | Some at -> Some (Float.max at turn.ts)) !confirmed)
     in
-    let links, more, error = recent ~range ~limit:turns_per_page store
-        ~decode:(decode_turn name) ~report_damage:(fun _ -> true) ~select in
-    if more then cut := true;
-    if error then bad := true;
-    List.fold_left add edges links
+    let scan =
+      recent ~range ~limit:turns_per_page ~max_scanned:per_keeper_budget store
+        ~decode:(decode_turn name) ~report_damage:(fun _ -> true)
+        ~on_admitted ~classify
+    in
+    if scan.truncated then cut := true;
+    if scan.degraded then bad := true;
+    List.fold_left add edges scan.rows
   in
-  let edges = List.fold_left collect Edges.empty (List.take max_stores names) in
+  let edges = List.fold_left collect Edges.empty selected_names in
   edges, !confirmed, !cut, !bad
 
 let read_passages ~range ~in_window ~reads_keeper ~visible store =
@@ -243,15 +300,36 @@ let read_passages ~range ~in_window ~reads_keeper ~visible store =
     | Some _ | None -> None
   in
   (* A single inbox delivery can traverse several cables. Count it once,
-     at the delivery boundary, never again when its recipient's turn runs. *)
+     at the delivery boundary, never again when its recipient's turn runs.
+     Only charge [max_scanned_passages] for passages whose source and target
+     are both readable by this caller so invisible private activity in the
+     shared ledger can never perturb [truncated], weights, or validators. *)
   let seen = ref Passage.Row_map.empty in
-  let select (line : Passage.t) =
+  let classify (line : Passage.t) =
+    match line.receiver with
+    | Passage.Keeper { name = target; _ } when reads_keeper target ->
+      (match passage_source line.envelope line.origin_turn_ref with
+       | Some (source, kind, proof) when reads_keeper source ->
+         (match Passage.delivered_row line with
+          | Some id
+            when in_window line.at
+                 && visible (source, target, kind)
+                 && not (Passage.Row_map.mem id !seen) ->
+            Keep_visible (proof, ((source, target, kind), line.at))
+          | Some _ | None -> Skip_visible)
+       | Some _ | None -> Ignore_invisible)
+    | Passage.Keeper _
+    | Addon_refresh _ | Addon_act _ | Panel _ | Walk _ | Connector_turn _
+    | Connector_reply _ | Tool_run _ | Cable_end _ -> Ignore_invisible
+  in
+  let on_admitted (line : Passage.t) =
     match Passage.delivered_row line with
-    | Some ((target, _) as id) when not (Passage.Row_map.mem id !seen) ->
-      Option.map (fun link ->
-        seen := Passage.Row_map.add id () !seen;
-        link) (edge line.at target line.envelope line.origin_turn_ref)
-    | Some _ | None -> None
+    | Some ((target, _) as id) when in_window line.at && reads_keeper target ->
+      (match passage_source line.envelope line.origin_turn_ref with
+       | Some (source, kind, _) when visible (source, target, kind) ->
+         seen := Passage.Row_map.add id () !seen
+       | Some _ | None -> ())
+    | Some _ | None -> ()
   in
   (* The shared store has no caller scope of its own. A damaged row needs
      the same proof of both endpoints as an edge, even for metadata. *)
@@ -269,7 +347,11 @@ let read_passages ~range ~in_window ~reads_keeper ~visible store =
         | Addon_refresh _ | Addon_act _ | Panel _ | Walk _ | Connector_turn _
         | Connector_reply _ | Tool_run _ | Cable_end _ -> false
   in
-  recent ~range ~limit:max_deliveries store ~decode:Passage.of_yojson ~report_damage ~select
+  let scan =
+    recent ~range ~limit:max_deliveries ~max_scanned:max_scanned_passages store
+      ~decode:Passage.of_yojson ~report_damage ~on_admitted ~classify
+  in
+  scan.rows, scan.truncated, scan.degraded
 
 let read ~config ~now ~names query =
   let since = now -. float_of_int query.window_s in
@@ -290,7 +372,7 @@ let read ~config ~now ~names query =
     | Tool_turn key, _ -> Sender_turns.add key () set) Sender_turns.empty passages
   in
   let edges, confirmed, cut, bad_turns =
-    read_turns ~config ~range ~in_window ~visible ~cited names
+    read_turns ~config ~range ~in_window ~reads_keeper ~visible ~cited names
   in
   let add_passage edges = function
     | Explicit, link -> add edges link

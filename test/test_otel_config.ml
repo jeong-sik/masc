@@ -6,6 +6,45 @@
 
 open Alcotest
 
+module Trace = Opentelemetry.Proto.Trace
+module Common = Opentelemetry.Proto.Common
+
+let exported f =
+  let spans = ref [] in
+  let module Collector = Opentelemetry.Collector in
+  let module Backend = struct
+    include Collector.Noop_backend
+
+    let send_trace : Trace.resource_spans list Collector.sender =
+      { send =
+          (fun resources ~ret ->
+            List.iter
+              (fun (resource : Trace.resource_spans) ->
+                 List.iter
+                   (fun (scope : Trace.scope_spans) -> spans := !spans @ scope.spans)
+                   resource.scope_spans)
+              resources;
+            ret ())
+      }
+    ;;
+  end
+  in
+  Collector.set_backend (module Backend);
+  let result =
+    Fun.protect f ~finally:(fun () -> Collector.set_backend (module Collector.Noop_backend))
+  in
+  result, !spans
+;;
+
+let string_attr key (span : Trace.span) =
+  List.find_map
+    (fun (kv : Common.key_value) ->
+       match kv.key, kv.value with
+       | k, Some (Common.String_value value) when String.equal k key -> Some value
+       | _ -> None)
+    span.attributes
+;;
+
 (* The environment comes before runtime.toml, so a value there would hide
    the file's. *)
 let require_unset_environment () =
@@ -220,6 +259,108 @@ let test_a_thread_outside_eio_can_open_a_span () =
   check (option string) "it is closed afterwards" None (Otel_spans.current_trace_id ())
 ;;
 
+let test_runtime_enabled_controls_with_span_and_current_trace_id () =
+  start_from_an_empty_runtime_toml ();
+  Otel_config.load ();
+  check bool "config starts disabled" false (Otel_config.enabled ());
+  Otel_spans.For_testing.preserve_runtime_enabled (fun () ->
+    Otel_spans.set_runtime_enabled true;
+    let (trace_id, ctx_pair), spans =
+      exported (fun () ->
+        Otel_spans.with_span ~name:"runtime.override" (fun trace_ctx ->
+          Otel_spans.current_trace_id (), trace_ctx ()))
+    in
+    check bool "runtime override opens current_trace_id" true (Option.is_some trace_id);
+    check bool "runtime override supplies span context" true (Option.is_some ctx_pair);
+    check (option string) "span closes after with_span" None (Otel_spans.current_trace_id ());
+    (match spans with
+     | [ span ] -> check string "captured span name" "runtime.override" span.name
+     | other -> failf "expected 1 span under runtime override, got %d" (List.length other));
+    Config_boot_overrides.set_typed
+      Env_config_runtime.Otel.enabled_env
+      (Config_boot_overrides.Bool true);
+    Otel_config.load ();
+    Otel_spans.set_runtime_enabled false;
+    let (suppressed_trace, suppressed_pair), suppressed_spans =
+      exported (fun () ->
+        Otel_spans.with_span ~name:"runtime.suppressed" (fun trace_ctx ->
+          Otel_spans.current_trace_id (), trace_ctx ()))
+    in
+    check (option string) "runtime disable suppresses current_trace_id" None suppressed_trace;
+    check bool "runtime disable suppresses span context" true (Option.is_none suppressed_pair);
+    check int "runtime disable emits no spans" 0 (List.length suppressed_spans))
+;;
+
+let test_with_test_event_emitter_opens_real_span_and_restores () =
+  start_from_an_empty_runtime_toml ();
+  Otel_config.load ();
+  let trace_id, spans =
+    exported (fun () ->
+      Otel_spans.with_test_event_emitter
+        ~enabled:true
+        ~emit_event:(fun ~name:_ ~attrs:_ -> ())
+        (fun () ->
+           Otel_spans.with_span ~name:"test.emitter.span" (fun _ ->
+             Otel_spans.current_trace_id ())))
+  in
+  check bool "test emitter override opens real span" true (Option.is_some trace_id);
+  (match spans with
+   | [ span ] -> check string "captured test emitter span" "test.emitter.span" span.name
+   | other -> failf "expected 1 span under test emitter override, got %d" (List.length other));
+  let after_trace, after_spans =
+    exported (fun () ->
+      Otel_spans.with_span ~name:"after.restore" (fun _ -> Otel_spans.current_trace_id ()))
+  in
+  check (option string) "override restored after test emitter" None after_trace;
+  check int "no spans emitted after restore" 0 (List.length after_spans)
+;;
+
+let test_mark_error_and_cancellation_close_real_spans () =
+  start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
+  Otel_config.load ();
+  let (), error_spans =
+    exported (fun () ->
+      Otel_spans.with_span ~name:"op.failed" (fun _ ->
+        Otel_spans.mark_error ~error_type:"boom_error"))
+  in
+  (match error_spans with
+   | [ span ] ->
+     check string "error span name" "op.failed" span.name;
+     check bool "status code is Status_code_error" true
+       (match span.status with
+        | Some { Trace.code = Trace.Status_code_error; message } ->
+          String.equal message "boom_error"
+        | Some _ | None -> false);
+     check (option string) "error.type attribute recorded"
+       (Some "boom_error") (string_attr "error.type" span)
+   | other -> failf "expected 1 error span, got %d" (List.length other));
+  Eio_main.run @@ fun _ ->
+  let (), cancel_spans =
+    exported (fun () ->
+      match
+        Otel_spans.with_span ~name:"op.cancelled" (fun _ ->
+          check bool "span open before cancellation" true
+            (Option.is_some (Otel_spans.current_trace_id ()));
+          raise (Eio.Cancel.Cancelled Exit))
+      with
+      | () -> fail "Eio.Cancel.Cancelled was swallowed"
+      | exception Eio.Cancel.Cancelled Exit -> ())
+  in
+  check (option string) "ambient span closed after cancellation" None
+    (Otel_spans.current_trace_id ());
+  match cancel_spans with
+  | [ span ] ->
+    check string "cancelled span name" "op.cancelled" span.name;
+    check bool "cancelled span marked Status_code_error" true
+      (match span.status with
+       | Some { Trace.code = Trace.Status_code_error; _ } -> true
+       | Some _ | None -> false)
+  | other -> failf "expected 1 cancelled span, got %d" (List.length other)
+;;
+
 let () =
   run
     "otel_config"
@@ -251,6 +392,12 @@ let () =
             test_a_fiber_can_leave_the_span_it_was_made_in
         ; test_case "a thread outside Eio can open one" `Quick
             test_a_thread_outside_eio_can_open_a_span
+        ; test_case "runtime enabled override controls with_span and current_trace_id" `Quick
+            test_runtime_enabled_controls_with_span_and_current_trace_id
+        ; test_case "with_test_event_emitter opens real spans and restores override" `Quick
+            test_with_test_event_emitter_opens_real_span_and_restores
+        ; test_case "mark_error and Eio cancellation close real exported spans" `Quick
+            test_mark_error_and_cancellation_close_real_spans
         ] )
     ]
 ;;

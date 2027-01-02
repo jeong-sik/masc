@@ -455,6 +455,12 @@ type http_reply =
       turn_ref : string;
       result : (Wire_turn_records.turn_flow, http_error) result;
     }
+  | Reply_causal_waterfall of {
+      keeper : string;
+      turn_ref : string;
+      generation : int;
+      result : (Wire_causal_waterfall.waterfall, http_error) result;
+    }
   | Reply_keeper_checkpoints of {
       keeper : string;
       result :
@@ -536,6 +542,8 @@ type http_reply =
       (Wire_runtime_metrics.runtime_metrics_snapshot, http_error) result
   | Reply_runtime_resolved of
       (Wire_runtime_resolved.runtime_resolved_snapshot, http_error) result
+  | Reply_reliability_scorecard of
+      (Wire_reliability_scorecard.scorecard, http_error) result
   | Reply_setup_inventory of (Wire_setup_inventory.setup_inventory, http_error) result
   | Reply_setup_login_interrupted of {
       attempt : int;  (** the start whose stream broke *)

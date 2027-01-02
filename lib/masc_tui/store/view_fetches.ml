@@ -811,7 +811,59 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
           in
           []
           |> add_if trace_needed
-               (Cmd.Get_keeper_runtime_trace { keeper = name; limit = Some 50 }))
+               (Cmd.Get_keeper_runtime_trace { keeper = name; limit = Some 50 })
+      | Keeper_context_store.Trace_causal -> (
+          let base =
+            []
+            |> add_if (needs_fetch ~force ks.turn_records)
+                 (turn_records_request name)
+          in
+          match Keeper_context_store.selected_turn_ref ks with
+          | None -> base
+          | Some turn_ref ->
+              let waterfall_needed =
+                if (not force) && ks.causal_waterfall_auth_denied then false
+                else
+                  match ks.causal_waterfall with
+                  | Observed.Loading read
+                  | Observed.Value { reading = Observed.Reading read; _ } ->
+                      force || read.invalidated
+                      || not
+                           (Observed.read_is_current ~epoch:m.epoch
+                              ~now:m.freshness.last_mono read)
+                  | Observed.Value
+                      {
+                        data = stored_ref, _;
+                        freshness = Observed.Fresh;
+                        reading = (Observed.Idle | Observed.Read_failed _);
+                        _;
+                      } ->
+                      force || not (String.equal stored_ref turn_ref)
+                  | Observed.Value
+                      {
+                        freshness = Observed.Stale;
+                        reading = (Observed.Idle | Observed.Read_failed _);
+                        _;
+                      } ->
+                      true
+                  | Observed.Failed { retryable = false; _ } -> force
+                  | Observed.Failed { retryable = true; _ }
+                  | Observed.Absent
+                  | Observed.Unreported ->
+                      true
+              in
+              if waterfall_needed then
+                Cmd.Get_causal_waterfall
+                  {
+                    keeper = name;
+                    turn_ref;
+                    max_depth = Some Wire_causal_waterfall.default_max_depth;
+                    max_nodes = Some Wire_causal_waterfall.default_max_nodes;
+                    generation =
+                      Keeper_context_store.next_causal_waterfall_generation ks;
+                  }
+                :: base
+              else base))
   | Nav.Keeper_memory ->
       let diff_needed =
         needs_fetch ~force
@@ -1185,6 +1237,9 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.runtime.runtime_resolved)
            Cmd.Get_runtime_resolved
+      |> add_if
+           (needs_read ~force m m.runtime.reliability_scorecard)
+           Cmd.Get_reliability_scorecard
       |> add_runtime_accounts ~force m
       |> add_if
            (needs_fetch ~force m.knowledge.board)

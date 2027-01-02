@@ -182,3 +182,172 @@ let sync_effective_scorecard m =
   let eff = effective_scorecard m in
   let fleet = Fleet_turns.enrich_scorecard (fun _ -> eff) m.Model.fleet in
   { m with Model.fleet }
+
+type reliability_tier_kind =
+  | Tier_official_external
+  | Tier_internal_smoke
+
+let equal_reliability_tier_kind a b =
+  match (a, b) with
+  | Tier_official_external, Tier_official_external
+  | Tier_internal_smoke, Tier_internal_smoke ->
+      true
+  | Tier_official_external, Tier_internal_smoke
+  | Tier_internal_smoke, Tier_official_external ->
+      false
+
+let reliability_tier_label = function
+  | Tier_official_external -> Say.make ~ko:"공식 외부" ~en:"Official External"
+  | Tier_internal_smoke -> Say.make ~ko:"내부 스모크" ~en:"Internal Smoke"
+
+type reliability_cohort_row = {
+  suite_id : string;
+  harness : string;
+  arm : string;
+  profile_kind : string;
+  settings_id : string;
+  k : int;
+  pass_at_1 : float option;
+  pass_at_k : float option;
+  pass_hat_k : float option;
+  episodes : int;
+  scored_episodes : int;
+  unscored_episodes : int;
+  passed : int;
+  run_pass_rate : float option;
+}
+
+type reliability_tier_summary = {
+  kind : reliability_tier_kind;
+  suites_count : int;
+  safety_measured : int;
+  safety_violations : int;
+  has_safety_violation : bool;
+  episodes : int;
+  scored_episodes : int;
+  unscored_episodes : int;
+  passed : int;
+  run_pass_rate : float option;
+  cohorts : reliability_cohort_row list;
+}
+
+type reliability_tier_view =
+  | Tier_present of reliability_tier_summary
+  | Tier_absent of reliability_tier_kind
+
+type available_reliability_view = {
+  campaign_id : string option;
+  generated_at : string option;
+  official_external : reliability_tier_view;
+  internal_smoke : reliability_tier_view;
+  has_any_safety_violation : bool;
+}
+
+type reliability_view =
+  | Reliability_loading
+  | Reliability_unreported
+  | Reliability_failed of {
+      reason : string;
+      retryable : bool;
+    }
+  | Reliability_unavailable
+  | Reliability_available of {
+      view : available_reliability_view;
+      stale : bool;
+    }
+
+let missing_glyph ~ascii =
+  if ascii then Glyph.to_ascii_fallback Glyph.Missing_absent
+  else Glyph.to_utf8 Glyph.Missing_absent
+
+let format_reliability_rate ?(ascii = false) = function
+  | None -> missing_glyph ~ascii
+  | Some rate when Float.is_finite rate -> Printf.sprintf "%.1f%%" (rate *. 100.0)
+  | Some _ -> missing_glyph ~ascii
+
+let cohort_row_of_wire (c : Wire_reliability_scorecard.cohort) :
+    reliability_cohort_row =
+  {
+    suite_id = c.suite_id;
+    harness = c.harness;
+    arm = c.arm;
+    profile_kind = c.profile_kind;
+    settings_id = c.settings_id;
+    k = c.k;
+    pass_at_1 = c.pass_at_1;
+    pass_at_k = c.pass_at_k;
+    pass_hat_k = c.pass_hat_k;
+    episodes = c.episodes;
+    scored_episodes = c.scored_episodes;
+    unscored_episodes = c.unscored_episodes;
+    passed = c.passed;
+    run_pass_rate = c.run_pass_rate;
+  }
+
+let tier_summary_of_wire ~kind (tier : Wire_reliability_scorecard.tier) :
+    reliability_tier_summary =
+  {
+    kind;
+    suites_count = tier.suites_count;
+    safety_measured = tier.safety_measured;
+    safety_violations = tier.safety_violations;
+    has_safety_violation = tier.safety_violations > 0;
+    episodes = tier.episodes;
+    scored_episodes = tier.scored_episodes;
+    unscored_episodes = tier.unscored_episodes;
+    passed = tier.passed;
+    run_pass_rate = tier.run_pass_rate;
+    cohorts = List.map cohort_row_of_wire tier.cohorts;
+  }
+
+let tier_view_of_opt ~kind = function
+  | None -> Tier_absent kind
+  | Some tier -> Tier_present (tier_summary_of_wire ~kind tier)
+
+let tier_has_safety_violation = function
+  | Tier_absent _ -> false
+  | Tier_present summary -> summary.has_safety_violation
+
+let reliability_scorecard_view (m : Model.t) : reliability_view =
+  match m.Model.runtime.reliability_scorecard with
+  | Observed.Loading _ -> Reliability_loading
+  | Observed.Absent | Observed.Unreported -> Reliability_unreported
+  | Observed.Failed f ->
+      Reliability_failed { reason = f.reason; retryable = f.retryable }
+  | Observed.Value { data = Wire_reliability_scorecard.Unavailable; _ } ->
+      Reliability_unavailable
+  | Observed.Value
+      { data = Wire_reliability_scorecard.Available av; freshness; _ } ->
+      let official_external =
+        tier_view_of_opt ~kind:Tier_official_external av.official_external
+      in
+      let internal_smoke =
+        tier_view_of_opt ~kind:Tier_internal_smoke av.internal_smoke
+      in
+      let has_any_safety_violation =
+        tier_has_safety_violation official_external
+        || tier_has_safety_violation internal_smoke
+      in
+      let stale =
+        match freshness with Observed.Fresh -> false | Observed.Stale -> true
+      in
+      Reliability_available
+        {
+          view =
+            {
+              campaign_id = av.campaign_id;
+              generated_at = av.generated_at;
+              official_external;
+              internal_smoke;
+              has_any_safety_violation;
+            };
+          stale;
+        }
+
+let apply_reliability_scorecard ~observed_at scorecard (rt : Runtime_state.t) =
+  {
+    rt with
+    reliability_scorecard =
+      Observed.settle (Observed.answer ~observed_at scorecard)
+        rt.reliability_scorecard;
+  }

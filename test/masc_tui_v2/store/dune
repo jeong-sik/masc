@@ -416,3 +416,18 @@
   masc_tui_screens_core
   masc_tui_screens_domain
   alcotest))
+
+(test
+ (name test_causal_and_scorecard_store)
+ (modules test_causal_and_scorecard_store)
+ (libraries
+  masc.masc_types
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_term
+  masc_tui_ui
+  masc_tui_store
+  masc_tui_screens_core
+  masc_tui_screens_ops
+  alcotest))

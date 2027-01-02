@@ -29,4 +29,6 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       ~groups ~live_failing_keepers ~resting_keepers ~bp;
     Pulse_goals_view.render_goals_and_scorecard_panel grid ~cache ~rect:cards.goals ~theme ~model
       ~bp;
-    Pulse_board_view.render_world_pulse_panel grid ~cache ~rect:cards.world ~theme ~model ~bp
+    Pulse_board_view.render_world_pulse_panel grid ~cache ~rect:cards.world ~theme ~model ~bp;
+    Pulse_reliability_view.render_reliability_panel grid ~cache ~rect:cards.reliability ~theme
+      ~model ~bp

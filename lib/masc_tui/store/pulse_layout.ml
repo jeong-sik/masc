@@ -9,6 +9,7 @@ type cards = {
   companies : Rect.t;
   goals : Rect.t;
   world : Rect.t;
+  reliability : Rect.t;
 }
 
 let live_failing_keepers_of_groups (groups : Keeper_companies.company_group list) =
@@ -108,7 +109,7 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
     else after_strip
   in
   let comp_h = companies_height ~bp m groups in
-  let attention, companies, goals, world =
+  let attention, companies, goals, world, reliability =
     match bp with
     | Layout.Wide | Layout.Standard -> (
         let cols_r =
@@ -139,10 +140,24 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
                   Layout.Flex 1;
                 ]
             in
+            let world_r, reliability_r =
+              if right_col.h >= 12 then
+                match
+                  Layout.split_v ~gap:gap_y right_col
+                    [
+                      Layout.Flex 1;
+                      Layout.Min_max { min = 6; max = 13; weight = 1 };
+                    ]
+                with
+                | [ w_r; rel_r ] -> (w_r, rel_r)
+                | _ -> (right_col, Rect.empty)
+              else (right_col, Rect.empty)
+            in
             match left_rows with
-            | [ attn_r; comp_r; goals_r ] -> (attn_r, comp_r, goals_r, right_col)
-            | _ -> (Rect.empty, Rect.empty, Rect.empty, right_col))
-        | _ -> (Rect.empty, Rect.empty, Rect.empty, Rect.empty))
+            | [ attn_r; comp_r; goals_r ] ->
+                (attn_r, comp_r, goals_r, world_r, reliability_r)
+            | _ -> (Rect.empty, Rect.empty, Rect.empty, world_r, reliability_r))
+        | _ -> (Rect.empty, Rect.empty, Rect.empty, Rect.empty, Rect.empty))
     | Layout.Compact | Layout.Micro -> (
         let attn_h = attention_height m ~max_rows:4 in
         let rows_r =
@@ -155,7 +170,15 @@ let card_rects ~bp ~groups (m : Model.t) (rect : Rect.t) =
             ]
         in
         match rows_r with
-        | [ a_r; c_r; g_r; w_r ] -> (a_r, c_r, g_r, w_r)
-        | _ -> (Rect.empty, Rect.empty, Rect.empty, Rect.empty))
+        | [ a_r; c_r; g_r; w_r ] ->
+            let world_r, reliability_r =
+              if w_r.h >= 10 then
+                let rel_h = Int.min 6 (w_r.h / 2) in
+                let top_h = Int.max 0 (w_r.h - rel_h) in
+                Rect.split_v w_r ~top_h
+              else (w_r, Rect.empty)
+            in
+            (a_r, c_r, g_r, world_r, reliability_r)
+        | _ -> (Rect.empty, Rect.empty, Rect.empty, Rect.empty, Rect.empty))
   in
-  { hero; runtime_strip; attention; companies; goals; world }
+  { hero; runtime_strip; attention; companies; goals; world; reliability }

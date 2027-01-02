@@ -95,6 +95,7 @@ type t = {
   models_metrics : Wire_model_metrics.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime_metrics.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot Observed.t;
+  reliability_scorecard : Wire_reliability_scorecard.scorecard Observed.t;
   setup_inventory : Wire_setup_inventory.setup_inventory Observed.t;
   setup_login : Wire_setup_login.setup_login_receipt option;
   setup_login_auth_url : External_url.t option;
@@ -269,6 +270,7 @@ let empty =
     models_metrics = Observed.unreported;
     runtime_metrics = Observed.unreported;
     runtime_resolved = Observed.unreported;
+    reliability_scorecard = Observed.unreported;
     setup_inventory = Observed.unreported;
     setup_login = None;
     setup_login_auth_url = None;

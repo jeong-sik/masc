@@ -105,6 +105,15 @@ val keeper_turn_flow :
   Model.t ->
   Model.t * Cmd.t list
 
+val keeper_causal_waterfall :
+  now:Clock.Mono.t ->
+  keeper:string ->
+  turn_ref:string ->
+  generation:int ->
+  (Wire_causal_waterfall.waterfall, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val keeper_checkpoints :
   now:Clock.Mono.t ->
   keeper:string ->

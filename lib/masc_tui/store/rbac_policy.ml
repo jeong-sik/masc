@@ -86,6 +86,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_wiki_lint
   | Cmd.Get_world_memory
   | Cmd.Get_runtime_resolved
+  | Cmd.Get_reliability_scorecard
   | Cmd.Get_tools_catalog _
   | Cmd.Get_tui_preferences _
   | Cmd.Get_efficiency
@@ -104,6 +105,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_keeper_tool_stats _
   | Cmd.Get_keeper_runtime_trace _
   | Cmd.Get_keeper_turn_flow _
+  | Cmd.Get_causal_waterfall _
   | Cmd.Get_keeper_operator_note _
   | Cmd.Get_keeper_waiting_inventory _
   | Cmd.Get_keeper_board_attention_status _

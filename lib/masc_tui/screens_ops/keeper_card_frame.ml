@@ -144,6 +144,9 @@ let trace_keys (model : Model.t) ~embedded ~name =
       say ~ko:"[t] 섹션 · [Enter] 결과" ~en:"[t] Section · [Enter] Result"
   | Keeper_context_store.Trace_runtime ->
       say ~ko:"[t] 섹션 · [r] 새로고침" ~en:"[t] Section · [r] Reload"
+  | Keeper_context_store.Trace_causal ->
+      say ~ko:"[t] 섹션 · [< >] 턴 · [r] 새로고침"
+        ~en:"[t] Section · [< >] Turn · [r] Reload"
 
 (* How to stop the turn that runs now. Esc stops it only where Esc has nothing
    else to do. *)

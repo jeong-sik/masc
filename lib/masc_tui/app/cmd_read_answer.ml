@@ -81,6 +81,30 @@ let global_search_read = function
   | Wire_global_search.Search_refused { kind = Error_server_transient; message } ->
       refused 503 message
 
+let reliability_scorecard_read = function
+  | Wire_reliability_scorecard.Scorecard_ready sc -> Ok sc
+  | Wire_reliability_scorecard.Scorecard_refused
+      { kind = Error_forbidden; message } ->
+      refused 403 message
+  | Wire_reliability_scorecard.Scorecard_refused
+      { kind = Error_invalid_request; message } ->
+      refused 400 message
+  | Wire_reliability_scorecard.Scorecard_refused
+      { kind = Error_unavailable; message } ->
+      refused 503 message
+
+let causal_waterfall_read = function
+  | Wire_causal_waterfall.Waterfall_ready wf -> Ok wf
+  | Wire_causal_waterfall.Waterfall_refused
+      { kind = Error_forbidden; message } ->
+      refused 403 message
+  | Wire_causal_waterfall.Waterfall_refused
+      { kind = Error_invalid_request; message } ->
+      refused 400 message
+  | Wire_causal_waterfall.Waterfall_refused
+      { kind = Error_unavailable; message } ->
+      refused 503 message
+
 let provider_input_manifest_answer = function
   | Wire_turn_records.Provider_input_manifest_ready manifest -> Ok manifest
   | Wire_turn_records.Provider_input_manifest_not_found detail ->
@@ -578,6 +602,13 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
            (read (Wire_runtime_metrics.decode_runtime_metrics ~observed_at)))
   | Get_runtime_resolved ->
       reply (Reply_runtime_resolved (read Wire_runtime_resolved.decode_runtime_resolved))
+  | Get_reliability_scorecard ->
+      let result =
+        Result.bind
+          (read Wire_reliability_scorecard.decode_reliability_scorecard_read)
+          reliability_scorecard_read
+      in
+      reply (Reply_reliability_scorecard result)
   | Get_model_key_settings { attempt; before } ->
       reply (Reply_model_key_settings { attempt; before; result = read Wire_models_read.decode })
   | Get_model_settings generation ->
@@ -772,6 +803,13 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; turn_ref; generation; _ } ->
       let result = read (Wire_turn_records.decode_turn_flow ~keeper ~trace_id ~turn_id) in
       reply (Reply_keeper_turn_flow { generation; keeper; turn_ref; result })
+  | Get_causal_waterfall { keeper; turn_ref; generation; _ } ->
+      let result =
+        Result.bind
+          (read Wire_causal_waterfall.decode_causal_waterfall_read)
+          causal_waterfall_read
+      in
+      reply (Reply_causal_waterfall { keeper; turn_ref; generation; result })
   | Get_keeper_checkpoints { keeper } ->
       let result = read Wire_keeper_checkpoints.decode_keeper_checkpoints in
       reply (Reply_keeper_checkpoints { keeper; result })

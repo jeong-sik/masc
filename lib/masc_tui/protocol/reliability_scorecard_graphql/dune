@@ -1,0 +1,11 @@
+(rule
+ (targets reliability_scorecard_graphql_t.ml reliability_scorecard_graphql_t.mli)
+ (deps reliability_scorecard_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets reliability_scorecard_graphql_j.ml reliability_scorecard_graphql_j.mli)
+ (deps reliability_scorecard_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

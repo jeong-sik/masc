@@ -159,6 +159,14 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
             | Some tr ->
                 let tree_h = max 1 (trace_body_h - 3) in
                 max 0 (Masc_tui_ui.Json_tree.line_count ~max_depth:4 tr.raw - tree_h))
+        | Keeper_context_store.Trace_causal -> (
+            match Keeper_context_store.causal_waterfall_for_selected_turn ks with
+            | None -> 0
+            | Some wf ->
+                let tree_h =
+                  max 1 (trace_body_h - Causal_waterfall_tree.header_rows wf)
+                in
+                max 0 (Causal_waterfall_tree.row_count wf - tree_h))
         | Keeper_context_store.Trace_context
         | Keeper_context_store.Trace_tool_calls ->
             0)

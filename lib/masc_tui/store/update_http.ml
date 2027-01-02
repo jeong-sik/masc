@@ -168,6 +168,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_keeper_context.keeper_tool_calls ~now ~keeper ~turn_ref result m
   | Msg.Reply_keeper_turn_flow { generation; keeper; turn_ref; result } ->
       Update_http_keeper_context.keeper_turn_flow ~now ~generation ~keeper ~turn_ref result m
+  | Msg.Reply_causal_waterfall { keeper; turn_ref; generation; result } ->
+      Update_http_keeper_context.keeper_causal_waterfall ~now ~keeper ~turn_ref
+        ~generation result m
   | Msg.Reply_keeper_checkpoints { keeper; result } ->
       Update_http_keeper_context.keeper_checkpoints ~now ~keeper result m
   | Msg.Reply_keeper_checkpoint_purge { keeper; result } ->
@@ -194,6 +197,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_runtime.runtime_metrics ~now result m
   | Msg.Reply_runtime_resolved result ->
       Update_http_runtime.runtime_resolved ~now result m
+  | Msg.Reply_reliability_scorecard result ->
+      Update_http_runtime.reliability_scorecard ~now result m
   | Msg.Reply_model_settings (generation, result) ->
       Update_models.arrived ~now ~generation result m
   | Msg.Reply_models result -> Update_models.answered ~now result m

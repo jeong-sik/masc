@@ -123,6 +123,153 @@ let render_runtime_trace_section grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~redact_secrets:true ~scroll:ks.runtime_trace_scroll_offset tr.raw
           end
 
+let render_causal_waterfall_section grid ~(rect : Rect.t) ~(theme : Theme.t)
+    ~(model : Model.t) ~name =
+  if Rect.is_empty rect then ()
+  else
+    let bg = Color.of_rgb theme.surface_1 in
+    let pad_x = Ops_common.pad_x_for ~model rect in
+    let content = Card.pad_inner ~pad_x rect in
+    if Rect.is_empty content then ()
+    else
+      let ks = Keeper_context_store.get_keeper ~keeper:name model.keeper_context in
+      match Keeper_context_store.causal_waterfall_for_selected_turn ks with
+      | None ->
+          if ks.causal_waterfall_auth_denied then
+            let reason =
+              match ks.causal_waterfall with
+              | Observed.Failed f -> Text_util.sanitize_single_line f.reason
+              | Observed.Loading _
+              | Observed.Value _
+              | Observed.Absent
+              | Observed.Unreported ->
+                  Ops_common.say model ~ko:"인과 트리 조회 권한이 없습니다"
+                    ~en:"Causal waterfall access denied"
+            in
+            ignore
+              (Ops_common.put_line ~clip:content grid ~x:content.x ~y:content.y
+                 ~max_w:content.w
+                 ~style:(Typography.status ~bg theme Theme.Status_attention)
+                 (Glyph.to_utf8 Glyph.Locked ^ " " ^ reason))
+          else if Option.is_none (Keeper_context_store.selected_turn_ref ks) then
+            Ops_common.draw_observed_empty grid ~rect:content ~theme
+              ~lang:model.lang ks.turn_records
+              ~empty_msg:
+                (Say.make ~ko:"선택된 턴이 없습니다" ~en:"No turn selected")
+          else
+            Ops_common.draw_observed_empty grid ~rect:content ~theme
+              ~lang:model.lang ks.causal_waterfall
+              ~empty_msg:
+                (Say.make ~ko:"인과 트리 데이터 없음"
+                   ~en:"No causal waterfall recorded")
+      | Some (wf : Masc_tui_protocol.Wire_causal_waterfall.waterfall) ->
+          let tree = Causal_waterfall_tree.build wf in
+          let y = ref content.y and bot = Rect.bottom content in
+          let turn_s =
+            match Keeper_context_store.selected_turn_ref ks with
+            | Some tr -> Text_util.sanitize_single_line tr
+            | None -> "-"
+          in
+          if !y < bot then begin
+            let summary =
+              Printf.sprintf "%s @%s%s%s%s%d nodes / %d edges"
+                (Ops_common.say model ~ko:"인과 트리" ~en:"Causal Tree")
+                (Text_util.sanitize_single_line name)
+                Typography.sep_dot turn_s Typography.sep_dot
+                (List.length wf.Masc_tui_protocol.Wire_causal_waterfall.nodes)
+                (List.length wf.Masc_tui_protocol.Wire_causal_waterfall.edges)
+            in
+            ignore
+              (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
+                 ~max_w:content.w ~style:(Typography.accent ~bg ~bold:true theme)
+                 summary);
+            incr y
+          end;
+          if !y < bot then begin
+            let scope_banner =
+              Glyph.to_utf8 Glyph.Locked
+              ^ " "
+              ^ Text_util.sanitize_single_line tree.scope_notice
+            in
+            ignore
+              (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
+                 ~max_w:content.w
+                 ~style:(Typography.status ~bg theme Theme.Status_historical)
+                 scope_banner);
+            incr y
+          end;
+          if tree.truncated && !y < bot then begin
+            let trunc_banner =
+              Glyph.to_utf8 Glyph.Warning_triangle
+              ^ " "
+              ^ Ops_common.say model
+                  ~ko:"상한으로 잘림 (truncated) · 일부 하위 이벤트가 생략되었습니다"
+                  ~en:"Truncated at limit · some downstream events were omitted"
+            in
+            ignore
+              (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
+                 ~max_w:content.w
+                 ~style:
+                   (Typography.status ~bg ~bold:true theme
+                      Theme.Status_attention)
+                 trunc_banner);
+            incr y
+          end;
+          if !y < bot then begin
+            Card.draw_hairline ~pad_x:0 ~bg
+              ~label:
+                (Ops_common.say model
+                   ~ko:"인과 체인 ([< >] 턴 · [↑↓] 스크롤)"
+                   ~en:"Causal Chain ([< >] Turn · [↑↓] Scroll)")
+              grid ~rect:content ~y:!y ~theme;
+            incr y
+          end;
+          let tree_h = Int.max 0 (bot - !y) in
+          if tree_h > 0 then begin
+            match tree.rows with
+            | [] ->
+                ignore
+                  (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
+                     ~max_w:content.w ~style:(Typography.whisper ~bg theme)
+                     (Ops_common.say model ~ko:"인과 노드 없음"
+                        ~en:"No causal nodes"))
+            | rows ->
+                let max_skip = Int.max 0 (List.length rows - tree_h) in
+                let skip =
+                  Int.min max_skip (Int.max 0 ks.causal_waterfall_scroll_offset)
+                in
+                List.iter
+                  (fun (row : Causal_waterfall_tree.tree_row) ->
+                    if !y < bot then begin
+                      let text =
+                        Causal_waterfall_tree.format_row_text ~ascii:false
+                          ~lang:model.lang row
+                      in
+                      let style =
+                        match Causal_waterfall_tree.row_tone row.kind with
+                        | Some tone ->
+                            let bold =
+                              match row.kind with
+                              | Causal_waterfall_tree.Node_row
+                                  { is_root = true; _ } ->
+                                  true
+                              | Causal_waterfall_tree.Node_row
+                                  { is_root = false; _ }
+                              | Causal_waterfall_tree.Cycle_ref _
+                              | Causal_waterfall_tree.Shared_ref _ ->
+                                  false
+                            in
+                            Typography.status ~bg ~bold theme tone
+                        | None -> Typography.whisper ~bg theme
+                      in
+                      ignore
+                        (Ops_common.put_line ~clip:content grid ~x:content.x
+                           ~y:!y ~max_w:content.w ~style text);
+                      incr y
+                    end)
+                  (List.drop skip rows)
+          end
+
 let render_trace_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     ~name =
   if Rect.is_empty rect then ()
@@ -174,3 +321,5 @@ let render_trace_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           render_logs_tab grid ~rect:body_r ~theme ~model ~name
       | Keeper_context_store.Trace_runtime ->
           render_runtime_trace_section grid ~rect:body_r ~theme ~model ~name
+      | Keeper_context_store.Trace_causal ->
+          render_causal_waterfall_section grid ~rect:body_r ~theme ~model ~name

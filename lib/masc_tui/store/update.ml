@@ -950,6 +950,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_result;
         study_session = Study_session.empty;
         lane_addon_asks = Observed.unreported;
+        reliability_scorecard = Observed.unreported;
         patchbay_runs = Observed.settle Observed.answer_not_ready r0.patchbay_runs;
         pending_addon_decl_path = None;
         (* The answer comes in the old epoch and is dropped. *)
@@ -1377,6 +1378,16 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          | Cmd.Get_patchbay_runs ->
              wait m.runtime.patchbay_runs (fun patchbay_runs ->
                  { m with runtime = { m.runtime with patchbay_runs } })
+         | Cmd.Get_reliability_scorecard ->
+             wait m.runtime.reliability_scorecard (fun reliability_scorecard ->
+                 { m with runtime = { m.runtime with reliability_scorecard } })
+         | Cmd.Get_causal_waterfall { keeper; turn_ref; generation; _ } ->
+             {
+               m with
+               keeper_context =
+                 Keeper_context_store.reserve_causal_waterfall ~keeper ~turn_ref
+                   ~generation ~read m.keeper_context;
+             }
          | Cmd.Get_keeper_prompt_captures { keeper; generation; _ } ->
              prompt ~keeper ~generation Prompt_index
          | Cmd.Get_keeper_prompt_capture { keeper; turn_ref; generation } ->

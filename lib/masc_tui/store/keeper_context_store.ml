@@ -25,6 +25,7 @@ type trace_section =
   | Trace_tool_calls
   | Trace_metrics_logs
   | Trace_runtime
+  | Trace_causal
 
 type context_subtab =
   | Ctx_composition
@@ -103,6 +104,10 @@ type prompt_read =
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
+  causal_waterfall : (string * Wire_causal_waterfall.waterfall) Observed.t;
+  causal_waterfall_generation : int;
+  causal_waterfall_auth_denied : bool;
+  causal_waterfall_scroll_offset : int;
   turn_records : Wire_turn_records.turn_records_page Observed.t;
   selected_turn_idx : int;
   subtab : context_subtab;
@@ -187,6 +192,10 @@ let empty_keeper_state =
   {
     trace_section = Trace_context;
     runtime_trace_scroll_offset = 0;
+    causal_waterfall = Observed.unreported;
+    causal_waterfall_generation = 0;
+    causal_waterfall_auth_denied = false;
+    causal_waterfall_scroll_offset = 0;
     turn_records = Observed.unreported;
     selected_turn_idx = 0;
     subtab = Ctx_composition;
@@ -287,30 +296,40 @@ let trace_section_rank = function
   | Trace_tool_calls -> 1
   | Trace_metrics_logs -> 2
   | Trace_runtime -> 3
+  | Trace_causal -> 4
 
 let equal_trace_section a b =
   Int.equal (trace_section_rank a) (trace_section_rank b)
 
 let all_trace_sections =
-  [ Trace_context; Trace_tool_calls; Trace_metrics_logs; Trace_runtime ]
+  [
+    Trace_context;
+    Trace_tool_calls;
+    Trace_metrics_logs;
+    Trace_runtime;
+    Trace_causal;
+  ]
 
 let trace_section_label = function
   | Trace_context -> Say.make ~ko:"컨텍스트 · 턴" ~en:"Context"
   | Trace_tool_calls -> Say.make ~ko:"도구 호출" ~en:"Tools"
   | Trace_metrics_logs -> Say.make ~ko:"로그 · 지표" ~en:"Logs"
   | Trace_runtime -> Say.make ~ko:"런타임" ~en:"Runtime"
+  | Trace_causal -> Say.make ~ko:"인과 트리" ~en:"Causal Tree"
 
 let next_trace_section = function
   | Trace_context -> Trace_tool_calls
   | Trace_tool_calls -> Trace_metrics_logs
   | Trace_metrics_logs -> Trace_runtime
-  | Trace_runtime -> Trace_context
+  | Trace_runtime -> Trace_causal
+  | Trace_causal -> Trace_context
 
 let prev_trace_section = function
-  | Trace_context -> Trace_runtime
+  | Trace_context -> Trace_causal
   | Trace_tool_calls -> Trace_context
   | Trace_metrics_logs -> Trace_tool_calls
   | Trace_runtime -> Trace_metrics_logs
+  | Trace_causal -> Trace_runtime
 
 let reset_flow_pages ks =
   { ks with flow_generation = ks.flow_generation + 1; flow_cursor = None;
@@ -320,7 +339,13 @@ let set_trace_section ~keeper trace_section t =
   update_keeper ~keeper
     (fun ks ->
       if equal_trace_section ks.trace_section trace_section then ks
-      else { (reset_flow_pages ks) with trace_section; runtime_trace_scroll_offset = 0 })
+      else
+        {
+          (reset_flow_pages ks) with
+          trace_section;
+          runtime_trace_scroll_offset = 0;
+          causal_waterfall_scroll_offset = 0;
+        })
     t
 
 let cycle_trace_section ~keeper ~delta t =
@@ -330,7 +355,12 @@ let cycle_trace_section ~keeper ~delta t =
         if delta < 0 then prev_trace_section ks.trace_section
         else next_trace_section ks.trace_section
       in
-      { (reset_flow_pages ks) with trace_section; runtime_trace_scroll_offset = 0 })
+      {
+        (reset_flow_pages ks) with
+        trace_section;
+        runtime_trace_scroll_offset = 0;
+        causal_waterfall_scroll_offset = 0;
+      })
     t
 
 let move_runtime_trace_scroll ~keeper ?(max_scroll = 0) ~delta t =
@@ -341,6 +371,16 @@ let move_runtime_trace_scroll ~keeper ?(max_scroll = 0) ~delta t =
           (ks.runtime_trace_scroll_offset + delta)
       in
       { ks with runtime_trace_scroll_offset })
+    t
+
+let move_causal_waterfall_scroll ~keeper ?(max_scroll = 0) ~delta t =
+  update_keeper ~keeper
+    (fun ks ->
+      let causal_waterfall_scroll_offset =
+        Store_scroll.clamp_scroll ~max_scroll:(max 0 max_scroll)
+          (ks.causal_waterfall_scroll_offset + delta)
+      in
+      { ks with causal_waterfall_scroll_offset })
     t
 
 let subtab_rank = function
@@ -1168,9 +1208,21 @@ let reset_turn_scoped_slots ks =
     | Some r when Option.equal String.equal target_ref (Some r) -> Some r
     | Some _ | None -> None
   in
+  let causal_waterfall_matches =
+    slot_matches_turn_ref target_ref ks.causal_waterfall
+  in
   sync_prompt_diff_slot
     {
       ks with
+      causal_waterfall =
+        (if causal_waterfall_matches then ks.causal_waterfall
+         else Observed.unreported);
+      causal_waterfall_generation =
+        (if causal_waterfall_matches then ks.causal_waterfall_generation
+         else ks.causal_waterfall_generation + 1);
+      causal_waterfall_scroll_offset =
+        (if causal_waterfall_matches then ks.causal_waterfall_scroll_offset
+         else 0);
       provider_input = reset_if_mismatch slot_matches_turn_ref ks.provider_input;
       absent_provider_input_ref = reset_absent_ref ks.absent_provider_input_ref;
       part_content = reset_if_mismatch part_slot_matches_turn_ref ks.part_content;
@@ -2239,6 +2291,8 @@ let mark_stale_all t =
         (fun ks ->
           {
             (mark_flow_pages_stale ks) with
+            causal_waterfall = Observed.invalidate ks.causal_waterfall;
+            causal_waterfall_auth_denied = false;
             turn_records = Observed.invalidate ks.turn_records;
             provider_input = Observed.invalidate ks.provider_input;
             provider_input_auth_denied = false;
@@ -2286,6 +2340,9 @@ let mark_keeper_context_stale ~keeper t =
     (fun ks ->
       {
         (mark_flow_pages_stale ks) with
+        causal_waterfall =
+          (if ks.causal_waterfall_auth_denied then ks.causal_waterfall
+           else Observed.invalidate ks.causal_waterfall);
         turn_records = Observed.invalidate ks.turn_records;
         next_request = Observed.invalidate ks.next_request;
         next_request_absent = false;
@@ -2921,6 +2978,118 @@ let finish_github_login ~keeper ~error t =
       })
     t
 
+let causal_waterfall_for_selected_turn ks =
+  match (selected_turn_ref ks, Observed.to_option ks.causal_waterfall) with
+  | Some tr, Some (stored_tr, wf) when String.equal tr stored_tr -> Some wf
+  | Some _, Some _ | Some _, None | None, (Some _ | None) -> None
+
+let next_causal_waterfall_generation ks = ks.causal_waterfall_generation + 1
+
+let reserve_causal_waterfall ~keeper ~turn_ref ~generation ~read t =
+  let ks = get_keeper ~keeper t in
+  if
+    generation <= ks.causal_waterfall_generation
+    || not (Option.equal String.equal (Some turn_ref) (selected_turn_ref ks))
+  then t
+  else
+    update_keeper ~keeper
+      (fun ks ->
+        let base =
+          if slot_matches_turn_ref (Some turn_ref) ks.causal_waterfall then
+            ks.causal_waterfall
+          else Observed.unreported
+        in
+        {
+          ks with
+          causal_waterfall_generation = generation;
+          causal_waterfall = Observed.supersede read base;
+        })
+      t
+
+let has_outstanding_causal_read = function
+  | Observed.Loading _ | Observed.Value { reading = Observed.Reading _; _ } ->
+      true
+  | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+  | Observed.Failed _ | Observed.Absent | Observed.Unreported ->
+      false
+
+let causal_waterfall_request_current ~keeper ~turn_ref ~generation t =
+  let ks = get_keeper ~keeper t in
+  Int.equal generation ks.causal_waterfall_generation
+  && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
+  && has_outstanding_causal_read ks.causal_waterfall
+
+let apply_causal_waterfall ~observed_at ~keeper ~turn_ref
+    (wf : Wire_causal_waterfall.waterfall) t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+      in
+      if not matches then ks
+      else
+        let same_turn =
+          slot_matches_turn_ref (Some turn_ref) ks.causal_waterfall
+        in
+        {
+          ks with
+          causal_waterfall =
+            Observed.settle
+              (Observed.answer ~observed_at (turn_ref, wf))
+              ks.causal_waterfall;
+          causal_waterfall_auth_denied = false;
+          causal_waterfall_scroll_offset =
+            (if same_turn then ks.causal_waterfall_scroll_offset else 0);
+        })
+    t
+
+let mark_causal_waterfall_denied ~at ~keeper ~turn_ref ~reason t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          causal_waterfall = Observed.failed ~reason ~retryable:false ~at;
+          causal_waterfall_auth_denied = true;
+          causal_waterfall_scroll_offset = 0;
+        })
+    t
+
+let mark_causal_waterfall_failed ~at ~keeper ~turn_ref ~reason ~retryable t =
+  update_keeper ~keeper
+    (fun ks ->
+      let matches =
+        Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+      in
+      if not matches then ks
+      else
+        {
+          ks with
+          causal_waterfall =
+            settle_failed ~reason ~retryable ~at ks.causal_waterfall;
+        })
+    t
+
+let clear_causal_waterfalls t =
+  {
+    t with
+    by_keeper =
+      String_map.map
+        (fun ks ->
+          {
+            ks with
+            causal_waterfall = Observed.unreported;
+            causal_waterfall_generation = ks.causal_waterfall_generation + 1;
+            causal_waterfall_auth_denied = false;
+            causal_waterfall_scroll_offset = 0;
+          })
+        t.by_keeper;
+  }
+
 let clear_epoch_logins t =
   {
     t with
@@ -2928,6 +3097,10 @@ let clear_epoch_logins t =
       String_map.map
         (fun ks ->
           { ks with
+            causal_waterfall = Observed.unreported;
+            causal_waterfall_generation = ks.causal_waterfall_generation + 1;
+            causal_waterfall_auth_denied = false;
+            causal_waterfall_scroll_offset = 0;
             oauth_pending_login = None;
             oauth_attempt_status = None;
             github_login = { ks.github_login with running = false };

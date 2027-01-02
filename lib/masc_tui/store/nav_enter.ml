@@ -106,7 +106,8 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
           | Some { execution_id = None; _ } | None -> Enter_noop)
       | Keeper_context_store.Trace_context
       | Keeper_context_store.Trace_metrics_logs
-      | Keeper_context_store.Trace_runtime ->
+      | Keeper_context_store.Trace_runtime
+      | Keeper_context_store.Trace_causal ->
           Enter_noop)
   | Nav.Keeper_memory
     when Knowledge_state.equal_keeper_memory_subview

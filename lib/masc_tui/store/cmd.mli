@@ -118,6 +118,7 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
+  | Get_reliability_scorecard
   | Get_model_settings of int
   | Get_model_key_settings of { attempt : int; before : string }
   | Get_model_connections
@@ -214,6 +215,13 @@ type get_request =
       trace_id : string;
       turn_id : int;
       turn_ref : string;
+    }
+  | Get_causal_waterfall of {
+      keeper : string;
+      turn_ref : string;
+      max_depth : int option;
+      max_nodes : int option;
+      generation : int;
     }
   | Get_keeper_checkpoints of { keeper : string }
   | Get_keeper_operator_note of {

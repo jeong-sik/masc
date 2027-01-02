@@ -1,0 +1,65 @@
+(* Persistent causal waterfall reads in the TUI (Query.causalWaterfall).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate the query modules beside it. *)
+
+type causal_waterfall_node_kind = [
+  | Node_turn <json name="TURN">
+  | Node_patchbay_passage <json name="PATCHBAY_PASSAGE">
+  | Node_verification <json name="VERIFICATION">
+  | Node_gap <json name="GAP">
+] <ocaml repr="classic">
+
+type causal_waterfall_gap = [
+  | Gap_missing <json name="MISSING">
+  | Gap_unreadable <json name="UNREADABLE">
+] <ocaml repr="classic">
+
+type causal_waterfall_edge_kind = [
+  | Edge_delegation <json name="DELEGATION">
+  | Edge_delegate_completion <json name="DELEGATE_COMPLETION">
+  | Edge_patchbay_delivery <json name="PATCHBAY_DELIVERY">
+  | Edge_patchbay_wake <json name="PATCHBAY_WAKE">
+  | Edge_verification_submission <json name="VERIFICATION_SUBMISSION">
+  | Edge_verification_followup <json name="VERIFICATION_FOLLOWUP">
+] <ocaml repr="classic">
+
+type causal_waterfall_node = {
+  cwn_id <json name="id"> : string;
+  cwn_depth <json name="depth"> : int;
+  cwn_keeper <json name="keeper"> : string;
+  cwn_kind <json name="kind"> : causal_waterfall_node_kind;
+  cwn_turn_ref <json name="turnRef"> : string nullable;
+  cwn_recorded_at <json name="recordedAt"> : float nullable;
+  cwn_request_latency_ms <json name="requestLatencyMs"> : int nullable;
+  cwn_patch_id <json name="patchId"> : string nullable;
+  cwn_cable_id <json name="cableId"> : string nullable;
+  cwn_verification_id <json name="verificationId"> : string nullable;
+  cwn_gap <json name="gap"> : causal_waterfall_gap nullable;
+}
+
+type causal_waterfall_edge = {
+  cwe_parent_id <json name="parentId"> : string;
+  cwe_child_id <json name="childId"> : string;
+  cwe_kind <json name="kind"> : causal_waterfall_edge_kind;
+}
+
+type causal_waterfall_result = {
+  cwr_root_id <json name="rootId"> : string;
+  cwr_scope_notice <json name="scopeNotice"> : string;
+  cwr_truncated <json name="truncated"> : bool;
+  cwr_nodes <json name="nodes"> : causal_waterfall_node list;
+  cwr_edges <json name="edges"> : causal_waterfall_edge list;
+}
+
+type query_variables = {
+  keeper : string;
+  turn_ref <json name="turnRef"> : string;
+  max_depth <json name="maxDepth"> : int nullable;
+  max_nodes <json name="maxNodes"> : int nullable;
+}
+
+type query_root = {
+  causal_waterfall <json name="causalWaterfall"> : causal_waterfall_result;
+}

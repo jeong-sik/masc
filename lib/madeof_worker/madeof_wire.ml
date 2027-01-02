@@ -128,8 +128,15 @@ let told_of ({ gathering; questions; state } : Store.view) : Yojson.Safe.t =
         "left_out", `List (List.filter_map in_short (List.filter (fun slot -> not (List.mem slot kept)) came)) ] in
   `Assoc (of_page @ how_far @ (match misses with [] -> [] | _ :: _ -> [ "unusable_answers", `List misses ]))
 
-let listing (preset : Preset.t) ready : Yojson.Safe.t =
+(* Where the preset in use comes from: an installation that brings none runs on
+   the example of the package. *)
+type source = Installation | Example
+
+let source_word = function Installation -> "installation" | Example -> "example"
+
+let listing (source, (preset : Preset.t)) ready : Yojson.Safe.t =
   `Assoc [
+    "preset", `String (source_word source);
     "kinds", `List (words (List.map (fun { Preset.name; _ } -> name) preset.kinds));
     "ready", `List (List.map (fun ({ name; question; ranked; first; _ } : Store.ready) ->
         `Assoc (("ideas", `String name) :: ("question", `String (clipped question)) :: ("ranked", `Bool ranked)

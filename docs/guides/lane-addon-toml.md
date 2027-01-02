@@ -606,6 +606,20 @@ Keeper가 이 도구를 부르면 서버가 파일을 읽어 `lane_call`의 `fil
 - `mime_type`은 서버가 파일 내용을 보고 적는다. 알아보지 못한 파일은 `application/octet-stream`이다. HTML도 그렇다.
 - 이 표시를 읽는 서버를 먼저 설치한다. 이전 서버는 `validate_input`을 고른 패키지를 거절하고, 고르지 않은 패키지에는 파일을 넘기지 않는다.
 
+### 부른 모델 알기
+
+누가 만들었는지 기록하는 작업자는 부른 Keeper가 쓰는 모델을 알아야 한다. 도구 인자로 물으면 모델이 제 이름을 짐작해 적는다.
+`invocation = "host_context"`인 패키지의 작업자가 `tools/list`에 든 `lane_call`의 `inputSchema`에
+`"x-io.github.jeong-sik/masc.caller-model": {"version": 1}`을 선언하면, 호스트가 봉투에 `model`을 넣는다.
+
+```json
+{"tool": "import_page", "arguments": {}, "caller": {"kind": "keeper", "name": "designer"}, "model": "claude-opus-5-6"}
+```
+
+- 값은 이 호출을 하는 시도가 실행 환경에 청한 모델이다. 한 턴이 다른 실행 환경으로 넘어가면 그쪽의 모델이 된다.
+- 실행 환경이 모델을 스스로 고르면 `model`이 없다. Keeper가 아닌 쪽이 부를 때도 없다. 작업자는 모른다고 기록한다.
+- 선언하지 않은 작업자에게는 보내지 않는다. 이 선언을 모르는 이전 서버에서는 `model`이 없을 뿐 그대로 돈다.
+
 ### 같은 턴에서 교체된 작업자의 상태 확인
 
 운영자가 선언한 공유 설치는 다음처럼 패키지의 상태 조회와 재확인할 도구를 지정할 수 있다.

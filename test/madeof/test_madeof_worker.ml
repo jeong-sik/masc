@@ -104,7 +104,7 @@ let answer client (request : Exact.request) output =
     (`Assoc [ "status", `String "answered"; "output", output; "slot", `String ("model-" ^ request.output) ])
 
 let of_keeper ?(files = []) ?(keeper = "story") client tool arguments =
-  let sent = Call.to_json_with_admission ~admission:None ~files:(Call.files_to_send files) ~tool
+  let sent = Call.to_json_with_admission ~admission:None ~files:(Call.files_to_send files) ~model:None ~tool
       ~arguments:(`Assoc arguments) ~principal:(Call.Keeper keeper) in
   let result = call client Call.tool_name sent in
   match result.content with
@@ -348,7 +348,11 @@ let an_installation_brings_its_preset state_folder =
   check "a part of a preset is refused" true
     (Result.is_error (lets_through [ "preset", `Assoc [ "think", `String "내 지시" ] ]));
   run state_folder @@ fun client ->
+  let in_use () = str (get "preset" (given client "madeof_ideas_read" [])) in
+  ignore (observe client);
+  Alcotest.(check string) "without one the example is in use, and it says so" "example" (in_use ());
   ignore (observe client ~preset);
+  Alcotest.(check string) "its own takes the place of that" "installation" (in_use ());
   let listed = given client "madeof_ideas_read" [] in
   names "its kinds are listed" [ "origin" ] (List.map str (items (get "kinds" listed)));
   ignore (gather client (("kind", `String "origin") :: page));

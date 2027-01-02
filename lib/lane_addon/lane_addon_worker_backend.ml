@@ -174,8 +174,8 @@ let backend ~store ~artifact_store ~base_path () = match !override with
                 Lane_addon_instance.operator_schema=(fun () -> Lane_addon_native_worker.operator_schema worker);
                 Lane_addon_instance.observation_effect=(fun name -> Lane_addon_native_worker.observation_effect worker name);
                 Lane_addon_instance.call_operator=(fun ~admit ~arguments -> Lane_addon_native_worker.call_operator worker ~admit ~arguments);
-                Lane_addon_instance.call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
-                  Lane_addon_native_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ?finalize_result ~stored_files worker ~name ~arguments
+                Lane_addon_instance.call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~model ~name ~arguments ->
+                  Lane_addon_native_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ?model ?finalize_result ~stored_files worker ~name ~arguments
                   |> Result.map_error native_invocation_error);
                 Lane_addon_instance.explain=(fun ~principal ~name ~arguments ->
                   Lane_addon_native_worker.explain worker ~principal ~name ~arguments |> Result.map_error native_invocation_error);
@@ -234,8 +234,8 @@ let backend ~store ~artifact_store ~base_path () = match !override with
             operator_schema=(fun () -> Lane_addon_worker.operator_schema worker);
             observation_effect=(fun name -> Lane_addon_worker.observation_effect worker name);
             call_operator=(fun ~admit ~arguments -> Lane_addon_worker.call_operator worker ~admit ~arguments);
-            call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
-              Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ~stored_files worker ~name ~arguments
+            call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~model ~name ~arguments ->
+              Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ?model ~stored_files worker ~name ~arguments
               |> Result.map_error container_invocation_error);
             explain=(fun ~principal ~name ~arguments ->
               Lane_addon_worker.explain worker ~principal ~name ~arguments |> Result.map_error container_invocation_error);

@@ -179,7 +179,7 @@ let backend ~stops : Lane_addon_runtime.For_testing.backend = {
           | Ok image -> Some image | Error detail -> fail detail);
         host = None; resource = Masc.Lane_addon_lifecycle.Container_resource instance_id;
         exported_tools = (fun () -> exported);
-        call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
+        call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments:_ ->
           Error (Lane_addon_call_context.Transport_error "fixture worker runs no tool"));
         explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
         operator_schema=(fun () -> None);

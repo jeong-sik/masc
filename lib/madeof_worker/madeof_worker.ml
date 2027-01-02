@@ -30,7 +30,7 @@ let options_of_args = function
 
 (* [preset] comes with the first observation. Questions of before a restart are
    listed and settled without it, since each page kept its own. *)
-type worker = { db : Store.t; example : Preset.t; now : unit -> float; mutable preset : Preset.t option }
+type worker = { db : Store.t; example : Preset.t; now : unit -> float; mutable preset : (Wire.source * Preset.t) option }
 
 type refusal = Wrong of string | Down of string
 
@@ -69,7 +69,7 @@ let called worker arguments =
     | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> Error (Wrong "Only a Keeper can use this tool.") in
   let* preset = Option.to_result worker.preset ~none:(Down "The settings of this Add-on have not been read yet.") in
   if String.equal call.tool Wire.gather then
-    Result.bind (asked Wire.page call.arguments) (gather worker preset ~keeper ~files:call.files)
+    Result.bind (asked Wire.page call.arguments) (gather worker (snd preset) ~keeper ~files:call.files)
   else if String.equal call.tool Wire.read then
     Result.bind (asked Wire.which call.arguments) (function
         | Some name -> told worker.db name
@@ -86,7 +86,9 @@ let to_the_keeper = function
 
 let observe worker arguments =
   let* brought = Shape.read Wire.observation "the observation" arguments in
-  worker.preset <- Some (Option.value brought ~default:worker.example);
+  worker.preset <- Some (match brought with
+      | Some preset -> Wire.Installation, preset
+      | None -> Wire.Example, worker.example);
   Result.map Wire.rows (Store.ready worker.db)
 
 let deliver { db; now; _ } arguments =

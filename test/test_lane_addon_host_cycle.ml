@@ -140,7 +140,7 @@ let backend ?(before_observe = fun () -> ()) ?action ?deliver_reply ?during_deli
         | None -> Ok { rows = !(worker.observe_rows) (); coverage = [] });
       exported_tools = (fun () -> match exported_tool with
         | None -> [] | Some (tool, _) -> [tool]);
-      call_exported_tool = (fun ~on_result ~on_dispatch ~authorize:_ ~principal:_ ~name:_ ~arguments ->
+      call_exported_tool = (fun ~on_result ~on_dispatch ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments ->
         match exported_tool with
         | None -> Error (Lane_addon_call_context.Transport_error "no exported tools")
         | Some (_, invoke) ->

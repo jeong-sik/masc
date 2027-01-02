@@ -138,7 +138,7 @@ let with_fixture f =
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
                       observe=(fun ~binding:_ ~sources:_ -> Ok output);
                       exported_tools = (fun () -> []);
-                      call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
+                      call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
                       explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
                       operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);

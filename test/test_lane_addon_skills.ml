@@ -82,7 +82,7 @@ let backend fixture : Lane_addon_runtime.For_testing.backend = {
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
             host = None; resource = Masc.Lane_addon_lifecycle.Container_resource (digest instance_id);
         exported_tools = (fun () -> exported);
-        call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
+        call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~model:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
         explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
         operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);

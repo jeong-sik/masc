@@ -96,9 +96,11 @@ val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit)
   ?finalize_result:result_finalizer ->
   ?stored_files:Lane_addon_stored_file.reader ->
   ?authorize:Lane_addon_call_context.mediation ->
-  ?principal:Lane_addon_call_context.principal -> t -> name:string ->
+  ?principal:Lane_addon_call_context.principal -> ?model:string -> t -> name:string ->
   arguments:Yojson.Safe.t -> (Mcp_protocol.Mcp_types.tool_result, error) result
 (** Call the target through its exact initialized contract, without replay.
+    [model] reaches only a worker that asks for it
+    ({!Lane_addon_call_context.asks_for_caller_model}).
     [on_dispatch] runs under the RPC mutex right before each RPC of this call is
     written. A refusal here prevents the write. A call whose first RPC was
     never admitted leaves the protocol serving on cancellation. A call cancelled after it wrote

@@ -52,11 +52,13 @@ val call_checked_webhook :
 
 val call_exported_tool_with_authority :
   on_complete:(unit -> unit) -> on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal option ->
-  config:Workspace.config -> access:Lane_addon_sources.access -> reserved:string list ->
+  model:string option -> config:Workspace.config -> access:Lane_addon_sources.access -> reserved:string list ->
   export:Lane_addon_exports.tool_export -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result
 (** Trusted host boundary only: principal must come from host admission,
     never from caller-supplied tool arguments. [access] still controls visibility.
+    [model] is what the host asked the calling Keeper's runtime for, as
+    {!Lane_addon_call_context.asks_for_caller_model} says.
     [on_result] records replies under worker RPC serialization. [on_complete]
     runs on the owner domain after mediation unwinds, including cancellation;
     caller cancellation alone does not run it. Both callbacks must be synchronous

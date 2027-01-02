@@ -39,17 +39,18 @@ let principal_to_json = function
   | Host_actor name -> `Assoc ["kind", `String "host_actor"; "name", `String name]
   | Operator -> `Assoc ["kind", `String "operator"]
   | Anonymous -> `Assoc ["kind", `String "anonymous"]
-let to_json_with_admission ~admission ~files ~tool ~arguments ~principal =
+let to_json_with_admission ~admission ~files ~model ~tool ~arguments ~principal =
   let private_fields = match admission with
     | None -> []
     | Some (Controller value) -> ["controller", Machine_controller_contract.admission_to_json value]
     | Some (Webhook_recipient event_id | Checked_webhook_recipient {event_id;_}) -> ["webhook_event_id", `String event_id] in
   (* A worker that marks no argument may not know this field. *)
   let files = match files with [] -> [] | _ :: _ -> ["files", `Assoc files] in
+  let model = match model with None -> [] | Some model -> ["model", `String model] in
   `Assoc (["tool", `String tool; "arguments", arguments; "caller", principal_to_json principal]
-    @ private_fields @ files)
+    @ private_fields @ files @ model)
 let to_json_with_controller ~controller =
-  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller) ~files:no_files
+  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller) ~files:no_files ~model:None
 let to_json = to_json_with_controller ~controller:None
 open Result.Syntax
 let file_of_json (reference, value) =
@@ -129,6 +130,8 @@ let has_first_version marker = function
        | _ -> false)
   | _ -> false
 let supports_effects_tool = has_first_version effects_marker
+let caller_model_marker = "x-io.github.jeong-sik/masc.caller-model"
+let asks_for_caller_model = has_first_version caller_model_marker
 let observation_effect_to_json = function
   | Reads_only -> `String "reads_only"
   | May_change -> `String "may_change"

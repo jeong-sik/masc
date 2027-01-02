@@ -107,7 +107,7 @@ let require_activity machine =
       else Error (Lane_addon_call_context.Host_refusal (Activity_disabled
         ("machines." ^ Machine_lane.to_wire machine ^ " is off; enable it before new machine work")))
 
-let call_with_participation ~webhook_check ~principal ~config ~participation ~access ~reserved ~(export : Lane_addon_tool_export.t) ~arguments =
+let call_with_participation ~webhook_check ~principal ~model ~config ~participation ~access ~reserved ~(export : Lane_addon_tool_export.t) ~arguments =
   let name = export.tool.name in
   let operation = Tool_schemas_misc.misc_operation_of_tool_name name in
   let authorize = match operation with
@@ -172,7 +172,7 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
   let result = match dispatch with
     | `Ordinary authorize ->
         Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete ~on_result ~authorize
-          ~principal:(Some principal) ~config ~access ~reserved ~export ~arguments
+          ~principal:(Some principal) ~model ~config ~access ~reserved ~export ~arguments
     | `Directed (route,authorize) ->
         Lane_addon_tool_call.call_checked_webhook ~route ~on_complete ~on_result ~authorize
           ~principal ~config ~access ~reserved ~export ~arguments in
@@ -181,7 +181,7 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
 
 let call = call_with_participation ~webhook_check:None ~participation:Pad.Named_only
 let call_checked_webhook ~route ~recheck =
-  call_with_participation ~webhook_check:(Some (route,recheck)) ~participation:Pad.Named_only
+  call_with_participation ~webhook_check:(Some (route,recheck)) ~model:None ~participation:Pad.Named_only
 
 (* Every host tool name: an Add-on export under one of them is never served. *)
 let host_tool_names () = Machine_tools.names
@@ -202,7 +202,7 @@ let call_shared_with_participation ~principal ~config ~participation ~name ~argu
            | Some reason -> reason
            | None -> "No attached shared Add-on provides " ^ name))
       | Some export ->
-          call_with_participation ~webhook_check:None ~principal ~config ~participation
+          call_with_participation ~webhook_check:None ~principal ~model:None ~config ~participation
             ~access ~reserved ~export ~arguments
 
 let call_shared =
@@ -241,6 +241,6 @@ let release_shared_controller ~events ~config ~holder ~by ~reason =
           Lane_addon_tool_call.call_exported_tool_with_authority ~on_complete:(fun () -> ())
             ~on_result:(Machine_addon_events.record events)
             ~authorize:(Some authorize)
-            ~principal:(Some (Lane_addon_call_context.Host_actor by))
+            ~principal:(Some (Lane_addon_call_context.Host_actor by)) ~model:None
             ~config ~access ~reserved ~export ~arguments:(`Assoc [])
           |> Result.map Option.some

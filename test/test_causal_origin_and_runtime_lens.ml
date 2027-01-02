@@ -380,7 +380,7 @@ let test_recorded_sampling_uses_last_runtime () =
       (fun index (runtime_id, checkpoint_owner, sent) ->
         let native = checkpoint_owner = Runtime_execution.Masc_agent_core in
         Keeper_turn_requests.begin_attempt requests
-          { routing_run_id = "route"; runtime_id; lane_attempt_index = index + 1
+          { routing_run_id = "route"; runtime_id; model = None; lane_attempt_index = index + 1
           ; checkpoint_owner; supports_request_only_context = native
           ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
           ; tool_surface_enabled = false
@@ -422,6 +422,19 @@ let test_recorded_sampling_uses_last_runtime () =
   let retried = core "test-runtime" (Some "retry-runtime") in
   run 10 "retry body belongs to the other runtime" [retried] `Failed None;
   run 11 "retry answered on the observed runtime" [retried] (`Answered "retry-runtime") (Some 0.2)
+
+let test_the_model_follows_the_attempt () =
+  let module Context = Keeper_tool_call_log_context in
+  let cell = Context.create_cell () in
+  let model () = (Context.get_turn_context_record ~cell ()).model in
+  check (option string) "no attempt, no model" None (model ());
+  Context.set_attempt_model ~cell (Some "model-a");
+  Context.set_turn_context ~cell ~runtime_profile:"runtime-a" ();
+  check (option string) "the turn's policy leaves it" (Some "model-a") (model ());
+  Context.set_attempt_model ~cell (Some "model-b");
+  check (option string) "another attempt has its own" (Some "model-b") (model ());
+  Context.set_attempt_model ~cell None;
+  check (option string) "a runtime's own default is not the last one's model" None (model ())
 
 (* ── 3. Keeper_causal_origin.of_turn & Chat operation payload ─ *)
 
@@ -1306,6 +1319,7 @@ let () =
             test_keeper_turn_record_persists_causal_origin_on_failure_and_cut
         ; test_case "sampling follows the actual Keeper attempt" `Quick
             test_recorded_sampling_uses_last_runtime
+        ; test_case "the model follows the attempt" `Quick test_the_model_follows_the_attempt
         ; test_case "Keeper_causal_origin.of_turn classification" `Quick
             test_keeper_causal_origin_classification
         ; test_case "turn_ctx_cell lineage and Dispatch_caller.without_turn prevent pooled-host leaks"

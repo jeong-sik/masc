@@ -22,6 +22,7 @@ type turn_context =
   ; sandbox_roots : string list option
   ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option
+  ; model : string option
   ; answer_source_ids : string list
   ; causal_origin : Causal_origin.t option
   }
@@ -43,6 +44,7 @@ let empty_turn_context =
   ; sandbox_roots = None
   ; network_mode = None
   ; runtime_profile = None
+  ; model = None
   ; answer_source_ids = []
   ; causal_origin = None
   }
@@ -97,6 +99,7 @@ let set_turn_context
      ; sandbox_roots
      ; network_mode
      ; runtime_profile
+     ; model = current.model
      ; answer_source_ids
      ; causal_origin
      }
@@ -110,6 +113,8 @@ let set_turn_lineage ~(cell : cell) ~trace_id ~keeper_turn_id ~causal_origin =
      ; causal_origin = Some causal_origin
      }
 ;;
+
+let set_attempt_model ~(cell : cell) model = cell := { !cell with model }
 
 let get_turn_context_record ~(cell : cell) () = !cell
 

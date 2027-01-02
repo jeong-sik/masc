@@ -19,6 +19,7 @@ type named_run_result =
 type runtime_attempt =
   { routing_run_id : string
   ; runtime_id : string
+  ; model : string option
   ; lane_attempt_index : int
   ; checkpoint_owner : Runtime_execution.checkpoint_owner
   ; supports_request_only_context : bool
@@ -685,6 +686,7 @@ let run_named
            observe
              { routing_run_id
              ; runtime_id = attempt_runtime_id
+             ; model = Runtime_execution.model_id runtime.Runtime_instance.execution
              ; lane_attempt_index = idx
              ; checkpoint_owner =
                  Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution

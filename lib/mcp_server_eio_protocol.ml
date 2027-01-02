@@ -954,7 +954,7 @@ let handle_request
                                   ~class_:Tool_result.Workflow_rejection
                                   ~effect_disposition:Tool_result.Proven_pre_effect refusal
                             | Ok (export, arguments) ->
-                            match Machine_addon_host.call ~principal ~config ~access ~reserved ~export ~arguments with
+                            match Machine_addon_host.call ~principal ~model:None ~config ~access ~reserved ~export ~arguments with
                             | Ok result ->
                                 wire_result := Some result;
                                 let data = Mcp_protocol.Mcp_types.tool_result_to_yojson result in

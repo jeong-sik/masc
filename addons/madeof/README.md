@@ -42,6 +42,7 @@ Keeper가 질문과 사실표를 넘기면 시안 셋을 따로 받고, 두 번 
 
 모델에게 하는 말과 고르는 기준은 설치 선언의 `[binding.preset]`에 쓴다. 쓰면 패키지의 짧은 예시
 ([preset.json](preset.json)) 전체를 대신한다. 여섯 가지를 모두 적는다.
+이름 없이 부른 `madeof_ideas_read`의 `preset`이 지금 무엇으로 도는지 알려 준다. `installation`은 설치 선언, `example`은 예시다.
 
 | 이름 | 쓰이는 곳 |
 | --- | --- |

@@ -5,7 +5,7 @@
     {!Lane_addon_worker_protocol.initialize} refuses one that marks them. *)
 val run : invocation:Lane_addon_types.tool_invocation ->
   authorize:Lane_addon_call_context.mediation option ->
-  principal:Lane_addon_call_context.principal -> files:Lane_addon_call_context.sent_files ->
+  principal:Lane_addon_call_context.principal -> model:string option -> files:Lane_addon_call_context.sent_files ->
   name:string -> arguments:Yojson.Safe.t ->
   call:(check:Lane_addon_call_context.dispatch_check option ->
         name:string -> arguments:Yojson.Safe.t ->

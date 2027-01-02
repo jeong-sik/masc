@@ -8,10 +8,11 @@ val notify_activity : config:Workspace.config -> worker_tool:string -> unit
 (** Wake what watches the machine that the worker tool moved. *)
 
 val call :
-  principal:Lane_addon_call_context.principal -> config:Workspace.config ->
+  principal:Lane_addon_call_context.principal -> model:string option -> config:Workspace.config ->
   access:Lane_addon_sources.access -> reserved:string list ->
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result
+(** [model] as in {!Lane_addon_tool_call.call_exported_tool_with_authority}. *)
 
 val call_checked_webhook :
   route:Lane_addon_tool_export.webhook_route ->

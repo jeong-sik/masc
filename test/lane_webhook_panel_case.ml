@@ -119,7 +119,7 @@ let station ~before_dispatch calls (connection : Lane_addon_runtime.For_testing.
     observation_effect=(function
       | "radio_status" | "radio_inbox" -> Call.Reads_only
       | _ -> Call.May_change);
-    call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
+    call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~model:_ ~name ~arguments ->
       let invoke = function
         | Some (Call.Checked_webhook_recipient {event_id;recheck}) ->
           let open Result.Syntax in

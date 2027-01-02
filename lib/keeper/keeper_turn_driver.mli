@@ -26,6 +26,7 @@ type named_run_result =
 type runtime_attempt =
   { routing_run_id : string
   ; runtime_id : string
+  ; model : string option  (** {!Runtime_execution.model_id} of the candidate. *)
   ; lane_attempt_index : int
   ; checkpoint_owner : Runtime_execution.checkpoint_owner
   ; supports_request_only_context : bool

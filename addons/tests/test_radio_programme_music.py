@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
+from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
 from air import AirEngine
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
@@ -181,13 +181,13 @@ bpm = 120
 
     async def test_pending_request_takes_priority_over_gap_music(self):
         t = await self.gap_reel()
-        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First", now=t - 1)
+        seed_request(self.store, channel="cinema", listener_name="Listener", query_text="First", now=t - 1)
         self.assertEqual((await self.at(t))["title"], "Usual")
 
     async def test_gap_observes_request_hold_and_preserves_the_inbox(self):
         t = await self.gap_reel()
         self.limit_songs("request_hold_seconds = 30")
-        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First", now=t - 24)
+        seed_request(self.store, channel="cinema", listener_name="Listener", query_text="First", now=t - 24)
         self.assertEqual((await self.at(t))["title"], "Usual")
         self.assertEqual((await self.at(t + 9))["title"], "First")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
@@ -199,7 +199,7 @@ bpm = 120
         self.air.wired_outputs |= {"script_review", "script-host-b"}
         self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다",
                                 seconds=seconds)
-        request = (self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="바다",
+        request = (seed_request(self.store, channel="cinema", listener_name="Listener", query_text="바다",
                                                    track_id="ABCDEFGHIJK", now=t - 45)["id"] if requested else None)
         draft = await self.talk(track_id="ABCDEFGHIJK", listen_for="첫 소절을 들어 보세요.", delivery="scripted",
                                 request_id=request)
@@ -230,7 +230,7 @@ bpm = 120
         self.limit_songs("request_hold_seconds = 30", "one_play_per_day = true")
         self.store.upsert_track(track_id="vault:" + self.first_master, source=TrackSource.VAULT,
                                 artist="Station", title="First", seconds=21)
-        self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="First",
+        seed_request(self.store, channel="cinema", listener_name="Listener", query_text="First",
                                         track_id="vault:" + self.first_master, now=t - 45)
         self.assertEqual((await self.at(t))["title"], "Second")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
@@ -714,7 +714,7 @@ sha256 = "{other}"
         signal = await self.at(_kst_ts(16, 5))
         track = self.store.upsert_track(track_id="REQ00000001", source=TrackSource.YOUTUBE,
                                         artist="마을", title="봄", seconds=96)
-        request = self.store.add_listener_request(channel="cinema", listener_name="listener",
+        request = seed_request(self.store, channel="cinema", listener_name="listener",
                                                   query_text="봄", track_id=track["id"], now=self.now)
         self.now += 1.1
         await self.talk(track_id=track["id"], request_id=request["id"])

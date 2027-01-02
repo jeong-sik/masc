@@ -6,7 +6,7 @@ import asyncio
 import json
 from unittest.mock import patch
 
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from radio_traffic_fixture import traffic_fetch
 from air import THREAD_HISTORY_TURNS
@@ -497,7 +497,7 @@ class PanelTurns(BroadcastCase):
         self._buffer_discussion(160)
         await self._traffic_desk()
         await self.ask_without_track()
-        self.store.add_listener_request(channel="main", listener_name="A", query_text="Next track",
+        seed_request(self.store, channel="main", listener_name="A", query_text="Next track",
                                         now=self.now)
         self.now += self.config.station.break_reminder_seconds
         await self.air.tick()

@@ -7,7 +7,7 @@ import json
 import os
 from unittest.mock import patch
 
-from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import seed_request, MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase
 from air import AirEngine
 from models import (
@@ -353,7 +353,7 @@ class Queue(BroadcastCase):
             track_id="M7lc1UVf-VE", source=TrackSource.YOUTUBE, artist="Other", title="Other track",
             seconds=169, channel="Another Channel", added_by="host-b",
         )
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
         )
         args = {"request_id": req["id"], "track_id": self.track["id"]}
@@ -533,7 +533,7 @@ class Queue(BroadcastCase):
     async def test_missing_introduction_returns_request_to_host_and_plays_station_notice(self):
         self._add_breaks()
         await self.air.tick(self.now)
-        req = self.store.add_listener_request(
+        req = seed_request(self.store,
             channel="main", listener_name="L", query_text="Theme", track_id=self.track["id"], now=self.now,
         )
         await self.air.speak(actor="host-a", text="Listen for the opening notes", consent=True,

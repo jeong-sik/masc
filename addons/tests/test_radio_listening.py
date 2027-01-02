@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
 from test_radio_station_in_ocaml import document
-from radio_fixture import (APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
+from radio_fixture import (seed_request, APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
                            FakeVoice, MULTI_CHANNEL_TOML, _kst_ts)
 from air import AirEngine
 from hub import BroadcastHub
@@ -450,7 +450,7 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
         self.reviewed_original()
         self.offer_speech()
         feature, = (await self.on_air())["station_promos"]
-        request = self.store.add_listener_request(listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)
+        request = seed_request(self.store, listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)
         self.store.attach_listener_request(request["id"], self.seg)
         self.assertNotIn("station_promos", await self.on_air())
         self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
@@ -1013,7 +1013,7 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
         self.now = midnight + 4
         tid = f"vault:{self.source}"
         self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="하늘", title="첫눈", seconds=20)
-        request = self.store.add_listener_request(listener_name="손님", query_text="첫눈", track_id=tid, now=self.now)
+        request = seed_request(self.store, listener_name="손님", query_text="첫눈", track_id=tid, now=self.now)
 
         def book():
             song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
@@ -1115,7 +1115,7 @@ console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
 
     async def test_listener_fallback_never_grants_an_already_played_request(self):
         self.selective()
-        req = self.store.add_listener_request(listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)
+        req = seed_request(self.store, listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)
         self.store.attach_listener_request(req["id"], self.seg)
         self.reserve()
         self.assertEqual(self.store.get_listener_request(req["id"])["status"], "played")

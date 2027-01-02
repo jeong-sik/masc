@@ -67,19 +67,59 @@ let read feed text =
 
 (* -- Pages. -- *)
 
+type publication = Published of string | Missing | Invalid | Ambiguous
+type preview = { summary : string; published : publication }
+
 let property head name =
-  let content node = match node with
-    | Document.Element { name = "meta"; _ } when Document.attribute "property" node = Some name ->
-      Some (one_line (Option.value (Document.attribute "content" node) ~default:""))
-    | Document.Element _ | Document.Text _ -> None in
+  let content (node, recovered) =
+    if List.mem "property" recovered || List.mem "content" recovered
+       || Document.attribute "property" node <> Some name
+    then None
+    else Some (one_line (Option.value (Document.attribute "content" node) ~default:"")) in
   match List.sort_uniq String.compare (List.filter_map content head) with
   | [ said ] -> Ok said
   | [] -> Error ("the page has no " ^ name)
   | _ :: _ :: _ -> Error ("the page has more than one " ^ name)
 
-let summary publisher ~address ~headline page =
+(* Ptime accepts leap seconds and arbitrary fractional precision. The
+   station's civil times have ordinary seconds and at most microseconds. *)
+let publication_time =
+  let syntax = Re.Perl.re
+      {|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})|} in
+  let complete = Re.compile (Re.seq [ Re.bos; Re.no_group syntax; Re.eos ]) in
+  fun content ->
+    let value = Json.stripped content in
+    if not (Re.execp complete value) then None
+    else match Ptime.of_rfc3339 ~strict:true value with
+      | Ok (instant, Some offset, _) ->
+        let (year, _, _), _ = Ptime.to_date_time ~tz_offset_s:offset instant in
+        if year = 0 then None else Some (instant, value)
+      | Ok (_, None, _) | Error _ -> None
+
+let publication head =
+  (* A later invalid stamp matters even after two different instants. *)
+  let rec collect seen = function
+    | [] ->
+      (match seen with
+       | `Absent -> Missing
+       | `One (_, first) -> Published first
+       | `Conflict -> Ambiguous)
+    | (node, _) :: more when Document.attribute "property" node <> Some "article:published_time" ->
+      collect seen more
+    | (_, _ :: _) :: _ -> Invalid
+    | (node, []) :: more ->
+      (match Option.bind (Document.attribute "content" node) publication_time with
+       | None -> Invalid
+       | Some (instant, value) ->
+         match seen with
+         | `Absent -> collect (`One (instant, value)) more
+         | `One (known, _) when Ptime.equal instant known -> collect seen more
+         | `One _ | `Conflict -> collect `Conflict more) in
+  collect `Absent head
+
+let preview publisher ~address ~headline page =
   let* page = utf_8 page in
-  let head = Document.html_head page in
+  let head = Document.html_head_meta_text page in
   let headline = one_line headline in
   let* its_address = property head "og:url" in
   let* its_title = property head "og:title" in
@@ -92,4 +132,8 @@ let summary publisher ~address ~headline page =
     if String.equal summary headline || marked_up summary
        || not (List.exists Text.letter_or_number (Text.scalars summary))
     then Error "the publisher wrote no summary"
-    else Ok summary
+    else Ok { summary; published = publication head }
+
+let summary publisher ~address ~headline page =
+  let+ article = preview publisher ~address ~headline page in
+  article.summary

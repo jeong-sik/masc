@@ -1,6 +1,4 @@
-(** What a publisher says about its articles. Of a feed only the address, the
-    date and the headline of an article are read, and of its page only the
-    summary that the publisher wrote for others to show. *)
+(** What a publisher says about its articles in the feed and the page head. *)
 
 type t = {
   address : string;
@@ -12,11 +10,24 @@ type t = {
 val longest_answer : int
 (** Maximum feed or article size in bytes. *)
 
+val longest_headline : int
+(** Maximum headline length in Unicode scalar values. *)
+
 val read : Radio_reports_feeds.t -> string -> (t list, string) result
 (** The articles of a feed, the newest first. An item without the address, the
     date or the headline of an article is left out. Two versions of an article
     are both given. *)
 
-val summary : Radio_reports_feeds.publisher -> address:string -> headline:string -> string -> (string, string) result
+type publication = Published of string | Missing | Invalid | Ambiguous
+(** [Published] keeps the first spelling of a single instant with a known
+    offset. [Invalid] takes precedence over conflicting valid instants. *)
+
+type preview = { summary : string; published : publication }
+
+val preview : Radio_reports_feeds.publisher -> address:string -> headline:string -> string -> (preview, string) result
 (** Of the article that has this page. Refused when the page is of another
-    article, has another headline now, or has nothing to add to it. *)
+    article, has another headline now, or has nothing to add to it. The
+    publication date is independent of the feed date and the last edit. *)
+
+val summary : Radio_reports_feeds.publisher -> address:string -> headline:string -> string -> (string, string) result
+(** The publisher's summary from {!preview}, regardless of the date. *)

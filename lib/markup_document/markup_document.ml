@@ -221,6 +221,43 @@ let html_head source =
     let children = function Element { children; _ } -> children | Text _ -> [] in
     List.concat_map children (trees ~element:html_element head)
 
+let html_head_meta_text text =
+  (* Markup discards repeated attributes. It reports the token (the name)
+     at the start tag's location. An error in a value or a neighbouring
+     tag must not discredit another attribute with the same name. *)
+  let tokens = Hashtbl.create 8 and broken_boundary = ref false in
+  let report location = function
+    | `Bad_token (name, _, _) -> Hashtbl.add tokens location name
+    | `Unmatched_start_tag ("template" | "noscript") | `Bad_content "noscript" ->
+      broken_boundary := true
+    | _ -> () in
+  let recovered location attributes =
+    let named token ((prefix, name), _) =
+      String.equal token (if prefix = "" then name else prefix ^ ":" ^ name) in
+    Hashtbl.find_all tokens location
+    |> List.filter (fun token -> List.exists (named token) attributes) in
+  let parser = html_parser ~report ~context:`Document ~encoding:Markup.Encoding.utf_8 text in
+  let signals = Markup.signals parser in
+  let rec head () =
+    match Markup.next signals with
+    | None -> []
+    | Some (`Start_element ((_, "head"), _)) -> inside (Markup.location parser) 0 []
+    | Some _ -> head ()
+  and inside opening depth kept =
+    match Markup.next signals with
+    | None -> List.rev kept
+    | Some _ when !broken_boundary -> List.rev kept
+    (* An implicit head and its first child are emitted for one token. *)
+    | Some _ when Markup.location parser = opening -> []
+    | Some `End_element when depth = 0 -> List.rev kept
+    | Some `End_element -> inside opening (depth - 1) kept
+    | Some (`Start_element (((ns, "meta") as tag), attributes)) when depth = 0 && ns = Markup.Ns.html ->
+      let errors = recovered (Markup.location parser) attributes in
+      inside opening (depth + 1) ((html_element tag attributes [], errors) :: kept)
+    | Some (`Start_element _) -> inside opening (depth + 1) kept
+    | Some (`Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _) -> inside opening depth kept in
+  head ()
+
 (* https://www.w3.org/TR/xml/#charsets *)
 let is_xml_character character =
   match Uchar.to_int character with

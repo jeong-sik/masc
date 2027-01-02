@@ -45,6 +45,12 @@ val html_head : string -> t list
 (** What is directly inside the [<head>] of a document, read without building
     the rest of the tree. *)
 
+val html_head_meta_text : string -> (t * string list) list
+(** Direct [meta] elements of an explicit HTML head in UTF-8 text, in order.
+    Each element is paired with the attribute names for which the parser
+    reported a bad token on that start tag, including discarded duplicates.
+    Metadata after a broken template or noscript boundary is excluded. *)
+
 val parse_xml : string -> (t list, string) result
 (** Strict XML parsing: any parser recovery is an error, never authoritative
     document metadata. So is a character number that is not an XML character.

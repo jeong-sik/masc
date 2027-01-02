@@ -1028,6 +1028,7 @@ async def run_station(args, sock):
     tasks: list[asyncio.Task] = []
     web_shutdown = None
     air: AirEngine | None = None
+    search: TrackSearcher | None = None
     spotify: SpotifySync | None = None
     connections = contextlib.AsyncExitStack()
     try:

@@ -2760,6 +2760,9 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.air._standby["cinema"].pending)
 
     async def test_spot_ids_never_select_a_mix_or_change_the_announcer(self):
+        from spot_mix import SpotFieldError
+        from worker import build_parser, run_station
+
         spots = self.data_dir / "spots.json"
 
         def publish(*items):
@@ -2767,20 +2770,46 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             spots.chmod(0o600)
             self.config.reload_strict()
 
-        publish({"id": "ad-intro"}, {"id": "promo-intro"}, {"id": "other"},
-                {"id": "ad-disguised", "kind": "promo"}, {"id": "promo-reversed", "kind": "cm"})
+        with self.assertLogs("radio.models", "WARNING") as messages:
+            publish({"id": "ad-intro"}, {"id": "promo-intro"}, {"id": "other"},
+                    {"id": "ad-disguised", "kind": "promo"}, {"id": "promo-reversed", "kind": "cm"})
+        self.assertEqual([r.args for r in messages.records],
+                         [("ad-intro", "bumper"), ("promo-intro", "bumper"), ("other", "bumper")])
         first, second, other, teaser, ad = self.config.spots
         for item in (first, second, other):
             self.assertEqual((item.kind, item.mood, item.voice), ("bumper", "soul", "station"))
         self.assertEqual((teaser.kind, teaser.mood), ("promo", "jazz"))
         self.assertEqual((ad.kind, ad.mood), ("ad", "funk"))
         before = self.config.spots
-        for bad in ({"kind": "ad-maybe"}, {"kind": None}, {"mood": "unlisted"}, {"mood": None}):
-            with self.subTest(invalid=bad):
-                with self.assertRaises(ValueError):
-                    publish({"id": "promo-intro", **bad})
-                self.assertEqual(self.config.spots, before)
-        publish({"id": "promo-intro", "kind": "timecheck", "mood": "folk"})
+        profiles = tomllib.loads((RADIO_DIR / "spot-mix.toml").read_text())
+        kinds = {name for name, row in profiles.items() if isinstance(row, dict)}
+        choices = {
+            "kind": kinds.union(*(profiles[k]["aliases"] for k in kinds)),
+            "mood": set(profiles["warm_moods"] + profiles["bright_moods"]),
+        }
+        for field, wrong in (("kind", "campaign"), ("mood", "bright")):
+            for value in (None, 3, "", wrong):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(SpotFieldError) as refused:
+                        publish({"id": "valid", "kind": "ad"}, {"id": "promo-intro", field: value})
+                    problem = refused.exception
+                    self.assertEqual((problem.origin, problem.field), ("spots.json id='promo-intro'", field))
+                    self.assertEqual(set(problem.allowed), choices[field])
+                    with self.assertLogs("radio.models", "WARNING") as logged:
+                        self.assertEqual(self.config.spots, before)
+                        self.assertEqual(self.config.spots, before)
+                    warning, = logged.records
+                    self.assertEqual(warning.args[0].field, field)
+                    self.assertIsNone(self.config.last_error)
+
+        args = build_parser().parse_args(["--state-dir", str(self.root / "startup-state"),
+                                          "--data-dir", str(self.data_dir), "--no-youtube"])
+        with self.assertRaises(SpotFieldError) as startup:
+            await run_station(args, None)
+        self.assertEqual((startup.exception.origin, startup.exception.field),
+                         ("spots.json id='promo-intro'", "mood"))
+        spots.write_text(json.dumps([dict(id="promo-intro", title="Interlude", words="Next up",
+                                          kind="timecheck", mood="folk")]))
         current, = self.config.spots
         self.assertEqual((current.kind, current.mood), ("bumper", "folk"))
 

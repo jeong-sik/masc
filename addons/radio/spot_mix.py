@@ -11,6 +11,7 @@ Turns dry TTS spot utterances into broadcast-ready radio commercials:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 import os
 from pathlib import Path
@@ -63,14 +64,37 @@ def _profiles():
 DEFAULT_KIND, _PROFILES, _KINDS, _MOODS, WARM_MOODS, FALLBACK_GENRES = _profiles()
 
 
-def spot_settings(kind: str, mood: str | None = None) -> tuple[str, str]:
+class SpotFieldError(ValueError):
+    def __init__(self, origin: str, field: str, value: object, choices):
+        self.origin = origin
+        self.field = field
+        self.allowed = tuple(sorted(choices))
+        # Do not print other fields or a whole object supplied as a value.
+        if isinstance(value, str):
+            shown = ascii(value[:40])
+        elif value is None or type(value) in (int, float, bool):
+            shown = json.dumps(value)[:40]
+        else:
+            shown = type(value).__name__
+        super().__init__(f"{origin} {field}={shown}. Choose one of {', '.join(self.allowed)}.")
+
+
+def spot_profile(fields: dict, *, origin: str) -> tuple[str, str]:
+    """Only an omitted field requests a packaged default."""
+    kind = fields.get("kind", DEFAULT_KIND)
     if not isinstance(kind, str) or (name := _KINDS.get(kind.strip().lower())) is None:
-        raise ValueError("Unknown spot kind")
-    if mood is None:
-        return name, _PROFILES[name]["mood"]
+        raise SpotFieldError(origin, "kind", kind, _KINDS)
+    mood = fields.get("mood", _PROFILES[name]["mood"])
     if not isinstance(mood, str) or (chosen := mood.strip().lower()) not in _MOODS:
-        raise ValueError("Unknown spot mood")
+        raise SpotFieldError(origin, "mood", mood, _MOODS)
     return name, chosen
+
+
+def spot_settings(kind: str, mood: str | None = None) -> tuple[str, str]:
+    fields = {"kind": kind}
+    if mood is not None:
+        fields["mood"] = mood
+    return spot_profile(fields, origin="Spot mix")
 
 
 def elevenlabs_spot_voice_settings(kind: str) -> dict[str, float | bool]:

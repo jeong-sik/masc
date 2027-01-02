@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host, seed_request
 from air import AirEngine
 from models import (LiveConfig, SignalKind, TrackSource)
 from patchbay_signal import event_id
@@ -186,7 +186,7 @@ class ScriptDeskCase(unittest.IsolatedAsyncioTestCase):
         return status["channel"]["next_break"].get("panel_song_intro")
 
     def request(self):
-        return self.store.add_listener_request(listener_name="listener", query_text="바다",
+        return seed_request(self.store, listener_name="listener", query_text="바다",
                                                track_id=self.track["id"], now=self.now)["id"]
 
     def next_song_policy(self, *, daily=False):

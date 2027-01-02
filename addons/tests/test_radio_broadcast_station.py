@@ -41,6 +41,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from radio_fixture import seed_request
 from air import AirEngine, LocalPlayback
 from hub import BroadcastHub
 from models import (
@@ -4731,7 +4732,7 @@ default_host = "{host}"
         self.air.wired_outputs = {"cue", "requests"}
 
     def mail(self, *, track_id=None):
-        return self.store.add_listener_request(
+        return seed_request(self.store,
             listener_name="Private listener", query_text="My request", note="Not for the host response",
             track_id=track_id, now=self.air.clock())
 

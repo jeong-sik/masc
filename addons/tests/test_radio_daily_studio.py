@@ -21,7 +21,7 @@ from test_radio_news_handoff import NewsDeskCase
 import daily_studio
 from daily_page import DailyCommandFailed, DailyEditionRefused, DailyRenderTimeout, _render, source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
-from radio_fixture import refresh_news
+from radio_fixture import seed_request, refresh_news
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 
@@ -1312,7 +1312,7 @@ class DailyTests(NewsDeskCase):
     async def test_private_listener_request_does_not_reach_any_output(self):
         self.enable()
         private = "비공개 청취자 메모"
-        self.store.add_listener_request(channel="main", listener_name=private, query_text=private, note=private,
+        seed_request(self.store, channel="main", listener_name=private, query_text=private, note=private,
                                         now=self.clock())
         await self.refresh()
         self.assert_private(private)

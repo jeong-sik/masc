@@ -11,6 +11,10 @@ val current : t -> Radio_store_audience.t
 (** Read inside the operator's station snapshot for a consistent view
     of current receivers and their accumulated time. *)
 
+val discard : t -> unit
+(** Clear transient receivers and sampling readiness when a settings
+    reload disables counting between reports. Keep the hourly totals. *)
+
 type outcome = Off | Bad_report of string | Full | Recorded
 
 val report :
@@ -18,6 +22,11 @@ val report :
   Yojson.Safe.t -> (outcome, string) result
 (** Call outside a transaction. Disabled counting discards all receivers.
     Storage errors retain the last successful report for each receiver. *)
+
+val sample : t -> (int, string) result
+(** One step of [run] for a host that schedules its own sampling. Call
+    outside a transaction, with only one scheduler per tally. Returns the
+    next interval in seconds, including during warm-up and while disabled. *)
 
 val run : t -> mono:_ Eio.Time.Mono.t -> warn:(string -> unit) -> (unit, string) result
 (** Run one sampler until cancelled. Report a failed write, skip

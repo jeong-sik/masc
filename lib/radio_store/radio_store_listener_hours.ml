@@ -37,6 +37,29 @@ let parsed values () =
 
 let width = Audience.seconds_in_an_hour
 
+let current ~limits ~now audience =
+  Audience.hour_start now, Audience.counts ~limits ~now audience
+
+(* Round the stored quotient once, as the station displays it. *)
+let average hour = `Float (float_of_string (Printf.sprintf "%.1f" (Audience.average hour)))
+
+let observation db (station : Config.t) audience ~now =
+  match station.listener_counts with
+  | None -> Ok (`Assoc [])
+  | Some limits ->
+    let start, counts = current ~limits ~now audience in
+    let previous = start - width in
+    let* rows = Audience.station_hours db ~first:previous ~last:previous in
+    let+ history = match rows with
+      | [] -> Ok []
+      | _ :: _ ->
+        let+ hour = Addon_database.only rows in
+        [ "listeners_last_hour_low", `Int hour.low; "listeners_last_hour_high", `Int hour.high;
+          "listeners_last_hour_average", average hour ] in
+    `Assoc
+      ([ "listeners", `Int counts.listening; "listeners_hidden", `Int counts.hidden;
+         "listeners_apple", `Int counts.apple; "listeners_station", `Int counts.station_recording ] @ history)
+
 type sample = { station : Audience.hour option; channels : (string * Audience.hour) list }
 
 let sample (hour : Audience.hour) rows add =
@@ -56,10 +79,8 @@ let read db ~requested ~first ~last =
   Ok (Hours.bindings (List.fold_left add_channel rows channels))
 
 let summary (hour : Audience.hour) =
-  (* Round the stored quotient once, as the station displays it. *)
-  let average = float_of_string (Printf.sprintf "%.1f" (Audience.average hour)) in
   `Assoc
-    [ "low", `Int hour.low; "high", `Int hour.high; "average", `Float average; "samples", `Int hour.samples ]
+    [ "low", `Int hour.low; "high", `Int hour.high; "average", average hour; "samples", `Int hour.samples ]
 
 let show zone ~now (start, row) =
   let+ label = Date.minute zone start in
@@ -92,9 +113,8 @@ let answer db (station : Config.t) audience ~now ~fits request =
       | None | Some _ -> "Invalid channel: use lowercase letters, digits, and hyphens" in
     Error (Refused { code = "refused"; reason })
   | Show (limits, request) ->
-    let last = Audience.hour_start now in
+    let last, counts = current ~limits ~now audience in
     let first = Laws.first_hour width last request.hours in
-    let counts = Audience.counts ~limits ~now audience in
     let rows =
       let* rows = read db ~requested:request.channel ~first ~last in
       Masc_result_list.map (show station.zone ~now) rows in
@@ -102,3 +122,10 @@ let answer db (station : Config.t) audience ~now ~fits request =
     let render = page limits counts in
     let omitted, kept = Laws.page (fun omitted kept -> fits (render omitted kept)) rows in
     render omitted kept
+
+let for_participant db ~load ~by ~audience ~now ~fits args =
+  let* request = request args in
+  Radio_store_command.read db (fun db ->
+    let* station = Radio_store_presenters.for_participant db ~load ~by in
+    let at = now () in
+    answer db station (audience ()) ~now:at ~fits request)

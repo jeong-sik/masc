@@ -214,7 +214,7 @@ class AirPlayoutMixin(StationTiming):
         st = self.config.station
         cue = self.music.library.get(seg["audio_file"])
         if cue and cue.kind is MusicKind.GAP:
-            if not self.breaks or self.breaks.suspended or self.config.last_error or not st.auto_dj_enabled:
+            if not self.breaks or self.breaks.suspended or self.config.settings_rejected or not st.auto_dj_enabled:
                 return False
         elif not self.breaks or not self.breaks.permits_playing(seg, st.tz()):
             return False

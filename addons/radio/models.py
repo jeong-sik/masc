@@ -1719,6 +1719,7 @@ class LiveConfig:
         self._has_station_file = self._station_mtime is not None
         self._file_error: str | None = None
         self._dynamic_error: str | None = None
+        self._validation_error: str | None = None
         self._warned_orphan_channels: set[str] = set()
         if self.data_dir is None or self._has_station_file:
             self._active = StationConfig.read(self.station_path, program=self._settings_reader)
@@ -1733,13 +1734,19 @@ class LiveConfig:
 
     @property
     def last_error(self) -> str | None:
-        return self._file_error or self._dynamic_error
+        return self._file_error or self._dynamic_error or self._validation_error
 
     @last_error.setter
     def last_error(self, value: str | None) -> None:
         self._file_error = value
         if value is None:
             self._dynamic_error = None
+            self._validation_error = None
+
+    @property
+    def settings_rejected(self) -> bool:
+        """An edit or an applied overlay was rejected. A busy reader cannot revoke a playing song."""
+        return self._file_error is not None or self._dynamic_error is not None
 
     @property
     def station_path(self) -> Path | None:
@@ -1848,7 +1855,8 @@ class LiveConfig:
         except sqlite3.Error as exc:
             # The reader succeeded, but a temporary database failure kept
             # us from checking the live lineup. Leave the broadcast running.
-            self._warn(f"station.toml lineup unavailable: {type(exc).__name__}")
+            self._validation_error = f"station.toml lineup unavailable: {type(exc).__name__}"
+            LOG.warning("%s", self._validation_error)
             self._failed_stamp = stamp
             self._retry_at = self._monotonic() + READER_RETRY
             return
@@ -1880,7 +1888,14 @@ class LiveConfig:
             while True:
                 await requested.wait()
                 requested.clear()
-                await self.refresh()
+                try:
+                    await self.refresh()
+                except Exception as exc:
+                    # Contain failures at the background task boundary. A
+                    # later file observation can request validation again.
+                    # Cancellation still exits the task group normally.
+                    self._validation_error = f"Station reader unavailable: {type(exc).__name__}"
+                    LOG.error("%s", self._validation_error)
 
         async with asyncio.TaskGroup() as group:
             reader = group.create_task(follow())

@@ -1,11 +1,12 @@
 """Exercise the broadcast clock, not just the playlist reader."""
 import asyncio
 import hashlib
+import sqlite3
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import seed_request, FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, attach_station_host
@@ -144,6 +145,29 @@ bpm = 120
             after = await self.at(t + 4)
             self.assertEqual((after["id"], after["ends_at"]), (first["id"], first["ends_at"]))
             self.assertEqual(self.store.get_segment(first["id"])["status"], SegmentStatus.PLAYING)
+
+    async def test_a_lineup_read_failure_cannot_revoke_a_playing_gap_song(self):
+        t = await self.gap_reel()
+        first = await self.at(t)
+        path = self.home / "station.toml"
+        accepted = path.read_bytes()
+        edit = path.read_text().replace("Two signals, one engine", "New ID")
+        async with self.config.on_air():
+            path.write_text(edit)
+            with patch.object(self.config, "for_broadcast", side_effect=sqlite3.OperationalError("temporarily busy")):
+                await self.config.refresh()
+            self.assertIsNotNone(self.config.last_error)
+            self.assertEqual(self.config.active_document, accepted)
+            self.assertIsNone(self.config.recording_access.same_recording_seconds)
+            self.assertEqual((await self.at(t + 1))["id"], first["id"])
+            await self.config.reload()
+            self.assertEqual(self.config.active_document, edit.encode())
+            self.assertIsNone(self.config.last_error)
+            self.assertEqual((await self.at(t + 2))["id"], first["id"])
+            path.write_text("[station")
+            await self.config.refresh()
+            await self.at(t + 3)
+            self.assertEqual(self.store.get_segment(first["id"])["status"], SegmentStatus.SKIPPED)
 
     async def test_gap_requires_consecutive_notices_and_restarts_the_wait_after_each_master(self):
         t = await self.gap_reel()

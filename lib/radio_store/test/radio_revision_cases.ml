@@ -64,7 +64,7 @@ let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?in_programme ?(ahead
     } in
     Ok (station, desk) in
   let writes = ref 0 in
-  let result = Revision.invoke db ~load ~installation:Draft.installation ~actor
+  let result = Revision.invoke db ~load ~actor
     ~now:(fun () -> now) ~mark_effect:(fun () -> incr writes) ~fits request in
   (match result with
    | Error (Command.Refused _) -> Alcotest.(check int) "refusal before writing" 0 !writes
@@ -144,6 +144,10 @@ let returned_first db =
     (List.map (fun (one : Verdict.asked) -> one.script, one.revision) (ok (Verdict.open_ db)));
   Alcotest.(check bool) "the recordings keep their order" false (ok (Script.at_the_head db (saved db Draft.draft)))
 
+let with_the_patch db id revision =
+  Alcotest.(check (list (pair string int))) "the new words are with the patch" [ id, revision ]
+    (List.map (fun (one : Verdict.asked) -> one.script, one.revision) (ok (Verdict.open_ db)))
+
 let guest_reply db =
   let programme = programme db and thread = "discussion" in
   let earlier = Recap.ask ~programme db ~thread "opening" 1 90. in
@@ -175,6 +179,7 @@ let guest_reply db =
   let _ = accepted (revise ()) in
   let revised = saved db id in
   Alcotest.(check int) "guest revised the same answer" 2 revised.version.revision;
+  with_the_patch db id 2;
   match revised.version.copy with
   | Copy.Answers { about; _ } -> Alcotest.(check (list string)) "original source" ["reply"] about.sources
   | Copy.Presents _ | Copy.Reads _ -> Alcotest.fail "guest reply changed kind"
@@ -233,6 +238,17 @@ let unjudged_pick db =
   let _ = accepted (invoke db (edit [ "drop_track", `Bool true ])) in
   Alcotest.(check bool) "the author can remove their own pick" true
     (Option.is_none (Copy.song (saved db Draft.draft).version.copy))
+
+let unjudged_news db =
+  let show = programme db in
+  let first = write db (fun writer ->
+    Script.add writer ~id:Draft.draft ~channel:"main" ~author:"host" ~programme:show
+      ~context:[] Author.bulletin ~at:100.) in
+  let asked = Radio_verdict_cases.ask db first in
+  let _ = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "invalid_output" ]) in
+  refused "invalid_input" (invoke db (edit [ "drop_track", `Bool true ]));
+  let _ = accepted (invoke db (edit [])) in
+  with_the_patch db Draft.draft 2
 
 let unjudged_request db =
   let listener = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"

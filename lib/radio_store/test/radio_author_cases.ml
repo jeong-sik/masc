@@ -161,6 +161,17 @@ let news_behind_a_question db =
   let _asked, presenter = Radio_verdict_cases.settle db again (Radio_verdict_cases.answer "approve") in
   Alcotest.(check bool) "whose answer came last" true (Script.Laws.to_record presenter.script)
 
+(* The editor still reads an older script when the patch returns the bulletin. *)
+let news_back_from_a_patch db =
+  let _notice = Draft.submit db ~author:"rin" (Draft.presenter ()) in
+  let id = String.make 64 'b' in
+  add db ~copy:bulletin id "show";
+  let news = require "missing script" (ok (Script.find db id)) in
+  let asked = Radio_verdict_cases.ask db news in
+  Alcotest.(check bool) "closed while the patch has it" false (ok (Script.may_be_opened db news));
+  let _asked, news = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "revise") in
+  Alcotest.(check bool) "its author can open it at once" true (ok (Script.may_be_opened db news))
+
 let cancel_news_before_both db =
   let _notice = Draft.submit db ~author:"rin" bulletin in
   let presenter = String.make 64 'a' and news = String.make 64 'b' in

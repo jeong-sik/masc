@@ -1,4 +1,4 @@
-(** Presenter revisions explicitly submitted to the station's patch. *)
+(** Revisions explicitly submitted to the station's patch. *)
 
 type reader
 
@@ -26,7 +26,7 @@ val prepare :
   now:(unit -> float) ->
   max_reply_bytes:int -> fetch:(string -> (Radio_store.Script_question.page, string) result) ->
   (Radio_worker_questions.preparation, string) result
-(** Prepare the requested rounds of current presenters. They can be judged
+(** Prepare the requested rounds of the current programmes. They can be judged
     in any order. The recording desk enforces the order of the programme.
 
     [load] supplies the settings and permissions for new questions only.
@@ -52,7 +52,6 @@ val prepare :
     A read error is the station's reason for having no source text.
     A station that cannot confirm permission supplies [Excerpt.none].
 
-    Already asked rounds, withdrawn copies and other desks' scripts are left
-    alone. Each question commits independently. An error preparing one does
+    Already asked rounds and withdrawn copies are left alone. Each question commits independently. An error preparing one does
     not prevent the others from being considered or kept questions from
     being listed through {!Radio_worker_questions.answer}. *)

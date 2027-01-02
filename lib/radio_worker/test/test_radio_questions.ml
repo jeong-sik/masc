@@ -1,4 +1,4 @@
-(* The host carries a presenter's script to the patch and brings the answer. *)
+(* The host carries a script to the patch and brings the answer. *)
 module Clock = Radio_store.Clock
 module Config = Radio_station.Config
 module Copy = Radio_store.Copy
@@ -318,7 +318,7 @@ let other_desks state =
     |}) in
     file db "guest" reply;
     ok (prepare db);
-    listed "a guest's answer stays at its own desk" [] (ids (pages db)))
+    listed "an answer without its question is not asked about" [] (ids (pages db)))
 
 let excerpt state =
   let module Briefs = Radio_store.Briefs in

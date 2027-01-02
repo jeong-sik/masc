@@ -2,4 +2,4 @@
 order = 12
 category = "pipeline"
 short_label = "라디오 대본 판정"
-summary = "진행자 대본과 출처를 읽고 승인하거나 고칠 곳을 답합니다. 대본과 자료를 만들지 않은 운영 Keeper를 고르고 케이블을 켠 뒤 방송국의 진행자 검수를 script_verdict로 설정하세요. 보도와 게스트 답변에는 기존 script_review 연결이 필요합니다."
+summary = "진행자 대본, 보도 원고, 게스트 답변을 출처와 함께 읽고 승인하거나 고칠 곳을 답합니다. 대본과 자료를 만들지 않은 운영 Keeper를 고르고 케이블을 켠 뒤 방송국의 검수를 script_verdict로 설정하세요."

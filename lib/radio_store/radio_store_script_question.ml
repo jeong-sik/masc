@@ -1,3 +1,4 @@
+module Ask = Radio_store_ask
 module Briefs = Radio_store_briefs
 module Clock = Radio_store_clock
 module Copy = Radio_store_copy
@@ -9,6 +10,7 @@ module Requests = Radio_store_requests
 module Schedule = Radio_station.Schedule
 module Script = Radio_store_script
 module Song = Radio_store_song
+module Sources = Radio_store_script_sources
 module Summary = Radio_store_script_summary
 module Verdict = Radio_store_script_verdict
 
@@ -76,6 +78,17 @@ let request db zone id =
     Some (`Assoc [ "request_id", text kept.id; "listener", text kept.listener; "query", text kept.query;
                    "note", text kept.note; "received_at", at ])
 
+(* What a guest was asked. The answer means little without it. *)
+let panel_question db (kept : Script.kept) =
+  match kept.version.copy with
+  | Copy.Presents _ | Copy.Reads _ -> Ok []
+  | Copy.Answers { about; _ } ->
+    let+ asked = Ask.find db about.ask in
+    let shown (item : Ask.kept) =
+      let words = Option.bind item.question (fun (question : Radio_store_piece.kept) -> question.piece.pc_words) in
+      `Assoc [ "host", text item.ask.ak_host; "text", optional words ] in
+    [ "panel_question", Option.fold ~none:`Null ~some:shown asked ]
+
 let song db (song : Copy.song) =
   Result.map (Option.map (fun kept -> `Assoc (Song.for_a_keeper kept))) (Copy.in_catalog db song.recording)
 
@@ -83,18 +96,21 @@ let excerpt desk kept id = Result.map (Option.map Briefs.passage_json) (desk.pas
 
 (* -- The sources. -- *)
 
-type source = { url : string; found : (page, string) result }
+(* The script cites it, or it came to the guest with the question. *)
+type source = { url : string; cited : bool; found : (page, string) result }
 
 let too_large = "its text does not fit into one question with the script and the sources before it"
 
-let source_json { url; found } =
+let source_json { url; cited; found } =
   let says = match found with
     | Ok page -> field "title" (Option.map text page.title) @ [ "text", text page.text ]
     | Error why -> [ "not_fetched", text why ] in
-  `Assoc (("url", text url) :: says)
+  let given = if cited then [] else [ "given_with_the_question", `Bool true ] in
+  `Assoc ((("url", text url) :: given) @ says)
 
-let for_the_records { url; found } =
-  { Verdict.url; not_fetched = Result.fold ~ok:(Fun.const None) ~error:Option.some found }
+let for_the_records { url; cited; found } =
+  if cited then Some { Verdict.url; not_fetched = Result.fold ~ok:(Fun.const None) ~error:Option.some found }
+  else None
 
 (* -- The question. -- *)
 
@@ -111,13 +127,14 @@ let material db (ctx : Clock.context) desk (kept : Script.kept) =
   let* request = named "listener_request" (request db zone) (Copy.request copy) in
   let* song = named "song_in_catalogue" (song db) (Copy.song copy) in
   let* excerpt = named "excerpt" (excerpt desk kept) (Copy.excerpt copy) in
+  let* question = panel_question db kept in
   match versions with
   | [] -> Error "a script without a version has nothing to judge"
   | draft :: earlier ->
     Ok ([ "script_id", text script.sc_id; "author", text script.sc_author; "channel", text kept.channel;
           "local_time", now; "programme", `Assoc kept.context; "draft", draft; "earlier_versions", `List earlier;
           "older_versions_left_out", `Bool (oldest > 1) ]
-        @ request @ song @ excerpt)
+        @ question @ request @ song @ excerpt)
 
 (* So many lines go along: [few] do and [many] do not. *)
 let rec most fits few many =
@@ -150,8 +167,12 @@ let write ?(overflow = Reject) db (ctx : Clock.context) desk (kept : Script.kept
                [ "sources", `List (List.map source_json sources);
                  "recently_aired", `List (List.take count said);
                  "earlier_lines_left_out", `Bool (count < all); "untrusted_content", `Bool true ])) in
-  let question sources text = { Verdict.text; sources = List.map for_the_records sources } in
-  let sources = List.map (fun url -> { url; found = desk.fetched url }) (Copy.sources kept.version.copy) in
+  let question sources text = { Verdict.text; sources = List.filter_map for_the_records sources } in
+  let* cited = Sources.cited db kept in
+  let* cited = Option.to_result cited ~none:"The newsroom no longer has the story that this script reads" in
+  let* behind = Sources.behind_the_question db kept in
+  let source cited url = { url; cited; found = desk.fetched url } in
+  let sources = List.map (source true) cited @ List.map (source false) behind in
   let fits_one text = desk.fits (Verdict.widest_request kept text) in
   let* whole = text sources all in
   if fits_one whole then Ok (question sources whole)

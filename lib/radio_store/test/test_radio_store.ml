@@ -930,11 +930,13 @@ let () =
                            station "a citation belongs to one authorised revision" test_script_citation ];
       "returned scripts", [
         station "refuse a retired source but report a broken read" Radio_revision_cases.guest_reply;
+        station "a guest's answer leaves for the patch at once" Radio_guest_reply_cases.prepared;
         station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
         station "an unjudged pick can be dropped but not replaced" Radio_revision_cases.unjudged_pick;
         station "an unjudged introduction must reclaim its slot on revision" Radio_revision_cases.unjudged_request;
+        station "a bulletin that nobody judged can be rewritten" Radio_revision_cases.unjudged_news;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
       "presenter submissions", [
         case "a lost receipt survives reopening, but only in its own programme" (fun ~state ~file:_ ->
@@ -952,6 +954,7 @@ let () =
         station "the next presenter was asked about already" Radio_author_cases.cancel_before_a_presenter;
         station "a bulletin does not wait for a script that a patch judges" Radio_author_cases.news_beside_a_question;
         station "the editor judges a bulletin behind an open question" Radio_author_cases.news_behind_a_question;
+        station "a bulletin that a patch returned opens at once" Radio_author_cases.news_back_from_a_patch;
         station "withdrawn news uncovers the next bulletin behind a presenter" Radio_author_cases.cancel_news_before_both;
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;
         station "a receipt for another channel cannot reissue this script" Radio_author_cases.unrelated_delivery;
@@ -968,6 +971,7 @@ let () =
         station "a question holds all that belongs to the script" Radio_question_cases.whole;
         station "a source goes along whole or not at all" Radio_question_cases.room;
         station "one source without room does not take the others with it" Radio_question_cases.several;
+        station "a guest's answer comes with the article behind the question" Radio_question_cases.answer;
         station "an approved script is recorded and queued" Radio_release_cases.from_a_patch;
         station "an invited editor can share a name with the patch output" Radio_release_cases.from_an_invitation;
         station "a review alone cannot start a recording" Radio_release_cases.no_evidence;

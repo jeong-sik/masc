@@ -86,9 +86,9 @@ val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
     the editor, and nobody waits for it there. *)
 
 val may_be_opened : Radio_store_database.t -> kept -> (bool, string) result
-(** Whether a notice about it can be opened and acted on now. A presenter's
-    script that came back does not wait for the ones before it. The others wait
-    for their place with the editor. *)
+(** Whether a notice about it can be opened and acted on now. A script that came
+    back from a patch does not wait for the ones before it, and neither does a
+    presenter's. The others wait for their place with the editor. *)
 
 val latest_words : Radio_store_database.t -> channel:string -> author:string -> (kept option, string) result
 (** A presenter's first outstanding script, or else the last one they wrote. *)
@@ -215,7 +215,7 @@ val for_delivery :
     that the recording has survived expiry or cancellation. *)
 
 val guest_wired : outputs:string list -> string -> (bool, string) result
-(** The editor and the invited guest's own panel line. The guest
+(** Whether the invited guest has a panel line of their own. The guest
     need not have a presenter's script line. *)
 
 val wired : outputs:string list -> string -> (bool, string) result
@@ -314,6 +314,9 @@ type opening = {
   heard : bool;  (** It has started. *)
   report : Radio_store_copy.report option;  (** What it was reviewed with. *)
 }
+
+val of_words : Radio_store_database.t -> string -> (kept option, string) result
+(** The script whose words this line is the recording of. *)
 
 val opening : Radio_store_database.t -> channel:string -> thread:string -> (opening option, string) result
 (** The first question of a conversation. *)

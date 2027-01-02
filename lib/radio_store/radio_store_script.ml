@@ -250,10 +250,14 @@ let for_the_editor db kept =
     Result.map (fun line -> Laws.for_the_editor line kept.script) (editors_line db kept)
   else Ok false
 
-(* Two presenters' scripts can be with a patch at once, and the later one can
-   come back first. *)
+(* Two scripts can be with a patch at once, and the later one can come back
+   first. *)
 let may_be_opened db kept =
-  if is_presenters kept && kept.script.sc_state = Laws.Sent_back then Ok true
+  let* came_back =
+    if kept.script.sc_state <> Laws.Sent_back then Ok false
+    else if is_presenters kept then Ok true
+    else Result.map (List.mem kept.script.sc_id) (asked_of_a_patch db ~programme:kept.script.sc_programme) in
+  if came_back then Ok true
   else Result.map (fun line -> Laws.at_the_head line kept.script) (editors_line db kept)
 
 let latest_words db ~channel ~author =
@@ -541,7 +545,7 @@ let wired ~outputs host =
   let+ present = review_lines ~outputs ~role:"script" host in
   List.is_empty outputs || present
 
-let guest_wired ~outputs guest = review_lines ~outputs ~role:"panel" guest
+let guest_wired ~outputs guest = Result.map (fun line -> List.mem line outputs) (Text.port "panel" guest)
 
 let tell_the_author db kept ~queued ~at =
   let kind = if queued then Radio_signals_laws.Script_queued else Radio_signals_laws.Script_changes in

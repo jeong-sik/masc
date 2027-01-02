@@ -17,6 +17,8 @@ type desk = {
   (** Use the same on-duty, queue, preview and recording checks as
       the guest inbox. For a delivery supply its exact revision and
       the guest's visible sources from the same transcript. *)
+  question : Radio_store_script.kept -> (Radio_store_script_verdict.question, string) result;
+  (** What the patch is asked about the answer. It leaves with the draft. *)
   refusal : Radio_store_script.kept -> string option;
 }
 

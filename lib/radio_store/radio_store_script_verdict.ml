@@ -6,6 +6,7 @@ module Fields = Radio_store_fields
 module Json = Addon_records.Json
 module Laws = Radio_scripts_laws
 module Script = Radio_store_script
+module Sources = Radio_store_script_sources
 
 open Result.Syntax
 
@@ -144,8 +145,8 @@ let changed what result =
   let* rows = result in
   if Int.equal rows 1 then Ok () else Error what
 
-let accounts_for copy sources =
-  List.for_all (fun cited -> List.exists (fun source -> String.equal source.url cited) sources) (Copy.sources copy)
+let accounts_for cited sources =
+  List.for_all (fun url -> List.exists (fun source -> String.equal source.url url) sources) cited
 
 let name (kept : Script.kept) ~round = Printf.sprintf "%s-%d-%d" kept.script.sc_id kept.script.sc_revision round
 let widest_request kept text = request ~request_id:(name kept ~round:max_int) text
@@ -199,9 +200,11 @@ let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let script = kept.script.sc_id and revision = kept.script.sc_revision in
   let request_id = name kept ~round in
   let request = request ~request_id text in
-  let* () =
-    if accounts_for kept.version.copy sources then Ok ()
-    else Error "The question does not say anything of a source that the script cites" in
+  let* cited = Sources.cited (Database.reading db) kept in
+  let* () = match cited with
+    | None -> Error "The newsroom no longer has the story that this script reads"
+    | Some cited when accounts_for cited sources -> Ok ()
+    | Some _ -> Error "The question does not say anything of a source that the script cites" in
   let* words = written request in
   let* listed = written (sources_json sources) in
   let* () = Script.recall_notices db kept ~at in
@@ -214,11 +217,8 @@ let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
            Db.real at ]) in
   { request_id; script; revision; round; request = Some request; sources; asked_at = at; outcome = None }
 
-(* The answer of a guest may be taken back, and its words with it. This table
-   does not forget them yet. *)
 let ask db (kept : Script.kept) question ~at =
-  if not (Script.is_presenters kept) then Error "Only a presenter's script is judged through the patch"
-  else if not (Laws.awaits_ruling kept.script) then Error "Nobody has to judge this script now"
+  if not (Laws.awaits_ruling kept.script) then Error "Nobody has to judge this script now"
   else
     let* rounds = of_script (Database.reading db) kept.script.sc_id ~revision:kept.script.sc_revision in
     match rounds with

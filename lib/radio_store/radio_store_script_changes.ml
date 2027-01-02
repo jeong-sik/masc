@@ -81,7 +81,7 @@ let adjust (kept : Script.kept) req =
   let song = Option.is_some (Copy.song copy) and asked = Option.is_some (Copy.request copy) in
   let replacement = Option.is_some req.replacement in
   match kept.script.sc_decision with
-  | None when Script.is_presenters kept && Laws.unjudged kept.script ->
+  | None when Laws.unjudged kept.script ->
     (* The author can change the words or withdraw their own pick. Only
        an actual reselect verdict permits a different recording. *)
     if replacement then invalid "A replacement needs a reselect decision"

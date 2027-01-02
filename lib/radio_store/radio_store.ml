@@ -49,6 +49,7 @@ module Script_pages = Radio_store_script_pages
 module Script_form = Radio_store_script_form
 module Script_actions = Radio_store_script_actions
 module Script_review = Radio_store_script_review
+module Script_sources = Radio_store_script_sources
 module Script_verdict = Radio_store_script_verdict
 module Script_question = Radio_store_script_question
 module Script_release = Radio_store_script_release

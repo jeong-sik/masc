@@ -803,9 +803,12 @@ class ScriptDesk:
         draft = self._reply_draft(ask)
         if not draft:
             return False
-        delivery = self._delivery(draft, until=until)
-        return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
-                    and self._current(self._get(draft["script_id"]), now, view=view))
+        # A patch takes the answer with the submission, so no invitation carries it.
+        if draft["state"] != State.REVIEW or self._patch_request(draft) is None:
+            delivery = self._delivery(draft, until=until)
+            if not delivery or delivery["status"] not in (DeliveryState.PENDING, DeliveryState.RETAINED):
+                return False
+        return self._current(self._get(draft["script_id"]), now, view=view)
 
     def _presenter_window(self, ch: ChannelConfig, actor: str, now: float, *,
                           continuous: bool = False) -> tuple[int, int, str] | None:
@@ -1344,7 +1347,8 @@ class ScriptDesk:
             )
             self._version(script_id, 1, copy, now)
             row = self._get(script_id)
-            self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            if self._patch_request(row) is None:
+                self._signal(row, SignalKind.SCRIPT_REVIEW, now)
             return self._summary(row)
 
     def _check_music_choice(self, choice: bool | None) -> None:
@@ -1503,7 +1507,7 @@ class ScriptDesk:
                VALUES(?, ?, ?, ?, ?)""",
             (script_id, revision, json.dumps(copy, ensure_ascii=False), now, turn["id"] if turn else None),
         )
-        if self.presenter_review == PresenterReview.PATCH and "newsroom" not in copy and "panel_reply" not in copy:
+        if self.presenter_review == PresenterReview.PATCH:
             self._request_round(script_id, revision, 1, now)
 
     def _request_round(self, script_id: str, revision: int, round_number: int, now: float) -> None:

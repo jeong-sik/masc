@@ -129,3 +129,32 @@ let several db =
   let read row = match Json.member "text" row with `Null -> None | text -> Some (Json.to_string text) in
   Alcotest.(check (list (option string))) "the other one is there whole" [ Some page.text; None ]
     (List.map read (list "sources" (shown tight)))
+
+(* A guest read the presenter's article with the question, and cannot cite it. *)
+let answer db =
+  let asking = Radio_verdict_cases.script db ~copy:(copy "Who takes the last bus?") () in
+  let asked = Radio_verdict_cases.ask db ~sources:[ Radio_verdict_cases.held url ] asking in
+  let _ = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "approve" ~sources:[ url ]) in
+  Radio_recap_cases.voice db ~thread:"bus" ~panel:false "question" 103.;
+  Radio_break_cases.change db
+    "UPDATE radio_scripts SET state='queued', voice_segment_id='question' WHERE script_id='first'" [];
+  let item = write db (fun w ->
+    Radio_store.Panel.ask w ~question:"question" ~guest:"guest" ~prompt:"Private" ~review:true ~at:104.) in
+  let id = require "missing review" item.review in
+  let words = Copy.Answers {
+    words = Some "Nurses, on weekdays"; reflection = None;
+    about = { ask = item.ask.ak_id; in_thread = "bus"; callout = None; aside = None; shared = false; sources = [] } } in
+  let kept = write db (fun w ->
+    Script.add w ~id ~channel:"main" ~author:"guest" ~programme:"show" ~context:[] words ~at:105.) in
+  let question = ok (compose db kept) in
+  let json = shown question in
+  Alcotest.(check string) "the question as it was spoken" "question"
+    Json.(json |> member "panel_question" |> member "text" |> to_string);
+  texts "the article behind it" [ page.text ] (strings "text" (list "sources" json));
+  Alcotest.(check (list bool)) "which the guest did not cite" [ true ]
+    (List.map (fun row -> Json.to_bool (Json.member "given_with_the_question" row)) (list "sources" json));
+  let closed = ok (compose db kept ~fetched:(fun _ -> Error "the server answered with HTTP 404")) in
+  let asked = write db (fun w -> Verdict.ask w kept closed ~at:106.) in
+  let asked, _ = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "approve") in
+  Alcotest.(check (option string)) "an answer can be approved without that article" (Some "approve")
+    (Radio_verdict_cases.ending asked)

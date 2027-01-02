@@ -683,6 +683,14 @@ CREATE TRIGGER close_reply_review AFTER UPDATE OF state ON panel_asks
                        AND delivered_at IS NULL AND terminal_error IS NULL;
                 END;
 
+CREATE TRIGGER forget_reply_question AFTER UPDATE OF state ON panel_asks
+                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
+                BEGIN
+                    UPDATE radio_script_verdicts SET request_json=NULL, result_json=NULL,
+                        outcome=COALESCE(outcome,'dropped'), settled_at=COALESCE(settled_at,NEW.updated_at)
+                     WHERE script_id=NEW.reply_review_id;
+                END;
+
 CREATE UNIQUE INDEX idx_segments_start_seq ON segments(start_seq) WHERE start_seq>0;
 
 CREATE INDEX idx_segments_notice ON segments(channel, audio_file, start_seq, started_at)

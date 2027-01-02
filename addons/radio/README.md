@@ -4062,10 +4062,12 @@ connects one.
 
 1. In Patchbay, copy the template to an operator patch. Set its `keeper` to
    the independent editor. Set the two IDs in the source jack to the station's
-   run ID and installation ID. Save and enable it. Keep `script_review` for
-   bulletins, guest replies and invitations that have already been issued.
+   run ID and installation ID. Save and enable it. Keep `script_review`
+   until every script filed before the switch has ended. One that waits behind
+   another gets its invitation only when its turn comes.
 2. Use the same installation options as before. Include `--data-dir` with
    `station.toml` and add `--presenter-review script_verdict` to the preview.
+   Presenter copy, bulletins and guest replies then all go to this jack.
    Without this option new copy goes to the invitation desk.
 3. Inspect `presenter_routes` in the preview. Check the direct `inputs` of
    every enabled patch wired to this jack, including those with no answering
@@ -4087,7 +4089,9 @@ set -- "$@" --presenter-review script_verdict
 "$publisher" radio-install --checkout "$checkout" "$@" --dry-run
 ```
 
-The station commits the handoff with the new presenter revision. It fetches
+The station commits the handoff with the new revision. A guest reply carries the
+question it answers and the articles behind that question, and a wire bulletin
+carries its own. The station fetches
 cited articles outside the write transaction and checks the programme,
 revision and permissions again before keeping the question. While it reads,
 the first request page carries `preparing: true` even if its list is empty.
@@ -4116,8 +4120,9 @@ question and the next approved script can be recorded.
 the judgment. Editing the patch changes who can receive the next question.
 
 After a restart the host can list the original question again. If the host
-cannot obtain a judgment, the author can change the words or submit the same
-words for another round. A late answer cannot approve that new round.
+cannot obtain a judgment, a presenter can change the words or submit the same
+words for another round. The newsroom and guests change the words with
+`radio_script_revise`. A late answer cannot approve that new round.
 An unjudged draft keeps the recording and its request, but frees the next
 song slot. Resubmitting or revising it checks that slot again. If another
 request has taken the slot, wait until its song starts or is withdrawn.
@@ -4126,9 +4131,10 @@ the time it takes the worker to read sources.
 Recording checks the exact approval and follows submission order.
 A listener's song goes before the presenter's own pick that is not approved yet.
 Withdrawing a script closes the station's question and clears its stored
-request body there. It cannot recall a request already in flight or erase
+request body there. When a guest takes a reply back, the stored answer of the
+patch goes too. It cannot recall a request already in flight or erase
 the host's retained request, receipts or a provider's copy.
-To return new presenter copy to invitations, publish with
+To return new copy to invitations, publish with
 `--presenter-review script_review`. Keep the judge connected until earlier
 questions have been answered or their authors cancel them. Once the station
 uses invitations, revise any unjudged draft for the editor or cancel it.

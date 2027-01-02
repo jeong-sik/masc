@@ -1,5 +1,6 @@
-(** The traffic of Seoul, on the channels that want it. It holds for five minutes,
-    so it is asked for and recorded only when a channel has room for it. *)
+(** The traffic of Seoul, on the channels that want it. The bundled
+    {!Radio_reports.Traffic.bulletin} sets the lifetime of a report, the
+    interval between attempts and how long each channel waits. *)
 
 type t
 
@@ -15,7 +16,8 @@ val offer :
 
 val ask : t -> told:told -> channel:string -> now:float -> room:float -> (unit, string) result
 (** The channel has this many seconds for a report and there is none. The next
-    {!refresh} makes one, unless the channel got one within its interval. *)
+    eligible {!refresh} makes one if the request and gap are still open and
+    the channel did not get a report within its interval. *)
 
 val refresh :
   t -> Radio_voices.Reading.limits -> fetch:(unit -> (Radio_reports.Traffic.t, string) result) ->

@@ -22,7 +22,7 @@ let is_json reply = match Option.map (String.split_on_char ';') (Web.header "Con
 
 let traffic send ~now =
   let headers = [ "Cache-Control", "no-cache" ] in
-  let* reply = page send ~headers "the traffic centre" ~seconds:10. ~kib:16 Traffic.source in
+  let* reply = page send ~headers "the traffic centre" ~seconds:10. ~kib:Traffic.most_kib Traffic.source in
   if is_json reply then
     Traffic.parse reply.body
       ~date:(Option.value (Web.header "Date" reply) ~default:"")

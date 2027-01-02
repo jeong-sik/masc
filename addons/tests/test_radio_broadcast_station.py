@@ -4321,5 +4321,175 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         r_csp_back = await self.pub_client.get("/station", headers=hdrs)
         self.assertIn("https://js-cdn.music.apple.com", r_csp_back.headers.get("Content-Security-Policy", ""))
 
+
+@unittest.skipUnless(shutil.which("masc-addon-worker"), "masc-addon-worker is not built")
+class StationShiftDeskTests(unittest.IsolatedAsyncioTestCase):
+    """The private shift desk shares the live station's records across the process boundary."""
+
+    def setUp(self):
+        from datetime import timedelta
+        from models import binding_id
+        from worker import StationHost
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        station = root / "station.toml"
+        station.write_text("""
+[station]
+timezone = "Asia/Seoul"
+[participants]
+hosts = ["host-a", "cover.fm"]
+panelists = ["guest"]
+[[channels]]
+id = "main"
+name = "Requests"
+[[channels.shows]]
+title = "The morning hour"
+start_hour = 9
+end_hour = 10
+host = "host-a"
+""", encoding="utf-8")
+        station.chmod(0o600)
+        self.store = RadioStore(root / "state")
+        self.addCleanup(self.store.close)
+        config = LiveConfig(root)
+        self.air = AirEngine(self.store, config, FakeVoice(self.store.audio_dir), local_playback=LocalPlayback(enabled=False))
+        self.addAsyncCleanup(self.air.shutdown)
+        self.host = StationHost("masc-addon-worker", self.store.state_dir, root, 524288)
+        self.addAsyncCleanup(self.host.close)
+        self.mic = binding_id("mic", "cover.fm")
+        self.back = binding_id("return", "cover.fm")
+        self.slot = (datetime.now(config.station.tz()) + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+        self.book = dict(action="book", channel="main", date=self.slot.date().isoformat(), slot_index=0, host="cover.fm")
+
+    async def ask(self, who, arguments, *, previous=False, ready=False, refusal=None, **context):
+        from radio_mcp import HostResult
+
+        name = "lane_operator" if who is None else "lane_call"
+        call = {"tool": "radio_shifts", "arguments": arguments}
+        if who is not None:
+            call["caller"] = {"kind": "keeper", "name": who}
+        reply, wake = await self.host.shifts(name, call | context, previous_pending=previous, outputs=self.air.wired_outputs)
+        self.assertIsInstance(reply, HostResult)
+        self.assertIs(wake, ready)
+        result = reply["structuredContent"]
+        if who is None:
+            self.assertFalse(reply["isError"])
+            self.assertEqual(result["status"], "failed_before_effect" if refusal else "confirmed")
+            result = result["result"]
+        else:
+            self.assertIs(reply["isError"], refusal is not None)
+            if refusal:
+                failure = reply["_meta"]["io.github.jeong-sik/masc.lane.failure"]
+                self.assertEqual(failure["effect"], "proven_pre_effect")
+        if refusal:
+            self.assertEqual(result["code"], refusal)
+        return result
+
+    async def test_only_the_authenticated_port_authorizes_a_booking(self):
+        await self.ask("host-a", self.book, caller={"kind": "operator"}, refusal="invalid_caller")
+        await self.ask("operator", self.book, refusal="unauthorized_participant")
+        await self.ask("guest", self.book, refusal="unauthorized_host")
+        await self.ask("host-a", self.book, webhook_event_id="webhook:" + "a" * 64, refusal="unexpected_delivery")
+        for who in ("host-a", None):
+            await self.ask(who, self.book, previous=True, refusal="controller_busy")
+        for bad in ({"slot_index": True}, {"date": "2027-02-30"}, {"station_outputs": [self.mic]}):
+            await self.ask("host-a", self.book | bad, refusal="invalid_input")
+        self.air.wired_outputs = {" "}
+        await self.ask("host-a", self.book, refusal="invalid_input")
+        self.air.wired_outputs = set()
+        self.assertIsNone(self.store.get_shift("main", self.slot.timestamp()))
+        self.assertFalse(self.store.due_signals(self.slot.timestamp()))
+        shift = (await self.ask(None, self.book))["shift"]
+        self.assertEqual(shift["status"], "committed")
+        self.assertEqual(self.store.get_shift_by_id(shift["id"]), shift)
+        self.assertFalse(self.store.due_signals(self.slot.timestamp()))
+
+    async def test_an_invitation_wakes_only_after_the_shift_and_its_mic_signal_are_visible(self):
+        from datetime import timedelta
+
+        # No reported wiring uses the personal mic. An explicit roster without
+        # that mic selects cue, even if the station has no cable on cue yet.
+        for offset, (outputs, binding) in enumerate((
+            ({self.mic, self.back, "cue"}, self.mic), ({self.mic}, self.mic),
+            ({self.back, "cue"}, "cue"), ({self.back}, "cue"), (set(), self.mic),
+        )):
+            with self.subTest(outputs=outputs):
+                self.air.wired_outputs = outputs
+                self.store.configure_returns(self.air.config.station, outputs)
+                slot = self.slot + timedelta(days=offset)
+                asked = self.book | {"date": slot.date().isoformat()}
+                shift = (await self.ask("host-a", asked, ready=True))["shift"]
+                self.assertEqual(shift["status"], "invited")
+                self.assertEqual(self.store.get_shift("main", slot.timestamp()), shift)
+                signal, = [s for s in self.store.due_signals(self.air.clock())
+                           if json.loads(s["payload_json"])["shift_id"] == shift["id"]]
+                self.assertEqual((signal["kind"], signal["binding"], signal["return_binding"]),
+                                 (SignalKind.SHIFT_INVITE, binding, None))
+                payload = json.loads(signal["payload_json"])
+                self.assertEqual(payload, {"shift_id": shift["id"], "channel": "main", "host": "cover.fm",
+                                           "show_title": "The morning hour", "invited_by": "host-a",
+                                           "slot_start": int(slot.timestamp()), "slot_end": int(slot.timestamp()) + 3600})
+                self.assertTrue(self.air.signal_current(signal, payload, self.air.clock()))
+                accept = {"action": "accept", "shift_id": shift["id"]}
+                await self.ask("host-a", accept, refusal="forbidden")
+                accepted = (await self.ask("cover.fm", accept))["shift"]
+                self.assertEqual((accepted["id"], accepted["status"]), (shift["id"], "committed"))
+                self.assertEqual(self.store.get_shift_by_id(shift["id"]), accepted)
+                self.assertFalse(self.air.signal_current(signal, payload, self.air.clock()))
+
+    async def test_a_lost_acknowledgement_cannot_repeat_a_committed_invitation(self):
+        from inputs import Refusal
+        from stdio_decider import ExchangeFailure
+
+        exchange = self.host.request_until
+
+        async def lose_reply(line, deadline):
+            received = await exchange(line, deadline)
+            self.assertIsInstance(received, bytes)
+            return ExchangeFailure.EXITED
+
+        with patch.object(self.host, "request_until", side_effect=lose_reply) as transport:
+            with self.assertRaises(OSError):
+                await self.ask("host-a", self.book)
+            transport.assert_awaited_once()
+        signal, = self.store.due_signals(self.slot.timestamp())
+        page = await self.ask("host-a", {"action": "list", "date": self.book["date"]})
+        row, = page["shifts"]
+        self.assertEqual((row["shift_id"], row["status"]), (json.loads(signal["payload_json"])["shift_id"], "invited"))
+        # A closed connection can prove that the following accept was never sent.
+        await self.host.close()
+        with self.assertRaises(Refusal) as refused:
+            await self.ask("cover.fm", {"action": "accept", "shift_id": row["shift_id"]})
+        self.assertEqual(refused.exception.code, "unavailable")
+        self.assertEqual(self.store.get_shift_by_id(row["shift_id"])["status"], "invited")
+
+    async def test_the_broadcast_worker_observes_playout_while_the_shift_desk_waits_for_a_writer(self):
+        from models import HOST_PIPE_TIMEOUT_SECONDS
+
+        await self.ask("host-a", {"action": "list", "date": self.book["date"]})
+        worker = RadioWorker(self.store, self.air.config, TrackSearcher(self.store, allow_youtube=False),
+                             self.air, station_host=self.host)
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=10, now=self.air.clock())
+        writer = self.host._process.stdin
+        drain, sent = writer.drain, asyncio.Event()
+
+        async def flushed():
+            await drain()
+            sent.set()
+
+        async with asyncio.TaskGroup() as group:
+            with self.store.transaction(), patch.object(writer, "drain", new=flushed):
+                winner = self.store.upsert_shift(channel="main", host="host-a", show_title="The morning hour",
+                                                 slot_start=int(self.slot.timestamp()), slot_end=int(self.slot.timestamp()) + 3600)
+                pending = group.create_task(self.ask("host-a", self.book, refusal="shift_occupied"))
+                await asyncio.wait_for(sent.wait(), HOST_PIPE_TIMEOUT_SECONDS)
+                observed = await worker.call("lane_observe", {"binding": {"sources": []}, "sources": []})
+                self.assertEqual(observed["structuredContent"]["rows"][0]["fields"]["queued_segments"], 1)
+                self.assertFalse(pending.done())
+            # The transaction commits before the group waits for the desk's reply.
+        self.assertEqual(self.store.get_shift("main", self.slot.timestamp()), winner)
+        self.assertFalse(self.store.due_signals(self.slot.timestamp()))
+
+
 if __name__ == "__main__":
     unittest.main()

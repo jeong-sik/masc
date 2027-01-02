@@ -3,6 +3,6 @@
 [modules]
 receiver_version = ["receiver-inputs.toml"]
 script_desk = ["recording-approval.sql"]
-store_segments = ["queue-songs.sql", "queue-order.sql"]
+store_segments = ["queue-songs.sql", "playout-tail.sql", "queue-order.sql"]
 weather_kma = ["weather-points.toml"]
 web = ["site-routes.toml"]

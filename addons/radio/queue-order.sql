@@ -1,4 +1,4 @@
--- After queue-songs.sql and SELECT of the required columns of s.
+-- After queue-songs.sql, playout-tail.sql and SELECT of the required columns of s.
 -- ?1 is the channel. ?2 is either a JSON array of IDs or NULL for all.
 FROM segments s
 LEFT JOIN (
@@ -23,11 +23,8 @@ LEFT JOIN (
 LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
     AND a.channel = s.channel AND a.state = 'answered'
 LEFT JOIN segments q ON q.id = a.ask_segment_id AND q.channel = s.channel
-    AND (q.status IN ('queued', 'playing') OR (q.status = 'finished' AND q.id = COALESCE(
-        (SELECT json_extract(value, '$[0]') FROM meta WHERE key = 'playout_tail:' || s.channel),
-        (SELECT id FROM segments WHERE channel = ?1 AND started_at IS NOT NULL
-         ORDER BY started_at DESC, rowid DESC LIMIT 1)
-    )))
+    AND (q.status IN ('queued', 'playing')
+         OR (q.status = 'finished' AND q.id = (SELECT id FROM playout_tail)))
     AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
 WHERE s.channel = ?1 AND s.status = 'queued'
   AND (?2 IS NULL OR s.id IN (SELECT value FROM json_each(?2)))

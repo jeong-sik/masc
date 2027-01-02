@@ -21,6 +21,7 @@ from models import (
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from replay import AIRING, CREDIT
 
+from store_segments import PLAYOUT_TAIL
 from store_session import StoreSession
 
 # Both the repeat interval and a station window count these recorded starts.
@@ -309,23 +310,17 @@ class ReadingsStoreMixin(StoreSession):
         ).fetchone() is not None
 
     def _last_start(self, channel: str) -> sqlite3.Row | None:
-        # Playout order can differ from admission and wall-clock order.
         return self.db.execute(
-            """WITH latest(id) AS (
-                 SELECT json_extract(value,'$[0]') FROM meta WHERE key='playout_tail:' || ?1
-               )
+            f"""WITH {PLAYOUT_TAIL}
                SELECT s.id,s.programme_key,s.kind,s.started_at,s.ends_at,s.status,p.category,i.music_at,
                       json_extract(m.value,'$[1]') AS before_start,
-                      CASE WHEN s.id=(SELECT id FROM latest)
+                      CASE WHEN s.id=(SELECT recorded FROM playout_tail)
                            THEN coalesce(json_extract(m.value,'$[2]'),0) END AS prior_seconds
                FROM segments s
                LEFT JOIN station_plays p ON p.segment_id=s.id
                LEFT JOIN interludes i ON i.segment_id=s.id
                LEFT JOIN meta m ON m.key='break_music:' || s.channel AND json_extract(m.value,'$[0]')=s.id
-               WHERE s.channel=?1 AND s.id=coalesce(
-                 (SELECT id FROM latest),
-                 (SELECT id FROM segments WHERE channel=?1 AND started_at IS NOT NULL
-                  ORDER BY started_at DESC,rowid DESC LIMIT 1))""", (channel,),
+               WHERE s.channel=?1 AND s.id=(SELECT id FROM playout_tail)""", (channel,),
         ).fetchone()
 
     @staticmethod

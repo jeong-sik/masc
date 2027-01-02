@@ -67,7 +67,7 @@ from studio_output import Output, Permit
 from studio_sound import master as output_master
 from search import Gaps, TrackSearcher
 from snapshot_reads import PublicReads
-from stdio_decider import StdioLineProcess
+from stdio_decider import ExchangeFailure, StdioLineProcess
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
@@ -581,13 +581,14 @@ def build_app(
         broadcaster.close_all()
 
     app.on_shutdown.append(_shutdown_sse)
-    # Start lazily on the first POST. Each listener app owns one read-only
-    # connection, separate from the controller and the playout clock.
+    # Start lazily on the first POST. Each listener app owns one private
+    # reader process, separate from the controller and the playout clock.
     receipts = StdioLineProcess(
         companion, name="radio-receipts", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
         same_names=lambda line: has_protocol(line, "radio_receipts", 1),
         not_runnable="unavailable", other_names="incompatible",
         arguments=("radio-receipts", "--state", str(store.state_dir)), stream_limit=512 * 1024,
+        retry_incomplete_greeting=True,
     )
     app.on_cleanup.append(lambda _: receipts.close())
     checks = interval_checks or IntervalChecks()
@@ -1870,6 +1871,15 @@ def build_app(
         result = reply.get("ok") if isinstance(reply, dict) and reply.keys() == {"ok"} else None
         if (not isinstance(result, dict) or result.keys() != {"channel", "items"} or result["channel"] != cid
                 or not isinstance(result["items"], list) or len(result["items"]) != len(submissions)):
+            # Never log the line, a submission proof, or arbitrary child text.
+            if isinstance(answer, ExchangeFailure):
+                LOG.warning("Request status reader failed (%s)", answer.value)
+            elif reply == {"unavailable": "archive_open"}:
+                LOG.warning("Request status archive could not be opened")
+            elif reply == {"unavailable": "receipt_read"}:
+                LOG.warning("Request status lookup failed")
+            else:
+                LOG.warning("Invalid request status reader reply")
             return web.json_response({"error": "Request status unavailable"}, status=503)
         resolve_channel_id(cid, require_enabled=True)
         return web.json_response(result)

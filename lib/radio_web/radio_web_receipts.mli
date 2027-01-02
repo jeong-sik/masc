@@ -10,7 +10,7 @@ val response : channel:string -> Radio_store.Requests.receipt option list -> Yoj
 
 val protocol : Yojson.Safe.t
 
-val read :
-  folder:string -> Radio_store.Database.t -> now:float -> (string * Yojson.Safe.t) list -> Yojson.Safe.t
-(** This endpoint is paired with the station's replay route. [folder] is its
-    private audio directory. Never return a storage error to a listener. *)
+val read : state:string -> now:float -> (string * Yojson.Safe.t) list -> Yojson.Safe.t
+(** This endpoint is paired with the station's replay route. Each read
+    opens its own archive in [state]. Only the failing operation is
+    reported to the host. Paths and storage errors stay private. *)

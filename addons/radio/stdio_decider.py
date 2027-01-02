@@ -62,10 +62,12 @@ class StdioLineProcess(Generic[RefusalT]):
         other_names: RefusalT,
         arguments: tuple[str, ...] = (),
         stream_limit: int = 64 * 1024,
+        retry_incomplete_greeting: bool = False,
     ) -> None:
         self.program = program
         self._arguments = arguments
         self._stream_limit = stream_limit
+        self._retry_incomplete_greeting = retry_incomplete_greeting
         self._name = name
         self._log = logger
         self.greeting_timeout = greeting_timeout
@@ -199,7 +201,8 @@ class StdioLineProcess(Generic[RefusalT]):
                 return
             if not first.endswith(b"\n"):
                 self._log.error("%s did not supply a complete greeting.", self._name)
-                self._refused = self._not_runnable
+                if not self._retry_incomplete_greeting:
+                    self._refused = self._not_runnable
             else:
                 try:
                     greeting = first.decode("utf-8")

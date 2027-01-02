@@ -340,7 +340,7 @@ jobs:
       - name: Libraries of the worker
         run: brew install gmp openssl@3 zstd
       - name: Use apps through the mac-apps worker
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: |
           sw_vers
           # An uploaded file loses the execute bit.

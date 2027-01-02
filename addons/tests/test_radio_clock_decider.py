@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import math
 from pathlib import Path
 import select
 import shutil
@@ -191,8 +192,111 @@ class ArchivePlaybackTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("ok", reply)
                     else:
                         self.assertEqual(reply, {"ok": {"channel": channel, "at": when, "air": sound.value,
-                                                       "segment": segment, "stage_audio": False,
+                                                       "segment": segment, "stage_audio": False, "queue": [],
                                                        "regime": Regime.LIVE.value, "slot": Slot.HOSTLESS.value}})
+
+    def seed_queues(self, store, at):
+        from models import AskState, SegmentKind
+
+        def invite(channel, question):
+            store.enqueue_segment(channel=channel, seg_id=question, kind=SegmentKind.VOICE, duration=30,
+                                  speaker="host", thread_id=channel, now=at)
+            return store.create_panel_ask(ask_segment_id=question, guest="guest", prompt="Why?", now=at)
+
+        def reply(ask, name, ready):
+            store.enqueue_segment(channel=ask["channel"], seg_id=name, kind=SegmentKind.VOICE, duration=5,
+                                  is_panel=True, speaker="guest", thread_id=ask["thread_id"], now=ready)
+            self.assertTrue(store.resolve_panel_ask(ask["id"], AskState.ANSWERED, reply_segment_id=name, now=ready))
+
+        def song(channel, name):
+            return store.enqueue_segment(channel=channel, seg_id=name, kind=SegmentKind.TRACK, duration=90, now=at)
+
+        # Two turns on one thread, answered in reverse.
+        first = invite("main", "first")
+        song("main", "between")
+        second = invite("main", "second")
+        song("main", "after")
+        reply(second, "second-reply", at)
+        reply(first, "first-reply", at)
+        store.enqueue_segment(channel="main", seg_id="unlinked", kind=SegmentKind.VOICE, duration=5,
+                              is_panel=True, speaker="guest", thread_id="main", now=at)
+
+        # The reserved entry goes even before an announced listener request.
+        request = store.add_listener_request(channel="main", listener_name="listener", query_text="Song", now=at)
+        store.enqueue_segment(channel="main", seg_id="intro", kind=SegmentKind.VOICE,
+                              duration=5, speaker="host", now=at)
+        store.attach_listener_request(request["id"], song("main", "requested"))
+        store.attach_intro("requested", "intro")
+        self.assertIsNotNone(store.start_segment("intro", at))
+        store.finish_segment("intro", now=at + 5)
+        song("main", "reserved")
+        store.reserve_before_panel("main", "first", "reserved")
+
+        # The actual cut is earlier than the recorded duration. The next
+        # representable instant after it already belongs behind the song.
+        end = at + 10
+        for channel, ready in (("exact", end), ("late", math.nextafter(end, math.inf)),
+                               ("advanced", end), ("legacy", end), ("legacy-tie", end)):
+            ask = invite(channel, f"{channel}-question")
+            song(channel, f"{channel}-song")
+            self.assertIsNotNone(store.start_segment(ask["ask_segment_id"], at, until=end))
+            store.finish_segment(ask["ask_segment_id"], now=end)
+            reply(ask, f"{channel}-reply", ready)
+
+        # Playout has moved on even if the clock went backwards. On an old
+        # station without a tail, simultaneous starts use admission order.
+        for channel, start in (("advanced", at - 2), ("legacy-tie", at)):
+            name = f"{channel}-next"
+            store.enqueue_segment(channel=channel, seg_id=name, kind=SegmentKind.SPOT, duration=1, now=start)
+            self.assertIsNotNone(store.start_segment(name, start))
+            store.finish_segment(name, now=start + 1)
+        for channel in ("legacy", "legacy-tie"):
+            store.db.execute("DELETE FROM meta WHERE key=?", (f"playout_tail:{channel}",))
+            store.db.execute("UPDATE segments SET start_seq=0 WHERE channel=?", (channel,))
+
+        # A later start elsewhere must not take the floor from either station.
+        live = invite("live", "live-question")
+        song("live", "live-song")
+        self.assertIsNotNone(store.start_segment("live-question", end + 1))
+        reply(live, "live-reply", end + 2)
+
+        # A single timestamp, descending IDs and more than a full desk page.
+        batch = [f"batch-{n:03d}" for n in range(101, 0, -1)]
+        for name in batch:
+            song("batch", name)
+        return {
+            "main": ["reserved", "requested", "first", "first-reply", "between",
+                     "second", "second-reply", "after", "unlinked"],
+            "live": ["live-reply", "live-song"],
+            "exact": ["exact-reply", "exact-song"],
+            "late": ["late-song", "late-reply"],
+            "advanced": ["advanced-song", "advanced-reply"],
+            "legacy": ["legacy-reply", "legacy-song"],
+            "legacy-tie": ["legacy-tie-song", "legacy-tie-reply"],
+            "batch": batch,
+        }
+
+    async def test_the_archive_keeps_the_whole_playout_order_for_each_channel(self):
+        from test_radio_store_in_ocaml import archive_files, ask_archive
+
+        at = 1_800_000_000.25
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "archive"
+            with archive_files(archive) as (store, _):
+                with store.transaction():
+                    expected = self.seed_queues(store, at)
+                for channel, ids in expected.items():
+                    with self.subTest(channel=channel, reader="python"), store.playout_queue(channel) as queue:
+                        self.assertEqual([piece["id"] for piece in queue], ids)
+
+            source = "".join(f'[[channels]]\nid = "{key}"\nname = "{key}"\n' for key in expected)
+            requests = [["observe", source, channel, at + 15] for channel in expected]
+            replies = await asyncio.to_thread(ask_archive, archive, requests)
+            for (channel, ids), reply in zip(expected.items(), replies, strict=True):
+                with self.subTest(channel=channel, reader="ocaml"):
+                    self.assertIn("ok", reply)
+                    self.assertEqual(reply["ok"]["channel"], channel)
+                    self.assertEqual(reply["ok"]["queue"], ids)
 
 
 class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):

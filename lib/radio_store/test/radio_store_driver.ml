@@ -202,7 +202,8 @@ let observe stage : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
              "regime", `String (Radio_clock_wire.regime_name view.regime);
              "slot", `String (Radio_clock_wire.slot_name view.slot);
              "air", `String (Radio_clock_wire.playing_name view.air);
-             "segment", or_null written view.segment; "stage_audio", `Bool view.stage_audio ]
+             "segment", or_null written view.segment; "stage_audio", `Bool view.stage_audio;
+             "queue", `List (List.map written view.queue) ]
   | _ -> Error "An archive accepts only station observations"
 
 let rec answer process = match In_channel.input_line stdin with

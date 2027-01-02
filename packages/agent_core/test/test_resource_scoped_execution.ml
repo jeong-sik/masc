@@ -147,10 +147,11 @@ let test_disjoint_effects_consume_frozen_calls () =
     (List.sort String.compare !effects);
   check (list string) "all prepared resources released after observers" [ "left"; "right" ]
     (List.sort String.compare !releases);
-  check bool "public hook receives exact wire input" true
+  check int "each call reached approval once" 2 (List.length !hooks_seen);
+  check bool "approval receives each prepared input" true
     (List.for_all
-       (fun input -> List.exists (Yojson.Safe.equal input) !hooks_seen)
-       [ input_of "left"; input_of "right" ]);
+       (fun (_, input) -> List.exists (Yojson.Safe.equal input) !hooks_seen)
+       !prepared);
   check bool "transcript keeps original wire input" true
     (List.for_all2
        (fun name (row : Agent_tools.tool_execution_result) ->
@@ -227,19 +228,20 @@ let test_fallback_unavailable_validation_and_permission () =
       [ tool_use "fallback" (input "fallback")
       ; tool_use "unavailable" (input "unavailable")
       ; tool_use "invalid" (`Assoc [ "value", `Int 1 ])
+      ; tool_use "missing" (`Assoc [])
       ; tool_use "denied" (input "denied") ] |> results in
   check (list string) "only explicit fallback performs an effect" [ "fallback" ] !effects;
   check (list string) "invalid schema never reaches resource preparation"
     [ "denied"; "fallback"; "unavailable" ] (List.sort String.compare !preparations);
   check int "denied prepared resource is released" 1 !releases;
   match rows with
-  | [ fallback; unavailable; invalid; denied ] ->
+  | [ fallback; unavailable; invalid; missing; denied ] ->
     check string "serial fallback result" "fallback:fallback" fallback.content;
     check string "unavailable result preserved" "source unavailable" unavailable.content;
     List.iter (fun (row : Agent_tools.tool_execution_result) ->
       check bool "refusal is not a completed effect" true (tool_result_outcome_is_error row.outcome))
-      [ unavailable; invalid; denied ]
-  | _ -> fail "expected all four exact outcomes"
+      [ unavailable; invalid; missing; denied ]
+  | _ -> fail "expected all five exact outcomes"
 ;;
 
 let test_barriers_and_failure_semantics () =

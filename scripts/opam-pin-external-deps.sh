@@ -379,7 +379,10 @@ readonly OCAML_MSX_SHA="db10afc4f79dfe876f6662a5602af5b53320d59a"
 # Dos_audio.wav_header now takes ~channels. A newline named as one character is
 # Enter (#276), and opening a name DOS cannot hold is error 2 (#277). Snapshot
 # format stays 45.
-readonly OCAML_DOS_SHA="c4fde4d814984b5bbe84a7646a63e633f6ae27eb"
+# 9f230d7 = ocaml-dos main after #280: the sound code compares its integers with
+# Int.min, not with the comparison that works on any value. The samples and
+# snapshot format 45 are the same.
+readonly OCAML_DOS_SHA="9f230d73f10bae88a5ba2721fb4eeff314318b08"
 # cohttp-eio 6.2.1 carries the partial body read fix and typed response-head
 # errors. The latter lets browser-host distinguish peer EOF (retryable) from
 # malformed HTTP (answered, do not replay). Keep this pin until both changes

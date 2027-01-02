@@ -319,7 +319,7 @@ let test_committed_blocks_and_html () = Eio_main.run(fun _ ->
     (Result.is_error(Keeper_telegram_render.render ~reply:"" ~blocks:(Some [Image{src="/api/keeper-media/private";cap=None;mime_type=None}]))));
   let raw=String.make 5000 '<' in
   let messages=Keeper_telegram_render.render ~reply:"" ~blocks:(Some [Keeper_chat_blocks.Code{cap=None;html="";source=Some raw}]) |> ok in
-  let restored=messages |> List.concat_map Markup_document.parse_html |> List.map Markup_document.text_content |> String.concat "" in
+  let restored=messages |> List.concat_map (Markup_document.parse_html ~context:Body_fragment) |> List.map Markup_document.text_content |> String.concat "" in
   check string "formatted long chunks preserve complete source" raw restored
 (* The reply check and the bind route read and write the one bindings file
    under the workspace, and the audit log sits beside it. *)

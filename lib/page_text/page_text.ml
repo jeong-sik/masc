@@ -383,7 +383,7 @@ type page =
   }
 
 let read_html ~mode ~url text =
-  let document = Markup_document.parse_html_text text in
+  let document = Markup_document.parse_html_text ~context:Document text in
   let readable, source = select_readable_nodes document in
   let page = Uri.of_string url in
   let base = link_base ~page document in

@@ -9,10 +9,12 @@ type t =
       children : t list;
     }
 
-val parse_html : string -> t list
-(** Parse an HTML5 document or fragment with Markup.ml error recovery. *)
+type html_context = Document | Body_fragment
 
-val parse_html_text : string -> t list
+val parse_html : context:html_context -> string -> t list
+(** Parse a full HTML5 document or a fragment in the context of [body]. *)
+
+val parse_html_text : context:html_context -> string -> t list
 (** {!parse_html} of text that is UTF-8 already. An encoding that the document
     names is the one its bytes came in, and [parse_html] would read the text as
     that encoding once more. *)
@@ -31,7 +33,7 @@ type html_refusal = Allocation | Cpu | Recoveries | Depth | Unclosed
 
 val parse_html_text_with_closed_element :
   limits:html_limits -> name:string -> id:string -> string -> (t list, html_refusal) result
-(** Like {!parse_html_text}, refusing an unmatched start tag reported by the
+(** Parse a UTF-8 document, refusing an unmatched start tag reported by the
     HTML parser for an element with this name and ID. The caller checks its
     presence and uniqueness. *)
 

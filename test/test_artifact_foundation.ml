@@ -51,7 +51,7 @@ let test_themed_document () =
   Alcotest.(check bool) "the CSS cannot close the style element early" false
     (has "</style" (String.lowercase_ascii css));
   let head =
-    match M.first_element_named "head" (M.parse_html (F.inject source)) with
+    match M.first_element_named "head" (M.parse_html ~context:Document (F.inject source)) with
     | Some (M.Element { children; _ }) -> children
     | Some (M.Text _) | None -> Alcotest.fail "no head"
   in
@@ -79,7 +79,7 @@ let test_author_colour_fallbacks () =
       ^ "</style></head><body><p class=\"masc-card\">Document</p></body></html>"
     in
     let served = F.inject source in
-    match M.elements_named "style" (M.parse_html served) with
+    match M.elements_named "style" (M.parse_html ~context:Document served) with
     | [foundation; author] ->
       let css = M.text_content foundation in
       Alcotest.(check string) ("author rules " ^ attrs) author_css (M.text_content author);
@@ -149,9 +149,26 @@ let test_which_pages_may_have_charts () =
   Alcotest.(check bool) "a misnested page" true (F.may_have_charts (misnested ^ figure));
   Alcotest.(check bool) "under one second of CPU" true (Sys.time () -. started < 1.0)
 
+let test_html_contexts () =
+  let source = {|<b>Bold</b><a href="https://example.com/">Link</a><table><tr><td>Cell</td></tr></table>|} in
+  let fragment = M.parse_html_text ~context:Body_fragment source in
+  let document = M.parse_html_text ~context:Document source in
+  let top_level names =
+    List.filter_map (function M.Element { name; _ } -> Some name | M.Text _ -> None) names in
+  Alcotest.(check (list string)) "fragment roots" [ "b"; "a"; "table" ] (top_level fragment);
+  Alcotest.(check (list string)) "document root" [ "html" ] (top_level document);
+  List.iter (fun nodes ->
+    let element name = M.first_element_named name nodes |> Option.get in
+    Alcotest.(check string) "bold" "Bold" (M.text_content (element "b"));
+    Alcotest.(check (option string)) "link" (Some "https://example.com/")
+      (M.attribute "href" (element "a"));
+    Alcotest.(check string) "cell" "Cell" (M.text_content (element "td")))
+    [ fragment; document ]
+
 let () =
   Alcotest.run "artifact_foundation"
-    [ ( "inject",
+    [ ("html parsing", [ Alcotest.test_case "document and body fragment" `Quick test_html_contexts ]);
+      ( "inject",
         [ Alcotest.test_case "themed document" `Quick test_themed_document;
           Alcotest.test_case "plain document" `Quick test_plain_document;
           Alcotest.test_case "author colour fallbacks" `Quick test_author_colour_fallbacks;

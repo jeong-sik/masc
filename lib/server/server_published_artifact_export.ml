@@ -27,7 +27,7 @@ let input_tar ~may_read ~base_path page () =
 ;;
 
 let has_table page =
-  Markup_document.(first_element_named "table" (parse_html_text page)) |> Option.is_some
+  Markup_document.(first_element_named "table" (parse_html_text ~context:Document page)) |> Option.is_some
 ;;
 
 let is_workbook = function

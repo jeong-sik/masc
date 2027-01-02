@@ -10,7 +10,7 @@ open Result.Syntax
 
 (* Read only the active queue. Decide before changing any piece: the song
    must still see the status that its introduction had at the same instant. *)
-let expired db ~now =
+let expired ?channel db ~now =
   let oldest = Piece.oldest ~now in
   let read row =
     let* kept = Piece.read row 0 in
@@ -25,10 +25,17 @@ let expired db ~now =
       (Printf.sprintf
          "SELECT %s, %s FROM segments s INDEXED BY idx_segments_active \
           LEFT JOIN track_intros t ON t.track_segment_id = s.id \
-          LEFT JOIN segments i ON i.id = t.intro_segment_id WHERE s.status = 'queued'"
+          LEFT JOIN segments i ON i.id = t.intro_segment_id WHERE s.status = 'queued' \
+          AND (?1 IS NULL OR s.channel = ?1)"
          (Piece.columns "s") (Piece.columns "i"))
-      [] read in
+      [ Db.text_or_null channel ] read in
   Ok (List.filter_map Fun.id found)
+
+let check db ~channel ~now =
+  let* ids = expired ~channel db ~now in
+  match ids with
+  | [] -> Ok ()
+  | _ :: _ -> Error "The channel still has expired queue entries"
 
 let queue db ~now =
   let* ids = expired (Database.reading db) ~now in

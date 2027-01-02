@@ -27,7 +27,6 @@ type context = {
 type 'a front = {
   id : string;
   private_question : bool;
-  continues : bool;
   voice_ready : bool;
   item : 'a;
 }
@@ -130,11 +129,28 @@ let pickup db ~channel ~programme ~hold =
         else Ok (Laws.Signed_off at)
       | Some _ | None -> Ok Laws.Reply_on_air
 
-let queued db ~channel id =
-  let* found = Piece.find db id in
-  match found with
-  | Some kept when String.equal kept.piece.pc_channel channel && kept.piece.pc_status = Radio_panel_laws.Queued -> Ok kept
-  | Some _ | None -> Error "the offered segment no longer occupies this place on the channel"
+let continues db ~at (line : Radio_panel_laws.piece) =
+  let* last = Piece.last_finished db ~channel:line.pc_channel ~at in
+  match last, line.pc_sort with
+  | None, _ -> Ok false
+  | Some last, Track ->
+    let+ introduction = Talk.introduction db line.pc_id in
+    Radio_panel_laws.named introduction last
+  | Some _, (Voice | Spot) -> Script.follows_a_song db line.pc_id
+
+let first db ctx (offered : _ front option) =
+  let channel = ctx.place.channel.id in
+  let* first = Piece.first db ~channel in
+  match first, offered with
+  | None, None -> Ok None
+  | Some kept, Some line when String.equal kept.piece.pc_id line.id ->
+    let* () = Radio_store_expiry.check db ~channel ~now:ctx.at in
+    let+ ln_linked = continues db ~at:ctx.at kept.piece in
+    let own = Radio_panel_laws.both_named kept.piece.pc_speaker ctx.place.presenter in
+    Some { Laws.ln_private = line.private_question; ln_panel = kept.piece.pc_panel;
+           ln_linked; ln_own_voice = own && line.voice_ready }
+  | Some _, None -> Error "Missing the first queued item on this channel"
+  | None, Some _ | Some _, Some _ -> Error "The offered recording is not first in playout order"
 
 let classify db (kept : Piece.kept) =
   let* facts = Playback.read db kept in
@@ -220,12 +236,7 @@ let floor db ctx ~live ~hold ~live_question (available : _ available) =
   let channel = ctx.place.channel.id in
   (* This is the settled queue. A previous programme's withdrawn item
      cannot bar the opening, and a private question is still a head. *)
-  let front (line : _ front) =
-    let+ kept = queued db ~channel line.id in
-    let own = Radio_panel_laws.both_named kept.piece.pc_speaker ctx.place.presenter in
-    { Laws.ln_private = line.private_question; ln_panel = kept.piece.pc_panel;
-      ln_linked = line.continues; ln_own_voice = own && line.voice_ready } in
-  let* fl_line = optional front available.first in
+  let* fl_line = first db ctx available.first in
   let* asks = Panel.undecided db ~channel () in
   let* fl_question = waiting ctx ~live ~live_question asks in
   let+ fl_pickup = pickup db ~channel ~programme:ctx.programme ~hold in

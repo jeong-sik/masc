@@ -14,7 +14,6 @@ type context = {
 type 'a front = {
   id : string;
   private_question : bool;
-  continues : bool;
   voice_ready : bool;
   item : 'a;
 }
@@ -90,9 +89,11 @@ val read :
     in the reply window. A question queued for preparation is insufficient.
 
     [first] is the queue head after expiry and withdrawals, including a
-    private question still awaiting its recording. Its eligibility is the
-    caller's responsibility. [None] means no eligible head, even when the
-    recorded queue still has entries. Use this same head for
+    private question still awaiting its recording. Its id must be first
+    in playout order. [None] requires an empty queue. An expired piece
+    still in that channel also fails the read. The caller settles other
+    eligibility checks before offering a head. The database supplies the
+    link to the last completed recording. Use this same head for
     the opening and the following sound (radio RFC #60381, section 3.5).
     The shadow worker observes the queue before removal and cannot supply
     this input directly.

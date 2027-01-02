@@ -85,6 +85,9 @@ async function withRecords(page, origin) {
     const data = value => route.fulfill({ json: { data: value } })
     const read = toolCallsRead(req.url(), { body: req.postData() })
     if (read?.kind === 'recent' && read.keeper === 'dawn') return data(toolCallsData(read, { calls }))
+    if (read?.kind === 'calls' && read.keeper === 'dawn') {
+      return data(toolCallsData(read, { calls: calls.filter(({ ts }) => ts >= read.from && ts < read.until) }))
+    }
     switch (query?.op) {
       case 'KeeperIdentityConnectionsQuery':
         if (github.state === null) return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })

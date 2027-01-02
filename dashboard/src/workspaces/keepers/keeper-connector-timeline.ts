@@ -456,9 +456,10 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     ...all.flatMap(page => page.rows), ...[...earlier.values()].flatMap(calls => calls.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : patchRead.kind === 'loading' ? patchRead.previous?.rows ?? [] : []),
   ], [all, earlier, receipts, patchRead, decisionRows, changes?.rows])
-  const issues = all.flatMap(({ name, failed, warning }) => {
+  const issues = all.flatMap(({ name, failed, lost, warning }) => {
     const before = earlier.get(name)
-    const issue = failed || before?.failed ? '조회 실패' : warning ?? before?.warning
+    // The period the list shows was read for itself when the whole log lost calls.
+    const issue = failed || before?.failed ? '조회 실패' : lost && before ? before.warning : warning ?? before?.warning
     return issue ? [{ name, issue }] : []
   })
   const failureLookup = read.period?.kind === 'failures' || read.period?.kind === 'failure-turn'

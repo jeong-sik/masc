@@ -64,24 +64,30 @@ export function earlierCalls(signal: AbortSignal, sources: readonly TimelineSour
   let chosen: (source: TimelineSource) => boolean = () => true
   async function extend(source: TimelineSource, held: EarlierCalls) {
     const from = wanted
-    let page: KeeperCalls
-    try {
-      page = await read(source, from, held.from + SAME_INSTANT, signal)
-    } catch {
-      page = { name: source.name, rows: [], failed: true }
+    const until = held.from + SAME_INSTANT
+    const answer = async (start: number): Promise<KeeperCalls> => {
+      try {
+        return await read(source, start, until, signal)
+      } catch {
+        return { name: source.name, rows: [], failed: true }
+      }
     }
-    if (signal.aborted || currentSessionEpoch() !== epoch) return
+    const page = await answer(from)
     // Nothing says there were no calls before the log begins.
     const reached = page.failed ? held.from
       : Math.min(held.from, page.full ? page.from ?? held.from : page.keptFrom ?? from)
     // A full page that gets no further would be read for ever.
     const stuck = page.full === true && reached >= held.from
+    // A full page says calls were lost somewhere in the period that was asked
+    // for, also where it did not reach. Its own part is asked about alone.
+    const part = page.lost && page.full && !stuck ? await answer(reached) : page
+    if (signal.aborted || currentSessionEpoch() !== epoch) return
     const known = new Set([...pages.get(source.name)?.rows ?? [], ...held.rows].map(row => row.id))
     const next: EarlierCalls = {
       name: source.name, rows: [...held.rows, ...page.rows.filter(row => !known.has(row.id))],
       from: reached, failed: page.failed === true || stuck, warning: page.warning ?? held.warning,
       keptFrom: page.keptFrom ?? held.keptFrom,
-      lost: page.lost && reached < held.from ? [...held.lost, { from: reached, until: held.from }] : held.lost,
+      lost: (part.lost || part.failed) && reached < held.from ? [...held.lost, { from: reached, until: held.from }] : held.lost,
     }
     calls.set(source.name, next)
     publish(next)

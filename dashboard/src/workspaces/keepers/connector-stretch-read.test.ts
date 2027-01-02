@@ -30,7 +30,7 @@ describe('Counting the receipts behind the newest page', () => {
       const { searchParams } = new URL(String(input), 'http://localhost')
       const [from, until] = [searchParams.get('from'), searchParams.get('until')]
       asked.push(`${from}-${until}`)
-      return until === '6000' ? Response.json({}, { status: 403 })
+      return until === '6000' ? Response.json({}, { status: 400 })
         : Response.json({ schema: 'masc.external_activity.counts.v1', step: 300, from: Number(from), counts: [] })
     })
     const view = show(reach(3000, 6000))
@@ -46,6 +46,12 @@ describe('Counting the receipts behind the newest page', () => {
     view.rerender(reach(3000, 6000))
     await waitFor(() => expect(asked).toEqual(['3000-6000', '600-1800', '3000-6000']))
     await waitFor(() => expect(view.result.current.refused).toBe(true))
+
+    // The newest page covers this one, so nothing is counted for it.
+    view.rerender(reach(9300))
+    expect(view.result.current.refused).toBe(false)
+    view.rerender(reach(3000, 6000))
+    await waitFor(() => expect(asked).toHaveLength(4))
   })
 
   it('goes on with a count that still fits when the list asks for more', async () => {

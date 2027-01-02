@@ -3808,6 +3808,8 @@ describe('Keeper workspace connector timeline', () => {
       await waitFor(() => expect(periods).toHaveBeenCalled())
       await new Promise(resolve => setTimeout(resolve, 50))
       await waitFor(() => expect(totals(view)).toEqual({ '21:00–21:15': total }))
+      // The notice names a Keeper under the same condition.
+      expect(Array.from(view.container.querySelectorAll('details bdi'), name => name.textContent)).toEqual(health === 'ok' ? [] : ['studio'])
     })
 
     it('does not take the time before the log begins for a time without calls', async () => {

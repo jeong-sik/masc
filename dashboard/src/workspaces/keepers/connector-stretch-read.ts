@@ -60,6 +60,8 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
   const until = own?.from ?? (tail ? ending !== undefined && ending <= tail.ts ? ending : tail.ts + SAME_INSTANT : undefined)
   // The same period is not asked for again by itself once its count was refused.
   const turnedDown = !!refused && refused.tail === tail && refused.from === from && refused.until === until
+  // Once the list needs another one, it may ask for this one afresh.
+  if (refused && !turnedDown) setRefused(null)
   const due = needed && !turnedDown
   useEffect(() => {
     if (!due || from === undefined || until === undefined || !tail) return
@@ -75,7 +77,6 @@ export function useUnreadReceipts({ first, tail, failed }: ReceiptHead, loaded: 
       decode: raw => decodeReceiptCounts(raw, { from, until }) }).then(result => {
       if (!current()) return
       if (!result.ok) return refuse()
-      setRefused(null)
       setCounted(old => ({ tail, until: ending, from,
         counts: [...(old && old.tail === tail && old.until === ending ? old.counts : []), ...result.value] }))
     }, () => { if (current()) refuse() })

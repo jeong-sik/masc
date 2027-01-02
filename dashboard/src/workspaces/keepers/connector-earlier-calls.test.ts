@@ -80,11 +80,13 @@ describe('Connector calls behind the newest page', () => {
     const voice = source('voice')
     const short = new Map(['studio', 'voice'].map((name): [string, KeeperCalls] => [name, { name, rows: [], full: false }]))
     const told: EarlierCalls[] = []
-    const asking = vi.fn(async (owner: TimelineSource): Promise<KeeperCalls> => ({ name: owner.name, rows: [], full: false, keptFrom: 50 }))
+    const begins = async (owner: TimelineSource): Promise<KeeperCalls> => ({ name: owner.name, rows: [], full: false, keptFrom: 50 })
+    const asking = vi.fn(begins)
     earlierCalls(new AbortController().signal, [studio, voice], short, asking, next => told.push(next), { now: 200 }).want(10, all)
     await vi.waitFor(() => expect(told).toHaveLength(1))
     expect(told[0]).toMatchObject({ keptFrom: 50 })
-    const silent = vi.fn(asking)
+    expect(asking).toHaveBeenCalledTimes(1)
+    const silent = vi.fn(begins)
     earlierCalls(new AbortController().signal, [studio, voice], short, silent, () => {}, { now: 200, tellsStart: false }).want(10, all)
     await Promise.resolve()
     expect(silent).not.toHaveBeenCalled()
@@ -101,6 +103,17 @@ describe('Connector calls behind the newest page', () => {
     // The period before it lost nothing.
     expect(holed[1]).toMatchObject({ from: 10, lost: [{ from: 50, until: 100 }] })
     expect(holed[1]!.rows.map(row => row.entry.ts)).toEqual([51, 11])
+
+    // A full page answers for the older calls it left out too.
+    const whole: EarlierCalls[] = []
+    const { read: paged } = log([90, 80, 70, 60, 50, 40], 3)
+    const lostAt = 45
+    const telling = async (owner: TimelineSource, from: number, until: number): Promise<KeeperCalls> =>
+      ({ ...await paged(owner, from, until), lost: from <= lostAt && lostAt < until })
+    earlierCalls(new AbortController().signal, [studio], new Map([['studio', page(100)]]), telling, next => whole.push(next)).want(10, all)
+    await vi.waitFor(() => expect(whole.at(-1)?.from).toBe(10))
+    expect(whole.at(-1)!.lost.every(({ until }) => until <= 70)).toBe(true)
+    expect(whole.at(-1)!.lost.some(({ from, until }) => from <= lostAt && lostAt < until)).toBe(true)
 
     // The newest page does not say when. Its own period is read from the present.
     const old: EarlierCalls[] = []

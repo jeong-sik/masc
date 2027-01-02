@@ -79,17 +79,9 @@ let admitted port ~previous_pending args =
 
 let load worker () = Config.load worker.station
 
-let news worker ~by ~fits args =
-  let* fields = invalid (Radio_store.Fields.as_object Result.ok "radio_newsroom" args) in
-  let* request = Press.request fields in
-  let file = Filename.concat (Filename.dirname worker.station) "news-feeds.json" in
-  let feeds = Radio_newsroom.Desk.sources_at file in
-  Command.read worker.db (fun db ->
-    let* base = Command.failed (load worker ()) in
-    let* station = Command.failed (Radio_store.Channels.on_air db base) in
-    let* page = Press.read db station ~actor:by ~current:true ~feeds ~at:(worker.now ()) request in
-    if fits page then Ok page
-    else Command.refused "response_too_large" "Reduce the number of news items in the reply")
+let sources = function
+  | None -> Some [] (* A standalone roster has no feed configuration. *)
+  | Some file -> Radio_newsroom.Desk.sources_at (Filename.concat (Filename.dirname file) "news-feeds.json")
 
 let listeners worker ~by ~fits args =
   Hours.for_participant worker.db ~load:(load worker) ~by ~audience:worker.audience
@@ -166,6 +158,22 @@ let editor ~connect ~station =
   let+ path, db = records ~connect ~station in
   path, Configure.check_edit db
 
+let news ~connect ~roster ~settings ~by ~now send args =
+  let* fields = invalid (Radio_store.Fields.as_object Result.ok "radio_newsroom" args) in
+  let* request = Press.request fields in
+  let* file, db = records ~connect ~station:roster in
+  send Laws.No_edit (fun _ ~fits ->
+    let result = Command.read db (fun db ->
+        let* base = Command.failed (Config.load file) in
+        let* station = Command.failed (Radio_store.Channels.on_air db base) in
+        let feeds = sources settings in
+        let* page = Press.read db station ~actor:by ~current:true ~feeds ~at:(now ()) request in
+        if fits page then Ok page
+        else Command.refused "response_too_large" "Reduce the number of news items in the reply") in
+    Result.map_error (function
+      | Command.Refused _ as problem -> Desk_error problem
+      | Command.Failed _ -> Unavailable_before_effect) result)
+
 let settings ~connect ~station ~settings_changed send fields =
   let* request = invalid (Settings.request fields) in
   let* path, on_air = editor ~connect ~station in
@@ -225,7 +233,9 @@ let respond worker ?id port target ~by fields =
        change_programme worker.db ~load:(load worker) ~now:worker.now
          ~settings_changed:worker.settings_changed send programme)
   | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields |> from_desk)
-  | Newsroom -> send No_edit (fun _ ~fits -> news worker ~by ~fits fields |> from_desk)
+  | Newsroom ->
+    let station = Some worker.station in
+    news ~connect:(fun () -> Ok worker.db) ~roster:station ~settings:station ~by ~now:worker.now send fields
   | Shifts ->
     let* request = Rota.request fields in
     send No_edit (fun _ ~fits ->
@@ -265,7 +275,7 @@ let call worker ~previous_pending ?id name arguments =
       Questions.answer ~may_send worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
     | None -> at_a_desk (respond worker ?id) ~previous_pending name args)
 
-let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 7 ]
+let host_protocol : Yojson.Safe.t = `Assoc [ "radio_patchbay", `Int 8 ]
 
 (* The caller supplies only [arguments]. The station adds the controller's
    previous-operation flag and the equipment or output ports after that
@@ -306,6 +316,8 @@ let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~questio
         profiles ~connect ~station ~settings_changed ~equipment ~max_reply_bytes send fields
       | (Keeper | Operator), Request_reply, Bare ->
         request_reply ~connect ~roster ~by ~now send fields
+      | (Keeper | Operator), Newsroom, Bare ->
+        news ~connect ~roster ~settings:station ~by ~now send fields
       | (Keeper | Operator), Shifts, Outputs names ->
         let* outputs = invalid (ports names) in
         let* request = Rota.request fields in
@@ -316,11 +328,11 @@ let exchange ~connect ~station ?standalone_roster ~now ~max_reply_bytes ~questio
             Rota.invoke_wired db ~load ~by ~outputs ~now ~fits ~mark_effect ~signal_ready request))
       | Operator, (Settings | Configure), (Equipment _ | Outputs _)
       | Operator, Voices, (Bare | Outputs _)
-      | (Keeper | Operator), Request_reply, (Equipment _ | Outputs _)
+      | (Keeper | Operator), (Request_reply | Newsroom), (Equipment _ | Outputs _)
       | (Keeper | Operator), Shifts, (Bare | Equipment _) ->
         Command.refused "invalid_input" "Unexpected or missing station attachment"
       | Keeper, (Settings | Voices | Configure), (Bare | Equipment _ | Outputs _)
-      | (Keeper | Operator), (Listeners | Newsroom), (Bare | Equipment _ | Outputs _) ->
+      | (Keeper | Operator), Listeners, (Bare | Equipment _ | Outputs _) ->
         unknown_tool () in
     answer ~max_reply_bytes (Some arguments) (at_a_desk respond ~previous_pending name) in
   let malformed () = Lane_worker_reply.text ~is_error:true "Expected a radio host tool and its arguments" in

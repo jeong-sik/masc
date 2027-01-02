@@ -49,7 +49,7 @@ from patchbay_signal import compatible, decode_reply
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import HostResult, after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
-    CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
+    CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, PRESS_READS, READ_TOOLS,
     RECIPIENT_TOOLS, SCHEDULE_EDITS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
 )
 from receiver_version import ReceiverWatch
@@ -831,7 +831,9 @@ class RadioWorker:
 
             if previous_pending and args["tool"] != "radio_status":
                 raise Refusal("controller_busy", "Check radio_status again after the previous operation settles.")
-            if args["tool"] in ("radio_shifts", "radio_request_reply"):
+            press = (args["tool"] == "radio_newsroom" and isinstance(args["arguments"], dict)
+                     and args["arguments"].get("action") in PRESS_READS)
+            if press or args["tool"] in ("radio_shifts", "radio_request_reply"):
                 if self.station_host is None:
                     raise Refusal("unavailable", "The radio host is unavailable")
                 outputs = self.air.wired_outputs if args["tool"] == "radio_shifts" else None

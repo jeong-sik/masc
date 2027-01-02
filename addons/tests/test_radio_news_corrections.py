@@ -41,8 +41,15 @@ class NewsCorrectionTests(NewsDeskCase):
         old = (await self.call("host-a", args=lookup))["structuredContent"]
         self.assertEqual(old["item_id"], self.item)
         changed, = (await self.refresh("Concert moved to Friday"))["leads"]
+        # A newer article at /10 must not shadow the correction at /1.
+        other = self.add_lead(10)
+        other_url = self.store.get_newsroom_item(other)["source"]["url"]
+        reply = await self.operator_press({**lookup, "source_url": other_url})
+        neighbor = reply["structuredContent"]["result"]
+        self.assertEqual((neighbor["item_id"], neighbor["source"]["url"]), (other, other_url))
         fresh = (await self.call(args=lookup))["structuredContent"]
         self.assertEqual((fresh["item_id"], fresh["title"]), (changed["id"], changed["title"]))
+        self.assertEqual(fresh["source"]["url"], lookup["source_url"])
         self.assertNotEqual(old["edition"], fresh["edition"])
         request = {**self.recommend, "channel": "main", "item_id": fresh["item_id"], "edition": fresh["edition"]}
         for wrong in ({"item_id": self.item}, {"edition": old["edition"]}):

@@ -52,6 +52,13 @@ val leads :
   (Radio_store_story.kept list, string) result
 (** Of these feeds, or of all when the settings cannot be read. *)
 
+type lookup = No_lead | Off_feed | Active of Radio_store_story.kept
+
+val lookup :
+  Radio_store_database.t -> channel:string -> url:string -> at:float -> string list -> (lookup, string) result
+(** The open story for this exact channel and address. [Off_feed] means
+    it has no current credit among the selected feeds at this instant. *)
+
 val by_deadline :
   Radio_store_database.t -> channel:string -> state:Radio_news_laws.state -> at:float -> string list option ->
   (Radio_store_story.kept list, string) result

@@ -26,8 +26,8 @@ val call :
   string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
 (** Handle the host's serialized connection: [lane_operator], [lane_call] and the
     two tools of {!Questions}. The desks of the first two cover settings, voices, configuration status and reload, opening
-    channels, replacing and clearing timetables, listener counts, shift
-    bookings and replies to listener requests. They cannot consume a webhook grant. A
+    channels, replacing and clearing timetables, listener counts, press pages,
+    shift bookings and replies to listener requests. They cannot consume a webhook grant. A
     direct call to an exported name grants no authority.
 
     [previous_pending] is the controller's report about the preceding
@@ -44,8 +44,8 @@ val exchange :
 (** Read one frame from the station. The two host question tools use
     [question]. An operator can read and update station settings and
     voice profiles, open a pop-up and replace or clear a channel timetable.
-    Both authenticated ports handle shifts and replies to
-    listener requests. A listener reply takes neither a webhook grant nor
+    Both authenticated ports handle shifts, replies to listener requests
+    and press pages. A press read or listener reply takes neither a webhook grant nor
     a station attachment. Only the station can supply voice equipment or
     the installed output names. Check admission and parse the request before
     opening records. Read the current roster and clock under the writer

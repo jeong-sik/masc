@@ -14,6 +14,7 @@ from test_radio_news_handoff import NewsDeskCase
 from fed_program import BulletinError, read_bulletin
 import news_wire
 from news_wire import FEEDS
+from protocol import webhook_event_id
 from radio_fixture import parse_feed, publisher_page, read_summary, refresh_news
 
 
@@ -327,13 +328,26 @@ class HeadlinesTests(NewsDeskCase):
         self.assertEqual(sections["society"][0]["source"]["source_id"], "khan-society")
 
     async def test_role_channel_and_read_only_boundary(self):
-        for role in ("guest-c", "host-b"):
-            self.assertTrue((await self.call(role, args=self.request))["isError"])
+        for role, code in (("guest-c", "unauthorized_host"), ("host-b", "unauthorized_host"),
+                           ("operator", "unauthorized_participant")):
+            refused = await self.call(role, args=self.request)
+            self.assertTrue(refused["isError"], role)
+            self.assertEqual(refused["structuredContent"]["code"], code)
+        grant = webhook_event_id("radio", "desk-news-ed", self.item)
+        refused = await self.worker.call("lane_call", {
+            "tool": "radio_newsroom", "arguments": self.request, "webhook_event_id": grant,
+            "caller": {"kind": "keeper", "name": "news-ed"},
+        })
+        self.assertTrue(refused["isError"], refused)
+        self.assertEqual(refused["structuredContent"]["code"], "unexpected_delivery")
         self.assertFalse((await self.page(channel="lounge"))["sections"])
         for invalid in ({"status": "pending"}, {"air_now": True}, {"offset": 1}):
             self.assertTrue((await self.call(args={**self.request, **invalid}))["isError"])
         self.assertFalse((await self.call())["isError"])
-        marked, = (await self.page())["sections"]["local"]
+        page = await self.page()
+        operator = await self.operator_press(self.request)
+        self.assertEqual(operator["structuredContent"]["result"], page)
+        marked, = page["sections"]["local"]
         self.assertEqual(marked["status"], "approved")
         self.assertNotIn("verified_at", marked["source"])
         self.feeds.write_text("{")

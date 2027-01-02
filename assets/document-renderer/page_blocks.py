@@ -4,6 +4,7 @@ pandoc has already parsed the HTML; this walks its document tree (JSON AST).
 An element this does not know is an error, never a silent gap in the document.
 """
 
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from itertools import takewhile
@@ -13,6 +14,7 @@ import workbook
 
 UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
 NESTED_LIST_INDENT = "  "
+CHART_TABLES = "차트의 숫자"  # the heading over them at the end of a document
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +324,14 @@ class Hwpx:
             self.picture(picture)
 
 
+def page_title(meta: dict[str, object]) -> str:
+    match meta.get("title"):
+        case {"t": "MetaInlines", "c": list(inner)}:
+            return " ".join(plain(Reader(lambda _: False).inlines(inner)).split())
+        case _:
+            return ""
+
+
 def hwpx_spec(document: dict[str, object], can_follow: Callable[[str], bool]) -> dict[str, object] | None:
     """What handle_export reads from hwpx.json for a shared draft, or None for a page that says nothing."""
     match document:
@@ -329,63 +339,95 @@ def hwpx_spec(document: dict[str, object], can_follow: Callable[[str], bool]) ->
             pass
         case _:
             raise ValueError("expected a pandoc document")
-    title = ""
-    match meta.get("title"):
-        case {"t": "MetaInlines", "c": list(inner)}:
-            title = " ".join(plain(Reader(lambda _: False).inlines(inner)).split())
     layout = Hwpx(can_follow)
     layout.add(blocks)
     if not layout.scaffold:
         return None
     return {
-        "scaffold": {"version": "1", "title": title, "blocks": layout.scaffold},
+        "scaffold": {"version": "1", "title": page_title(meta), "blocks": layout.scaffold},
         "pictures": layout.pictures,
         # The page showed its headings without counting them.
         "outline_numbers": False,
     }
 
 
-def tables(document: dict[str, object]) -> list[workbook.Sheet]:
-    """Each table, named by its caption or else by the heading above it."""
+def one_line(blocks: list[dict[str, object]]) -> str:
+    return " ".join(plain(Reader(lambda _: False).blocks(blocks)).split())
+
+
+def tables(document: dict[str, object]) -> tuple[list[workbook.Sheet], list[workbook.Line]]:
+    """Each table, named by its caption or else by the heading above it, and the text that stood around them."""
     found: list[workbook.Sheet] = []
+    lines: list[workbook.Line] = []
     heading = ""
 
     def text(blocks: list[dict[str, object]]) -> str:
         return plain(Reader(lambda _: False).blocks(blocks))
 
-    def line(blocks: list[dict[str, object]]) -> str:
-        return " ".join(text(blocks).split())
-
-    def visit(blocks: list[dict[str, object]], figure: str = "", chart: workbook.ChartKind | None = None) -> None:
+    def visit(
+        blocks: list[dict[str, object]], figure: str = "", chart: workbook.ChartKind | None = None, depth: int = 0, lead: str = ""
+    ) -> None:
+        """[lead] is the mark of a list item, which goes in front of the first line."""
         nonlocal heading
         for block in blocks:
+            before = len(lines)
             match block:
-                case {"t": "Header"}:
-                    heading = line([block])
+                case {"t": "Header", "c": [int(level), _, _]}:
+                    heading = one_line([block])
+                    if heading:
+                        lines.append(workbook.Heading(level, lead + heading))
                 case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
                     grid = table_grid(block)
                     if grid.rows:
+                        lines.append(workbook.TableHere(len(found), lead))
                         found.append(workbook.Sheet(
-                            name=line(caption) or figure or heading or f"Sheet {len(found) + 1}",
+                            name=one_line(caption) or figure or heading or f"Sheet {len(found) + 1}",
                             rows=[[text(cell) for cell in row] for row in grid.rows],
                             # The first row of a chart names its columns, whatever tag it was written with.
                             head=grid.head if chart is None else max(grid.head, 1),
                             foot=grid.foot, labels=grid.labels, merged=grid.merged, formulas=grid.formulas, chart=chart,
                         ))
                 case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
-                    visit(inner, figure, chart)
+                    visit(inner, figure, chart, depth, lead)
                 case {"t": "Figure", "c": [[_, _, list(attributes)], [_, list(caption)], list(inner)]}:
                     # The Dashboard leaves a table it cannot plot without a drawing.
                     drawn = any(pictures_and_words(inner))
-                    visit(inner, line(caption), workbook.chart_kind(dict(attributes).get("masc-chart", "")) if drawn else None)
-                case {"t": "BulletList" | "OrderedList" | "DefinitionList"}:
-                    for _, inner in list_items(block):
-                        visit(inner, figure, chart)
+                    said = one_line(caption)
+                    tables_before = len(found)
+                    visit(inner, said, workbook.chart_kind(dict(attributes).get("masc-chart", "")) if drawn else None, depth, lead)
+                    if said and all(sheet.name != said for sheet in found[tables_before:]):
+                        lines.append(workbook.Words(said, depth))
+                case {"t": "BulletList" | "OrderedList"}:
+                    for marker, inner in list_items(block):
+                        visit(inner, figure, chart, depth + 1, lead + marker)
+                        lead = ""
+                case {"t": "DefinitionList", "c": list(items)}:
+                    for term, definitions in items:
+                        name = one_line([{"t": "Plain", "c": term}])
+                        if not any(definitions):
+                            lines.append(workbook.Words(lead + name, depth))
+                        for definition in definitions:
+                            visit(definition, figure, chart, depth, f"{lead}{name}: ")
+                        lead = ""
+                case {"t": "Plain" | "Para" | "LineBlock" | "CodeBlock"}:
+                    if said := text([block]):
+                        lines.append(workbook.Words(lead + said, depth))
+                case {"t": "HorizontalRule"}:
+                    pass
+                case _:
+                    raise ValueError(f"unknown block element {block.get('t')}")
+            if len(lines) > before:
+                lead = ""
 
     match document:
-        case {"blocks": list(blocks)}:
+        case {"meta": dict(meta), "blocks": list(blocks)}:
+            # The page gives its title only when no heading says it.
+            if title := page_title(meta):
+                lines.append(workbook.Heading(1, title))
             visit(blocks)
-    return found
+        case _:
+            raise ValueError("expected a pandoc document")
+    return found, lines
 
 
 def pictures_and_words(node: object) -> Iterator[bool]:
@@ -437,6 +479,63 @@ def without_media(node: object, held: list[dict[str, object]]) -> object:
             return kept
         case _:
             return node
+
+
+@dataclass(frozen=True, slots=True)
+class ChartTable:
+    heading: str  # the one over its chart
+    name: list[dict[str, object]]  # what the chart and the table say of themselves
+    table: dict[str, object]
+
+
+def with_chart_tables_last(document: dict[str, object]) -> dict[str, object]:
+    """The same document with the table behind each drawn chart after everything else, under the name of its chart.
+
+    A chart shortens some of its numbers, and the table has them all.
+    """
+    held: list[ChartTable] = []
+    heading = ""
+
+    def without(node: object, caption: list[dict[str, object]]) -> object:
+        nonlocal heading
+        match node:
+            case {"t": "Header"}:
+                heading = one_line([node])
+                return node
+            case {"t": "Figure", "c": [shape, [short, list(said)], list(inner)]}:
+                return {"t": "Figure", "c": [shape, [short, said], without(inner, said)]}
+            case dict():
+                return {key: without(value, caption) for key, value in node.items()}
+            case list():
+                kept = []
+                for item in node:
+                    match item:
+                        case {"t": "Table", "c": [[_, _, list(attributes)], [_, list(said)], *_]} if (
+                            "masc-chart-table" in dict(attributes)
+                        ):
+                            held.append(ChartTable(heading, [*caption, *said], item))
+                        case _:
+                            kept.append(without(item, caption))
+                return kept
+            case _:
+                return node
+
+    match document:
+        case {"blocks": list(blocks)}:
+            kept = without(blocks, [])
+        case _:
+            raise ValueError("expected a pandoc document")
+    names = Counter(one_line(chart.name) for chart in held)
+    last: list[dict[str, object]] = []
+    for chart in held:
+        name = one_line(chart.name)
+        # Two charts of one name are told apart by the headings over them.
+        over = [{"t": "Plain", "c": [{"t": "Str", "c": chart.heading}]}] if chart.heading and (not name or names[name] > 1) else []
+        shape, [short, _], *cells = chart.table["c"]
+        last.append({"t": "Table", "c": [shape, [short, [*over, *chart.name]], *cells]})
+    if last:
+        last.insert(0, {"t": "Header", "c": [2, ["", [], []], [{"t": "Str", "c": CHART_TABLES}]]})
+    return {**document, "blocks": [*kept, *last]}
 
 
 def slide_blocks(blocks: list[dict[str, object]]) -> Iterator[dict[str, object]]:

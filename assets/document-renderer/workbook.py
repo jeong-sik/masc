@@ -1,13 +1,18 @@
 """Write tables as an Excel workbook, one sheet for each.
 
+Each table starts at A1, where the formulas of its page count from. What the
+page says beside its tables goes on a sheet of its own in front of them.
+
 A cell becomes a number or a date only when Excel shows it again exactly as it
 was written. Everything else stays text, and text is never read as a formula.
 A formula comes from what the page says of a cell, beside the text it shows.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+import math
 import re
 from typing import Literal
 import unicodedata
@@ -22,10 +27,13 @@ LINE = "#D5DCE5"
 HEAD_LINE = "#94A3B8"
 HEAD_FILL = "#E8EDF4"
 LABEL_FILL = "#F6F8FB"
+INPUT_FILL = "#FFF6CC"
+LINK = "#1D5FBF"
 HEAT_LOW, HEAT_HIGH = "#F4F8FE", "#86AEEA"
 SERIES_COLORS = ("#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#008300", "#4A3AA7", "#E34948")
 
 LONGEST_CELL = 32767  # characters, a limit of Excel
+LONGEST_LINK = 2079  # more of its text, and XlsxWriter writes no link at all
 LONGEST_SHEET_NAME = 31
 FIRST_YEAR = 1901  # Excel counts a February 29 in 1900.
 # Widths are counted in digits of the workbook's font.
@@ -33,7 +41,12 @@ NARROWEST_COLUMN, WIDEST_COLUMN, CELL_PADDING, FILTER_BUTTON = 8, 56, 4, 3
 WIDEST_PORTRAIT_SHEET = 95
 A4 = 9
 WHOLE_WIDTH_ON_ONE_PAGE = (1, 0)
+LINE_HEIGHT = 17  # points, for the workbook's font at its usual size
 CHART_SIZE = {"width": 640, "height": 360}
+TEXT_SHEET = "안내"
+TITLE_SIZE, SECTION_SIZE, PART_SIZE = 18, 13, 11
+INPUTS_SAID = "노란 칸의 숫자를 고치면 수식이 든 칸이 따라 바뀝니다."
+TEXT_STAYS_SAID = "표의 숫자를 고쳐도 이 시트의 글은 바뀌지 않습니다."
 # The answer to the author of a page holds this many, and says how many there are.
 MOST_PROBLEMS_TOLD = 20
 NOTE_LOOK = {"author": "masc", "font_name": FONT, "font_size": 9, "width": 320, "height": 120}
@@ -79,6 +92,29 @@ class Sheet:
     @property
     def body(self) -> range:
         return range(self.head, len(self.rows) - self.foot)
+
+
+@dataclass(frozen=True, slots=True)
+class Heading:
+    level: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Words:
+    text: str
+    depth: int = 0  # how many lists hold it
+
+
+@dataclass(frozen=True, slots=True)
+class TableHere:
+    """Where a table stood among the text. Its sheet is [number] places into the list of sheets."""
+
+    number: int
+    lead: str = ""  # the mark or the term that the page put in front of it
+
+
+Line = Heading | Words | TableHere
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +254,25 @@ def read_formulas(sheet: Sheet, values: list[list[Value]]) -> dict[sheet_formula
     return found | {
         place: result for place, result in settled.items()
         if place in named or isinstance(result, sheet_formula.Kept)
+    }
+
+
+def inputs(
+    sheet: Sheet, values: list[list[Value]], formulas: dict[sheet_formula.Place, sheet_formula.Kept | sheet_formula.Refused]
+) -> set[sheet_formula.Place]:
+    """The numbers to change in a table that its page wrote formulas for: what the formulas read and do not work out.
+
+    The colors of a heat map already say something of each number, so it marks none.
+    """
+    if sheet.chart == "heatmap":
+        return set()
+    kept = {place: formula.term for place, formula in formulas.items() if isinstance(formula, sheet_formula.Kept)}
+    if not any((row, column) in kept for row, column, _ in sheet.formulas):
+        return set()
+    read = {place for term in kept.values() for area in sheet_formula.references(term) for place in sheet_formula.places(area)}
+    return {
+        (row, column) for row, line in enumerate(values) for column, value in enumerate(line)
+        if isinstance(value, Number) and (row, column) in read and (row, column) not in formulas
     }
 
 
@@ -376,6 +431,55 @@ class Writer:
             case str():
                 page.write_string(row, column, value, self.format(**looks))
 
+    def text(self, lines: Sequence[Line], sheets: list[Sheet], names: list[str], name: str) -> None:
+        """What the page says beside its tables, one line under the other, with a link where each table stood."""
+        page = self.book.add_worksheet(name)
+        row = 0
+
+        def write(text: str, **looks: object) -> None:
+            nonlocal row
+            look = self.format(**{"bottom": 0, **looks})
+            for start in range(0, len(text), LONGEST_CELL):
+                page.write_string(row, 0, text[start:start + LONGEST_CELL], look)
+                row += 1
+
+        for line in lines:
+            match line:
+                case Heading(level, text):
+                    if row:
+                        row += 1
+                    size = TITLE_SIZE if level == 1 else SECTION_SIZE if level == 2 else PART_SIZE
+                    write(text, bold=True, font_size=size)
+                case Words(text, depth):
+                    write(text, indent=depth + 1)
+                case TableHere(number, lead):
+                    place = "internal:'" + names[number].replace("'", "''") + "'!A1"
+                    look = self.format(bottom=0, font_color=LINK, underline=1)
+                    page.write_url(row, 0, place, look, (lead + sheets[number].name)[:LONGEST_LINK])
+                    row += 1
+        if any(inputs(sheet, values := read_cells(sheet), read_formulas(sheet, values)) for sheet in sheets):
+            row += 1
+            write(TEXT_STAYS_SAID, font_color=MUTED)
+        page.set_column(0, 0, WIDEST_PORTRAIT_SHEET)
+        self.paper(page)
+
+    def under(self, page: object, row: int, widths: list[int], text: str) -> None:
+        """A line under a table and no wider than it, so that a chart beside the table does not cover it."""
+        look = self.format(bottom=0, font_color=MUTED)
+        if len(widths) > 1:
+            page.merge_range(row, 0, row, len(widths) - 1, text, look)
+        else:
+            page.write_string(row, 0, text, look)
+        # No reader of a workbook makes room for the lines of a merged cell.
+        lines = math.ceil((shown_width(text) + CELL_PADDING) / sum(widths))
+        page.set_row(row, lines * LINE_HEIGHT)
+
+    def paper(self, page: object) -> None:
+        page.hide_gridlines(2)
+        page.set_paper(A4)
+        page.fit_to_pages(*WHOLE_WIDTH_ON_ONE_PAGE)
+        page.set_footer("&C&P / &N")
+
     def sheet(self, sheet: Sheet, name: str) -> None:
         for row in sheet.rows:
             for text in row:
@@ -393,11 +497,15 @@ class Writer:
         }
         formulas = read_formulas(sheet, values)
         kept = {place: formula for place, formula in formulas.items() if isinstance(formula, sheet_formula.Kept)}
+        changed = inputs(sheet, values, formulas)
         for row, cells in enumerate(values):
             for column, value in enumerate(cells):
                 if (row, column) in covered:
                     continue
-                self.cell(page, row, column, value, self.looks(sheet, row, column, numbers), kept.get((row, column)))
+                looks = self.looks(sheet, row, column, numbers)
+                if (row, column) in changed:
+                    looks = {**looks, "bg_color": INPUT_FILL}
+                self.cell(page, row, column, value, looks, kept.get((row, column)))
         for row, column, source in sheet.formulas:
             match formulas[row, column]:
                 case sheet_formula.Refused() as refused:
@@ -411,15 +519,14 @@ class Writer:
         widths = column_widths(sheet, filtered)
         for column, width in enumerate(widths):
             page.set_column(column, column, width)
+        if changed:
+            self.under(page, len(values) + 1, widths, INPUTS_SAID)
         if filtered:
             page.autofilter(0, 0, sheet.body[-1], sheet.width - 1)
         if sheet.head and len(sheet.body) > 0:
             page.freeze_panes(sheet.head, sheet.labels if sheet.labels < sheet.width else 0)
             page.repeat_rows(0, sheet.head - 1)
-        page.hide_gridlines(2)
-        page.set_paper(A4)
-        page.fit_to_pages(*WHOLE_WIDTH_ON_ONE_PAGE)
-        page.set_footer("&C&P / &N")
+        self.paper(page)
         if sum(widths) > WIDEST_PORTRAIT_SHEET:
             page.set_landscape()
         if sheet.chart is not None and plottable(sheet, values):
@@ -509,11 +616,20 @@ def draft_sheets(tables: object) -> list[Sheet]:
     return sheets
 
 
-def write(sheets: list[Sheet], path: str) -> None:
+def says_more(sheets: list[Sheet], lines: Sequence[Line]) -> bool:
+    """Whether the page says anything that the names of its sheets do not."""
+    names = {sheet.name for sheet in sheets}
+    return any(isinstance(line, Words) or isinstance(line, Heading) and line.text not in names for line in lines)
+
+
+def write(sheets: list[Sheet], path: str, lines: Sequence[Line] = ()) -> None:
     import xlsxwriter
 
     used: set[str] = set()
+    names = [sheet_name(sheet.name, index, used) for index, sheet in enumerate(sheets, start=1)]
     with xlsxwriter.Workbook(path, {"in_memory": True}) as book:
         writer = Writer(book)
-        for index, sheet in enumerate(sheets, start=1):
-            writer.sheet(sheet, sheet_name(sheet.name, index, used))
+        if says_more(sheets, lines):
+            writer.text(lines, sheets, names, sheet_name(TEXT_SHEET, 0, used))
+        for sheet, name in zip(sheets, names, strict=True):
+            writer.sheet(sheet, name)

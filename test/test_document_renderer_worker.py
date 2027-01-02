@@ -349,6 +349,30 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(told["problems"][0], {"table": "틀림", "cell": "B2", "why": problems[1].why, "formula": "=2*3", "gives": "6"})
         self.assertEqual(told["unread"], 3)
 
+    def test_the_numbers_to_change_are_those_that_formulas_read(self) -> None:
+        def changed(*formulas: tuple[int, int, str]) -> set[str]:
+            rows = [["항목", "금액", "수량", "단가", "작년"], ["버스", "900", "2", "450", "800"], ["예비비", "50", "", "", "40"],
+                    ["합계", "950", "", "", "840"]]
+            sheet = workbook.Sheet("예산", rows, head=1, foot=1, formulas=formulas)
+            values = workbook.read_cells(sheet)
+            found = workbook.inputs(sheet, values, workbook.read_formulas(sheet, values))
+            return {sheet_formula.address(sheet_formula.Cell(*place)) for place in found}
+
+        # The reserve is a number that only the sum below it reads.
+        self.assertEqual(changed((1, 1, "=C2*D2")), {"C2", "D2", "B3", "E2", "E3"})
+        # A page that wrote no formula, or only one that does not hold, asks for no change.
+        self.assertEqual(changed(), set())
+        self.assertEqual(changed((1, 1, "=C2*3")), set())
+
+    def test_the_text_sheet_says_what_no_sheet_name_says(self) -> None:
+        sheet = workbook.Sheet("예산", [["a"]])
+        title, place = workbook.Heading(1, "2027 예산안"), workbook.TableHere(0)
+        for lines, expected in (
+            ([], False), ([workbook.Heading(1, "예산"), place], False), ([title, place], True), ([place, workbook.Words("메모")], True),
+        ):
+            with self.subTest(lines):
+                self.assertEqual(workbook.says_more([sheet], lines), expected)
+
     def test_every_total_row_is_looked_at(self) -> None:
         def quote(*formulas: tuple[int, int, str]) -> list[str]:
             rows = [["", "금액", "수량"], ["가", "200", "2"], ["나", "300", "3"], ["합계", "500", ""], ["부가세", "50", ""], ["총액", "550", ""]]
@@ -791,14 +815,14 @@ class PageTests(unittest.TestCase):
         document = {"meta": {}, "blocks": [
             table(row), heading, {"t": "Div", "c": [["", [], []], [table(row)]]}, table(row, caption="요약"),
         ]}
-        self.assertEqual([sheet.name for sheet in page_blocks.tables(document)], ["Sheet 1", "지점별", "요약"])
+        self.assertEqual([sheet.name for sheet in page_blocks.tables(document)[0]], ["Sheet 1", "지점별", "요약"])
 
     def test_a_sheet_keeps_what_the_table_says_about_its_rows(self) -> None:
         shaped = table([(1, 1, "서울"), (1, 1, "3")])
         shaped["c"][3] = [["", [], []], table([(1, 2, "지점별 건수")])["c"][4][0][3]]
         shaped["c"][4][0][1] = 1
         shaped["c"][5] = [["", [], []], table([(1, 1, "합계"), (1, 1, "3")])["c"][4][0][3]]
-        sheet, = page_blocks.tables({"meta": {}, "blocks": [shaped]})
+        (sheet,), _ = page_blocks.tables({"meta": {}, "blocks": [shaped]})
         self.assertEqual((sheet.head, sheet.foot, sheet.labels, sheet.merged), (1, 1, 1, ((0, 0, 1, 2),)))
         self.assertEqual(sheet.rows, [["지점별 건수", ""], ["서울", "3"], ["합계", "3"]])
 
@@ -806,12 +830,72 @@ class PageTests(unittest.TestCase):
         spanned = table([(2, 2, "버스"), (1, 1, "900,000")], [(1, 1, "288,000")])
         for row, source in enumerate(("=1", "=2")):
             spanned["c"][4][0][3][row][1][-1][0] = ["", ["n"], [["note", "x"], ["masc-formula", source]]]
-        sheet, = page_blocks.tables({"meta": {}, "blocks": [spanned]})
+        (sheet,), _ = page_blocks.tables({"meta": {}, "blocks": [spanned]})
         self.assertEqual(sheet.formulas, ((0, 2, "=1"), (1, 2, "=2")))
+
+    def test_the_text_beside_the_tables_keeps_its_order_and_their_places(self) -> None:
+        def header(level: int, text: str) -> dict[str, object]:
+            return {"t": "Header", "c": [level, ["", [], []], words(text)]}
+
+        def figure(caption: str, *inside: dict[str, object]) -> dict[str, object]:
+            return {"t": "Figure", "c": [["", [], []], [None, [para(caption)]], list(inside)]}
+
+        picture = {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], ["media/a.png", ""]]}]}
+        inner = {"t": "OrderedList", "c": [[3, {}, {}], [[para("안쪽")], [table([(1, 1, "a")], caption="재고")]]]}
+        document = {"meta": {}, "blocks": [
+            header(1, "견적서"),
+            {"t": "DefinitionList", "c": [[words("유효 기간"), [[para("1월 31일")]]], [words("담당"), [[]]]]},
+            table([(1, 1, "a")], caption="납품 내역"),
+            {"t": "BulletList", "c": [[para("바깥"), inner], [para("둘째")]]},
+            header(2, "그림"), figure("사진 이름", picture), figure("표의 이름", table([(1, 1, "a")])),
+        ]}
+        sheets, lines = page_blocks.tables(document)
+        self.assertEqual([sheet.name for sheet in sheets], ["납품 내역", "재고", "표의 이름"])
+        self.assertEqual(lines, [
+            workbook.Heading(1, "견적서"), workbook.Words("유효 기간: 1월 31일"), workbook.Words("담당"), workbook.TableHere(0),
+            workbook.Words("- 바깥", 1), workbook.Words("3. 안쪽", 2), workbook.TableHere(1, "4. "), workbook.Words("- 둘째", 1),
+            workbook.Heading(2, "그림"), workbook.Words("사진 이름"), workbook.TableHere(2),
+        ])
+        titled = {"meta": {"title": {"t": "MetaInlines", "c": words("예산")}}, "blocks": []}
+        self.assertEqual(page_blocks.tables(titled), ([], [workbook.Heading(1, "예산")]))
+
+    def charts_last(self, *blocks: dict[str, object]) -> list[object]:
+        moved = page_blocks.with_chart_tables_last({"meta": {}, "blocks": list(blocks)})
+        return [block.get("text", block.get("rows")) for block in self.layout(*moved["blocks"])["scaffold"]["blocks"]]
+
+    def chart(self, number: str, caption: str = "") -> dict[str, object]:
+        """A chart that the Dashboard drew, and the table that it folded."""
+        behind = table([(1, 1, number)])
+        behind["c"][0] = ["", [], [["masc-chart-table", ""]]]
+        drawing = {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], ["media/drawing-0.png", ""]]}]}
+        return {"t": "Figure", "c": [["", [], []], [None, [para(caption)] if caption else []], [drawing, behind]]}
+
+    def test_the_table_of_a_chart_follows_the_document(self) -> None:
+        # The picture in a cell is no chart, and neither is one that the author put beside an open table.
+        pictured = table([(1, 1, "1,200")])
+        pictured["c"][4][0][3][0][1][0][4][0]["c"].append({"t": "Image", "c": [["", [], []], [], ["media/a.png", ""]]})
+        beside = {"t": "Figure", "c": [["", [], [["masc-chart", "bar"]]], [None, [para("그리지 못함")]], [pictured]]}
+        self.assertEqual(
+            self.charts_last(self.chart("12100", "지점별"), beside, para("끝 글")),
+            ["", "지점별", [["1,200"]], "", "그리지 못함", "끝 글", page_blocks.CHART_TABLES, "지점별", [["12100"]]],
+        )
+        self.assertEqual(self.charts_last(table([(1, 1, "a")]), para("끝 글")), [[["a"]], "끝 글"])
+
+    def test_the_moved_tables_say_whose_numbers_they_hold(self) -> None:
+        def header(text: str) -> dict[str, object]:
+            return {"t": "Header", "c": [2, ["", [], []], words(text)]}
+
+        moved = self.charts_last(
+            header("강남점"), self.chart("1"), self.chart("2", "월별"), header("홍대점"), self.chart("3"), self.chart("4", "월별"),
+            self.chart("5", "요일별"),
+        )
+        self.assertEqual(moved[moved.index(page_blocks.CHART_TABLES) + 1:], [
+            "강남점", [["1"]], "강남점", "월별", [["2"]], "홍대점", [["3"]], "홍대점", "월별", [["4"]], "요일별", [["5"]],
+        ])
 
     def test_spans_that_cross_are_not_merged_twice(self) -> None:
         crossed = table([(1, 1, "a"), (2, 1, "b"), (1, 1, "c")], [(1, 3, "d")])
-        sheet, = page_blocks.tables({"meta": {}, "blocks": [crossed]})
+        (sheet,), _ = page_blocks.tables({"meta": {}, "blocks": [crossed]})
         self.assertEqual(sheet.merged, ((0, 1, 2, 1),))
 
     def test_a_sheet_has_the_chart_that_the_page_drew(self) -> None:
@@ -821,7 +905,7 @@ class PageTests(unittest.TestCase):
 
         drawing = {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], ["media/drawing-0.png", ""]]}]}
         plain = table([(1, 1, "10월"), (1, 1, "4")])
-        drawn, refused = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain), figure(plain)]})
+        (drawn, refused), _ = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain), figure(plain)]})
         self.assertEqual((drawn.name, drawn.chart), ("월별 건수", "line"))
         self.assertEqual((refused.name, refused.chart), ("월별 건수", None))
         # The table marks no head, and the chart took its first row for one.
@@ -830,7 +914,7 @@ class PageTests(unittest.TestCase):
         # may hold its own drawing under a kind that the Dashboard does not know.
         for kind, chart in (("Bar", "bar"), (" bar ", "bar"), ("donut", None), ("", None)):
             with self.subTest(kind=kind):
-                sheet, = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain, kind=kind)]})
+                (sheet,), _ = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain, kind=kind)]})
                 self.assertEqual((sheet.chart, sheet.rows), (chart, [["10월", "4"]]))
 
     def test_word_gets_the_parts_of_a_figure_one_below_the_other(self) -> None:

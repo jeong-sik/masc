@@ -22,6 +22,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import workbook
 
 RENDER_DPI = 110
@@ -513,13 +515,13 @@ def hwpx_text_width(hwpx_path: str) -> int:
         fail_refusal("corrupt", f"failed to read the page size of scaffolded hwpx: {exc}")
 
 
-def write_xlsx(sheets: "list[workbook.Sheet]", out_path: str) -> None:
+def write_xlsx(sheets: "list[workbook.Sheet]", out_path: str, lines: "Sequence[workbook.Line]" = ()) -> None:
     import workbook
 
     if not sheets:
         fail_refusal("empty_document", "xlsx export requires at least one table")
     try:
-        workbook.write(sheets, out_path)
+        workbook.write(sheets, out_path, lines)
     except ValueError as exc:
         fail_refusal("corrupt", str(exc))
 
@@ -745,20 +747,22 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         return out_path
     page, pictures = page_export.readable_page(files, workdir)
     tree = pandoc_tree(page, PAGE_READER, workdir)
-    if fmt == "docx":
-        write_word(tree, out_path, workdir)
-        return out_path
-    if fmt == "pptx":
-        # A page is one title with sections under it; each section is a slide.
-        write_from_tree(page_blocks.slides(tree), ["--slide-level=2"], out_path, workdir)
-        return out_path
     if fmt == "markdown":
         inside = {name: page_export.data_uri(path) for name, path in pictures.items()}
         embedded = page_blocks.with_embedded_pictures(tree, inside)
         write_from_tree(embedded, ["--to=gfm", "--wrap=none"], out_path, workdir)
         return out_path
     if fmt == "xlsx":
-        write_xlsx(page_blocks.tables(tree), out_path)
+        sheets, lines = page_blocks.tables(tree)
+        write_xlsx(sheets, out_path, lines)
+        return out_path
+    tree = page_blocks.with_chart_tables_last(tree)
+    if fmt == "docx":
+        write_word(tree, out_path, workdir)
+        return out_path
+    if fmt == "pptx":
+        # A page is one title with sections under it; each section is a slide.
+        write_from_tree(page_blocks.slides(tree), ["--slide-level=2"], out_path, workdir)
         return out_path
     spec = page_blocks.hwpx_spec(tree, can_follow)
     if spec is None:
@@ -795,7 +799,8 @@ def told_formulas(files: dict[str, str], workdir: str, written: int) -> dict[str
     apart = os.path.join(workdir, "tables")
     os.mkdir(apart)
     page, _ = page_export.readable_page(files, apart)
-    return workbook.told(page_blocks.tables(pandoc_tree(page, PAGE_READER, apart)), written)
+    sheets, _ = page_blocks.tables(pandoc_tree(page, PAGE_READER, apart))
+    return workbook.told(sheets, written)
 
 
 def handle_look(screen: str, first: str, payload: bytes) -> None:

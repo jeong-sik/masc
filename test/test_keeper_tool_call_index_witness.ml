@@ -4,7 +4,7 @@
    read line by line with [input_line]. A record saved by that code must still
    match, so every answer here is compared with that reading. *)
 
-module Witness = Keeper_tool_call_index.For_testing
+module Witness = Masc.Keeper_tool_call_index.For_testing
 
 let reference_extend digest line =
   Agent_core_sha256.(digest_string (to_hex digest ^ line ^ "\n"))

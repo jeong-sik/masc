@@ -694,6 +694,57 @@ let fold_spans ~start ~wants ~f =
     Keeper_tool_call_index.fold_spans ~store ~start ~wants ~f
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
+let empty_file_activity : Keeper_tool_call_index.file_activity =
+  { calls_in_window = 0
+  ; changes = []
+  ; incomplete_over_budget = 0
+  ; incomplete_malformed = 0
+  ; unattributed_over_budget = 0
+  ; unattributed_malformed = 0
+  }
+;;
+
+let empty_repository_activity : Keeper_tool_call_index.repository_activity =
+  { changes = []
+  ; incomplete = 0
+  ; unattributed = 0
+  }
+;;
+
+let read_file_activity ~codebase ~repo_id ~file_path ~(window_hours : float) () =
+  if not (Float.is_finite window_hours) || window_hours <= 0.0
+  then Ok empty_file_activity
+  else (
+    let state = Atomic.get store_state in
+    match state.store, state.configured with
+    | None, None -> Ok empty_file_activity
+    | None, Some (_, dir) ->
+      Error (Index_unavailable ("keeper tool-call log store failed to open: " ^ dir))
+    | Some (store, _, _), (Some _ | None) ->
+      let now = Time_compat.now () in
+      let from = now -. (window_hours *. Masc_time_constants.hour) in
+      Keeper_tool_call_index.file_activity
+        ~store ~codebase ~repo_id ~file_path ~from ~until:Float.max_float
+      |> Result.map_error (fun detail -> Index_unavailable detail))
+;;
+
+let read_repository_activity ~repo_id ~codebase ~(window_hours : float) () =
+  if not (Float.is_finite window_hours) || window_hours <= 0.0
+  then Ok empty_repository_activity
+  else (
+    let state = Atomic.get store_state in
+    match state.store, state.configured with
+    | None, None -> Ok empty_repository_activity
+    | None, Some (_, dir) ->
+      Error (Index_unavailable ("keeper tool-call log store failed to open: " ^ dir))
+    | Some (store, _, _), (Some _ | None) ->
+      let now = Time_compat.now () in
+      let from = now -. (window_hours *. Masc_time_constants.hour) in
+      Keeper_tool_call_index.repository_activity
+        ~store ~repo_id ~codebase ~from ~until:Float.max_float
+      |> Result.map_error (fun detail -> Index_unavailable detail))
+;;
+
 
 let ts_of_entry (json : Yojson.Safe.t) : float option =
   match json with

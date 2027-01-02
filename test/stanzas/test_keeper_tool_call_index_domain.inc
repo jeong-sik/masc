@@ -6,9 +6,11 @@
   dated_jsonl
   eio
   eio_main
+  masc
+  masc.agent_core.digest
+  masc.agent_observation
   masc.fs_compat
   masc.masc_core
-  masc.keeper_tool_call_index
   sqlite3
   unix
   yojson))

@@ -290,6 +290,7 @@ let test_repository_activity_covers_all_writers () =
     let store = match Masc.Keeper_tool_call_log.store () with
       | Some store -> store | None -> fail "tool-call store was not initialized" in
     Fun.protect ~finally:(fun () ->
+      Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir:(Dated_jsonl.base_dir store);
       Dated_jsonl.close store;
       Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
     let append ~keeper ~repo ~input = Dated_jsonl.append store
@@ -344,11 +345,13 @@ let test_repository_activity_reads_the_recorded_attribution () =
     let store = match Masc.Keeper_tool_call_log.store () with
       | Some store -> store | None -> fail "tool-call store was not initialized" in
     Fun.protect ~finally:(fun () ->
+      Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir:(Dated_jsonl.base_dir store);
       Dated_jsonl.close store;
       Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
     let append ~keeper ~target_path ~codebase =
       Dated_jsonl.append store
         (`Assoc ["ts", `Float (Unix.gettimeofday ()); "keeper", `String keeper;
+          "execution_id", `String ("exec-" ^ keeper);
           "route_evidence", `Assoc ["descriptor_id", `String "agent.edit_file"];
           "action_radius", `Assoc ["target_path", `String target_path];
           "disposition", `String "completed";
@@ -385,6 +388,7 @@ let test_repository_activity_needs_no_canonical_remote () =
     let store = match Masc.Keeper_tool_call_log.store () with
       | Some store -> store | None -> fail "tool-call store was not initialized" in
     Fun.protect ~finally:(fun () ->
+      Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir:(Dated_jsonl.base_dir store);
       Dated_jsonl.close store;
       Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
     Dated_jsonl.append store
@@ -415,6 +419,187 @@ let test_repository_activity_needs_no_canonical_remote () =
       (get "/api/v1/ide/file-activity?repo_id=local&file_path=a.ml&window_hours=24")))
 ;;
 
+let test_activity_endpoints_parity_and_turn_ref () =
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
+    let repository = repository_fixture ~id:"masc" ~url:masc_remote ~local_path:base_path in
+    (match Repo_store.save_all ~base_path [repository] with Ok () -> () | Error e -> fail e);
+    Masc.Keeper_tool_call_log.init ~base_path ();
+    let store = match Masc.Keeper_tool_call_log.store () with
+      | Some store -> store | None -> fail "tool-call store was not initialized" in
+    Fun.protect ~finally:(fun () ->
+      Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir:(Dated_jsonl.base_dir store);
+      Dated_jsonl.close store;
+      Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
+    let now = Unix.gettimeofday () in
+    let masc_codebase = "github.com_jeong-sik_masc" in
+    let wkbl_codebase = "github.com_jeong-sik_wkbl" in
+    let edit_input =
+      `Assoc [ "file_path", `String "lib/a.ml"; "old_string", `String "old"; "new_string", `String "new" ]
+    in
+    let obs ~codebase ~turn_ref =
+      `Assoc
+        [ "attribution", `Assoc
+            [ "kind", `String "addressed"; "codebase", `String codebase
+            ; "path", `String "lib/a.ml"; "checkout", `Null ]
+        ; "turn_ref", `String turn_ref
+        ; "declared_progress", `Null
+        ]
+    in
+    let rows =
+      [ (* 1. producer-addressed In_repo *)
+        `Assoc
+          [ "ts", `Float (now -. 80.0); "keeper", `String "k-addressed"
+          ; "execution_id", `String "exec-http-1"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"; "input", edit_input
+          ; "tool_observation", obs ~codebase:masc_codebase ~turn_ref:"trace-http#11"
+          ]
+      ; (* 2. legacy repos/masc/lib/a.ml with top-level trace_id + keeper_turn_id *)
+        `Assoc
+          [ "ts", `Float (now -. 70.0); "keeper", `String "k-legacy"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"; "input", edit_input
+          ; "trace_id", `String "trace-legacy"; "keeper_turn_id", `Int 22
+          ]
+      ; (* 3. attribution override repos/masc -> wkbl *)
+        `Assoc
+          [ "ts", `Float (now -. 60.0); "keeper", `String "k-override"
+          ; "execution_id", `String "exec-http-3"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"; "input", edit_input
+          ; "tool_observation", obs ~codebase:wkbl_codebase ~turn_ref:"trace-wkbl#33"
+          ]
+      ; (* 4. In_bundle / At_absolute_path / On_endpoint unreadable -> not unattributed *)
+        `Assoc
+          [ "ts", `Float (now -. 50.0); "keeper", `String "k-bundle-ur"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "scratch/x.ml" ]
+          ; "disposition", `String "completed"; "input", `String "truncated"
+          ]
+      ; `Assoc
+          [ "ts", `Float (now -. 45.0); "keeper", `String "k-abs-ur"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "/tmp/x.ml" ]
+          ; "disposition", `String "completed"; "input", `Assoc []
+          ]
+      ; `Assoc
+          [ "ts", `Float (now -. 40.0); "keeper", `String "k-ep-ur"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml"; "endpoint", `String "ep1" ]
+          ; "disposition", `String "completed"; "input", `String "truncated"
+          ]
+      ; (* 5. over_budget ur_location=None ur_address=None *)
+        `Assoc
+          [ "ts", `Float (now -. 30.0); "keeper", `String "k-unattr"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "disposition", `String "completed"; "input", `String "truncated"
+          ]
+      ; (* 6. over_budget ur_location=None ur_address=Some *)
+        `Assoc
+          [ "ts", `Float (now -. 25.0); "keeper", `String "k-addr-noloc"
+          ; "execution_id", `String "exec-http-6"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "disposition", `String "completed"; "input", `String "truncated"
+          ; "tool_observation", obs ~codebase:masc_codebase ~turn_ref:"trace-http#66"
+          ]
+      ; (* 7. Unknown_descriptor with & without action_radius *)
+        `Assoc
+          [ "ts", `Float (now -. 20.0); "keeper", `String "k-unk-loc"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.unknown_v99" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"; "input", edit_input
+          ]
+      ; `Assoc
+          [ "ts", `Float (now -. 15.0); "keeper", `String "k-unk-noloc"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.unknown_v99" ]
+          ; "disposition", `String "completed"; "input", edit_input
+          ]
+      ; (* 8. Malformed Edit missing old_string *)
+        `Assoc
+          [ "ts", `Float (now -. 10.0); "keeper", `String "k-malformed"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", `Assoc [ "file_path", `String "lib/a.ml"; "new_string", `String "new" ]
+          ]
+      ]
+    in
+    List.iter (Dated_jsonl.append store) rows;
+    let tally = Masc.Keeper_tool_call_file_change.classify_all rows in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let file_resp =
+      dispatch router
+        (http_request ~meth:`GET ~headers:admin
+           ~path:"/api/v1/ide/file-activity?repo_id=masc&file_path=lib/a.ml&window_hours=24" ())
+    in
+    check_status "file-activity 200" 200 file_resp;
+    let file_data = file_resp |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
+    check int "calls_in_window matches classify_all"
+      (Masc.Keeper_tool_call_file_change.rows_counted tally)
+      (file_data |> Json.member "calls_in_window" |> Json.to_int);
+    let file_changes = file_data |> Json.member "changes" |> Json.to_list in
+    check (list string) "file-activity keepers" [ "k-addressed"; "k-legacy" ]
+      (List.map (fun c -> c |> Json.member "keeper" |> Json.to_string) file_changes);
+    check (list (option string)) "file-activity turn_ref JSON"
+      [ Some "trace-http#11"; Some "trace-legacy#22" ]
+      (List.map (fun c -> c |> Json.member "turn_ref" |> Json.to_string_option) file_changes);
+    check int "incomplete_over_budget" 1
+      (file_data |> Json.member "incomplete_over_budget" |> Json.to_int);
+    check int "incomplete_malformed" 2
+      (file_data |> Json.member "incomplete_malformed" |> Json.to_int);
+    check int "unattributed_over_budget" 2
+      (file_data |> Json.member "unattributed_over_budget" |> Json.to_int);
+    check int "unattributed_malformed" 1
+      (file_data |> Json.member "unattributed_malformed" |> Json.to_int);
+    let repo_resp =
+      dispatch router
+        (http_request ~meth:`GET ~headers:admin
+           ~path:"/api/v1/ide/repository-activity?repo_id=masc&window_hours=24" ())
+    in
+    check_status "repository-activity 200" 200 repo_resp;
+    let repo_data = repo_resp |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
+    let repo_changes = repo_data |> Json.member "changes" |> Json.to_list in
+    check (list (option string)) "repository-activity turn_ref JSON"
+      [ Some "trace-http#11"; Some "trace-legacy#22" ]
+      (List.map (fun c -> c |> Json.member "turn_ref" |> Json.to_string_option) repo_changes);
+    check int "repository-activity incomplete" 3
+      (repo_data |> Json.member "incomplete" |> Json.to_int);
+    check int "repository-activity unattributed excludes ur_address=Some" 2
+      (repo_data |> Json.member "unattributed" |> Json.to_int)))
+;;
+
+let test_activity_endpoints_return_503_when_index_unavailable () =
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
+    let repository = repository_fixture ~id:"masc" ~url:masc_remote ~local_path:base_path in
+    (match Repo_store.save_all ~base_path [repository] with Ok () -> () | Error e -> fail e);
+    Masc.Keeper_tool_call_log.init ~base_path ();
+    let store = match Masc.Keeper_tool_call_log.store () with
+      | Some store -> store | None -> fail "tool-call store was not initialized" in
+    let ledger_dir = Dated_jsonl.base_dir store in
+    Fun.protect ~finally:(fun () ->
+      Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+      Dated_jsonl.close store;
+      Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
+    let db_path = Masc.Keeper_tool_call_index.database_path ~ledger_dir in
+    Fs_compat.mkdir_p ledger_dir;
+    Unix.mkdir db_path 0o700;
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    List.iter
+      (fun (label, path) ->
+        let response = dispatch router (http_request ~meth:`GET ~path ~headers:admin ()) in
+        check_status (label ^ " returns 503 on index failure") 503 response;
+        let body = response |> response_body |> Yojson.Safe.from_string in
+        check bool (label ^ " ok=false") false (body |> Json.member "ok" |> Json.to_bool);
+        check string (label ^ " refusal code") "tool_call_store_unavailable"
+          (json_string_member label "code" body))
+      [ "file-activity", "/api/v1/ide/file-activity?repo_id=masc&file_path=lib/a.ml&window_hours=24"
+      ; "repository-activity", "/api/v1/ide/repository-activity?repo_id=masc&window_hours=24"
+      ]))
+;;
+
 let () =
   run
     "server_ide_http"
@@ -438,6 +623,10 @@ let () =
             test_file_activity_windows_keep_exact_query
         ; test_case "GET file activity without a token returns 401" `Quick
             test_file_activity_requires_auth
+        ; test_case "activity endpoints match classify_all across all 8 edge cases and emit turn_ref" `Quick
+            test_activity_endpoints_parity_and_turn_ref
+        ; test_case "activity endpoints return 503 when tool-call index is unavailable" `Quick
+            test_activity_endpoints_return_503_when_index_unavailable
         ] )
     ]
 ;;

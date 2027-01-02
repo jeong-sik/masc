@@ -2577,7 +2577,7 @@ let test_tool_time_isolation () =
 
 let test_projector_does_not_rebuild () =
   with_tool_rows @@ fun _ name _ append _ _ ->
-  let module Index = Keeper_tool_call_index in
+  let module Index = Masc.Keeper_tool_call_index in
   let store = Option.get (Masc.Keeper_tool_call_log.store ()) in
   append name "work" 1_700_000_000.;
   ignore (Result.get_ok (Index.recent_rows ~store ~keeper_name:name ~n:1 ()));
@@ -2622,7 +2622,7 @@ let test_tool_projection_index_error () =
   with_tool_rows @@ fun config name _ append _ observe ->
   append name "first" 1_700_000_000.;
   let ledger_dir = Option.get (Masc.Keeper_tool_call_log.store_dir ()) in
-  let index_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  let index_path = Masc.Keeper_tool_call_index.database_path ~ledger_dir in
   let meta = make_meta name in
   Unix.mkdir index_path 0o700;
   let _, detail = observe () in

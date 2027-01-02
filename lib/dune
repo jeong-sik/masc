@@ -405,7 +405,6 @@
   masc_compression
   masc_eio_context
   masc_cancel_safe
-  masc.keeper_tool_call_index
   masc_process
   fresh_file_write
   masc.masc_exec

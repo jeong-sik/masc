@@ -28,6 +28,7 @@ type t = {
   at : float;
   keeper : string;
   turn : int option;
+  turn_ref : string option;
   task_id : string option;
   execution_id : string option;
   line_evidence : Keeper_file_change_evidence.t option;
@@ -201,19 +202,41 @@ let location_of_row row =
         | None -> location_of_target ~target_path)
       (named_endpoint_of_row row))
 
-(* The address the write was attributed to when it committed (#57318). The
-   attribution is the producer's measurement of the file's checkout and
-   origin, so it is read as recorded and never rebuilt from the path. A row
+(* The observation the producer recorded when the call committed (#57318).
+   Its attribution is read as recorded and never rebuilt from the path. A row
    from before attribution carries none. *)
-let address_of_row row =
+let observation_of_row row =
   match Tool_observation.of_row row with
-  | Ok None -> Ok None
-  | Ok (Some observation) ->
-    Ok
-      (Option.map
-         (fun (addressed : Agent_observation.addressed) -> addressed.address)
-         (Tool_observation.addressed observation))
+  | Ok observation -> Ok observation
   | Error detail -> Error (Malformed ("tool observation: " ^ detail))
+
+let address_of_observation = function
+  | None -> None
+  | Some observation ->
+    Option.map
+      (fun (addressed : Agent_observation.addressed) -> addressed.address)
+      (Tool_observation.addressed observation)
+
+let address_of_row row =
+  Result.map address_of_observation (observation_of_row row)
+
+let turn_ref_of_ids row =
+  match optional_string row "trace_id", optional_int row "keeper_turn_id" with
+  | Some raw_trace, Some absolute_turn ->
+    (match Keeper_id.Trace_id.of_string raw_trace with
+     | Ok trace_id ->
+       Some
+         (Ids.Turn_ref.to_string
+            (Ids.Turn_ref.make
+               ~trace_id:(Keeper_id.Trace_id.to_string trace_id)
+               ~absolute_turn))
+     | Error _ -> None)
+  | Some _, None | None, (Some _ | None) -> None
+
+let turn_ref_of_row ~observation row =
+  match observation with
+  | Some (obs : Tool_observation.t) -> Some (Ids.Turn_ref.to_string obs.turn_ref)
+  | None -> turn_ref_of_ids row
 
 let writing_input_of_row row =
   match Json_field.assoc row "input" with
@@ -392,7 +415,7 @@ let classify row =
                            line_evidence)
                         (fun () ->
                           Result.bind (location_of_row row) @@ fun location ->
-                          Result.bind (address_of_row row) (fun address ->
+                          Result.bind (observation_of_row row) (fun observation ->
                             let at =
                               Option.value ~default:0.
                                 (Json_field.to_option (Json_field.float row "ts"))
@@ -402,11 +425,12 @@ let classify row =
                                  { at
                                  ; keeper
                                  ; turn = optional_int row "turn"
+                                 ; turn_ref = turn_ref_of_row ~observation row
                                  ; task_id = optional_string row "task_id"
                                  ; execution_id
                                  ; line_evidence
                                  ; location
-                                 ; address
+                                 ; address = address_of_observation observation
                                  ; kind
                                  ; succeeded
                                  })))))
@@ -415,6 +439,46 @@ let classify row =
        | Ok None -> Not_a_file_change
        | Ok (Some change) -> File_change change
        | Error detail -> Unreadable detail)
+
+type indexed_repo_location =
+  { repo_id : string
+  ; relative_path : string
+  }
+
+type indexed_unreadable_reason =
+  | Indexed_over_budget
+  | Indexed_malformed
+
+type index_facts =
+  | Indexed_not_file_change
+  | Indexed_file_change of { repo_location : indexed_repo_location option }
+  | Indexed_unreadable of
+      { reason : indexed_unreadable_reason
+      ; has_location : bool
+      ; repo_location : indexed_repo_location option
+      }
+
+let repo_location_of_location = function
+  | In_repo { repo_id; relative_path } -> Some { repo_id; relative_path }
+  | In_bundle _ | At_absolute_path _ | On_endpoint _ -> None
+
+let index_facts_of_row row =
+  match classify row with
+  | Not_a_file_change -> Indexed_not_file_change
+  | File_change change ->
+    Indexed_file_change { repo_location = repo_location_of_location change.location }
+  | Unreadable reason ->
+    let indexed_reason =
+      match reason with
+      | Input_exceeded_log_budget -> Indexed_over_budget
+      | Malformed _ -> Indexed_malformed
+    in
+    let has_location, repo_location =
+      match location_of_row row with
+      | Ok location -> true, repo_location_of_location location
+      | Error _ -> false, None
+    in
+    Indexed_unreadable { reason = indexed_reason; has_location; repo_location }
 
 type tally = {
   changes : t list;
@@ -636,6 +700,7 @@ let to_json change =
     [ ("at", `Float change.at)
     ; ("keeper", `String change.keeper)
     ; ("turn", Json_encode.option (fun turn -> `Int turn) change.turn)
+    ; ("turn_ref", Json_encode.option (fun id -> `String id) change.turn_ref)
     ; ("task_id", Json_encode.option (fun id -> `String id) change.task_id)
     ; ("execution_id", Json_encode.option (fun id -> `String id) change.execution_id)
     ; ( "line_evidence"

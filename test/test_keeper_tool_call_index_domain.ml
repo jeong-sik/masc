@@ -5,6 +5,8 @@
    the job's domain; outside Eio it runs in place. The host is process-wide and
    cannot be stopped, so every case here runs with it started. *)
 
+module Keeper_tool_call_index = Masc.Keeper_tool_call_index
+module Keeper_tool_call_file_change = Masc.Keeper_tool_call_file_change
 module Index = Keeper_tool_call_index.For_testing
 
 let domain_id () = (Domain.self () :> int)
@@ -578,6 +580,451 @@ let test_a_file_cut_under_a_read_is_read_again () =
   Alcotest.(check int) "the wanted row is read twice" 2 !reads;
   Alcotest.(check int) "and counted once" 1 handed_over
 
+let contains_substring ~haystack ~needle =
+  let hlen = String.length haystack in
+  let nlen = String.length needle in
+  let rec loop i =
+    i + nlen <= hlen
+    && (String.equal (String.sub haystack i nlen) needle || loop (i + 1))
+  in
+  loop 0
+;;
+
+let explain_query_plan ~db_path sql =
+  let db = Sqlite3.db_open db_path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+    let stmt = Sqlite3.prepare db ("EXPLAIN QUERY PLAN " ^ sql) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      let rec collect acc =
+        match Sqlite3.step stmt with
+        | Sqlite3.Rc.ROW -> collect (Sqlite3.column_text stmt 3 :: acc)
+        | Sqlite3.Rc.DONE -> String.concat "\n" (List.rev acc)
+        | rc -> Alcotest.fail ("EXPLAIN QUERY PLAN failed: " ^ Sqlite3.Rc.to_string rc)
+      in
+      collect []))
+;;
+
+let edit_input_json =
+  `Assoc
+    [ "file_path", `String "lib/a.ml"
+    ; "old_string", `String "old"
+    ; "new_string", `String "new"
+    ]
+;;
+
+let tool_obs_json ~codebase ~path ~turn_ref =
+  `Assoc
+    [ ( "attribution"
+      , `Assoc
+          [ "kind", `String "addressed"
+          ; "codebase", `String codebase
+          ; "path", `String path
+          ; "checkout", `Null
+          ] )
+    ; "turn_ref", `String turn_ref
+    ; "declared_progress", `Null
+    ]
+;;
+
+let test_v10_v11_schema_rebuild_and_wal_shm_cleanup () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let _path =
+    write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+      [ row "alpha" 100.0
+          [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "trace_id", `String "trace-rebuild"
+          ; "keeper_turn_id", `Int 4
+          ; "input", edit_input_json
+          ]
+      ]
+  in
+  let initial =
+    require_ok "initial v11 file_activity"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "initial change count" 1 (List.length initial.changes);
+  let db_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  (match read_single_pragma ~db_path "PRAGMA user_version" with
+   | Sqlite3.Data.INT version ->
+     Alcotest.(check int64) "v11 schema stamped" 11L version
+   | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.FLOAT _
+   | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+     Alcotest.fail "user_version is not an integer");
+  let write_orphan_sidecars sentinel =
+    List.iter
+      (fun suffix ->
+        Out_channel.with_open_bin (db_path ^ suffix) (fun oc -> output_string oc sentinel))
+      [ "-wal"; "-shm" ]
+  in
+  (* Simulate v10 DB with stale orphan -wal/-shm sidecars -> clean v10->v11 rebuild. *)
+  List.iter
+    (fun (label, simulated_version) ->
+      Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+      let db = Sqlite3.db_open db_path in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+        let rc = Sqlite3.exec db (Printf.sprintf "PRAGMA user_version=%d" simulated_version) in
+        Alcotest.(check bool) (label ^ ": stamped version") true (Sqlite3.Rc.is_success rc));
+      let sentinel = "ORPHAN-SIDECAR-SENTINEL-" ^ label in
+      write_orphan_sidecars sentinel;
+      let rebuilt =
+        require_ok (label ^ ": rebuild")
+          (Keeper_tool_call_index.file_activity ~store
+             ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+             ~from:0.0 ~until:200.0)
+      in
+      Alcotest.(check int) (label ^ ": change survives rebuild") 1 (List.length rebuilt.changes);
+      (match read_single_pragma ~db_path "PRAGMA user_version" with
+       | Sqlite3.Data.INT version ->
+         Alcotest.(check int64) (label ^ ": rebuilt to v11") 11L version
+       | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.FLOAT _
+       | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+         Alcotest.fail "user_version is not an integer");
+      Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+      List.iter
+        (fun suffix ->
+          let sidecar = db_path ^ suffix in
+          if Sys.file_exists sidecar then
+            let bytes = Fs_compat.load_file sidecar in
+            Alcotest.(check bool) (label ^ ": stale " ^ suffix ^ " sentinel removed") false
+              (contains_substring ~haystack:bytes ~needle:sentinel))
+        [ "-wal"; "-shm" ])
+    [ "v10->v11", 10; "future->v11 rollback inequality", 12 ];
+  (* Corrupt the DB plus orphan sidecars -> discard path removes DB + -wal + -shm and rebuilds. *)
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  Out_channel.with_open_bin db_path (fun oc -> output_string oc "corrupt-not-sqlite");
+  let discard_sentinel = "ORPHAN-DISCARD-SENTINEL" in
+  write_orphan_sidecars discard_sentinel;
+  let recovered =
+    require_ok "discard rebuild"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:0.0 ~until:200.0)
+  in
+  Alcotest.(check int) "authoritative row recovered after discard" 1 (List.length recovered.changes);
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  List.iter
+    (fun suffix ->
+      let sidecar = db_path ^ suffix in
+      if Sys.file_exists sidecar then
+        let bytes = Fs_compat.load_file sidecar in
+        Alcotest.(check bool) ("discard: stale " ^ suffix ^ " sentinel removed") false
+          (contains_substring ~haystack:bytes ~needle:discard_sentinel))
+    [ "-wal"; "-shm" ]
+;;
+
+let test_v11_activity_explain_query_plan_zero_table_scans () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let _path =
+    write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+      [ row "alpha" 100.0
+          [ "execution_id", `String "exec-plan-1"
+          ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", edit_input_json
+          ; "tool_observation", tool_obs_json ~codebase:"github.com_jeong-sik_masc" ~path:"lib/a.ml" ~turn_ref:"t#1"
+          ]
+      ; row "beta" 101.0
+          [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+          ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+          ; "disposition", `String "completed"
+          ; "input", `String "truncated over-budget input"
+          ]
+      ]
+  in
+  ignore
+    (require_ok "warm v11 index"
+       (Keeper_tool_call_index.file_activity ~store
+          ~codebase:"github.com_jeong-sik_masc" ~repo_id:"masc" ~file_path:"lib/a.ml"
+          ~from:0.0 ~until:200.0)
+     : Keeper_tool_call_index.file_activity);
+  let db_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  let checks =
+    [ "calls_in_window", Index.calls_in_window_sql, [ "COVERING INDEX rows_ts" ]
+    ; ( "file_activity_changes"
+      , Index.file_activity_changes_sql
+      , [ "rows_fc_codebase_file_ts"; "rows_fc_repo_file_ts" ] )
+    ; ( "file_activity_unreadable_counters"
+      , Index.file_activity_unreadable_counters_sql
+      , [ "COVERING INDEX rows_fc_unreadable_ts" ] )
+    ; ( "repository_activity_changes_with_codebase"
+      , Index.repository_activity_changes_with_codebase_sql
+      , [ "rows_fc_codebase_ts"; "rows_fc_repo_ts" ] )
+    ; ( "repository_activity_changes_without_codebase"
+      , Index.repository_activity_changes_without_codebase_sql
+      , [ "rows_fc_repo_ts" ] )
+    ; ( "repository_activity_unreadable_counters_with_codebase"
+      , Index.repository_activity_unreadable_counters_with_codebase_sql
+      , [ "COVERING INDEX rows_fc_unreadable_ts" ] )
+    ; ( "repository_activity_unreadable_counters_without_codebase"
+      , Index.repository_activity_unreadable_counters_without_codebase_sql
+      , [ "COVERING INDEX rows_fc_unreadable_ts" ] )
+    ]
+  in
+  List.iter
+    (fun (label, sql, expected_indexes) ->
+      let plan = explain_query_plan ~db_path sql in
+      Alcotest.(check bool) (label ^ " must not table-scan: " ^ plan) false
+        (contains_substring ~haystack:plan ~needle:"SCAN ");
+      List.iter
+        (fun index_name ->
+          Alcotest.(check bool) (label ^ " uses " ^ index_name ^ ": " ^ plan) true
+            (contains_substring ~haystack:plan ~needle:index_name))
+        expected_indexes)
+    checks
+;;
+
+(* All 8 ur_location = None & attribution parity edge cases from Stage 4 #1381
+   asserted against Keeper_tool_call_file_change.classify_all as ground truth. *)
+let test_v11_activity_8_edge_cases_parity_with_classify_all () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let masc_codebase = "github.com_jeong-sik_masc" in
+  let wkbl_codebase = "github.com_jeong-sik_wkbl" in
+  let mk_row keeper ts fields =
+    `Assoc (("ts", `Float ts) :: ("keeper", `String keeper) :: fields)
+  in
+  let in_window_rows =
+    [ (* Non-file-change read call: counted in calls_in_window only. *)
+      mk_row "reader" 100.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.read_file" ]
+        ; "disposition", `String "completed"
+        ; "input", `Assoc [ "file_path", `String "lib/a.ml" ]
+        ]
+    ; (* Case 1a: producer-addressed In_repo *)
+      mk_row "c1-in-repo" 101.0
+        [ "execution_id", `String "exec-c1a"
+        ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ; "tool_observation", tool_obs_json ~codebase:masc_codebase ~path:"lib/a.ml" ~turn_ref:"tr-c1a#1"
+        ]
+    ; (* Case 1b: producer-addressed In_bundle (own-clone) *)
+      mk_row "c1-own-clone" 102.0
+        [ "execution_id", `String "exec-c1b"
+        ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ; "tool_observation", tool_obs_json ~codebase:masc_codebase ~path:"lib/a.ml" ~turn_ref:"tr-c1b#2"
+        ]
+    ; (* Case 2a: legacy repos/<id>/<rel> targeting lib/a.ml with top-level trace/turn *)
+      mk_row "c2-legacy-a" 103.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "trace_id", `String "tr-c2a"
+        ; "keeper_turn_id", `Int 3
+        ; "input", edit_input_json
+        ]
+    ; (* Case 2b: legacy repos/<id>/<rel> targeting another file lib/b.ml *)
+      mk_row "c2-legacy-b" 104.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/b.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ]
+    ; (* Case 3: attribution override — repos/masc/lib/a.ml attributed to wkbl *)
+      mk_row "c3-override-wkbl" 105.0
+        [ "execution_id", `String "exec-c3"
+        ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ; "tool_observation", tool_obs_json ~codebase:wkbl_codebase ~path:"lib/a.ml" ~turn_ref:"tr-c3#4"
+        ]
+    ; (* Case 4a: In_bundle unreadable (ur_location = Some In_bundle -> MUST NOT increment unattributed) *)
+      mk_row "c4-bundle-ur" 106.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "scratch/tmp.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", `String "over-budget bundle"
+        ]
+    ; (* Case 4b: At_absolute_path unreadable (ur_location = Some At_absolute_path -> MUST NOT increment unattributed) *)
+      mk_row "c4-abs-ur" 107.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "/tmp/outside/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", `Assoc [ "file_path", `String "/tmp/outside/a.ml" ]
+        ]
+    ; (* Case 4c: On_endpoint unreadable (ur_location = Some On_endpoint -> MUST NOT increment unattributed) *)
+      mk_row "c4-endpoint-ur" 108.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml"; "endpoint", `String "build-box" ]
+        ; "disposition", `String "completed"
+        ; "input", `String "over-budget endpoint"
+        ]
+    ; (* Case 5: Input_exceeded_log_budget with ur_location = None & ur_address = None *)
+      mk_row "c5-unattr-budget" 109.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "disposition", `String "completed"
+        ; "input", `String "over-budget no location no address"
+        ]
+    ; (* Case 6: Input_exceeded_log_budget with ur_location = None & ur_address = Some (masc, lib/a.ml)
+         -> file-activity counts BOTH incomplete_over_budget AND unattributed_over_budget;
+            repo-activity counts incomplete but NOT unattributed! *)
+      mk_row "c6-addr-no-loc-budget" 110.0
+        [ "execution_id", `String "exec-c6"
+        ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "disposition", `String "completed"
+        ; "input", `String "over-budget addressed no action_radius"
+        ; "tool_observation", tool_obs_json ~codebase:masc_codebase ~path:"lib/a.ml" ~turn_ref:"tr-c6#6"
+        ]
+    ; (* Case 7a: Unknown_descriptor WITH action_radius (ur_location = Some In_repo) *)
+      mk_row "c7-unknown-with-radius" 111.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.future_unknown" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ]
+    ; (* Case 7b: Unknown_descriptor WITHOUT action_radius (ur_location = None, ur_address = None) *)
+      mk_row "c7-unknown-no-radius" 112.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.future_unknown" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ]
+    ; (* Case 8: Malformed Edit missing old_string on repos/masc/lib/a.ml *)
+      mk_row "c8-malformed-edit" 113.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", `Assoc [ "file_path", `String "lib/a.ml"; "new_string", `String "only-new" ]
+        ]
+    ]
+  in
+  let out_of_window_rows =
+    [ mk_row "too-old" 50.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ]
+    ; mk_row "at-until" 200.0
+        [ "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+        ; "action_radius", `Assoc [ "target_path", `String "repos/masc/lib/a.ml" ]
+        ; "disposition", `String "completed"
+        ; "input", edit_input_json
+        ]
+    ]
+  in
+  let all_lines =
+    List.map Yojson.Safe.to_string (out_of_window_rows @ in_window_rows)
+  in
+  ignore (write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl" all_lines);
+  let tally = Keeper_tool_call_file_change.classify_all in_window_rows in
+  let count_reason reason =
+    List.fold_left
+      (fun n (u : Keeper_tool_call_file_change.unreadable_row) ->
+        match reason, u.ur_reason with
+        | `Over_budget, Keeper_tool_call_file_change.Input_exceeded_log_budget -> n + 1
+        | `Malformed, Keeper_tool_call_file_change.Malformed _ -> n + 1
+        | `Over_budget, Keeper_tool_call_file_change.Malformed _
+        | `Malformed, Keeper_tool_call_file_change.Input_exceeded_log_budget -> n)
+      0
+  in
+  (* 1. file_activity parity *)
+  let expected_file_changes =
+    Keeper_tool_call_file_change.for_repo_file
+      ~repo_id:"masc" ~codebase:(Some masc_codebase) ~relative_path:"lib/a.ml" tally.changes
+  in
+  let expected_file_incomplete =
+    Keeper_tool_call_file_change.unreadable_for_repo_file
+      ~repo_id:"masc" ~codebase:(Some masc_codebase) ~relative_path:"lib/a.ml" tally.unreadable_rows
+  in
+  let expected_file_unattr =
+    List.filter
+      (fun (u : Keeper_tool_call_file_change.unreadable_row) -> Option.is_none u.ur_location)
+      tally.unreadable_rows
+  in
+  let actual_file =
+    require_ok "file_activity"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:masc_codebase ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:100.0 ~until:200.0)
+  in
+  Alcotest.(check int) "calls_in_window"
+    (Keeper_tool_call_file_change.rows_counted tally) actual_file.calls_in_window;
+  Alcotest.(check (list string)) "file_activity change keepers in order"
+    (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) expected_file_changes)
+    (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) actual_file.changes);
+  Alcotest.(check (list (option string))) "file_activity turn_refs preserved"
+    [ Some "tr-c1a#1"; Some "tr-c1b#2"; Some "tr-c2a#3" ]
+    (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.turn_ref) actual_file.changes);
+  Alcotest.(check int) "incomplete_over_budget"
+    (count_reason `Over_budget expected_file_incomplete) actual_file.incomplete_over_budget;
+  Alcotest.(check int) "incomplete_malformed"
+    (count_reason `Malformed expected_file_incomplete) actual_file.incomplete_malformed;
+  Alcotest.(check int) "unattributed_over_budget (includes ur_location=None && ur_address=Some)"
+    (count_reason `Over_budget expected_file_unattr) actual_file.unattributed_over_budget;
+  Alcotest.(check int) "unattributed_malformed (excludes In_bundle/At_absolute_path/On_endpoint)"
+    (count_reason `Malformed expected_file_unattr) actual_file.unattributed_malformed;
+  (* Sanity check exact expected numbers so a bug in both sides cannot mask itself. *)
+  Alcotest.(check (list int)) "exact 4-counter snapshot"
+    [ 1; 2; 2; 1 ]
+    [ actual_file.incomplete_over_budget
+    ; actual_file.incomplete_malformed
+    ; actual_file.unattributed_over_budget
+    ; actual_file.unattributed_malformed
+    ];
+  (* 2. repository_activity parity WITH codebase *)
+  let check_repo_parity label ~codebase =
+    let expected_repo_changes =
+      Keeper_tool_call_file_change.in_repository ~repo_id:"masc" ~codebase tally.changes
+    in
+    let expected_repo_incomplete =
+      List.length
+        (Keeper_tool_call_file_change.unreadable_in_repository
+           ~repo_id:"masc" ~codebase tally.unreadable_rows)
+    in
+    let expected_repo_unattr =
+      List.length
+        (List.filter
+           (fun (u : Keeper_tool_call_file_change.unreadable_row) ->
+             Option.is_none u.ur_location && Option.is_none u.ur_address)
+           tally.unreadable_rows)
+    in
+    let actual_repo =
+      require_ok label
+        (Keeper_tool_call_index.repository_activity ~store
+           ~repo_id:"masc" ~codebase ~from:100.0 ~until:200.0)
+    in
+    Alcotest.(check (list string)) (label ^ ": keepers in order")
+      (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) expected_repo_changes)
+      (List.map (fun (c : Keeper_tool_call_file_change.t) -> c.keeper) actual_repo.changes);
+    Alcotest.(check int) (label ^ ": incomplete") expected_repo_incomplete actual_repo.incomplete;
+    Alcotest.(check int) (label ^ ": unattributed") expected_repo_unattr actual_repo.unattributed;
+    actual_repo
+  in
+  let repo_with_cb = check_repo_parity "repo with codebase" ~codebase:(Some masc_codebase) in
+  Alcotest.(check (pair int int)) "repo with codebase exact (incomplete, unattributed)"
+    (3, 2) (repo_with_cb.incomplete, repo_with_cb.unattributed);
+  let repo_no_cb = check_repo_parity "repo without codebase" ~codebase:None in
+  Alcotest.(check (pair int int)) "repo without codebase exact (incomplete, unattributed)"
+    (2, 2) (repo_no_cb.incomplete, repo_no_cb.unattributed);
+  (* 3. Empty window & invalid bounds *)
+  let empty =
+    require_ok "empty file_activity window"
+      (Keeper_tool_call_index.file_activity ~store
+         ~codebase:masc_codebase ~repo_id:"masc" ~file_path:"lib/a.ml"
+         ~from:150.0 ~until:150.0)
+  in
+  Alcotest.(check int) "empty window has 0 calls" 0 empty.calls_in_window;
+  Alcotest.(check bool) "inverted window refused" true
+    (Result.is_error
+       (Keeper_tool_call_index.file_activity ~store
+          ~codebase:masc_codebase ~repo_id:"masc" ~file_path:"lib/a.ml"
+          ~from:200.0 ~until:100.0));
+  Alcotest.(check bool) "non-finite bound refused" true
+    (Result.is_error
+       (Keeper_tool_call_index.repository_activity ~store
+          ~repo_id:"masc" ~codebase:None ~from:Float.nan ~until:200.0))
+;;
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -633,5 +1080,11 @@ let () =
             test_a_name_the_first_read_cuts_is_not_mistaken;
           Alcotest.test_case "a file cut under a read is read again" `Quick
             test_a_file_cut_under_a_read_is_read_again;
+          Alcotest.test_case "v10/v11 schema rebuild and -wal/-shm sidecar cleanup" `Quick
+            test_v10_v11_schema_rebuild_and_wal_shm_cleanup;
+          Alcotest.test_case "v11 activity EXPLAIN QUERY PLAN uses partial/covering indexes with zero scans" `Quick
+            test_v11_activity_explain_query_plan_zero_table_scans;
+          Alcotest.test_case "v11 activity matches classify_all across all 8 edge cases" `Quick
+            test_v11_activity_8_edge_cases_parity_with_classify_all;
         ] );
     ]

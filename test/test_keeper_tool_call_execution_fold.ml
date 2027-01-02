@@ -1,4 +1,4 @@
-module Index = Keeper_tool_call_index
+module Index = Masc.Keeper_tool_call_index
 
 let with_store f =
   let root = Filename.temp_file "execution-fold-" ".store" in

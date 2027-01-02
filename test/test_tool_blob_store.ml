@@ -1955,7 +1955,7 @@ let test_maintenance_skips_open_tool_call_read_index_and_wal_sidecars () =
              Dated_jsonl.close ledger_store
            | None -> ());
           Masc.Keeper_tool_call_log.reset_for_testing ();
-          Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+          Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
         (fun () ->
           Masc.Keeper_tool_call_log.log_call
             ~keeper_name:"keeper-tool-log"
@@ -1976,7 +1976,7 @@ let test_maintenance_skips_open_tool_call_read_index_and_wal_sidecars () =
              Alcotest.(check int) "indexed row read back" 1 (List.length rows)
            | Error (Masc.Keeper_tool_call_log.Index_unavailable detail) ->
              Alcotest.failf "read_recent failed: %s" detail);
-          let db_path = Keeper_tool_call_index.database_path ~ledger_dir in
+          let db_path = Masc.Keeper_tool_call_index.database_path ~ledger_dir in
           Alcotest.(check bool)
             "SQLite read index exists"
             true

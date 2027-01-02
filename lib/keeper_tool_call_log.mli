@@ -254,6 +254,34 @@ val fold_spans :
     [wants] and [f] hold here. An unconfigured store has no [ledger_from] and
     folds nothing. *)
 
+val read_file_activity :
+  codebase:string ->
+  repo_id:string ->
+  file_path:string ->
+  window_hours:float ->
+  unit ->
+  (Keeper_tool_call_index.file_activity, index_error) result
+(** Indexed file-change activity for one file of [repo_id] over the trailing
+    [window_hours], answered through {!Keeper_tool_call_index.file_activity}.
+
+    Returns [Error (Index_unavailable _)] when the configured store failed to
+    open or the derived index cannot be advanced or read back — never silently
+    falls back to an empty answer. An unconfigured store (never initialized)
+    returns empty activity. *)
+
+val read_repository_activity :
+  repo_id:string ->
+  codebase:string option ->
+  window_hours:float ->
+  unit ->
+  (Keeper_tool_call_index.repository_activity, index_error) result
+(** Indexed file-change activity for [repo_id] over the trailing [window_hours],
+    answered through {!Keeper_tool_call_index.repository_activity}.
+
+    Returns [Error (Index_unavailable _)] on store or index failure rather than
+    silently returning empty activity. An unconfigured store returns empty
+    activity. *)
+
 val file_change_tally :
   ?keeper_name:string ->
   window_hours:float ->

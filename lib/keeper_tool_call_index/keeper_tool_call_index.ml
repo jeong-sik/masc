@@ -9,7 +9,7 @@ open Result.Syntax
 (* Bumped when a file made with the earlier schema could not answer a read
    below. A file that does not carry this number is deleted and rebuilt: the
    index is derived, so there is nothing to migrate. *)
-let schema_version = 10
+let schema_version = 11
 
 let database_path ~ledger_dir =
   Filename.concat ledger_dir Common.tool_call_read_index_basename
@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS rows (
   codebase TEXT,
   file_path TEXT,
   observation_invalid INTEGER NOT NULL,
+  is_file_change INTEGER NOT NULL CHECK (is_file_change IN (0, 1)),
+  repo_id TEXT,
+  repo_file_path TEXT,
+  unreadable_reason TEXT CHECK (unreadable_reason IS NULL OR unreadable_reason IN ('over_budget', 'malformed')),
+  ur_has_location INTEGER NOT NULL CHECK (ur_has_location IN (0, 1)),
   PRIMARY KEY (ledger_path, ledger_offset)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rows_keeper_ts ON rows(keeper_name, ts);
@@ -37,6 +42,21 @@ CREATE INDEX IF NOT EXISTS rows_keeper_turn
 CREATE INDEX IF NOT EXISTS rows_keeper_execution ON rows(keeper_name, execution_id);
 CREATE INDEX IF NOT EXISTS rows_codebase_ts ON rows(codebase, ts, ledger_path, ledger_offset);
 CREATE INDEX IF NOT EXISTS rows_observation_invalid ON rows(observation_invalid);
+CREATE INDEX IF NOT EXISTS rows_fc_codebase_file_ts
+  ON rows(codebase, file_path, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_repo_file_ts
+  ON rows(repo_id, repo_file_path, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_codebase_ts
+  ON rows(codebase, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_repo_ts
+  ON rows(repo_id, ts, ledger_path, ledger_offset)
+  WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_fc_unreadable_ts
+  ON rows(ts, unreadable_reason, ur_has_location, codebase, file_path, repo_id, repo_file_path, ledger_path, ledger_offset)
+  WHERE unreadable_reason IS NOT NULL;
 CREATE TABLE IF NOT EXISTS execution_identities (
   keeper_name TEXT NOT NULL,
   execution_id TEXT NOT NULL,
@@ -263,6 +283,28 @@ let open_database ~path ~initialize =
   | Sys_error detail -> Error ("open index: " ^ detail)
 ;;
 
+let unlink_ignore_enoent path =
+  try Unix.unlink path with
+  | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+;;
+
+let unlink_best_effort path =
+  try Unix.unlink path with
+  | Unix.Unix_error _ -> ()
+;;
+
+let remove_database_files path =
+  unlink_ignore_enoent path;
+  unlink_ignore_enoent (path ^ "-wal");
+  unlink_ignore_enoent (path ^ "-shm")
+;;
+
+let remove_database_files_best_effort path =
+  unlink_best_effort path;
+  unlink_best_effort (path ^ "-wal");
+  unlink_best_effort (path ^ "-shm")
+;;
+
 (* A file whose version does not match is not migrated. It is removed and
    made again from the ledger, which is the only authority either way. *)
 let open_store ~ledger_dir =
@@ -290,7 +332,7 @@ let open_store ~ledger_dir =
       ; continuity_names = Hashtbl.create 8
       }
   | None ->
-    Sys.remove path;
+    remove_database_files path;
     let* db = open_database ~path ~initialize:(configure ~stamp_version:true) in
     Ok
       { db
@@ -413,6 +455,18 @@ let ts_of_row json =
   | _ -> None
 ;;
 
+type indexed_row =
+  { keeper : string
+  ; ts : float
+  ; execution_id : string option
+  ; codebase : string option
+  ; file_path : string option
+  ; observation_invalid : bool
+  ; answer_sources : string list option
+  ; turn : (string option * int) option
+  ; file_change_facts : Keeper_tool_call_file_change.index_facts
+  }
+
 (* A row with no keeper or no timestamp cannot answer either query, so it is
    not indexed. It stays in the ledger, which is where it is authoritative. *)
 let indexable line =
@@ -450,14 +504,46 @@ let indexable line =
               Some (Agent_observation.Code_address.codebase addressed.address),
               Some (Agent_observation.Code_address.path addressed.address), invalid)
        in
-       Ok (Some (keeper, ts, execution_id_of_row json, codebase, file_path, observation_invalid, answer_source_ids_of_row json, turn_identity json))
+       let file_change_facts = Keeper_tool_call_file_change.index_facts_of_row json in
+       Ok
+         (Some
+            { keeper
+            ; ts
+            ; execution_id = execution_id_of_row json
+            ; codebase
+            ; file_path
+            ; observation_invalid
+            ; answer_sources = answer_source_ids_of_row json
+            ; turn = turn_identity json
+            ; file_change_facts
+            })
      | _ -> Ok None)
 ;;
 
 let insert_sql =
   "INSERT OR REPLACE INTO rows (ledger_path, ledger_offset, ledger_length, ts, \
-   keeper_name, execution_id, codebase, file_path, observation_invalid, trace_id, keeper_turn_id) \
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+   keeper_name, execution_id, codebase, file_path, observation_invalid, trace_id, keeper_turn_id, \
+   is_file_change, repo_id, repo_file_path, unreadable_reason, ur_has_location) \
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+;;
+
+let file_change_columns_of_facts (facts : Keeper_tool_call_file_change.index_facts) =
+  match facts with
+  | Keeper_tool_call_file_change.Indexed_not_file_change ->
+    0, None, None, None, 0
+  | Keeper_tool_call_file_change.Indexed_file_change { repo_location } ->
+    let repo_id = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.repo_id) repo_location in
+    let repo_file_path = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.relative_path) repo_location in
+    1, repo_id, repo_file_path, None, 1
+  | Keeper_tool_call_file_change.Indexed_unreadable { reason; has_location; repo_location } ->
+    let reason_text =
+      match reason with
+      | Keeper_tool_call_file_change.Indexed_over_budget -> "over_budget"
+      | Keeper_tool_call_file_change.Indexed_malformed -> "malformed"
+    in
+    let repo_id = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.repo_id) repo_location in
+    let repo_file_path = Option.map (fun (r : Keeper_tool_call_file_change.indexed_repo_location) -> r.relative_path) repo_location in
+    0, repo_id, repo_file_path, Some reason_text, (if has_location then 1 else 0)
 ;;
 
 let insert_answer_source_sql =
@@ -945,8 +1031,21 @@ let advance_file
                 in
                 match row with
                 | None -> Ok ()
-                | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources, turn) ->
+                | Some
+                    { keeper
+                    ; ts
+                    ; execution_id
+                    ; codebase
+                    ; file_path
+                    ; observation_invalid
+                    ; answer_sources
+                    ; turn
+                    ; file_change_facts
+                    } ->
                   last_row := here;
+                  let is_file_change, repo_id, repo_file_path, unreadable_reason, ur_has_location =
+                    file_change_columns_of_facts file_change_facts
+                  in
                   let* () =
                     Sql.run_prepared store.db ~operation:"insert row" insert
                       [ Sqlite3.Data.TEXT path
@@ -960,6 +1059,11 @@ let advance_file
                       ; int (if observation_invalid then 1 else 0)
                       ; Sqlite3.Data.opt_text (Option.bind turn fst)
                       ; (match turn with None -> Sqlite3.Data.NULL | Some (_, n) -> int n)
+                      ; int is_file_change
+                      ; Sqlite3.Data.opt_text repo_id
+                      ; Sqlite3.Data.opt_text repo_file_path
+                      ; Sqlite3.Data.opt_text unreadable_reason
+                      ; int ur_has_location
                       ]
                   in
                   match answer_sources with
@@ -1417,7 +1521,7 @@ let with_index_opt ~on_scan ~store:ledger ~read =
       Log.Keeper.warn "deleting tool-call read index %s to rebuild it from the ledger: %s"
         (database_path ~ledger_dir) because;
       drop_store ~ledger_dir;
-      try Sys.remove (database_path ~ledger_dir) with Sys_error _ -> ()
+      remove_database_files_best_effort (database_path ~ledger_dir)
     in
     try
       match attempt () with
@@ -1801,9 +1905,300 @@ let fold_by_answer_source ~store ~keeper_name ~source_id ~init ~f =
     folded
 ;;
 
+type file_activity =
+  { calls_in_window : int
+  ; changes : Keeper_tool_call_file_change.t list
+  ; incomplete_over_budget : int
+  ; incomplete_malformed : int
+  ; unattributed_over_budget : int
+  ; unattributed_malformed : int
+  }
+
+type repository_activity =
+  { changes : Keeper_tool_call_file_change.t list
+  ; incomplete : int
+  ; unattributed : int
+  }
+
+let calls_in_window_sql =
+  "SELECT COUNT(*) FROM rows WHERE ts >= ? AND ts < ?"
+;;
+
+let file_activity_changes_sql =
+  "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM ( \
+     SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+     FROM rows \
+     WHERE is_file_change = 1 AND codebase IS NOT NULL \
+       AND codebase = ? AND file_path = ? AND ts >= ? AND ts < ? \
+     UNION ALL \
+     SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+     FROM rows \
+     WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL \
+       AND repo_id = ? AND repo_file_path = ? AND ts >= ? AND ts < ? \
+   ) \
+   ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC"
+;;
+
+let file_activity_unreadable_counters_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'over_budget' \
+                       AND ((codebase = ? AND file_path = ?) \
+                            OR (codebase IS NULL AND repo_id = ? AND repo_file_path = ?)) \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'malformed' \
+                       AND ((codebase = ? AND file_path = ?) \
+                            OR (codebase IS NULL AND repo_id = ? AND repo_file_path = ?)) \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'over_budget' AND ur_has_location = 0 \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN unreadable_reason = 'malformed' AND ur_has_location = 0 \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_changes_with_codebase_sql =
+  "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM ( \
+     SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+     FROM rows \
+     WHERE is_file_change = 1 AND codebase IS NOT NULL \
+       AND codebase = ? AND ts >= ? AND ts < ? \
+     UNION ALL \
+     SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+     FROM rows \
+     WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL \
+       AND repo_id = ? AND ts >= ? AND ts < ? \
+   ) \
+   ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC"
+;;
+
+let repository_activity_changes_without_codebase_sql =
+  "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+   FROM rows \
+   WHERE is_file_change = 1 AND codebase IS NULL AND repo_id IS NOT NULL \
+     AND repo_id = ? AND ts >= ? AND ts < ? \
+   ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC"
+;;
+
+let repository_activity_unreadable_counters_with_codebase_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN codebase = ? OR (codebase IS NULL AND repo_id = ?) \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN ur_has_location = 0 AND codebase IS NULL \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let repository_activity_unreadable_counters_without_codebase_sql =
+  "SELECT \
+     COALESCE(SUM(CASE WHEN codebase IS NULL AND repo_id = ? \
+                       THEN 1 ELSE 0 END), 0), \
+     COALESCE(SUM(CASE WHEN ur_has_location = 0 AND codebase IS NULL \
+                       THEN 1 ELSE 0 END), 0) \
+   FROM rows \
+   WHERE unreadable_reason IS NOT NULL AND ts >= ? AND ts < ?"
+;;
+
+let validate_time_bounds ~operation ~from ~until =
+  if not (Float.is_finite from && Float.is_finite until) then
+    Error (operation ^ ": the window bounds must be finite")
+  else if until < from then
+    Error (operation ^ ": the window ends before it starts")
+  else Ok ()
+;;
+
+let select_calls_in_window index ~from ~until =
+  let operation = "count calls in window" in
+  let* found =
+    Sql.first index.db ~operation calls_in_window_sql
+      [ Sqlite3.Data.FLOAT from; Sqlite3.Data.FLOAT until ]
+      (fun stmt ->
+        match int_cell (Sqlite3.column stmt 0) with
+        | Some count -> Ok (Int64.to_int count)
+        | None -> Error (operation ^ ": unexpected column type"))
+  in
+  match found with
+  | Some count -> Ok count
+  | None -> Error (operation ^ ": missing aggregate row")
+;;
+
+let select_file_activity_unreadable_counters index ~codebase ~repo_id ~file_path ~from ~until =
+  let operation = "count file-activity unreadable rows" in
+  let* found =
+    Sql.first index.db ~operation file_activity_unreadable_counters_sql
+      [ Sqlite3.Data.TEXT codebase
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT codebase
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.TEXT repo_id
+      ; Sqlite3.Data.TEXT file_path
+      ; Sqlite3.Data.FLOAT from
+      ; Sqlite3.Data.FLOAT until
+      ]
+      (fun stmt ->
+        match
+          ( int_cell (Sqlite3.column stmt 0)
+          , int_cell (Sqlite3.column stmt 1)
+          , int_cell (Sqlite3.column stmt 2)
+          , int_cell (Sqlite3.column stmt 3) )
+        with
+        | Some iob, Some im, Some uob, Some um ->
+          Ok (Int64.to_int iob, Int64.to_int im, Int64.to_int uob, Int64.to_int um)
+        | _ -> Error (operation ^ ": unexpected column types"))
+  in
+  match found with
+  | Some counts -> Ok counts
+  | None -> Error (operation ^ ": missing aggregate row")
+;;
+
+let select_repository_activity_unreadable_counters index ~repo_id ~codebase ~from ~until =
+  let operation = "count repository-activity unreadable rows" in
+  let sql, values =
+    match codebase with
+    | Some codebase ->
+      ( repository_activity_unreadable_counters_with_codebase_sql
+      , [ Sqlite3.Data.TEXT codebase
+        ; Sqlite3.Data.TEXT repo_id
+        ; Sqlite3.Data.FLOAT from
+        ; Sqlite3.Data.FLOAT until
+        ] )
+    | None ->
+      ( repository_activity_unreadable_counters_without_codebase_sql
+      , [ Sqlite3.Data.TEXT repo_id
+        ; Sqlite3.Data.FLOAT from
+        ; Sqlite3.Data.FLOAT until
+        ] )
+  in
+  let* found =
+    Sql.first index.db ~operation sql values (fun stmt ->
+      match int_cell (Sqlite3.column stmt 0), int_cell (Sqlite3.column stmt 1) with
+      | Some incomplete, Some unattributed ->
+        Ok (Int64.to_int incomplete, Int64.to_int unattributed)
+      | _ -> Error (operation ^ ": unexpected column types"))
+  in
+  match found with
+  | Some counts -> Ok counts
+  | None -> Error (operation ^ ": missing aggregate row")
+;;
+
+let classify_indexed_changes rows =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | row :: rest ->
+      (match Keeper_tool_call_file_change.classify row with
+       | Keeper_tool_call_file_change.File_change change -> loop (change :: acc) rest
+       | Keeper_tool_call_file_change.Not_a_file_change
+       | Keeper_tool_call_file_change.Unreadable _ ->
+         Error "indexed file change no longer classifies as a file change")
+  in
+  loop [] rows
+;;
+
+let file_activity ~store ~codebase ~repo_id ~file_path ~from ~until =
+  let* () = validate_time_bounds ~operation:"file_activity" ~from ~until in
+  if Float.equal until from then
+    Ok
+      { calls_in_window = 0
+      ; changes = []
+      ; incomplete_over_budget = 0
+      ; incomplete_malformed = 0
+      ; unattributed_over_budget = 0
+      ; unattributed_malformed = 0
+      }
+  else
+    with_index ~store ~read:(fun ~files index ->
+      let* calls_in_window = select_calls_in_window index ~from ~until in
+      let* locations =
+        read_locations index ~operation:"select file-activity changes"
+          file_activity_changes_sql
+          [ Sqlite3.Data.TEXT codebase
+          ; Sqlite3.Data.TEXT file_path
+          ; Sqlite3.Data.FLOAT from
+          ; Sqlite3.Data.FLOAT until
+          ; Sqlite3.Data.TEXT repo_id
+          ; Sqlite3.Data.TEXT file_path
+          ; Sqlite3.Data.FLOAT from
+          ; Sqlite3.Data.FLOAT until
+          ]
+      in
+      let* rows = rows_of_locations ~files locations in
+      let* classified = classify_indexed_changes rows in
+      let changes =
+        Keeper_tool_call_file_change.for_repo_file
+          ~repo_id ~codebase:(Some codebase) ~relative_path:file_path classified
+      in
+      let* () =
+        if Int.equal (List.length changes) (List.length locations) then Ok ()
+        else Error "indexed file-activity change no longer matches its target file"
+      in
+      let+ incomplete_over_budget, incomplete_malformed, unattributed_over_budget, unattributed_malformed =
+        select_file_activity_unreadable_counters index ~codebase ~repo_id ~file_path ~from ~until
+      in
+      { calls_in_window
+      ; changes
+      ; incomplete_over_budget
+      ; incomplete_malformed
+      ; unattributed_over_budget
+      ; unattributed_malformed
+      })
+;;
+
+let repository_activity ~store ~repo_id ~codebase ~from ~until =
+  let* () = validate_time_bounds ~operation:"repository_activity" ~from ~until in
+  if Float.equal until from then
+    Ok { changes = []; incomplete = 0; unattributed = 0 }
+  else
+    with_index ~store ~read:(fun ~files index ->
+      let* locations =
+        match codebase with
+        | Some codebase ->
+          read_locations index ~operation:"select repository-activity changes"
+            repository_activity_changes_with_codebase_sql
+            [ Sqlite3.Data.TEXT codebase
+            ; Sqlite3.Data.FLOAT from
+            ; Sqlite3.Data.FLOAT until
+            ; Sqlite3.Data.TEXT repo_id
+            ; Sqlite3.Data.FLOAT from
+            ; Sqlite3.Data.FLOAT until
+            ]
+        | None ->
+          read_locations index ~operation:"select repository-activity changes"
+            repository_activity_changes_without_codebase_sql
+            [ Sqlite3.Data.TEXT repo_id
+            ; Sqlite3.Data.FLOAT from
+            ; Sqlite3.Data.FLOAT until
+            ]
+      in
+      let* rows = rows_of_locations ~files locations in
+      let* classified = classify_indexed_changes rows in
+      let changes =
+        Keeper_tool_call_file_change.in_repository ~repo_id ~codebase classified
+      in
+      let* () =
+        if Int.equal (List.length changes) (List.length locations) then Ok ()
+        else Error "indexed repository-activity change no longer matches its repository"
+      in
+      let+ incomplete, unattributed =
+        select_repository_activity_unreadable_counters index ~repo_id ~codebase ~from ~until
+      in
+      { changes; incomplete; unattributed })
+;;
+
 module For_testing = struct
   let schema_version = schema_version
   let select_execution_sql = select_execution_sql
+  let calls_in_window_sql = calls_in_window_sql
+  let file_activity_changes_sql = file_activity_changes_sql
+  let file_activity_unreadable_counters_sql = file_activity_unreadable_counters_sql
+  let repository_activity_changes_with_codebase_sql = repository_activity_changes_with_codebase_sql
+  let repository_activity_changes_without_codebase_sql = repository_activity_changes_without_codebase_sql
+  let repository_activity_unreadable_counters_with_codebase_sql = repository_activity_unreadable_counters_with_codebase_sql
+  let repository_activity_unreadable_counters_without_codebase_sql = repository_activity_unreadable_counters_without_codebase_sql
   let recent_rows ?(after_scan = fun ~path:_ -> ()) ~before_scan ~store ?keeper_name ~n () =
     let on_scan edge ~path =
       match edge with

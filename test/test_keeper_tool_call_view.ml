@@ -251,7 +251,7 @@ let test_indexed_reads () =
   Fun.protect
     ~finally:(fun () ->
       Option.iter
-        (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+        (fun ledger_dir -> Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
         (Log.store_dir ());
       Log.reset_for_testing ();
       (match previous_fs with

@@ -17,7 +17,7 @@ module Evidence = Keeper_file_change_evidence
 let row ?(keeper = "fixture-keeper") ?(descriptor_id = "agent.edit_file")
     ?(target_path = "repos/masc/test/test_keeper_tool_call_file_change.ml")
     ?(outcome_fields = [ ("disposition", `String "completed") ]) ?endpoint
-    ?(turn = Some 2459) ?(task_id = Some "task-475")
+    ?(turn = Some 2459) ?trace_id ?keeper_turn_id ?(task_id = Some "task-475")
     ?(execution_id = Some "exec-1787533327603-0173") ?line_evidence
     ?(ts = 1787533327.603755) input =
   let optional name = function None -> [] | Some value -> [ (name, value) ] in
@@ -33,6 +33,8 @@ let row ?(keeper = "fixture-keeper") ?(descriptor_id = "agent.edit_file")
     ]
     @ outcome_fields
     @ optional "turn" (Option.map (fun t -> `Int t) turn)
+    @ optional "trace_id" (Option.map (fun id -> `String id) trace_id)
+    @ optional "keeper_turn_id" (Option.map (fun n -> `Int n) keeper_turn_id)
     @ optional "task_id" (Option.map (fun t -> `String t) task_id)
     @ optional "execution_id" (Option.map (fun id -> `String id) execution_id)
     @ optional "file_change_evidence" line_evidence)
@@ -866,6 +868,115 @@ let test_materialize_unknown_action_is_unreadable () =
   | Change.Not_a_file_change -> fail "an unknown action is not known to be a read"
 ;;
 
+let test_turn_ref_projection () =
+  let input = edit_input ~before:"a" ~after:"b" () in
+  let from_obs =
+    change_of
+      (attributed ~codebase:masc_codebase ~path:"lib/a.ml" (row input))
+  in
+  check (option string) "turn_ref from tool_observation" (Some "trace-1#2")
+    from_obs.Change.turn_ref;
+  check string "turn_ref JSON from tool_observation"
+    "trace-1#2"
+    (Yojson.Safe.Util.(Change.to_json from_obs |> member "turn_ref" |> to_string));
+  let from_ids =
+    change_of (row ~trace_id:"trace_abc-9" ~keeper_turn_id:42 input)
+  in
+  check (option string) "turn_ref from trace_id + keeper_turn_id"
+    (Some "trace_abc-9#42") from_ids.Change.turn_ref;
+  check string "turn_ref JSON from top-level ids"
+    "trace_abc-9#42"
+    (Yojson.Safe.Util.(Change.to_json from_ids |> member "turn_ref" |> to_string));
+  let absent = change_of (row input) in
+  check (option string) "turn_ref absent when neither source present" None
+    absent.Change.turn_ref;
+  check bool "turn_ref JSON null when absent" true
+    (Yojson.Safe.Util.member "turn_ref" (Change.to_json absent) = `Null);
+  let invalid_trace =
+    change_of (row ~trace_id:"bad/trace" ~keeper_turn_id:7 input)
+  in
+  check (option string) "invalid trace_id yields no turn_ref" None
+    invalid_trace.Change.turn_ref
+;;
+
+let test_index_facts_of_row_matches_classify () =
+  let input = edit_input ~before:"a" ~after:"b" () in
+  let expect_repo_location label expected actual =
+    match expected, actual with
+    | None, None -> ()
+    | Some (exp_repo, exp_path), Some { Change.repo_id; relative_path } ->
+      check string (label ^ " repo_id") exp_repo repo_id;
+      check string (label ^ " relative_path") exp_path relative_path
+    | Some _, None -> failf "%s: expected repo_location, got None" label
+    | None, Some _ -> failf "%s: expected None repo_location, got Some" label
+  in
+  let expect_unreadable_reason label expected actual =
+    match expected, actual with
+    | Change.Indexed_over_budget, Change.Indexed_over_budget
+    | Change.Indexed_malformed, Change.Indexed_malformed -> ()
+    | Change.Indexed_over_budget, Change.Indexed_malformed ->
+      failf "%s: expected Indexed_over_budget, got Indexed_malformed" label
+    | Change.Indexed_malformed, Change.Indexed_over_budget ->
+      failf "%s: expected Indexed_malformed, got Indexed_over_budget" label
+  in
+  (match Change.index_facts_of_row (row ~descriptor_id:"agent.read_file" input) with
+   | Change.Indexed_not_file_change -> ()
+   | Change.Indexed_file_change _ | Change.Indexed_unreadable _ ->
+     fail "read_file must produce Indexed_not_file_change");
+  (match Change.index_facts_of_row (row ~target_path:"repos/masc/lib/a.ml" input) with
+   | Change.Indexed_file_change { repo_location } ->
+     expect_repo_location "repo edit" (Some ("masc", "lib/a.ml")) repo_location
+   | Change.Indexed_not_file_change | Change.Indexed_unreadable _ ->
+     fail "repo edit must produce Indexed_file_change");
+  List.iter
+    (fun (label, target_path, endpoint) ->
+      match Change.index_facts_of_row (row ~target_path ?endpoint input) with
+      | Change.Indexed_file_change { repo_location } ->
+        expect_repo_location label None repo_location
+      | Change.Indexed_not_file_change | Change.Indexed_unreadable _ ->
+        failf "%s must produce Indexed_file_change" label)
+    [ "bundle", "scratch/note.ml", None
+    ; "absolute", "/tmp/outside.ml", None
+    ; "endpoint", "repos/masc/lib/a.ml", Some "build-box"
+    ];
+  (match
+     Change.index_facts_of_row
+       (row ~target_path:"scratch/big.ml" (`String "truncated preview"))
+   with
+   | Change.Indexed_unreadable { reason; has_location; repo_location } ->
+     expect_unreadable_reason "bundle over-budget" Change.Indexed_over_budget reason;
+     check bool "bundle over-budget has_location" true has_location;
+     expect_repo_location "bundle over-budget" None repo_location
+   | Change.Indexed_not_file_change | Change.Indexed_file_change _ ->
+     fail "bundle over-budget must produce Indexed_unreadable");
+  let no_radius_over_budget =
+    `Assoc
+      [ "ts", `Float 1.0
+      ; "keeper", `String "alpha"
+      ; "input", `String "truncated preview"
+      ; "disposition", `String "completed"
+      ; "route_evidence", `Assoc [ "descriptor_id", `String "agent.edit_file" ]
+      ]
+  in
+  (match Change.index_facts_of_row no_radius_over_budget with
+   | Change.Indexed_unreadable { reason; has_location; repo_location } ->
+     expect_unreadable_reason "no-radius over-budget" Change.Indexed_over_budget reason;
+     check bool "no-radius over-budget has_location" false has_location;
+     expect_repo_location "no-radius over-budget" None repo_location
+   | Change.Indexed_not_file_change | Change.Indexed_file_change _ ->
+     fail "missing-radius over-budget must produce Indexed_unreadable");
+  match
+    Change.index_facts_of_row
+      (row ~descriptor_id:"agent.future_tool" ~target_path:"repos/masc/lib/a.ml" input)
+  with
+  | Change.Indexed_unreadable { reason; has_location; repo_location } ->
+    expect_unreadable_reason "unknown descriptor" Change.Indexed_malformed reason;
+    check bool "unknown descriptor has_location" true has_location;
+    expect_repo_location "unknown descriptor" (Some ("masc", "lib/a.ml")) repo_location
+  | Change.Indexed_not_file_change | Change.Indexed_file_change _ ->
+    fail "unknown descriptor with repo target must produce Indexed_unreadable"
+;;
+
 let () =
   run "keeper_tool_call_file_change"
     [ ( "kind"
@@ -898,6 +1009,10 @@ let () =
         ; test_case "failed write is projected" `Quick test_failed_write_is_still_projected
         ; test_case "outcome follows the shared rule" `Quick
             test_outcome_follows_the_shared_rule
+        ; test_case "turn_ref projects from observation or top-level ids" `Quick
+            test_turn_ref_projection
+        ; test_case "index_facts_of_row matches classify and location" `Quick
+            test_index_facts_of_row_matches_classify
         ] )
     ; ( "not a change"
       , [ test_case "read" `Quick test_read_is_not_a_change

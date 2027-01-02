@@ -100,7 +100,8 @@ class HeadlinesTests(NewsDeskCase):
         with patch("news_wire.read_bulletin", return_value={"seoul": None, "seoul-culture": []}) as call:
             await news_wire.refresh_news(self.air, self.root)
         call.assert_called_once_with(
-            ["/test/companion", "radio-news", "--fetch", "seoul", "seoul-culture"], b"", timeout=30)
+            ["/test/companion", "radio-news", "--fetch", "seoul", "seoul-culture"], b"",
+            timeout=news_wire.READER_TIMEOUT_SECONDS)
         self.assertEqual(self.air.news_updates["main"]["available"], ["seoul-culture"])
         self.assertEqual(self.air.news_updates["main"]["unavailable"], ["seoul"])
         self.assertEqual(self.store.get_newsroom_item(self.item), kept)

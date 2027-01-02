@@ -356,7 +356,7 @@ async def refresh_news(air, home, *, read=_fetch_editions):
     requested = sorted({key for keys in sources.values() for key in keys})
     if not requested or air.store.mode() != PlaybackMode.LIVE:
         return
-    by_source = await _editions(air.news_program, requested, read)
+    by_source = await _editions(air.companion, requested, read)
     if generation != air.news_refresh_generation:
         return
     if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:

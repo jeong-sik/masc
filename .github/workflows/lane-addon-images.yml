@@ -312,13 +312,40 @@ jobs:
           if-no-files-found: error
       - name: Build the Add-on worker
         if: inputs.mode == 'mac_apps'
-        run: opam exec -- dune build bin/masc_addon_worker.exe
+        run: |
+          opam exec -- dune build bin/masc_addon_worker.exe
+          mkdir worker-files
+          cp _build/default/bin/masc_addon_worker.exe worker-files/
+          for code in .before/*; do
+            rm -rf lib/mac_apps_worker
+            cp -R "$code" lib/mac_apps_worker
+            opam exec -- dune build bin/masc_addon_worker.exe
+            cp _build/default/bin/masc_addon_worker.exe "worker-files/$(basename "$code").exe"
+          done
+          git checkout -- lib/mac_apps_worker
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.mode == 'mac_apps'
         with:
           name: masc-addon-worker-macos-${{ inputs.source_sha || github.sha }}
-          path: _build/default/bin/masc_addon_worker.exe
+          path: worker-files/
           if-no-files-found: error
+      - name: Run the tests of the worker
+        if: inputs.mode == 'mac_apps'
+        continue-on-error: true
+        run: |
+          opam install alcotest.1.9.1 --yes
+          opam exec -- dune build test/test_mac_apps_worker.exe
+          opam exec -- _build/default/test/test_mac_apps_worker.exe
+      - name: Run them with the code from before, too
+        if: inputs.mode == 'mac_apps'
+        continue-on-error: true
+        run: |
+          for code in .before/*; do
+            echo "== the tests with $(basename "$code")"
+            rm -rf lib/mac_apps_worker
+            cp -R "$code" lib/mac_apps_worker
+            opam exec -- dune build test/test_mac_apps_worker.exe && opam exec -- _build/default/test/test_mac_apps_worker.exe || true
+          done
   mac-apps:
     if: inputs.mode == 'mac_apps'
     needs: macos-workers
@@ -345,7 +372,8 @@ jobs:
           sw_vers
           # An uploaded file loses the execute bit.
           chmod +x worker/masc_addon_worker.exe
-          python3 tools/mac-apps/check.py --worker worker/masc_addon_worker.exe --out mac-apps-check
+          python3 tools/mac-apps/check.py --worker worker/masc_addon_worker.exe --out mac-apps-check \
+            what_a_field_in_a_frame_does what_comes_after_a_password who_goes_to_a_third_window
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Frames</title>
+<style>
+  body { margin: 12px; font: 15px/1.4 sans-serif; }
+  input { display: block; box-sizing: border-box; width: 300px; height: 30px; margin: 0 0 8px; border: 1px solid #888; }
+  iframe { width: 440px; height: 240px; border: 1px solid #888; }
+  output { position: fixed; bottom: 8px; left: 12px; right: 12px; }
+</style>
+<input aria-label="Outside">
+<iframe id="near" title="Near frame"></iframe>
+<iframe id="far" title="Far frame" sandbox="allow-scripts"></iframe>
+<output>last: started</output>
+<script>
+  // What reaches the fields, from the frames, too. One of them is of another origin.
+  const seen = []
+  addEventListener('message', ({ data }) => {
+    const [kind, name] = data.split(', ')
+    if (kind === 'input' && seen.at(-1)?.startsWith(`${kind}, ${name}, `)) seen.pop()
+    seen.push(data)
+    document.querySelector('output').textContent = `last: ${seen.length} ` + seen.slice(-6).join('; ')
+  })
+  const watch = `for (const kind of ['mousedown', 'focusin', 'input']) document.addEventListener(kind, event => {
+    const it = event.target.closest?.('[aria-label]')
+    if (it) parent.postMessage([kind, it.ariaLabel, kind === 'input' ? it.value ?? it.innerText : ''].join(', '), '*')
+  })`
+  new Function(watch)()
+  const inside = place => `<!doctype html><meta charset="utf-8"><style>
+    input, div { display: block; box-sizing: border-box; width: 300px; height: 30px; margin: 0 0 8px; border: 1px solid #888 }</style>
+    <input aria-label="${place} text"><input type="password" aria-label="${place} secret">
+    <div contenteditable role="textbox" aria-label="${place} rich"></div>
+    <section onclick="1"><input aria-label="${place} pressed"></section><script>${watch}<\/script>`
+  document.querySelector('#near').srcdoc = inside('Near')
+  document.querySelector('#far').srcdoc = inside('Far')
+</script>

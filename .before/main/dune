@@ -1,0 +1,47 @@
+(include_subdirs no)
+
+;; The Mac Apps Lane Add-on worker, run as `masc-addon-worker mac-apps`. It
+;; speaks MCP to the host on stdio. A Keeper sees the windows of this Mac and
+;; does steps in them. What macOS does is behind Mac_apps.Mac_port, so the
+;; tests play a Mac and run anywhere. The manifest is written into the worker.
+
+(library
+ (name mac_apps_worker)
+ (public_name masc.mac_apps_worker)
+ (libraries
+  base64
+  eio
+  eio.unix
+  masc.addon_worker
+  masc.argument_shape
+  masc.fs_compat
+  masc.lane_addon_call_context
+  masc.lane_addon_tool_result
+  masc.lane_worker_manifest
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  masc.mac_apps
+  masc.string_util
+  masc.tool_types
+  mcp_protocol
+  mcp_protocol.eio
+  mtime
+  threads.posix
+  unix
+  uri
+  uunf
+  uuseg
+  yojson))
+
+; The sandbox holds only this file, so nothing else of the package reaches
+; the binary.
+
+(rule
+ (target mac_apps_worker_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/mac-apps/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/mac-apps))))

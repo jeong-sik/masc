@@ -1926,7 +1926,268 @@ def pages_are_used_from_another_space(s: Stage) -> None:
     use_a_page_from_another_space(s, "Safari", ran.window, of_chromium=False)
 
 
+class Told:
+    """What macOS and the apps say, asked from here and not by the worker."""
+
+    def __init__(self) -> None:
+        import ctypes
+
+        self.c = ctypes
+        self.g = g = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        self.f = f = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        self.carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+        self.carbon.IsSecureEventInputEnabled.restype = ctypes.c_ubyte
+        ref, number = ctypes.c_void_p, ctypes.c_int32
+
+        class Point(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+        class Range(ctypes.Structure):
+            _fields_ = [("at", ctypes.c_long), ("length", ctypes.c_long)]
+
+        self.Point, self.Range = Point, Range
+        for name, gives, takes in (
+            ("AXUIElementCreateApplication", ref, [ctypes.c_int]),
+            ("AXUIElementCreateSystemWide", ref, []),
+            ("AXUIElementCopyAttributeValue", number, [ref, ref, ref]),
+            ("AXUIElementSetAttributeValue", number, [ref, ref, ref]),
+            ("AXUIElementGetPid", number, [ref, ref]),
+            ("AXValueGetValue", ctypes.c_ubyte, [ref, ctypes.c_uint32, ref]),
+            ("CGEventSourceCreate", ref, [number]),
+            ("CGEventSourceSecondsSinceLastEventType", ctypes.c_double, [number, ctypes.c_uint32]),
+            ("CGEventCreateKeyboardEvent", ref, [ref, ctypes.c_uint16, ctypes.c_bool]),
+            ("CGEventCreateMouseEvent", ref, [ref, ctypes.c_uint32, Point, ctypes.c_uint32]),
+            ("CGEventPost", None, [ctypes.c_uint32, ref]),
+            ("CGEventPostToPid", None, [ctypes.c_int, ref]),
+            ("CGPostKeyboardEvent", number, [ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint32]),
+        ):
+            function = getattr(g, name)
+            function.restype, function.argtypes = gives, takes
+        for name, gives, takes in (
+            ("CFStringCreateWithCString", ref, [ref, ctypes.c_char_p, ctypes.c_uint32]),
+            ("CFStringGetLength", ctypes.c_long, [ref]),
+            ("CFStringGetCString", ctypes.c_ubyte, [ref, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]),
+            ("CFGetTypeID", ctypes.c_ulong, [ref]),
+            ("CFStringGetTypeID", ctypes.c_ulong, []),
+        ):
+            function = getattr(f, name)
+            function.restype, function.argtypes = gives, takes
+
+    def name(self, text: str) -> object:
+        return self.f.CFStringCreateWithCString(None, text.encode(), 0x08000100)
+
+    def read(self, element: object, attribute: str) -> object:
+        value = self.c.c_void_p()
+        status = self.g.AXUIElementCopyAttributeValue(element, self.name(attribute), self.c.byref(value))
+        return value.value if status == 0 else None
+
+    def text(self, value: object) -> str | None:
+        if value is None or self.f.CFGetTypeID(value) != self.f.CFStringGetTypeID():
+            return None
+        room = self.c.create_string_buffer(400)
+        self.f.CFStringGetCString(value, room, 400, 0x08000100)
+        return room.value.decode()
+
+    def pid_in_front(self) -> int:
+        serial, pid = (self.c.c_uint32 * 2)(), self.c.c_int()
+        self.g.GetFrontProcess(self.c.byref(serial))
+        self.g.GetProcessPID(self.c.byref(serial), self.c.byref(pid))
+        return pid.value
+
+    def named(self, pid: int) -> str:
+        told = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, check=False).stdout
+        return told.strip().rsplit("/", 1)[-1] or "nobody"
+
+    def in_front(self) -> str:
+        return self.named(self.pid_in_front())
+
+    def asked_everywhere(self) -> str:
+        app, pid = self.read(self.g.AXUIElementCreateSystemWide(), "AXFocusedApplication"), self.c.c_int()
+        if app is None:
+            return "unsaid"
+        self.g.AXUIElementGetPid(app, self.c.byref(pid))
+        return self.named(pid.value)
+
+    def hides(self) -> bool:
+        return bool(self.carbon.IsSecureEventInputEnabled())
+
+    def field(self) -> object:
+        return self.read(self.g.AXUIElementCreateApplication(self.pid_in_front()), "AXFocusedUIElement")
+
+    def selection(self) -> object:
+        """Of the field with the keyboard: what it is, how much it holds, and which part of it is selected."""
+        field = self.field()
+        if field is None:
+            return "no field"
+        what, held = self.text(self.read(field, "AXSubrole")), self.text(self.read(field, "AXValue"))
+        value, chosen = self.read(field, "AXSelectedTextRange"), self.Range()
+        is_told = value is not None and self.g.AXValueGetValue(value, 4, self.c.byref(chosen))
+        return (what, None if held is None else len(held), (chosen.at, chosen.length) if is_told else None)
+
+    def ago(self) -> dict[str, object]:
+        """In seconds: what the hardware did last, and what anything in the session did last. Keys go down, and the button."""
+        since = self.g.CGEventSourceSecondsSinceLastEventType
+        return {"hardware key": round(min(since(1, 10), 999), 2), "any key": round(min(since(0, 10), 999), 2),
+                "hardware button": round(min(since(1, 1), 999), 2), "any button": round(min(since(0, 1), 999), 2)}
+
+
+
+def each_worker(s: Stage) -> Generator[str]:
+    """As it was, and then as it is. macOS gives the screen to one of them at a time."""
+    for name, called in (("main", "before"), ("masc_addon_worker", "now")):
+        s.worker.end()
+        program = s.worker.program.with_name(f"{name}.exe")
+        program.chmod(0o755)
+        s.worker = Worker(program, s.worker.out, numbers=s.worker.answers)
+        yield called
+
+
+class Fronts:
+    """Who has been in front, and since when."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.told, self.moves = Told(), list[tuple[float, int]]()
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self) -> None:
+        while True:
+            pid = self.told.pid_in_front()
+            if not self.moves or self.moves[-1][1] != pid:
+                self.moves.append((time.time(), pid))
+            time.sleep(0.005)
+
+    def since(self, known: int, began: float) -> list[tuple[float, str]]:
+        return [(round(at - began, 2), self.told.named(pid)) for at, pid in self.moves[known:]]
+
+
+def what_a_field_in_a_frame_does(s: Stage) -> None:
+    """It is filled in the back, with the keyboard in the page, in the address, or in this frame or the other one."""
+    fronts = Fronts()
+    ran = s.worker.run(None, step("open", app="Safari", file=str(HERE / "electron" / "frames.html")),
+                       step("waitForWindow", title="Frames"),
+                       step("waitForText", text="last: started", milliseconds=10_000))
+    s.went_well(ran)
+    window = ran.window
+    s.fact("the page", s.worker.look(window).words)
+    kinds = ("text", "secret", "rich", "pressed")
+    names = ["Outside", *(f"{place} {kind}" for place in ("Near", "Far") for kind in kinds)]
+    places = {"the page": "Outside", "the address": "smart search field", "near": "Near text", "far": "Far text"}
+    totals = Counter[tuple[str, str]]()
+
+    def uses(called: str, *steps: Row, front: bool = False) -> tuple[Answer, list[tuple[float, str]]]:
+        known, began = len(fronts.moves), time.time()
+        ran = s.worker.run(window, *steps, front=front)
+        time.sleep(0.05)
+        moves = fronts.since(known, began)
+        last = re.search(r'"last: ([^"]*)"', ran.words)
+        s.fact(called, [ran.failure, ran.doubts, round(ran.seconds, 2), moves, last[1] if last else None])
+        if not s.cover.is_in_front():
+            put_up_cover(s.cover)
+        return ran, moves
+
+    nth = 0
+    for code in each_worker(s):
+        look = s.worker.look(window)
+        for called, there in places.items():
+            for name in names:
+                if name == there:
+                    continue
+                nth += 1
+                gone = s.worker.run(window, click(look.named(there)))
+                if gone.failure is not None:
+                    s.fact(f"{code}: no keyboard in {called}", gone.failure)
+                ran, moves = uses(f"{code}: {name}, from {called}", step("fill", element=look.named(name), text=f"rye{nth}"))
+                totals[code, "fills"] += 1
+                totals[code, "came up"] += bool(moves)
+                totals[code, "failed"] += ran.failure is not None
+                totals[code, "has the text"] += f"input, {name}, rye{nth}" in ran.words
+        for name in names:
+            nth += 1
+            s.worker.run(window, click(look.named("smart search field")))
+            uses(f"{code}, in front: {name}", step("fill", element=look.named(name), text=f"oat{nth}"), front=True)
+    s.fact("in all", dict(totals))
+    s.worker.run(window, press("Meta+w"))
+
+
+def what_comes_after_a_password(s: Stage) -> None:
+    """Somebody types it in the app that a run has brought up, and goes on to the next field."""
+    import threading
+    from typing import Any
+
+    fronts = Fronts()
+    for code in each_worker(s):
+        secret = s.look().number('secure text field "Secret"')
+        for seconds in (0.0, 0.7, 1.5, 2.3, 3.1, 3.9, 4.7, 5.5, 6.3, 7.1, 7.9):
+            s.went_well(s.run(step("fill", element=secret, text="")))
+            s.target.forget()
+            s.cover.forget()
+            known, began = len(fronts.moves), time.time()
+            call = s.worker.begin("mac_run", {"window": s.window, "front": True, "steps": [click(secret)]}, "ada")
+            ended = list[tuple[float, Answer]]()
+
+            def end(call: Any = call, ended: list[tuple[float, Answer]] = ended) -> None:
+                answer = s.worker.finish(call)
+                ended.append((time.time(), answer))
+
+            thread = threading.Thread(target=end)
+            thread.start()
+            s.expect(wait_for(s.target.is_in_front, 5), "the run is in front", s.target.rows())
+            came = time.time()
+            if seconds:
+                while time.time() - came < seconds:
+                    type_by_hand(KEY_X)
+                    time.sleep(0.2)
+                type_by_hand(48)
+                for _ in range(20):
+                    time.sleep(0.2)
+                    type_by_hand(KEY_X)
+            thread.join()
+            time.sleep(0.5)
+            leaked = len(s.cover.rows("input"))
+            s.fact(f"{code}: on after {seconds} seconds" if seconds else f"{code}: nobody types",
+                   {"keys in their other app": leaked, "the run took": round(ended[0][0] - began, 2),
+                    "fronts": fronts.since(known, began), "texts": s.texts(), "why": ended[0][1].failure})
+            put_up_cover(s.cover)
+
+
+def who_goes_to_a_third_window(s: Stage) -> None:
+    """Just before the run presses in the first one, which comes up by that on macOS 26."""
+    look = s.look()
+    ran = s.run(click(look.number('button "Edge…"')), click(look.number('button "Second…"')), step("waitForWindow", title="Details"))
+    s.went_well(ran)
+    there = s.spot(150, 200)
+    pointed, ends = pointer(), Counter[tuple[str, str]]()
+    try:
+        hide("Cover")
+        subprocess.run(["open", s.app], check=True)
+        for code in each_worker(s):
+            for nth in range(21 if a_press_brings_a_window_up() else 7):
+                they_go_to(s, "Edge")
+                steps = [step("waitForTimeout", milliseconds=1000), click(there), step("waitForTimeout", milliseconds=1500)]
+                bar, seconds = bars(s)["Details"], 0.9 + (nth * 0.04)
+                began = time.time()
+                call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+                time.sleep(max(0.0, began + seconds - time.time()))
+                click_by_hand(bar)
+                ran = s.worker.finish(call)
+                time.sleep(0.3)
+                top, before = windows(s)[0], keys(s)
+                type_by_hand(KEY_X)
+                wait_for(lambda before=before: keys(s) != before, 2)
+                got = [name for name, count in (keys(s) - before).items() for _ in range(count)]
+                name = re.search(r'"([^"]*)"', top)
+                ends[code, str(name[1] if name else top)] += 1
+                s.fact(f"{code}: they go there after {seconds:.2f} seconds", [name and name[1], got, ran.failure])
+        s.fact("where they are", {" ".join(key): count for key, count in ends.items()})
+    finally:
+        put_up_cover(s.cover)
+        put_pointer(pointed)
+
+
 SCENARIOS: tuple[Scenario, ...] = (
+    what_a_field_in_a_frame_does, what_comes_after_a_password, who_goes_to_a_third_window,
     a_window_tells_what_is_in_it, elements_are_pressed, what_lies_over_a_button_is_not_pressed_for_it,
     whoever_approves_a_run_reads_what_it_presses,
     texts_go_in_as_they_are, what_ignores_a_text_gets_keys_the_next_time,

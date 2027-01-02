@@ -1653,6 +1653,49 @@ let test_v11_generation_filename_isolates_legacy_v10_index () =
         ino_before (Unix.stat p).st_ino;
       Alcotest.(check string) (Filename.basename p ^ " contents untouched")
         sentinel (Fs_compat.load_file p))
+    legacy_inodes;
+  (* 3. Verify the documented v11 -> v10 rollback runbook:
+     v10's strict Dated_jsonl and blob reference scanners only recognize
+     [read-index.sqlite3{,-wal,-shm,-journal}] and [.continuity], so leftover
+     [read-index-v11.sqlite3*] must be removed before starting v10. *)
+  let v10_allowed_side_files =
+    [ "read-index.sqlite3"
+    ; "read-index.sqlite3-wal"
+    ; "read-index.sqlite3-shm"
+    ; "read-index.sqlite3-journal"
+    ; ".continuity"
+    ]
+  in
+  let v10_rejected_entries () =
+    Sys.readdir ledger_dir
+    |> Array.to_list
+    |> List.filter (fun entry ->
+      let is_dotfile = String.length entry > 0 && Char.equal entry.[0] '.' in
+      let is_month_dir = String.equal entry "2026-11" in
+      let is_v10_side_file = List.mem entry v10_allowed_side_files in
+      not (is_dotfile || is_month_dir || is_v10_side_file))
+  in
+  Alcotest.(check bool) "before rollback cleanup, v11 DB would be rejected by v10" true
+    (List.mem "read-index-v11.sqlite3" (v10_rejected_entries ()));
+  (* Execute rollback runbook: stop v11 reader, remove v11 DB + sidecars. *)
+  Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+  List.iter
+    (fun suffix ->
+      let target = v11_path ^ suffix in
+      if Sys.file_exists target then Sys.remove target)
+    [ ""; "-wal"; "-shm"; "-journal" ];
+  Alcotest.(check (list string)) "after rollback cleanup, zero entries would fail v10 layout/blob checks"
+    [] (v10_rejected_entries ());
+  Alcotest.(check bool) "Dated_jsonl strict read still succeeds after rollback cleanup" true
+    (Result.is_ok (Dated_jsonl.read_recent_result store 10));
+  List.iter
+    (fun (p, sentinel, ino_before) ->
+      Alcotest.(check bool) (Filename.basename p ^ " intact after rollback cleanup") true
+        (Sys.file_exists p);
+      Alcotest.(check int) (Filename.basename p ^ " inode intact after rollback cleanup")
+        ino_before (Unix.stat p).st_ino;
+      Alcotest.(check string) (Filename.basename p ^ " content intact after rollback cleanup")
+        sentinel (Fs_compat.load_file p))
     legacy_inodes
 ;;
 

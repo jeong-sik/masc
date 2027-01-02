@@ -2002,7 +2002,38 @@ let test_maintenance_skips_open_tool_call_read_index_and_wal_sidecars () =
           Alcotest.(check int)
             "nothing is left unnamed"
             0
-            observed.unreferenced))
+            observed.unreferenced;
+          (* Legacy v10 index files coexisting beside v11 are also recognized as
+             non-foreign, and removing v11 files per the v11->v10 rollback
+             runbook leaves a clean v10-compatible tool_calls directory. *)
+          let legacy_db = Filename.concat ledger_dir "read-index.sqlite3" in
+          List.iter
+            (fun suffix -> Fs_compat.save_file (legacy_db ^ suffix) "legacy-v10-index")
+            [ ""; "-wal"; "-shm"; "-journal" ];
+          let with_legacy = scan_ok ~base_path in
+          Alcotest.(check (list string))
+            "coexisting legacy v10 and active v11 index files are not foreign"
+            []
+            with_legacy.foreign_files;
+          Masc.Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
+          List.iter
+            (fun suffix ->
+              let target = db_path ^ suffix in
+              if Sys.file_exists target then Sys.remove target)
+            [ ""; "-wal"; "-shm"; "-journal" ];
+          let after_rollback_cleanup = scan_ok ~base_path in
+          Alcotest.(check int)
+            "tool-call reference remains live after v11->v10 rollback cleanup"
+            1
+            after_rollback_cleanup.live_digests;
+          Alcotest.(check (list string))
+            "no foreign files remain after v11->v10 rollback cleanup"
+            []
+            after_rollback_cleanup.foreign_files;
+          Alcotest.(check int)
+            "nothing is left unnamed after v11->v10 rollback cleanup"
+            0
+            after_rollback_cleanup.unreferenced))
 
 let test_maintenance_skips_atomic_staging_files () =
   with_temp_dir (fun base_path ->

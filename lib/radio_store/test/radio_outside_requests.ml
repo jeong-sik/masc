@@ -29,7 +29,10 @@ let answer send = function
     Pages.weather send ~now:(fun () -> now)
     |> Result.map_error Radio_reports.Weather.reason
     |> Result.map (fun report -> Reports.weather report [])
-  | `List [ `String "traffic"; `Float now ] -> Result.map Reports.traffic (Pages.traffic send ~now:(fun () -> now))
+  | `List [ `String "traffic"; `Float now ] ->
+    Pages.traffic send ~now:(fun () -> now)
+    |> Result.map_error Radio_reports.Traffic.reason
+    |> Result.map Reports.traffic
   | `List [ `String "articles"; `String id ] ->
     let* feed = Reports.feed_named id in
     Result.map (fun articles -> `List (List.map Reports.article articles)) (Pages.articles send feed)

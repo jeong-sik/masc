@@ -4,7 +4,8 @@
 val weather :
   Radio_outside_web.send -> now:(unit -> float) -> (Radio_reports.Weather.t, Radio_reports.Weather.refusal) result
 
-val traffic : Radio_outside_web.send -> now:(unit -> float) -> (Radio_reports.Traffic.t, string) result
+val traffic :
+  Radio_outside_web.send -> now:(unit -> float) -> (Radio_reports.Traffic.t, Radio_reports.Traffic.refusal) result
 
 val articles : Radio_outside_web.send -> Radio_reports.Feeds.t -> (Radio_reports.Articles.t list, string) result
 

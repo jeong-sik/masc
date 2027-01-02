@@ -6,15 +6,17 @@ module Web = Radio_outside_web
 
 open Result.Syntax
 
-let page ?(headers = []) (send : Web.send) who ~seconds ~kib url =
-  let unanswered why = who ^ " did not answer: " ^ why in
-  let* reply = Result.map_error unanswered (send ~seconds ~most:(kib * 1024) { url; headers; form = None }) in
-  if reply.status = 200 then Ok reply else Error (Printf.sprintf "%s answered with status %d" who reply.status)
+type failure = Unanswered of string | Status of int
+
+let page ?(headers = []) (send : Web.send) ~seconds ~kib url =
+  let* reply = send ~seconds ~most:(kib * 1024) { url; headers; form = None }
+    |> Result.map_error (fun why -> Unanswered why) in
+  if reply.status = 200 then Ok reply else Error (Status reply.status)
 
 let weather send ~now =
   let* reply =
-    page send "the weather service" ~seconds:15. ~kib:Weather.most_kib Weather.source
-    |> Result.map_error (fun _ -> Weather.Source) in
+    page send ~seconds:15. ~kib:Weather.most_kib Weather.source
+    |> Result.map_error (function Unanswered _ -> Weather.Source | Status _ -> Weather.Status) in
   Weather.observe reply.body ~now:(now ())
 
 (* The traffic centre has a web page for its errors. *)
@@ -24,15 +26,19 @@ let is_json reply = match Option.map (String.split_on_char ';') (Web.header "Con
 
 let traffic send ~now =
   let headers = [ "Cache-Control", "no-cache" ] in
-  let* reply = page send ~headers "the traffic centre" ~seconds:10. ~kib:Traffic.most_kib Traffic.source in
+  let* reply = page send ~headers ~seconds:10. ~kib:Traffic.most_kib Traffic.source
+    |> Result.map_error (function Unanswered _ -> Traffic.Source | Status _ -> Traffic.Status) in
   if is_json reply then
-    Traffic.parse reply.body
+    Traffic.observe reply.body
       ~date:(Option.value (Web.header "Date" reply) ~default:"")
       ~age:(Option.value (Web.header "Age" reply) ~default:"0")
       ~now:(now ())
-  else Error "the traffic centre answered with something else than JSON"
+  else Error Traffic.Content_type
 
-let of_publisher send url = page send "the publisher" ~seconds:10. ~kib:2048 url
+let of_publisher send url =
+  page send ~seconds:10. ~kib:2048 url |> Result.map_error (function
+    | Unanswered why -> "the publisher did not answer: " ^ why
+    | Status status -> Printf.sprintf "the publisher answered with status %d" status)
 
 let articles send (feed : Feeds.t) =
   let* reply = of_publisher send feed.address in

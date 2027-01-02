@@ -246,10 +246,11 @@ let table_at document ~id ~now =
     | Some cities -> Ok { observed; readings; cities = List.filter_map (named readings) cities }
     | None -> Error "an area of the country has no reading"
 
-type refusal = Source | Size | Encoding | Clock | Html of Document.html_refusal | Table of string
+type refusal = Source | Status | Size | Encoding | Clock | Html of Document.html_refusal | Table of string
 
 let reason = function
   | Source -> "weather_source"
+  | Status -> "weather_status"
   | Size -> "weather_size"
   | Encoding -> "weather_encoding"
   | Clock -> "weather_clock"
@@ -275,7 +276,10 @@ let observe page ~now =
     Result.map_error (fun message -> Table message) (table_at document ~id ~now)
 
 let parse page ~now =
-  Result.map_error (function Table message -> message | other -> reason other) (observe page ~now)
+  let describe = function
+    | Table message -> message
+    | (Source | Status | Size | Encoding | Clock | Html _) as other -> reason other in
+  Result.map_error describe (observe page ~now)
 
 (* -- Words. -- *)
 
